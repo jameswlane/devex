@@ -43,6 +43,8 @@ var ErrLifecycleLockActive = errors.New("template lifecycle lock is active")
 type BoltStore struct {
 	db    *bbolt.DB
 	nowFn func() time.Time
+	// copyDir holds the database when it is a private copy.
+	copyDir string
 }
 
 func OpenBoltStore(path string, mode os.FileMode) (*BoltStore, error) {
@@ -67,11 +69,58 @@ func OpenBoltStore(path string, mode os.FileMode) (*BoltStore, error) {
 	return store, nil
 }
 
+// OpenBoltStoreCopy opens a private copy of the state database at path, or an
+// empty database if there is none. Opening a database writes to it, so a command
+// that must not change anything reads a copy. Close deletes the copy.
+func OpenBoltStoreCopy(path string) (store *BoltStore, err error) {
+	if path == "" {
+		return nil, errors.New("state database path is required")
+	}
+	dir, err := os.MkdirTemp("", "devex-state-*")
+	if err != nil {
+		return nil, fmt.Errorf("failed to create a folder for a copy of the state database: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	copied := filepath.Join(dir, "state.db")
+	if _, err := os.Stat(path); err == nil {
+		if err := copyBoltDB(path, copied); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("failed to open state database: %w", err)
+	}
+	if store, err = OpenBoltStore(copied, 0o600); err != nil {
+		return nil, err
+	}
+	store.copyDir = dir
+	return store, nil
+}
+
+func copyBoltDB(from, to string) error {
+	db, err := bbolt.Open(from, 0o600, &bbolt.Options{ReadOnly: true, Timeout: 1 * time.Second})
+	if err != nil {
+		return fmt.Errorf("failed to open state database: %w", err)
+	}
+	err = db.View(func(tx *bbolt.Tx) error { return tx.CopyFile(to, 0o600) })
+	if err = errors.Join(err, db.Close()); err != nil {
+		return fmt.Errorf("failed to copy state database: %w", err)
+	}
+	return nil
+}
+
 func (s *BoltStore) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Close()
+	err := s.db.Close()
+	if s.copyDir != "" {
+		err = errors.Join(err, os.RemoveAll(s.copyDir))
+	}
+	return err
 }
 
 func (s *BoltStore) AcquireLifecycleLock(ctx context.Context, lock LifecycleLock, opts LockOptions) error {

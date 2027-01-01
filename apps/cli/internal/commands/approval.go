@@ -51,6 +51,12 @@ func newApprovalKeygenCmd() *cobra.Command {
 			if out == "" {
 				return fmt.Errorf("--out is required")
 			}
+			if dryRunRequested() {
+				if _, err := os.Lstat(out); err == nil {
+					return fmt.Errorf("write approver key: %s exists (keygen never overwrites a key)", out)
+				}
+				return previewFile(cmd.OutOrStdout(), out)
+			}
 			private, public, err := security.GenerateApprovalKey()
 			if err != nil {
 				return err
@@ -121,6 +127,9 @@ func newApprovalSignCmd() *cobra.Command {
 				if outInfo, outErr := os.Stat(out); outErr == nil && os.SameFile(keyInfo, outInfo) {
 					return fmt.Errorf("--out %s is the signing key; choose another path", out)
 				}
+			}
+			if dryRunRequested() {
+				return previewFile(cmd.OutOrStdout(), out)
 			}
 			if err := os.WriteFile(out, append(encoded, '\n'), 0o600); err != nil {
 				return fmt.Errorf("write approval: %w", err)

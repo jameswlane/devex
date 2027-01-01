@@ -45,7 +45,7 @@ func remoteBackups() (remote.Remote, error) {
 	if prefix == "" {
 		prefix = "devex-backups"
 	}
-	return remote.Remote{Store: store, Prefix: prefix + "/"}, nil
+	return remote.Remote{Store: store, Prefix: prefix + "/", DryRun: dryRunRequested()}, nil
 }
 
 func remoteBackupPolicy() remote.Policy {
@@ -83,7 +83,11 @@ SHA-256 and size verified before the backup is listed remotely.`,
 			if !manifest.Encrypted {
 				state = "unencrypted"
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Uploaded backup %s (%d bytes, %s, sha256 %s)\n", manifest.ID, manifest.Size, state, manifest.SHA256[:12])
+			done := "Uploaded"
+			if location.DryRun {
+				done = "Would upload"
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s backup %s (%d bytes, %s, sha256 %s)\n", done, manifest.ID, manifest.Size, state, manifest.SHA256[:12])
 			return nil
 		},
 	}
@@ -108,6 +112,10 @@ restored: review it with 'devex config backup list', then apply it with
 			manifest, err := location.Pull(cmd.Context(), manager, args[0], remoteBackupPolicy())
 			if err != nil {
 				return err
+			}
+			if location.DryRun {
+				fmt.Fprintf(cmd.OutOrStdout(), "Would download backup %s (%d bytes) and store it as a local backup\n", manifest.ID, manifest.Size)
+				return nil
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Downloaded backup %s; restore it with 'devex config backup restore %s'\n", manifest.ID, manifest.ID)
 			return nil

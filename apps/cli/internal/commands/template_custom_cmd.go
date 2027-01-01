@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"text/tabwriter"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -62,6 +64,24 @@ practices across teams.`,
 	cmd.AddCommand(newTemplateCustomExportCmd(repo, settings))
 
 	return cmd
+}
+
+// openCustomTemplates returns the manager of the custom templates. In a dry run
+// that one writes nothing, and only its Preview methods may be used for changes.
+func openCustomTemplates(settings config.CrossPlatformSettings) (*templates.CustomTemplateManager, error) {
+	configDir := settings.GetConfigDir()
+	if dryRunRequested() {
+		return templates.NewCustomTemplatePreview(configDir), nil
+	}
+	baseDir := devexpaths.ForHome(settings.HomeDir).Config
+	return templates.NewCustomTemplateManager(baseDir, configDir, version.NewVersionManager(baseDir), backup.NewBackupManager(baseDir), undo.NewUndoManager(baseDir))
+}
+
+func printTemplatePreview(action string, preview *templates.CustomTemplatePreview) {
+	fmt.Printf("Would %s template '%s' v%s in %s\n", action, preview.Manifest.Reference(), preview.Manifest.Version, preview.Folder)
+	if preview.Replaces {
+		fmt.Println("Would keep a copy of the current one for 'devex undo'")
+	}
 }
 
 // newTemplateCustomCreateCmd creates the template custom create command
@@ -124,15 +144,7 @@ system, and desktop settings) from your current setup.`,
 				name = strings.Join(titleWords, " ")
 			}
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -151,6 +163,16 @@ system, and desktop settings) from your current setup.`,
 				Categories:      categories,
 				Tags:            tags,
 				MinDevexVersion: "1.0.0", // TODO: Get from build info
+			}
+
+			if dryRunRequested() {
+				preview, err := customTemplateManager.PreviewCreate(manifest, sourceDir)
+				if err != nil {
+					return fmt.Errorf("failed to create custom template: %w", err)
+				}
+				printTemplatePreview("create", preview)
+				fmt.Printf("Would copy %d configuration file(s) from %s\n", len(preview.Manifest.Files), sourceDir)
+				return nil
 			}
 
 			// Create template
@@ -240,15 +262,7 @@ to another server after a redirect, and it is never saved.`,
 				token = os.Getenv(templates.TemplateAuthEnv)
 			}
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -289,6 +303,10 @@ to another server after a redirect, and it is never saved.`,
 				fmt.Fprintln(cmd.ErrOrStderr(), "Warning: the token is not used. It works only with an https:// URL.")
 			}
 
+			if dryRunRequested() {
+				return previewTemplateInstall(customTemplateManager, settings, source)
+			}
+
 			// Install template
 			if err := customTemplateManager.InstallTemplateContext(cmd.Context(), templateRef, source); err != nil {
 				return fmt.Errorf("failed to install custom template: %w", err)
@@ -308,6 +326,25 @@ to another server after a redirect, and it is never saved.`,
 	cmd.Flags().BoolVar(&private, "private", false, "Save in the template record that the Git repository is private; --token works without it")
 
 	return cmd
+}
+
+func previewTemplateInstall(manager *templates.CustomTemplateManager, settings config.CrossPlatformSettings, source *templates.TemplateSource) error {
+	preview, err := manager.PreviewInstall(source)
+	if err != nil {
+		return fmt.Errorf("failed to install custom template: %w", err)
+	}
+	if preview != nil {
+		printTemplatePreview("install", preview)
+		return nil
+	}
+	action := "download"
+	if source.Type == "git" {
+		action = "clone"
+	}
+	fmt.Printf("Would %s %s\n", action, dotfiles.Redact(source.URL))
+	fmt.Printf("Would install the template from it in %s\n", filepath.Join(settings.GetConfigDir(), "templates", "custom"))
+	fmt.Println("Would replace an installed template with the same ID, and keep a copy of it for 'devex undo'")
+	return nil
 }
 
 // newTemplateCustomListCmd creates the template custom list command
@@ -344,15 +381,7 @@ find specific templates.`,
   # List templates with specific tag
   devex template custom list --tag golang`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -457,15 +486,7 @@ statistics.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateID := args[0]
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -525,17 +546,19 @@ has been modified and you want to publish a new version.`,
 				return fmt.Errorf("--version flag is required")
 			}
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
+			}
+
+			if dryRunRequested() {
+				preview, err := customTemplateManager.PreviewUpdate(templateID, newVersion)
+				if err != nil {
+					return fmt.Errorf("failed to update template: %w", err)
+				}
+				printTemplatePreview("update", preview)
+				fmt.Printf("Would set its version to %s\n", newVersion)
+				return nil
 			}
 
 			// Update template
@@ -575,15 +598,7 @@ from. The folder or repository you installed it from is not touched.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateID := args[0]
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -592,6 +607,15 @@ from. The folder or repository you installed it from is not touched.
 			template, err := customTemplateManager.GetCustomTemplate(templateID)
 			if err != nil {
 				return fmt.Errorf("template not found: %w", err)
+			}
+
+			if dryRunRequested() {
+				preview, err := customTemplateManager.PreviewInstalled(templateID)
+				if err != nil {
+					return fmt.Errorf("failed to remove template: %w", err)
+				}
+				printTemplatePreview("remove", preview)
+				return nil
 			}
 
 			// Confirm removal unless force flag is set
@@ -643,15 +667,7 @@ package contains all template files and manifest data.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			templateID := args[0]
 
-			// Initialize managers
-			baseDir := devexpaths.ForHome(settings.HomeDir).Config
-			configDir := settings.GetConfigDir()
-
-			versionManager := version.NewVersionManager(baseDir)
-			backupManager := backup.NewBackupManager(baseDir)
-			undoManager := undo.NewUndoManager(baseDir)
-
-			customTemplateManager, err := templates.NewCustomTemplateManager(baseDir, configDir, versionManager, backupManager, undoManager)
+			customTemplateManager, err := openCustomTemplates(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize custom template manager: %w", err)
 			}
@@ -668,6 +684,13 @@ package contains all template files and manifest data.`,
 				if _, err := os.Lstat(outputPath); !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("%s already exists; use --output to replace it or to choose another file", outputPath)
 				}
+			}
+
+			if dryRunRequested() {
+				if _, err := customTemplateManager.PreviewInstalled(templateID); err != nil {
+					return fmt.Errorf("failed to export template: %w", err)
+				}
+				return previewFile(os.Stdout, outputPath)
 			}
 
 			// Export template

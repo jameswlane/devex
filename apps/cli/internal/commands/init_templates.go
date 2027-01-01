@@ -264,6 +264,9 @@ func runInteractiveInitWithTemplates(ctx context.Context, settings config.CrossP
 	if err := applyTemplate(ctx, *selectedTemplate, settings, p, customize, force, green, yellow, cyan); err != nil {
 		return fmt.Errorf("failed to apply template: %w", err)
 	}
+	if dryRunRequested() {
+		return nil
+	}
 
 	fmt.Println(green("\n🎉 Configuration created successfully!"))
 	fmt.Printf("Configuration saved to: %s\n", settings.GetConfigDir())
@@ -350,6 +353,12 @@ func applyTemplate(ctx context.Context, template templates.Template, settings co
 		if err := customizeTemplate(ctx, &template, yellow, cyan); err != nil {
 			return fmt.Errorf("template customization failed: %w", err)
 		}
+	}
+
+	if dryRunRequested() {
+		return previewTree(os.Stdout, configDir, func(dir string) error {
+			return generateConfigFromTemplate(template, dir, platformInfo, force)
+		})
 	}
 
 	// Create config directory if it doesn't exist

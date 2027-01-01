@@ -36,6 +36,9 @@ type TemplateVersionManager struct {
 	versionFile string
 	builtin     fs.FS
 	userDir     string
+	// preview keeps the registry in memory, so nothing is written.
+	preview  bool
+	registry *TemplateRegistry
 }
 
 // TemplateVersion represents version information for a template
@@ -105,8 +108,17 @@ func NewTemplateVersionManagerWithBuiltins(baseDir string, builtin fs.FS) *Templ
 	}
 }
 
+// Preview makes the manager keep every change in memory, for a dry run.
+func (tvm *TemplateVersionManager) Preview() *TemplateVersionManager {
+	tvm.preview = true
+	return tvm
+}
+
 // InitializeTemplateVersioning sets up the template versioning system
 func (tvm *TemplateVersionManager) InitializeTemplateVersioning() error {
+	if tvm.preview {
+		return nil
+	}
 	// Ensure directories exist
 	dirs := []string{tvm.configDir, tvm.userDir}
 	for _, dir := range dirs {
@@ -289,6 +301,9 @@ func (tvm *TemplateVersionManager) UpdateTemplate(templateID string, force bool)
 	result.NewVersion = manifest.Version
 	result.Success = true
 	result.Message = fmt.Sprintf("Recorded template %s %s from this DevEx release; no template files were changed.", templateID, manifest.Version)
+	if tvm.preview {
+		result.Message = fmt.Sprintf("Would record template %s %s from this DevEx release; no template files would change.", templateID, manifest.Version)
+	}
 	return result, nil
 }
 
@@ -489,6 +504,9 @@ func sortedCopy(values []string) []string {
 }
 
 func (tvm *TemplateVersionManager) getRegistry() (*TemplateRegistry, error) {
+	if tvm.registry != nil {
+		return tvm.registry, nil
+	}
 	if _, err := os.Stat(tvm.versionFile); os.IsNotExist(err) {
 		return &TemplateRegistry{
 			Templates:   make(map[string]*TemplateVersion),
@@ -511,6 +529,10 @@ func (tvm *TemplateVersionManager) getRegistry() (*TemplateRegistry, error) {
 }
 
 func (tvm *TemplateVersionManager) saveRegistry(registry *TemplateRegistry) error {
+	if tvm.preview {
+		tvm.registry = registry
+		return nil
+	}
 	if err := os.MkdirAll(tvm.configDir, 0750); err != nil {
 		return fmt.Errorf("failed to create config directory: %w", err)
 	}

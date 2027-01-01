@@ -446,6 +446,57 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(manager.RemoveTemplate(id)).NotTo(Succeed())
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(Equal(before))
 	})
+
+	It("previews every change without making it (#1695)", func() {
+		preview := templates.NewCustomTemplatePreview(configDir)
+		local := &templates.TemplateSource{Type: "local", Path: source}
+		folder := installed("user", id)
+
+		unused := filepath.Join(base, "unused")
+		plan, err := templates.NewCustomTemplatePreview(unused).PreviewInstall(local)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*plan).To(And(HaveField("Folder", HavePrefix(unused)), HaveField("Replaces", false)))
+		Expect(unused).NotTo(BeADirectory())
+		_, err = preview.PreviewCreate(&templates.CustomTemplateManifest{ID: id, Version: "1.0.0"}, source)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview.PreviewInstall(&templates.TemplateSource{Type: "git", URL: "https://example.com/x.git"})).To(BeNil())
+		Expect(folder).NotTo(BeADirectory())
+
+		installLocal()
+		plan, err = preview.PreviewInstall(local)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Replaces).To(BeTrue())
+		plan, err = preview.PreviewUpdate(id, "2.0.0")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Folder).To(Equal(folder))
+		Expect(manager.GetCustomTemplate(id)).To(HaveField("Version", "1.0.0"))
+		plan, err = preview.PreviewInstalled(id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Folder).To(BeADirectory())
+
+		// A preview fails where the command would.
+		_, err = preview.PreviewUpdate(id, "0.9.0")
+		Expect(err).To(MatchError(ContainSubstring("must be greater")))
+		_, err = preview.PreviewInstalled("missing")
+		Expect(err).To(HaveOccurred())
+		_, err = preview.PreviewCreate(&templates.CustomTemplateManifest{ID: id, Version: "one"}, source)
+		Expect(err).To(MatchError(ContainSubstring("invalid version")))
+		Expect(os.Remove(filepath.Join(source, "app.yaml"))).To(Succeed())
+		_, err = preview.PreviewInstall(local)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("previews undoing a change, and says when its copy is gone", func() {
+		installLocal()
+		Expect(manager.RemoveTemplate(id)).To(Succeed())
+		history, err := undoer.GetUndoableOperations(1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(undoer.Preview(history[0].ID)).To(ContainSubstring("Put back template " + id))
+		Expect(installed("user", id)).NotTo(BeADirectory())
+		Expect(os.RemoveAll(installed(".undo"))).To(Succeed())
+		_, err = undoer.Preview(history[0].ID)
+		Expect(err).To(MatchError(ContainSubstring("is gone, so nothing was changed")))
+	})
 })
 
 // undoNewest undoes the newest operation, as `devex undo` does.

@@ -326,9 +326,14 @@ devex config team <subcommand> [flags]
     # Sync from a specific branch
     devex config team sync https://github.com/company/devex-team-config.git --branch staging
 
-    # Overwrite local team config changes
+    # Replace the local team config, and keep it as a backup
     devex config team sync https://github.com/company/devex-team-config.git --force
+
+    # Show what would be cloned, moved and replaced
+    devex config team sync https://github.com/company/devex-team-config.git --force --dry-run
     ```
+
+    Without `--force`, a sync from an address fails if the team config directory has files in it. With `--force`, DevEx clones the repository into a new folder next to the team config directory. Only when the clone is complete does it move the old directory to `team.backup-<date>-<time>` beside it, move the clone into its place, and print the path of the backup. If the clone fails, for example without a network, the old directory stays as it was. DevEx never deletes these backups.
 
     `--force` stops with an error before deleting anything if the team config directory is, or contains, DevEx's config, data, state, or cache directory.
   </Tab>

@@ -134,4 +134,28 @@ var _ = Describe("Version rollback", func() {
 		_, err := vm.RollbackToVersion("1.0.0")
 		Expect(err).To(MatchError(ContainSubstring("has no backup")))
 	})
+
+	It("previews a rollback without changing anything", func() {
+		first := update(vm)
+		writeFile(dir, "a.yaml", "new")
+		second := update(vm)
+		next, err := vm.NextVersion()
+		Expect(err).NotTo(HaveOccurred())
+		backups, err := bm.ListBackups("", 0)
+		Expect(err).NotTo(HaveOccurred())
+
+		plan, err := vm.PreviewRollback(first.Version)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Restored).To(ConsistOf(HaveField("Path", "a.yaml")))
+		Expect(fs.ReadFile(os.DirFS(dir), "a.yaml")).To(Equal([]byte("new")))
+		Expect(vm.GetCurrentVersion()).To(HaveField("Version", second.Version))
+		Expect(bm.ListBackups("", 0)).To(HaveLen(len(backups)))
+		_, err = vm.PreviewRollback("9.9.9")
+		Expect(err).To(MatchError(ContainSubstring("not found in history")))
+
+		result, err := vm.RollbackToVersion(first.Version)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Restored).To(Equal(plan.Restored))
+		Expect(next).To(Equal("0.0.3"))
+	})
 })

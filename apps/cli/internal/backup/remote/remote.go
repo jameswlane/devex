@@ -102,6 +102,9 @@ type Manifest struct {
 type Remote struct {
 	Store  Store
 	Prefix string
+	// DryRun makes Push and Pull stop before they write, after every check that
+	// needs no upload or download of the backup itself.
+	DryRun bool
 }
 
 func (r Remote) key(id, suffix string) string { return r.Prefix + id + suffix }
@@ -147,6 +150,9 @@ func (r Remote) Push(ctx context.Context, manager *backup.BackupManager, id stri
 	if metadata, err := manager.GetBackup(id); err == nil {
 		manifest.Metadata = metadata
 	}
+	if r.DryRun {
+		return manifest, nil
+	}
 	if err := r.Store.Put(ctx, r.payloadKey(manifest), payload); err != nil {
 		return Manifest{}, fmt.Errorf("upload backup %s: %w", id, err)
 	}
@@ -190,6 +196,12 @@ func (r Remote) Pull(ctx context.Context, manager *backup.BackupManager, id stri
 	if !validSHA256(manifest.SHA256) {
 		return Manifest{}, fmt.Errorf("manifest for %s has no valid SHA-256", id)
 	}
+	if manifest.Encrypted && policy.Passphrase == "" {
+		return Manifest{}, errors.New("backup is encrypted; set DEVEX_BACKUP_PASSPHRASE")
+	}
+	if r.DryRun {
+		return manifest, nil
+	}
 	payload, err := r.Store.Get(ctx, r.payloadKey(manifest))
 	if err != nil {
 		return Manifest{}, fmt.Errorf("download backup %s: %w", id, err)
@@ -199,9 +211,6 @@ func (r Remote) Pull(ctx context.Context, manager *backup.BackupManager, id stri
 	}
 	archive := payload
 	if manifest.Encrypted {
-		if policy.Passphrase == "" {
-			return Manifest{}, errors.New("backup is encrypted; set DEVEX_BACKUP_PASSPHRASE")
-		}
 		if archive, err = Decrypt(payload, policy.Passphrase); err != nil {
 			return Manifest{}, err
 		}

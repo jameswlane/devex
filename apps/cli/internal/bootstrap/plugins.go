@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1217,6 +1218,37 @@ func parsePluginRunFlags(cmd *cobra.Command, args []string) ([]string, error) {
 	return flags.Args(), nil
 }
 
+// PluginRunDryRun reads a --dry-run typed after the plugin's command, where
+// "plugin run" leaves the flags to the plugin. args are the arguments of cmd,
+// and set is false without that flag.
+func PluginRunDryRun(cmd *cobra.Command, args []string) (value, set bool) {
+	remaining, err := parsePluginRunFlags(cmd, args)
+	if err != nil {
+		return false, false
+	}
+	return typedDryRun(remaining)
+}
+
+// typedDryRun is PluginRunDryRun for the plugin name, its command and its
+// arguments. A value that is not a boolean counts as a dry run, because the
+// plugin refuses to run with it.
+func typedDryRun(args []string) (value, set bool) {
+	if len(args) < 2 {
+		return false, false
+	}
+	operands := args[2:]
+	if end := slices.Index(operands, "--"); end >= 0 {
+		operands = operands[:end]
+	}
+	settings, _, _ := sdk.ParseFlagArgs(operands)
+	typed, set := settings["dry_run"]
+	if !set {
+		return false, false
+	}
+	value, err := strconv.ParseBool(fmt.Sprint(typed))
+	return value || err != nil, true
+}
+
 func pluginNamesArgs(count int) cobra.PositionalArgs {
 	return func(cmd *cobra.Command, args []string) error {
 		if count >= 0 {
@@ -1390,7 +1422,13 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return err
 	}
-	// An older plugin is updated first, so its commands are the current ones.
+	typedValue, typed := typedDryRun(args)
+	dryRun := typedValue || viper.GetBool("dry-run") && (!typed || cmd.Root().PersistentFlags().Changed("dry-run"))
+	// An older plugin is updated first, so its commands are the current ones. A
+	// dry run must not replace it.
+	if err := metadata.CheckAPIVersion(args[0]); err != nil && dryRun {
+		return fmt.Errorf("a dry run can't update the plugin, run 'devex plugin update %s' first: %w", args[0], err)
+	}
 	if metadata, err = b.ensurePluginAPIVersion(cmd.Context(), args[0], metadata); err != nil {
 		return err
 	}
@@ -1426,12 +1464,12 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	req.Options.Unattended = !interaction.IsInteractiveMode()
 	// A manual run carries the same configured settings as any other request,
 	// with the flags typed here winning over them.
-	var typed []string
-	if flags, _, _ := sdk.ParseFlagArgs(operandArgs); flags["dry_run"] != nil {
+	var typedKeys []string
+	if typed {
 		// RequestFromArgs moved it from the settings to the request options.
-		typed = []string{"dry_run"}
+		typedKeys = []string{"dry_run"}
 	}
-	if err := b.applyPluginSettings(args[0], &req, typed...); err != nil {
+	if err := b.applyPluginSettings(args[0], &req, typedKeys...); err != nil {
 		return err
 	}
 	if err := b.checkOrgPolicySettings(ctx, args[0], req.Settings); err != nil {
@@ -1445,7 +1483,7 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	}
 	ctx, redactor := b.redactingContext(ctx, args[0], req)
 	opts := sdk.PluginRunOptions{IO: sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()}}
-	if viper.GetBool("dry-run") && (len(typed) == 0 || cmd.Root().PersistentFlags().Changed("dry-run")) {
+	if dryRun {
 		req.Options.DryRun = true
 	}
 	// Always set it, or the plugin inherits a value that a flag overruled.

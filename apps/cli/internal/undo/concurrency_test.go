@@ -303,6 +303,23 @@ var _ = Describe("Undo history concurrency, locking, and unique IDs", func() {
 		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("state: initial\n"))
 	})
 
+	It("previews an undo without making it (#1695)", func() {
+		op, err := manager.RecordOperation("config-change", "edit", "a", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("state: edited\n"), 0o600)).To(Succeed())
+		history, err := os.ReadFile(filepath.Join(stateDir, undo.UndoHistoryFile))
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(manager.Preview(op.ID)).To(HavePrefix(`Would undo "edit"`))
+		Expect(fs.ReadFile(os.DirFS(configDir), "config.yaml")).To(BeEquivalentTo("state: edited\n"))
+		Expect(os.ReadFile(filepath.Join(stateDir, undo.UndoHistoryFile))).To(Equal(history))
+		_, err = manager.Preview("missing")
+		Expect(err).To(MatchError(ContainSubstring("operation not found")))
+		_, err = undoLast(manager, true)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = manager.Preview(op.ID)
+		Expect(err).To(HaveOccurred(), "an operation can be undone once")
+	})
 })
 
 // undoLast undoes the newest operation, as `devex undo` does.

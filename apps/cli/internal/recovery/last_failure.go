@@ -18,11 +18,11 @@ func LastFailedRun(ctx context.Context) (*RecoveryContext, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Opening the store creates it, and looking must not.
+	// Looking must not create or change the database.
 	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	store, err := state.OpenBoltStore(path, 0o600)
+	store, err := state.OpenBoltStoreCopy(path)
 	if err != nil {
 		return nil, err
 	}

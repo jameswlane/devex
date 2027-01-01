@@ -421,21 +421,56 @@ func isAtOrAbove(target os.FileInfo, path string) bool {
 	}
 }
 
+// ownDirs are the folders that hold only cache entries.
+func (cm *CacheManager) ownDirs() []string {
+	return []string{cm.downloadDir, cm.metadataDir, cm.installDir, cm.performanceDir}
+}
+
+func (cm *CacheManager) checkClear() error {
+	for _, dir := range cm.ownDirs() {
+		if err := CheckRecursiveDelete(cm.settings.HomeDir, dir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PreviewClear returns the files that ClearCache would delete. It changes
+// nothing, and fails where ClearCache would refuse to delete a folder.
+func (cm *CacheManager) PreviewClear() ([]string, error) {
+	if err := cm.checkClear(); err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, dir := range cm.artifactDirs() {
+		artifacts, err := cachedArtifacts(dir)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read artifact cache %s: %w", dir, err)
+		}
+		files = append(files, artifacts...)
+	}
+	for _, dir := range cm.ownDirs() {
+		if err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err == nil && !entry.IsDir() {
+				files = append(files, path)
+			}
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("failed to read cache directory %s: %w", dir, err)
+		}
+	}
+	return files, nil
+}
+
 // ClearCache removes all cache entries and files, including the SDK artifact
 // cache and, when running as root, the root-owned one. Artifact pin records
 // under the state directories are kept, since upgrades compare against them.
 func (cm *CacheManager) ClearCache() error {
-	dirs := []string{
-		cm.downloadDir,
-		cm.metadataDir,
-		cm.installDir,
-		cm.performanceDir,
-	}
-	// Check them all before deleting anything.
-	for _, dir := range dirs {
-		if err := CheckRecursiveDelete(cm.settings.HomeDir, dir); err != nil {
-			return err
-		}
+	if err := cm.checkClear(); err != nil {
+		return err
 	}
 
 	for _, dir := range cm.artifactDirs() {
@@ -445,7 +480,7 @@ func (cm *CacheManager) ClearCache() error {
 	}
 
 	// Remove all cache directories
-	for _, dir := range dirs {
+	for _, dir := range cm.ownDirs() {
 		if err := os.RemoveAll(dir); err != nil {
 			return fmt.Errorf("failed to remove cache directory %s: %w", dir, err)
 		}
