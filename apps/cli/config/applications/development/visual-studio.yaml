@@ -6,7 +6,7 @@ default: false
 desktop_environments:
   - all
 install:
-  # Community 2026 requires eligibility under the Community licence.
+  # Community 2026 requires eligibility under the Community license.
   - provider: winget
     platforms: [windows]
     official: true
@@ -18,7 +18,7 @@ install:
       visual_studio:
         workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
         windows_sdk: 10.0.26100
-  # Professional 2026 requires a paid per-user licence after the trial.
+  # Professional 2026 requires a paid per-user license after the trial.
   - id: professional
     provider: winget
     platforms: [windows]
@@ -30,7 +30,7 @@ install:
       visual_studio:
         workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
         windows_sdk: 10.0.26100
-  # Enterprise 2026 requires a paid per-user licence after the trial.
+  # Enterprise 2026 requires a paid per-user license after the trial.
   - id: enterprise
     provider: winget
     platforms: [windows]
@@ -42,7 +42,7 @@ install:
       visual_studio:
         workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
         windows_sdk: 10.0.26100
-  # Community 2022 requires eligibility under the Community licence.
+  # Community 2022 requires eligibility under the Community license.
   - id: community-2022
     provider: winget
     platforms: [windows]
@@ -54,7 +54,7 @@ install:
       visual_studio:
         workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
         windows_sdk: 10.0.26100
-  # Professional 2022 requires a paid per-user licence after the trial.
+  # Professional 2022 requires a paid per-user license after the trial.
   - id: professional-2022
     provider: winget
     platforms: [windows]
@@ -66,7 +66,7 @@ install:
       visual_studio:
         workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
         windows_sdk: 10.0.26100
-  # Enterprise 2022 requires a paid per-user licence after the trial.
+  # Enterprise 2022 requires a paid per-user license after the trial.
   - id: enterprise-2022
     provider: winget
     platforms: [windows]

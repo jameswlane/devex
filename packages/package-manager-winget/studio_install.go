@@ -26,7 +26,7 @@ type studioPlan struct {
 	state     studioState
 	restart   bool
 	removal   bool
-	licence   string
+	license   string
 	sdkNotice string
 }
 
@@ -91,7 +91,7 @@ func (i WingetItem) planStudio(ctx context.Context, command string, offline bool
 		plan.args = in.modifyArgs("")
 		plan.args = append(plan.args, additions...)
 	} else {
-		plan.licence = prod.licence
+		plan.license = prod.license
 		override := append([]string{"--quiet", "--wait", "--norestart"}, additions...)
 		plan.args = append(plan.args, "--override", strings.Join(override, " "))
 	}
@@ -179,8 +179,8 @@ func (plan studioPlan) installNotes(item WingetItem) []string {
 	if plan.sdkNotice != "" {
 		notes = append(notes, plan.sdkNotice)
 	}
-	if plan.licence != "" {
-		notes = append(notes, plan.licence)
+	if plan.license != "" {
+		notes = append(notes, plan.license)
 	}
 	return notes
 }
@@ -252,8 +252,8 @@ func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, comman
 	if plan.sdkNotice != "" {
 		fmt.Fprintln(os.Stderr, "Notice:", plan.sdkNotice)
 	}
-	if plan.licence != "" {
-		fmt.Fprintln(os.Stderr, "Notice:", plan.licence)
+	if plan.license != "" {
+		fmt.Fprintln(os.Stderr, "Notice:", plan.license)
 	}
 	if plan.name == "" && len(plan.state.extensions) == 0 {
 		if plan.removal {

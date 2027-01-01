@@ -486,7 +486,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 					Expect(len(resp.Results[0].Data) > 0).To(Equal(code != 0))
 				})
 				Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
-				Expect(strings.Contains(notice, "Notice: Licence:")).To(Equal(start == empty))
+				Expect(strings.Contains(notice, "Notice: License:")).To(Equal(start == empty))
 				Expect(calls()).To(Equal([][]string{query, args, query}))
 			},
 			Entry("fresh", empty, install, uint32(0)),
@@ -595,7 +595,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Notes).To(ContainElement(ContainSubstring("whole Visual Studio product")))
 			Expect(desc.Notes).NotTo(ContainElement(ContainSubstring(component)))
-			Expect(desc.Notes).NotTo(ContainElement(HavePrefix("Licence:")))
+			Expect(desc.Notes).NotTo(ContainElement(HavePrefix("License:")))
 			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Dev's Build Tools" --quiet --norestart`))
 			req.Options.DryRun = true
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -808,7 +808,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			var desc sdk.Description
 			Expect(json.Unmarshal(resp.Results[0].Data, &desc)).To(Succeed())
 			Expect(desc.AlreadySatisfied).To(Equal(satisfied))
-			Expect(strings.Contains(strings.Join(desc.Notes, " "), "Licence:")).To(Equal(start == "" || start == empty))
+			Expect(strings.Contains(strings.Join(desc.Notes, " "), "License:")).To(Equal(start == "" || start == empty))
 			for _, text := range []string{detail, component, workload, "Run as administrator", "restart", "System scope"} {
 				Expect(strings.Join(desc.Notes, " ")).To(ContainSubstring(text))
 			}

@@ -46,20 +46,20 @@ func (vs *VisualStudio) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-type product struct{ id, version, year, licence string }
+type product struct{ id, version, year, license string }
 
 var products = func() map[string]product {
 	// The CLI hides full URLs in a plugin's notes, so name the page without https.
 	const terms = " Terms: visualstudio.microsoft.com/license-terms/"
-	const paid = "Licence: paid, per user. Without a subscription or product key it runs as a 30-day trial."
+	const paid = "License: paid, per user. Without a subscription or product key it runs as a 30-day trial."
 	table := make(map[string]product)
-	add := func(edition, licence, terms22, terms26 string) {
+	add := func(edition, license, terms22, terms26 string) {
 		id := "Microsoft.VisualStudio.Product." + edition
-		table["Microsoft.VisualStudio.2022."+edition] = product{id, "[17.0,18.0)", "2022", licence + terms + "vs2022-ga-" + terms22 + "/"}
-		table["Microsoft.VisualStudio."+edition] = product{id, "[18.0,)", "2026", licence + terms + "vs2026-ga-" + terms26 + "/"}
+		table["Microsoft.VisualStudio.2022."+edition] = product{id, "[17.0,18.0)", "2022", license + terms + "vs2022-ga-" + terms22 + "/"}
+		table["Microsoft.VisualStudio."+edition] = product{id, "[18.0,)", "2026", license + terms + "vs2026-ga-" + terms26 + "/"}
 	}
-	add("BuildTools", "Licence: needs a licence for a Visual Studio edition, except to build open source C++ dependencies.", "diagnosticbuildtools", "diagnostic-buildtools")
-	add("Community", "Licence: free for individuals, open source, education and research, and up to 5 users in an organization with no more than 250 PCs or users and US$1 million annual revenue.", "community", "community")
+	add("BuildTools", "License: needs a license for a Visual Studio edition, except to build open source C++ dependencies.", "diagnosticbuildtools", "diagnostic-buildtools")
+	add("Community", "License: free for individuals, open source, education and research, and up to 5 users in an organization with no more than 250 PCs or users and US$1 million annual revenue.", "community", "community")
 	for _, edition := range []string{"Professional", "Enterprise"} {
 		add(edition, paid, "proenterprise", "pro-enterprise")
 	}
