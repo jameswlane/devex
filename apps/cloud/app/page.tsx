@@ -69,7 +69,7 @@ function AppIcon({ name }: { name: AppName }) {
 function Header() {
 	const [theme, setTheme] = useState("system");
 	useEffect(() => {
-		setTheme(document.documentElement.dataset.theme || "system");
+		setTheme(document.documentElement.dataset.theme ?? "system");
 	}, []);
 	const Icon =
 		theme === "dark" ? FiMoon : theme === "light" ? FiSun : FiMonitor;
@@ -127,7 +127,9 @@ function saveFile(filename: string, content: string) {
 	a.href = url;
 	a.download = filename;
 	a.click();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
+	setTimeout(() => {
+		URL.revokeObjectURL(url);
+	}, 1000);
 }
 
 function Preview({ yaml }: { yaml: string }) {
@@ -148,7 +150,9 @@ function Preview({ yaml }: { yaml: string }) {
 				<button
 					type="button"
 					className="plain"
-					onClick={copy}
+					onClick={() => {
+						void copy();
+					}}
 					disabled={!yaml}
 					aria-label="Copy YAML"
 				>
@@ -187,7 +191,7 @@ type Dialog = "new" | "edit" | "add" | "restore" | "delete";
 function revealSetup(button: HTMLButtonElement | null) {
 	const list = button?.parentElement;
 	if (list && list.scrollWidth > list.clientWidth) {
-		button?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		button.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}
 }
 function Workspace() {
@@ -224,31 +228,35 @@ function Workspace() {
 		setReady(true);
 	}, []);
 
-	function update(next: Setup[], position = index, replaceAll = false) {
-		setSetups(next);
-		select(position);
-		if (warning && !replaceAll) return false;
+	async function persist(next: Setup[], replaceAll: boolean) {
 		try {
-			if (
-				!replaceAll &&
-				localStorage.getItem(storageKey) !== lastSave.current
-			) {
-				warn(
-					"Another tab changed the saved setups. Back up your edits before reloading.",
-				);
-				return false;
-			}
-			const data = snapshot(next);
-			localStorage.setItem(storageKey, data);
-			lastSave.current = data;
-			warn("");
-			return true;
+			await navigator.locks.request(storageKey, () => {
+				if (
+					!replaceAll &&
+					localStorage.getItem(storageKey) !== lastSave.current
+				) {
+					warn(
+						"Another tab changed the saved setups. Back up your edits before reloading.",
+					);
+					return;
+				}
+				const data = snapshot(next);
+				localStorage.setItem(storageKey, data);
+				lastSave.current = data;
+				warn("");
+				if (replaceAll) notify("Backup restored and saved.");
+			});
 		} catch {
 			warn(
 				"Could not save to this browser. Back up your edits before leaving.",
 			);
-			return false;
+			if (replaceAll) notify("Backup loaded in memory only.");
 		}
+	}
+	function update(next: Setup[], position = index, replaceAll = false) {
+		setSetups(next);
+		select(position);
+		if (!warning || replaceAll) void persist(next, replaceAll);
 	}
 	function edit(changes: Partial<Setup>) {
 		update(setups.map((s, i) => (i === index ? { ...s, ...changes } : s)));
@@ -335,7 +343,9 @@ function Workspace() {
 					<h2>My setups</h2>
 					<button
 						type="button"
-						onClick={() => open("new")}
+						onClick={() => {
+							open("new");
+						}}
 						title="New setup"
 						aria-label="New setup"
 						disabled={setups.length >= 50}
@@ -350,7 +360,9 @@ function Workspace() {
 						placeholder="Search setups or tags"
 						aria-label="Search setups or tags"
 						value={filter}
-						onChange={(e) => search(e.target.value)}
+						onChange={(e) => {
+							search(e.target.value);
+						}}
 					/>
 				</label>
 				<div className="library">
@@ -386,7 +398,9 @@ function Workspace() {
 					<button
 						type="button"
 						className="plain"
-						onClick={() => file.current?.click()}
+						onClick={() => {
+							file.current?.click();
+						}}
 					>
 						<FiUpload /> Restore
 					</button>
@@ -428,7 +442,9 @@ function Workspace() {
 						className="plain"
 						title="Edit setup"
 						aria-label="Edit setup"
-						onClick={() => open("edit")}
+						onClick={() => {
+							open("edit");
+						}}
 					>
 						<FiEdit2 />
 					</button>
@@ -436,7 +452,9 @@ function Workspace() {
 						type="button"
 						className="primary"
 						aria-label="Download YAML"
-						onClick={() => saveFile("applications.yaml", yaml)}
+						onClick={() => {
+							saveFile("applications.yaml", yaml);
+						}}
 						disabled={!yaml}
 					>
 						<FiDownload /> <span>Download</span> YAML
@@ -450,11 +468,11 @@ function Workspace() {
 						<select
 							aria-label="Target platform"
 							value={current.platform}
-							onChange={(e) =>
+							onChange={(e) => {
 								edit({
 									platform: e.target.value === "ubuntu" ? "ubuntu" : "debian",
-								})
-							}
+								});
+							}}
 						>
 							<option value="ubuntu">Ubuntu</option>
 							<option value="debian">Debian</option>
@@ -475,7 +493,9 @@ function Workspace() {
 								type="button"
 								ref={add}
 								disabled={!available.length}
-								onClick={() => open("add")}
+								onClick={() => {
+									open("add");
+								}}
 							>
 								<FiPlus /> Add app
 							</button>
@@ -499,7 +519,9 @@ function Workspace() {
 										onClick={() => {
 											edit({ apps: current.apps.filter((a) => a !== name) });
 											notify(`${name} removed.`);
-											requestAnimationFrame(() => add.current?.focus());
+											requestAnimationFrame(() => {
+												add.current?.focus();
+											});
 										}}
 									>
 										<FiX />
@@ -519,7 +541,9 @@ function Workspace() {
 						type="button"
 						className="plain"
 						disabled={setups.length === 1}
-						onClick={() => open("delete")}
+						onClick={() => {
+							open("delete");
+						}}
 					>
 						<FiTrash2 /> Delete setup
 					</button>
@@ -528,7 +552,9 @@ function Workspace() {
 			<dialog
 				ref={dialog}
 				aria-labelledby="title"
-				onCancel={() => show(undefined)}
+				onCancel={() => {
+					show(undefined);
+				}}
 			>
 				<div className="panelHead">
 					<h2 id="title">
@@ -629,13 +655,8 @@ function Workspace() {
 							className="danger"
 							type="button"
 							onClick={() => {
-								const saved = update(backup, 0, true);
+								update(backup, 0, true);
 								search("");
-								notify(
-									saved
-										? "Backup restored and saved."
-										: "Backup loaded in memory only.",
-								);
 								close();
 							}}
 						>

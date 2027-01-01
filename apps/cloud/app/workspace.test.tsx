@@ -1,4 +1,5 @@
 import {
+	act,
 	cleanup,
 	fireEvent,
 	render,
@@ -7,7 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { load } from "js-yaml";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET } from "./api/health/route";
 import Page from "./page";
 import { examples, restore, snapshot, storageKey, toYaml } from "./setups";
@@ -20,6 +21,19 @@ HTMLDialogElement.prototype.close = function () {
 	this.open = false;
 };
 
+// jsdom does not implement Web Locks. Run each callback in request order.
+const locks = {
+	request: vi.fn((_key: string, work: () => void) =>
+		Promise.resolve().then(work),
+	),
+};
+beforeEach(() => {
+	Object.defineProperty(navigator, "locks", {
+		configurable: true,
+		value: locks,
+	});
+	locks.request.mockClear();
+});
 afterEach(() => {
 	cleanup();
 	vi.restoreAllMocks();
@@ -131,14 +145,16 @@ it("restores only after confirmation and keeps the original workspace on invalid
 	render(<Page />);
 	const file = screen.getByLabelText("Backup file");
 	fireEvent.change(file, {
-		target: { files: [{ text: async () => "not json" }] },
+		target: { files: [{ text: () => Promise.resolve("not json") }] },
 	});
 	const storage = within(screen.getByRole("complementary"));
 	expect((await storage.findByRole("alert")).textContent).toMatch(
 		/Cannot restore/,
 	);
 	const backup = snapshot([examples[2]]);
-	fireEvent.change(file, { target: { files: [{ text: async () => backup }] } });
+	fireEvent.change(file, {
+		target: { files: [{ text: () => Promise.resolve(backup) }] },
+	});
 	const confirm = within(await screen.findByRole("dialog"));
 	expect(storage.queryByRole("alert")).toBeNull();
 	expect(
@@ -146,7 +162,9 @@ it("restores only after confirmation and keeps the original workspace on invalid
 	).toBeTruthy();
 	await user.click(confirm.getByRole("button", { name: "Cancel" }));
 	expect(screen.queryByRole("dialog")).toBeNull();
-	fireEvent.change(file, { target: { files: [{ text: async () => backup }] } });
+	fireEvent.change(file, {
+		target: { files: [{ text: () => Promise.resolve(backup) }] },
+	});
 	await screen.findByRole("dialog");
 	expect(localStorage.getItem(storageKey)).toBe(snapshot(examples));
 	await user.click(button("Replace all setups"));
@@ -182,7 +200,7 @@ it("only replaces unreadable local data on a confirmed restore", async () => {
 	expect(localStorage.getItem(storageKey)).toBe("invalid");
 	const backup = snapshot([examples[2]]);
 	fireEvent.change(screen.getByLabelText("Backup file"), {
-		target: { files: [{ text: async () => backup }] },
+		target: { files: [{ text: () => Promise.resolve(backup) }] },
 	});
 	await user.click(
 		await screen.findByRole("button", { name: "Replace all setups" }),
@@ -203,11 +221,71 @@ it("keeps the editor and theme switcher usable when storage is blocked", async (
 	expect(localStorage.getItem(storageKey)).toBeNull();
 	const backup = snapshot([examples[2]]);
 	fireEvent.change(screen.getByLabelText("Backup file"), {
-		target: { files: [{ text: async () => backup }] },
+		target: { files: [{ text: () => Promise.resolve(backup) }] },
 	});
 	await user.click(
 		await screen.findByRole("button", { name: "Replace all setups" }),
 	);
 	expect(screen.getByText("Backup loaded in memory only.")).toBeTruthy();
 	expect(localStorage.getItem(storageKey)).toBeNull();
+});
+
+it("keeps free-form workspace metadata out of YAML", () => {
+	const setup = examples[0];
+	expect(
+		toYaml({ ...setup, name: "Work: #1\nother: value", tags: ["example"] }),
+	).toBe(toYaml(setup));
+});
+
+it("checks for changes under the workspace lock before either tab writes", () => {
+	const first = render(<Page />);
+	const second = render(<Page />);
+	const pending: Array<() => void> = [];
+	const queue = (_key: string, work: () => void) =>
+		new Promise<void>((resolve) => {
+			pending.push(() => {
+				work();
+				resolve();
+			});
+		});
+	locks.request.mockImplementationOnce(queue).mockImplementationOnce(queue);
+	fireEvent.click(
+		within(first.container).getByRole("button", { name: "Remove git" }),
+	);
+	fireEvent.click(
+		within(second.container).getByRole("button", { name: "Remove curl" }),
+	);
+	expect(locks.request.mock.calls.map(([key]) => key)).toEqual([
+		storageKey,
+		storageKey,
+	]);
+	expect(localStorage.getItem(storageKey)).toBeNull();
+	act(() => {
+		for (const save of pending) save();
+	});
+	const saved = restore(localStorage.getItem(storageKey) ?? "")[0];
+	expect(saved.apps).not.toContain("git");
+	expect(saved.apps).toContain("curl");
+	expect(within(second.container).getByRole("alert").textContent).toMatch(
+		/Another tab/,
+	);
+});
+
+it("reports a manual fallback when clipboard access is denied", async () => {
+	const user = userEvent.setup();
+	vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+		new Error("denied"),
+	);
+	render(<Page />);
+	await user.click(button("Copy YAML"));
+	expect(await screen.findByText(/copy the text manually/)).toBeTruthy();
+});
+it("applies and stores light, dark and system preferences", async () => {
+	const user = userEvent.setup();
+	render(<Page />);
+	for (const theme of ["dark", "light", "system"]) {
+		await user.selectOptions(screen.getByLabelText("Theme"), theme);
+		expect(document.documentElement.dataset.theme).toBe(theme);
+		expect(localStorage.getItem("devex.theme")).toBe(theme);
+	}
 });

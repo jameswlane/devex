@@ -77,9 +77,12 @@ export function snapshot(setups: Setup[]) {
 	return JSON.stringify({ version: 1, setups });
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 function validSetup(value: unknown): value is Setup {
-	if (!value || typeof value !== "object") return false;
-	const { name, platform, tags, apps } = value as Setup;
+	if (!isRecord(value)) return false;
+	const { name, platform, tags, apps } = value;
 	return (
 		Object.keys(value).length === 4 &&
 		typeof name === "string" &&
@@ -99,14 +102,15 @@ function validSetup(value: unknown): value is Setup {
 }
 
 export function restore(raw: string): Setup[] {
-	const data = JSON.parse(raw);
+	const data: unknown = JSON.parse(raw);
 	if (
-		data?.version !== 1 ||
+		!isRecord(data) ||
+		data.version !== 1 ||
 		!Array.isArray(data.setups) ||
 		!data.setups.length ||
 		data.setups.length > 50 ||
 		!data.setups.every(validSetup) ||
-		new Set(data.setups.map((s: Setup) => s.name.trim().toLowerCase())).size !==
+		new Set(data.setups.map((s) => s.name.toLowerCase())).size !==
 			data.setups.length
 	) {
 		throw new Error("Unsupported or damaged backup");
