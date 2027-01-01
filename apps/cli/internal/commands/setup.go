@@ -196,6 +196,11 @@ Run 'devex setup' to begin the guided installation process.`,
 					if err != nil {
 						return err
 					}
+					if !dryRun {
+						if err := selection.Homebrew.Refusal(); err != nil {
+							return err
+						}
+					}
 					if hostApps, err := setup.GitHostApps(repo, settings); err == nil {
 						required := selection
 						required.Apps = slices.Concat(selection.Apps, hostApps)

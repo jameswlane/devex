@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -87,7 +88,16 @@ func BinaryInstalled(opt types.InstallOption) bool {
 	if name == "docker" && dockerdesktop.Installed() {
 		return true
 	}
+	if name == "brew" && homebrew.Present() {
+		return true
+	}
 	var dirs []string
+	if opt.Provider == "brew" {
+		// Homebrew can be newer than this terminal and its PATH.
+		if dir := homebrew.Find(); dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
 	if home, err := utils.GetHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"), filepath.Join(home, "bin"))
 	}

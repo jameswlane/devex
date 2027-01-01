@@ -77,6 +77,9 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		}
 		plan.Warnings = append(plan.Warnings, c.Warning())
 	}
+	if warning := plan.Homebrew.Warning(); warning != "" {
+		plan.Warnings = append(plan.Warnings, warning)
+	}
 	return plan, ctx.Err()
 }
 
