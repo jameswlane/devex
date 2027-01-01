@@ -14,6 +14,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 )
 
+const allTopicsTitle = "DevEx Help Topics"
+
 // ViewerState represents the current state of the help viewer
 type ViewerState int
 
@@ -156,7 +158,7 @@ func NewViewerModel() (*ViewerModel, error) {
 	}
 
 	topicList := list.New(items, list.NewDefaultDelegate(), 0, 0)
-	topicList.Title = "DevEx Help Topics"
+	topicList.Title = allTopicsTitle
 	topicList.SetShowStatusBar(false)
 	topicList.SetFilteringEnabled(true)
 
@@ -237,8 +239,12 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				m.searchMode = false
 				m.state = StateTopicList
+				m.showAllTopics()
 				return m, nil
+			case msg.String() == "ctrl+c":
+				return m, tea.Quit
 			default:
+				interaction.PrepareBackspace(&m.searchInput, msg)
 				m.searchInput, cmd = m.searchInput.Update(msg)
 				return m, cmd
 			}
@@ -253,6 +259,9 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.state = StateSearch
 				m.searchMode = true
 				m.searchInput.Focus()
+				return m, nil
+			case key.Matches(msg, m.keys.Escape) && m.searchQuery != "":
+				m.showAllTopics()
 				return m, nil
 			case key.Matches(msg, m.keys.Enter), key.Matches(msg, m.keys.Right):
 				if selectedItem := m.topicList.SelectedItem(); selectedItem != nil {
@@ -349,7 +358,7 @@ func (m ViewerModel) render() string {
 			// Show search results
 			content = m.renderSearchResults()
 		}
-		footer = "Enter: search • Esc: back • q: quit"
+		footer = "Enter: search • Esc: back • Ctrl+C: quit"
 
 	case StateTopicView:
 		if m.content != "" {
@@ -412,8 +421,18 @@ func (m *ViewerModel) performSearch() (ViewerModel, tea.Cmd) {
 	return *m, nil
 }
 
+// showAllTopics replaces the results of a search with the list of every topic.
+func (m *ViewerModel) showAllTopics() {
+	m.searchQuery = ""
+	m.topicList.SetItems(m.topics)
+	m.topicList.Title = allTopicsTitle
+}
+
 // renderFooter renders the footer for the topic list
 func (m ViewerModel) renderFooter() string {
+	if m.searchQuery != "" {
+		return "Enter: view topic • /: search • Esc: all topics • ?: help • q: quit"
+	}
 	return "Enter: view topic • /: search • ?: help • q: quit"
 }
 

@@ -317,7 +317,11 @@ func (m *SetupModel) render() string {
 		if m.cursor == 3 {
 			marker = cursorMark + ">"
 		}
-		s += fmt.Sprintf("%s SSH private key path (absolute): %s\n", marker, m.git.sshPath)
+		pathValue := m.git.sshPath
+		if m.git.gitInputActive && m.git.gitInputField == 3 {
+			pathValue += "_" // Show cursor
+		}
+		s += fmt.Sprintf("%s SSH private key path (absolute): %s\n", marker, pathValue)
 		s += "SSH generation creates an UNENCRYPTED key; existing keys are read only.\nCreate the parent directory with mode 0700 first. No agent/config changes.\n"
 
 		// Show email validation feedback
@@ -327,7 +331,7 @@ func (m *SetupModel) render() string {
 
 		s += "\n"
 		if m.git.gitInputActive {
-			s += "Type your information and press Enter to confirm, Escape to cancel editing"
+			s += "Type your information and press Enter or Esc to leave the field"
 		} else {
 			fullName := strings.TrimSpace(m.git.gitFullName)
 			email := strings.TrimSpace(m.git.gitEmail)

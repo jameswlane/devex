@@ -163,21 +163,6 @@ func TestGitConfigValidation(t *testing.T) {
 		assert.Equal(t, "John Do", setupModel.git.gitFullName, "Backspace should remove last character")
 	})
 
-	t.Run("should handle escape key appropriately", func(t *testing.T) {
-		model := createMockSetupModel()
-		model.git.gitInputActive = true
-		model.git.gitInputField = 0
-
-		// Simulate escape key
-		escapeKeyMsg := tea.KeyPressMsg{Code: tea.KeyEsc}
-		updatedModel, _ := model.Update(escapeKeyMsg)
-		setupModel, ok := updatedModel.(*SetupModel)
-		assert.True(t, ok, "Updated model should be SetupModel")
-
-		// Implementation may or may not handle escape - just verify it doesn't crash
-		assert.NotNil(t, setupModel, "Model should still exist after escape key")
-	})
-
 	t.Run("should show correct field indicators in view", func(t *testing.T) {
 		model := createMockSetupModel()
 		model.git.gitFullName = "John Doe"
@@ -210,10 +195,8 @@ func TestGitConfigValidation(t *testing.T) {
 
 		view := model.View().Content
 
-		assert.Contains(t, view, "Type your information and press Enter to confirm",
+		assert.Contains(t, view, "Type your information and press Enter or Esc to leave the field",
 			"Should show typing instruction when input is active")
-		assert.Contains(t, view, "Escape to cancel editing",
-			"Should show escape instruction when input is active")
 	})
 
 	t.Run("should show navigation instructions when input is not active", func(t *testing.T) {

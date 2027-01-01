@@ -14,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -203,6 +204,7 @@ func (m *DynamicSetupModel) handleKeyPress(msg tea.KeyPressMsg) (tea.Model, tea.
 			m.scroll.handleKey(msg.String())
 			return m, nil
 		default:
+			interaction.PrepareBackspace(&m.textInput, msg)
 			var cmd tea.Cmd
 			m.textInput, cmd = m.textInput.Update(msg)
 			return m, cmd

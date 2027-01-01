@@ -19,8 +19,8 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		// Special handling for git configuration text input
-		if m.step == StepGitConfig && m.git.gitInputActive {
+		// A field being edited takes every key except Ctrl+C.
+		if m.step == StepGitConfig && m.git.gitInputActive && msg.String() != "ctrl+c" {
 			return m.handleGitInput(msg)
 		}
 

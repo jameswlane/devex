@@ -6,6 +6,8 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 )
 
 // handleEnter processes Enter key presses across different setup steps
@@ -79,30 +81,29 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 // handleGitInput handles text input for git configuration fields
 func (m *SetupModel) handleGitInput(msg tea.KeyPressMsg) (*SetupModel, tea.Cmd) {
 	switch msg.String() {
-	case "enter":
-		// Finish editing current field
+	case "enter", "esc":
 		m.git.gitInputActive = false
-		return m, nil
-	case "escape":
-		// Cancel editing
-		m.git.gitInputActive = false
-		return m, nil
-	case "backspace":
-		// Remove last character
-		if m.git.gitInputField == 0 && len(m.git.gitFullName) > 0 {
-			m.git.gitFullName = m.git.gitFullName[:len(m.git.gitFullName)-1]
-		} else if m.git.gitInputField == 1 && len(m.git.gitEmail) > 0 {
-			m.git.gitEmail = m.git.gitEmail[:len(m.git.gitEmail)-1]
+	case "backspace", "shift+backspace", "ctrl+h":
+		if field := m.git.editedField(); field != nil {
+			*field = interaction.DropLastCharacter(*field)
 		}
-		if m.git.gitInputField == 3 && len(m.git.sshPath) > 0 {
-			m.git.sshPath = m.git.sshPath[:len(m.git.sshPath)-1]
-		}
-		return m, nil
 	default:
-		// Add character to current field
 		m.git.addInput(msg.Text)
-		return m, nil
 	}
+	return m, nil
+}
+
+// editedField is the text of the field being edited.
+func (g *GitConfiguration) editedField() *string {
+	switch g.gitInputField {
+	case 0:
+		return &g.gitFullName
+	case 1:
+		return &g.gitEmail
+	case 3:
+		return &g.sshPath
+	}
+	return nil
 }
 
 // addInput appends typed or pasted text to the field being edited, without the
@@ -114,13 +115,8 @@ func (g *GitConfiguration) addInput(text string) {
 		}
 		return r
 	}, text)
-	switch g.gitInputField {
-	case 0:
-		g.gitFullName += text
-	case 1:
-		g.gitEmail += text
-	case 3:
-		g.sshPath += text
+	if field := g.editedField(); field != nil {
+		*field += text
 	}
 }
 

@@ -2,6 +2,7 @@ package setup
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -312,8 +313,7 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	case types.HasStructuredProviderFields(opt.Config):
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.
-		data, _ := json.Marshal(opt.Config)
-		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, data))
+		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, providerSection(opt.Config)))
 	}
 	for _, hooks := range [][]types.InstallCommand{opt.Hooks.PreInstall, opt.Hooks.PostInstall} {
 		for _, hook := range hooks {
@@ -348,6 +348,19 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		}
 	}
 	return lines
+}
+
+// providerSection shows a provider's section as JSON, or says why it can't.
+func providerSection(section map[string]any) string {
+	data, err := json.Marshal(section)
+	var unsupported *json.UnsupportedValueError
+	switch {
+	case errors.As(err, &unsupported):
+		return fmt.Sprintf("this section can't be shown, because it contains %s, which JSON can't express", unsupported.Str)
+	case err != nil:
+		return "this section can't be shown: " + displayText(err.Error())
+	}
+	return string(data)
 }
 
 // renderSetupHints lists the next steps the planned apps' catalog entries
