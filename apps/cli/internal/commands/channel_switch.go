@@ -109,6 +109,10 @@ func detectChannelSwitch(repo types.Repository, app types.CrossPlatformApp) (cha
 		plan.Reason = err.Error()
 		return plan, true
 	}
+	if oldCfg.InstallMethod == types.InstallMethodConfig {
+		plan.CanRemove = true
+		return plan, true
+	}
 	if oldCfg.InstallMethod == "" || (!providers.Policy(oldCfg.InstallMethod).ScriptDownload && strings.TrimSpace(oldCfg.UninstallCommand) == "" && strings.TrimSpace(oldCfg.PackageQueryCommand()) == "") {
 		plan.Reason = fmt.Sprintf("channel %q has no uninstall command configured", oldChannel)
 		return plan, true
@@ -140,7 +144,9 @@ func (plan channelSwitchPlan) check(ctx context.Context, settings config.CrossPl
 	switch {
 	case !plan.CanRemove:
 		return fmt.Errorf("cannot switch to channel %s: %s", plan.NewChannel, plan.Reason)
-	case installers.ScriptMethod(cfg.InstallMethod):
+	case cfg.InstallMethod == types.InstallMethodConfig:
+		// It installed no package to remove.
+	case cfg.InstallMethod == "script":
 		if err := installers.CheckScriptCommand(settings, cfg.Name, cfg.UninstallCommand); err != nil {
 			return fmt.Errorf("cannot switch to channel %s: uninstall command refused: %w", plan.NewChannel, err)
 		}
@@ -187,7 +193,10 @@ func (plan channelSwitchPlan) preview(ctx context.Context, out io.Writer, repo t
 }
 
 func uninstallChannel(ctx context.Context, settings config.CrossPlatformSettings, oldCfg types.AppConfig, repo types.Repository) error {
-	if installers.ScriptMethod(oldCfg.InstallMethod) {
+	if oldCfg.InstallMethod == types.InstallMethodConfig {
+		return nil
+	}
+	if oldCfg.InstallMethod == "script" {
 		return removeScriptApplication(ctx, settings, oldCfg)
 	}
 	ctx = installers.WithItemScope(ctx, oldCfg.InstallScope)

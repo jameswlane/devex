@@ -673,7 +673,7 @@ func PolicyForScope(name, scope string) CatalogDeclaration {
 }
 
 func Policy(name string) CatalogDeclaration {
-	if name == "script" || name == "plugin" {
+	if name == "script" || name == "plugin" || name == "config" {
 		return CatalogDeclaration{Known: true}
 	}
 	if name != "" {

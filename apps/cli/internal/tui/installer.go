@@ -663,8 +663,9 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 
 	// Shared lifecycle stage: package install -> config_files -> post-install hooks.
 	// Config-file problems are warnings: recorded as a failed audit step and in the
-	// completion summary, without failing the install.
-	_ = state.AuditStep(ctx, "config-files", len(opt.ConfigFiles) > 0, func() error {
+	// completion summary, without failing the install, unless the app is nothing else.
+	configures := opt.Provider == types.InstallMethodConfig
+	err = state.AuditStep(ctx, "config-files", len(opt.ConfigFiles) > 0, func() error {
 		result := configfiles.Apply(ctx, app.Name, opt.ConfigFiles, false, func(message string) {
 			level := "INFO"
 			if strings.HasPrefix(message, "Warning:") {
@@ -672,23 +673,30 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 			}
 			si.sendLog(level, message)
 		})
-		si.postInstallMutex.Lock()
-		for _, warning := range result.Warnings {
-			si.postInstallWarnings = append(si.postInstallWarnings, errors.New(warning))
+		if !configures {
+			si.postInstallMutex.Lock()
+			for _, warning := range result.Warnings {
+				si.postInstallWarnings = append(si.postInstallWarnings, errors.New(warning))
+			}
+			si.postInstallMutex.Unlock()
 		}
-		si.postInstallMutex.Unlock()
 		if len(result.Warnings) > 0 {
 			return errors.New(strings.Join(result.Warnings, "; "))
 		}
 		return nil
 	})
 
+	if err != nil && configures {
+		si.recordFailedInstallation(app.Name, startTime, err)
+		return fmt.Errorf("apply configuration files: %w", err)
+	}
+
 	// Optional hooks retain their failed audit result even when registration continues.
 	// The lifecycle stays incomplete so the next run retries the hook.
-	// For hook-driven curlpipe apps, post_install IS the installation step, so failure fails the install.
+	// For hook-driven curlpipe and config apps, post_install IS the installation step, so failure fails the install.
 	hooksComplete := true
 	if err := state.AuditStep(ctx, "post-install", len(opt.Hooks.PostInstall) > 0, func() error { return si.executeCommands(ctx, opt.Hooks.PostInstall, policy) }); err != nil {
-		if utils.IsHookRejection(err) || opt.IsHookDrivenCurlpipe() {
+		if utils.IsHookRejection(err) || configures || opt.IsHookDrivenCurlpipe() {
 			si.recordFailedInstallation(app.Name, startTime, err)
 			return fmt.Errorf("post-install failed: %w", err)
 		}
@@ -846,6 +854,8 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 		return fmt.Errorf("%s option for %s has no url", opt.Provider, app.Name)
 	case "docker":
 		return si.executeDockerInstall(ctx, app, opt)
+	case types.InstallMethodConfig:
+		return nil // its hooks and config_files do everything
 	case "script":
 		return si.executeCommandStream(ctx, opt.InstallCommand())
 	default:
@@ -1311,6 +1321,7 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	if len(allowed) > 0 {
 		_, _ = fmt.Fprintln(tuiErrWriter, "Checking installed applications...")
 		precheck = resolveAndCheckInstalled(ctx, allowed)
+		markConfigured(repo, allowed, precheck.installed)
 		if err := ctx.Err(); err != nil {
 			recordUnstarted(err)
 			return err

@@ -152,6 +152,12 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 	if opt.HookVersion() != "" && !resolved.IsHookDrivenCurlpipe() {
 		v.addError(filename, field+"."+opt.Provider+".options.version", "version is only for an entry its hooks install; this one is upgraded from its url and verification", nil)
 	}
+	if opt.Provider == types.InstallMethodConfig {
+		if err := resolved.CheckConfigMethod(); err != nil {
+			v.addError(filename, field, err.Error(), nil)
+		}
+		return
+	}
 	if opt.Provider == "script" {
 		if strings.TrimSpace(opt.InstallCommand()) == "" && len(opt.Packages()) == 0 {
 			v.addError(filename, field+"."+opt.Provider, "Script command or packages is required", nil)

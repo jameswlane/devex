@@ -58,7 +58,8 @@ Two different things are involved:
   `config_files`, and `hooks` (`pre_install`/`post_install` with `shell`,
   `shell_init`, `alias`, `path`, or `systemd_user` actions), plus an ordered `install` list. Each
   `install` entry declares `provider`, optional `platforms`, and a section named
-  after that provider. They describe *what* to install.
+  after that provider. They describe *what* to install. `provider: config` has no
+  section: it installs nothing and only applies `config_files` and `hooks`.
 - **Plugins** are separate executables (`package-manager-apt`,
   `package-manager-dnf`, `tool-git`, `desktop-gnome`, …) that do the work on
   this platform. DevEx downloads the ones the platform needs from its registry,

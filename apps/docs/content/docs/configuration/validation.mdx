@@ -53,8 +53,8 @@ entering shared configurations. Unknown fields include their file, field path, Y
 
 Install providers are checked across every option in `install` against the
 providers declared under `provides` in plugin manifests (read from the cached
-registry index and locally installed plugins), plus the built-in `plugin` and
-`script` methods. When no index is cached (or the cache is older than an hour
+registry index and locally installed plugins), plus the built-in `plugin`,
+`script` and `config` methods. When no index is cached (or the cache is older than an hour
 or declares no providers), the CLI fetches the registry index once in memory
 unless `--offline` or `--skip-plugin-download` is set; validation never
 downloads plugin binaries. The fetch takes at most 30 seconds and stops as
@@ -67,8 +67,8 @@ warning, each `stack.<role>` provider gets a `provider_unchecked` warning
 distinct provider used by an application and each `stack.<role>` provider
 (`provider "<name>" could not be checked: no provider list is available; run
 this again while online`). `official` and `native` in the stack (except for
-`vcs-host`, which always names a provider) and the built-in `plugin` and
-`script` methods are never reported. `stack.vcs-host` gets the same
+`vcs-host`, which always names a provider) and the built-in `plugin`,
+`script` and `config` methods are never reported. `stack.vcs-host` gets the same
 `provider_unchecked` warning, or error with `--strict`, when a provider list is
 available but no manifest in it declares the `vcs-host` role. When a provider
 list is available, any install provider no manifest declares is reported as an

@@ -608,7 +608,10 @@ func planSelection(ctx context.Context, selection SelectionResult) (Plan, error)
 				}
 			}
 		}
-		effects := []string{"package_install"}
+		effects := []string{}
+		if opt.Provider != types.InstallMethodConfig {
+			effects = append(effects, "package_install")
+		}
 		if len(opt.Hooks.PreInstall) > 0 {
 			effects = append(effects, "pre_install_hooks")
 		}

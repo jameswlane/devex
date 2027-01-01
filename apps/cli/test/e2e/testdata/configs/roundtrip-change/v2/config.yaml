@@ -139,3 +139,24 @@ applications:
     config_files:
       - source: roundtrip-change/v2/add-settings.conf
         destination: ~/.config/change/add/settings.conf
+  - name: change-conf
+    description: Installs no package; only its files, startup lines and unit
+    category: Utilities
+    install:
+      - provider: config
+        hooks:
+          post_install:
+            - shell_init:
+                bash: export DEVEX_CHANGE_CONF=v2
+              alias:
+                change-conf: echo conf v2
+              path:
+                - ~/.local/share/change/conf-v2
+            - systemd_user:
+                unit: change-conf.service
+                source: roundtrip-change/v2/change-conf.service
+        config_files:
+          - source: roundtrip-change/v2/conf-settings.conf
+            destination: ~/.config/change/conf/settings.conf
+          - source: roundtrip-change/v2/conf-edited.conf
+            destination: ~/.config/change/conf/edited.conf

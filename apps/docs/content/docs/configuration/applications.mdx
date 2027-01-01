@@ -375,7 +375,7 @@ In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words
 
 ### Plugin steps
 
-`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
+`provider: plugin` is a built-in install method (like `script` and [`config`](#configuration-without-a-package)) that installs an app by running a named plugin's own command; `devex add --custom` rejects all three (write them in the YAML directly), and `devex status` reports `unknown` for `plugin` and `script` steps because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
 
 ```yaml
 verify:
@@ -415,6 +415,38 @@ Set `verify.binary` so `devex status` and `devex setup` can tell whether the app
 `devex setup` adds required provider entries to its plan for you: when a selected application uses a provider whose manifest declares `requires:` (such as `package-manager-mise` requiring `mise`), that entry is installed first and shown under "Required by your selections". Prerequisites come from the install channel setup will actually use, not just the default option. For example, switching a language from `mise` to `apt` leaves `mise` out of the plan, while selecting a database's `docker` channel pulls in Docker without listing it in `depends_on`.
 
 An entry can also set a top-level `setup_hint`. When `devex setup` plans the app, it shows the hint as a next step on its completion screen, for example `setup_hint: "Check mise with 'mise doctor', and list its tools with 'mise list'."`.
+
+### Configuration without a package
+
+`provider: config` is a built-in install method that installs nothing. It applies the application's `config_files` and hooks (`shell_init`, `alias`, `path`, `systemd_user` and the others) on Linux, macOS and Windows. Use it for configuration of a program that is already there, or that something else installs.
+
+This one puts your SSH configuration in `~/.ssh/config`. Save it in `~/.config/devex/config/applications/utilities/ssh-config.yaml`, next to an `ssh-config` file of your own in `~/.config/devex/files/`:
+
+```yaml
+name: ssh-config
+description: "My SSH client configuration"
+category: "Utilities"
+install:
+  - provider: config
+    config_files:
+      - source: ~/.config/devex/files/ssh-config
+        destination: ~/.ssh/config
+    hooks:
+      post_install:
+        - alias:
+            work: ssh work
+```
+
+`devex install ssh-config` moves an existing `~/.ssh/config` to a `.devex-bak` backup, copies yours with mode `0600` and adds the alias. `devex uninstall --app ssh-config` puts the backup back and removes the alias.
+
+- **Name:** Give it a name of its own, such as `ssh-config`. An application is known by its name, so one called `git` replaces the catalog's `git` instead of adding to it. To add files to an application that DevEx also installs, put `config_files` on that application.
+- **Definition:** The option needs `config_files` or `hooks`, of its own or from the application's root. `themes` alone are not enough, because only the interactive installer applies them. It takes no `config:` section, because there is no package or command to name.
+- **Installed or not:** DevEx counts it as installed once it has applied it. A program of the same name on `PATH`, or the one in `verify.binary`, doesn't count. `devex status` checks that the copied files and the systemd units are still there, and warns when the last install did not finish.
+- **Failures:** A file that can't be copied, or a hook that fails, fails the install, and the next `devex install` tries again. The same goes for a changed configuration.
+- **Changes:** Run `devex install` again to apply a changed configuration, as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
+- **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application. After `devex uninstall --backup`, `devex rollback` brings the configuration back, also without `--restore-config`.
+- **Templates:** An `app` step supports only the `install` command.
+- **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
 
 ## Custom install hooks
 
@@ -570,7 +602,7 @@ Paths support `~/`, `$HOME`, `$VAR`, `${VAR}`, and Windows-style `%VAR%` environ
 
 An existing destination with identical content is left unchanged. Otherwise, it is moved to a sibling named `<destination>.<UTC timestamp>.devex-bak` before replacement. Successful copies, their content hashes, backup paths, and mapping warnings are recorded per application in `config-files/<application-name-hash>.json` in the [state directory](/docs/files-and-directories) (`~/.local/state/devex` by default on Linux and macOS, `%LOCALAPPDATA%\DevEx` on Windows). Records an earlier version left in `~/.local/state/devex/config-files` are still found and are removed when the application is uninstalled. A destination inside either `config-files` directory is refused with a warning. On uninstall, when DevEx's copy is unchanged or was deleted, DevEx renames the backup back into place so its mode and content stay intact, or removes the copy if it replaced nothing. If the user changed the copy after install, uninstall keeps it and prints where the original `.devex-bak` file still is. If the backup is gone, uninstall says the original can't be put back and removes DevEx's unchanged copy. `--keep-config` keeps both the managed copies and the app's shell startup lines.
 
-A failed mapping produces a warning with the application name, source, destination, and cause. Installation continues with the remaining mappings and post-install hooks, and the warning is saved in the configuration-stage result. TUI batch results also include these warnings. This policy does not undo a successfully installed package. If the result record cannot be opened, configuration copies are skipped with a warning.
+A failed mapping produces a warning with the application name, source, destination, and cause. Installation continues with the remaining mappings and post-install hooks, and the warning is saved in the configuration-stage result. For an application with [`provider: config`](#configuration-without-a-package), which is nothing but its files and hooks, a failed mapping fails the install instead, before the post-install hooks run. TUI batch results also include these warnings. This policy does not undo a successfully installed package. If the result record cannot be opened, configuration copies are skipped with a warning.
 
 `devex install --dry-run` prints the planned copy, parent-directory creation, and timestamped backup operations alongside pre-install and post-install hook steps, and marks already-installed applications as `Already installed: <name>` (listing any pending file or startup-line updates below it; see [Updating already-installed applications](#updating-already-installed-applications)), without writing files or changing the result record. It reports invalid mappings, but cannot predict every permission error that may occur when the actual installation writes files.
 
