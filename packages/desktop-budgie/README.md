@@ -274,7 +274,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 
 - **DevEx Project**: https://github.com/jameswlane/devex
 - **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
-- **Budgie Desktop**: https://budgie-desktop.org/
+- **Budgie Desktop**: https://buddiesofbudgie.org/
 - **Solus Project**: https://getsol.us/
 - **Issue Tracker**: https://github.com/jameswlane/devex/issues
 - **Community Discussions**: https://github.com/jameswlane/devex/discussions

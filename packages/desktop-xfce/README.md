@@ -360,6 +360,6 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 - **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **XFCE Project**: https://xfce.org/
 - **XFCE Documentation**: https://docs.xfce.org/
-- **XFCE Panel Plugins**: https://docs.xfce.org/xfce/xfce4-panel/plugins
+- **XFCE Panel Plugins**: https://docs.xfce.org/panel-plugins/start
 - **Issue Tracker**: https://github.com/jameswlane/devex/issues
 - **Community Discussions**: https://github.com/jameswlane/devex/discussions
