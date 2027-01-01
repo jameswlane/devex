@@ -202,11 +202,22 @@ func (p *vendorPlugin) upgrade(ctx context.Context, cc *sdk.CommandContext, item
 	// A signature's address says nothing about what it signs today.
 	if pin.SHA256 != "" || pin.Checksum != "" {
 		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.record(), pin, true)
-		if decision == sdk.UpgradeSkip || err != nil {
-			return kept, err
+		if err != nil {
+			return sdk.Result{}, err
+		}
+		if decision == sdk.UpgradeSkip && !olderThanRecord(item, found) {
+			return kept, nil
 		}
 	}
 	return p.fetch(ctx, cc, item, found)
+}
+
+// olderThanRecord reports whether somebody put an older version in the place of
+// the one that DevEx installed.
+func olderThanRecord(item VendorItem, found *installation) bool {
+	recorded, _, err := sdk.InstalledArtifactPin(pluginName, item.record())
+	order, known := compareVersions(found.version, recorded.Version)
+	return err == nil && recorded.Version != "" && known && order < 0
 }
 
 // leftAlone says why upgrade doesn't change an application, or returns "".
@@ -268,7 +279,7 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("nothing was installed: the download for %s failed: %w", item.name(), err)
 	}
-	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s", item.name(), p.host.signedBy(item)), 0)
+	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s (a large application takes a few minutes)", item.name(), p.host.signedBy(item)), 0)
 	file, err := p.host.open(ctx, item, path, cmp.Or(verified.Checksum, checksum))
 	if err != nil {
 		return sdk.Result{}, err
@@ -305,6 +316,7 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	}
 
 	pin := sdk.InstalledPin(item.URL, verification, verified)
+	pin.Version = file.version
 	if found != nil {
 		if reason, known := notNewer(item, file, found); reason != "" {
 			cc.Progress(item.id(), reason, 0)
