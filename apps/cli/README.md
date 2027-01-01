@@ -395,7 +395,10 @@ Use `devex update [apps...]` to refresh repository metadata once per selected
 manager, and `devex upgrade [apps...]` to upgrade only selected application
 packages. Use `--categories "Development Tools","Databases"` instead of names. Without a selection,
 these commands use configured applications (catalog defaults if no configuration
-exists). Repeated managers and packages are deduplicated.
+exists). Repeated managers and packages are deduplicated. Saved file
+`conflict_choices:` entries apply here too, omitting the other applications'
+copies and skipping any `provider: config` entry left with no configuration to
+apply.
 
 An application the catalog pins is reinstalled when the installed version differs
 from the pin, with the same checks as an install. This includes entries that
