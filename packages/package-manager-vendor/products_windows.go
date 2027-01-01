@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"unsafe"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -19,32 +20,50 @@ func systemDirectory() string {
 	return directory
 }
 
-var productInfo = windows.NewLazySystemDLL("msi.dll").NewProc("MsiGetProductInfoW")
+var productInfo = windows.NewLazySystemDLL("msi.dll").NewProc("MsiGetProductInfoExW")
 
-// packageScope asks Windows Installer who has a package, because the Installed
-// apps list shows a package for one account among those for all users. It
-// returns "" for a package of another account, and listed when it can't tell.
-func packageScope(code string, listed sdk.OperationScope) sdk.OperationScope {
+// The ways Windows Installer keeps a package: two for one account, and one for
+// the whole PC.
+const (
+	contextUserManaged   = 1
+	contextUserUnmanaged = 2
+	contextMachine       = 4
+)
+
+// packageScopes asks Windows Installer who has a package, because the Installed
+// apps list shows a package for one account among those for all users, and one
+// package can be there for both. It returns none for a package of another
+// account, and listed when it can't tell.
+func packageScopes(code string, listed sdk.OperationScope) []sdk.OperationScope {
 	product, err := windows.UTF16PtrFromString(code)
 	if err != nil {
-		return listed
+		return []sdk.OperationScope{listed}
 	}
-	property, err := windows.UTF16PtrFromString("AssignmentType")
+	property, err := windows.UTF16PtrFromString("State")
 	if err != nil {
-		return listed
+		return []sdk.OperationScope{listed}
 	}
-	var value [8]uint16
-	size := uint32(len(value))
-	result, _, _ := productInfo.Call(uintptr(unsafe.Pointer(product)), uintptr(unsafe.Pointer(property)), uintptr(unsafe.Pointer(&value[0])), uintptr(unsafe.Pointer(&size)))
-	switch {
-	case windows.Errno(result) == windows.ERROR_UNKNOWN_PRODUCT:
-		return ""
-	case result != 0:
-		return listed
-	case windows.UTF16ToString(value[:]) == "0":
-		return sdk.ScopeUser
+	var scopes []sdk.OperationScope
+	for _, context := range []struct {
+		id    uintptr
+		scope sdk.OperationScope
+	}{{contextUserManaged, sdk.ScopeUser}, {contextUserUnmanaged, sdk.ScopeUser}, {contextMachine, sdk.ScopeSystem}} {
+		var value [16]uint16
+		size := uint32(len(value))
+		// No account means this one, which is also required for the whole PC.
+		result, _, _ := productInfo.Call(uintptr(unsafe.Pointer(product)), 0, context.id, uintptr(unsafe.Pointer(property)), uintptr(unsafe.Pointer(&value[0])), uintptr(unsafe.Pointer(&size)))
+		switch windows.Errno(result) {
+		case 0:
+			// 1 is a package that is only offered, and 5 one that is installed.
+			if windows.UTF16ToString(value[:]) == "5" && !slices.Contains(scopes, context.scope) {
+				scopes = append(scopes, context.scope)
+			}
+		case windows.ERROR_UNKNOWN_PRODUCT:
+		default:
+			return []sdk.OperationScope{listed}
+		}
 	}
-	return sdk.ScopeSystem
+	return scopes
 }
 
 const uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
@@ -52,6 +71,7 @@ const uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
 // installedProducts reads the same registry keys as the Installed apps list.
 func installedProducts() ([]product, error) {
 	var products []product
+	packages := map[string]bool{}
 	for _, source := range []struct {
 		root  registry.Key
 		view  uint32
@@ -83,18 +103,21 @@ func installedProducts() ([]product, error) {
 				return found
 			}
 			msi, _, _ := key.GetIntegerValue("WindowsInstaller")
-			scope := source.scope
+			scopes := []sdk.OperationScope{source.scope}
 			if msi == 1 {
-				if scope = packageScope(name, scope); scope == "" {
-					_ = key.Close()
-					continue
+				scopes = nil
+				if !packages[name] {
+					packages[name] = true // It can have a row for each of its scopes.
+					scopes = packageScopes(name, source.scope)
 				}
 			}
-			products = append(products, product{
-				key: name, name: text("DisplayName"), version: text("DisplayVersion"),
-				uninstall: text("UninstallString"), quietUninstall: text("QuietUninstallString"),
-				msi: msi == 1, scope: scope,
-			})
+			for _, scope := range scopes {
+				products = append(products, product{
+					key: name, name: text("DisplayName"), version: text("DisplayVersion"),
+					uninstall: text("UninstallString"), quietUninstall: text("QuietUninstallString"),
+					msi: msi == 1, scope: scope,
+				})
+			}
 			_ = key.Close()
 		}
 	}
