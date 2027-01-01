@@ -62,6 +62,11 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: withsignature}]}}
+  - name: signed2
+    description: Its download is the same one
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: withsignature2}]}}
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -231,8 +236,10 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(run("signed")).To(And(
 			ContainSubstring("Would check https://vendor.test/tool.deb against signature "+signature+" from key ABCD1234\n"),
 			Not(ContainSubstring("hunter"))))
-		_, apps := runJSON("signed", "js")
+		Expect(strings.Count(run("signed", "signed2"), "against signature "+signature)).To(Equal(1))
+		_, apps := runJSON("signed", "signed2", "js")
 		Expect(apps["signed"].Signatures).To(Equal([]string{signature}))
+		Expect(apps["signed2"].Signatures).To(Equal([]string{signature}))
 		Expect(apps["js"].Signatures).To(BeEmpty())
 		Expect(out.String()).NotTo(ContainSubstring("hunter"))
 	})

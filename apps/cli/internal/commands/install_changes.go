@@ -32,6 +32,9 @@ type installDescriber struct {
 	// listed holds the changes an earlier app already makes, such as the line
 	// that activates mise for every mise tool.
 	listed map[sdk.PlannedAction]bool
+	// checked holds the lines about download checks that an earlier app already
+	// shows, such as the signature of mise's installer for every mise tool.
+	checked map[string]bool
 }
 
 // newInstallDescriber returns a describer that may fetch a missing plugin into
@@ -41,7 +44,7 @@ func newInstallDescriber(fetch bool, settings map[string]map[string]any) *instal
 	if err != nil {
 		log.Debug("Plugins can't describe this dry run", "error", err)
 	}
-	return &installDescriber{plugins: plugins, settings: settings, listed: map[sdk.PlannedAction]bool{}}
+	return &installDescriber{plugins: plugins, settings: settings, listed: map[sdk.PlannedAction]bool{}, checked: map[string]bool{}}
 }
 
 // prepare finds the plugins that install apps, all at once.
@@ -113,11 +116,17 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		Option  types.InstallOption
 		Plugins map[string]map[string]any
 	}{app.SelectedOption(), d.settings})
+	showCheck := func(line string) {
+		if !d.checked[line] {
+			d.checked[line] = true
+			changes.sideLines = append(changes.sideLines, line)
+		}
+	}
 	for _, download := range description.Downloads {
 		if checksums := download.Verification.ChecksumURL; checksums != "" {
 			checksums = shownURL(checksums, redact)
 			changes.checksumFiles = append(changes.checksumFiles, checksums)
-			changes.sideLines = append(changes.sideLines, "Would check "+shownURL(download.URL, redact)+" against checksum file "+checksums)
+			showCheck("Would check " + shownURL(download.URL, redact) + " against checksum file " + checksums)
 		}
 		if signature := download.Verification.SignatureURL; signature != "" {
 			signature = shownURL(signature, redact)
@@ -126,7 +135,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			if key := download.Verification.Fingerprint; key != "" {
 				line += " from key " + terminalText(key)
 			}
-			changes.sideLines = append(changes.sideLines, line)
+			showCheck(line)
 		}
 	}
 	for _, action := range description.Actions {
