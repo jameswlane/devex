@@ -234,6 +234,7 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 		}
 		return app
 	}
+	drift := ConfigDrift(ctx, s, repo, apps)
 	failed := false
 	for _, app := range apps {
 		if err := ctx.Err(); err != nil {
@@ -243,7 +244,7 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 		if r.Category != "" && !strings.EqualFold(app.Category, r.Category) {
 			continue
 		}
-		result := status.AppStatus{Name: app.Name, InstallMethod: app.InstallMethod, Channel: app.Channel, Status: "unknown", Issues: []string{}}
+		result := status.AppStatus{ConfigDrift: drift[app.Name], Name: app.Name, InstallMethod: app.InstallMethod, Channel: app.Channel, Status: "unknown", Issues: []string{}}
 		if reason, ok := unresolved[app.Name]; ok {
 			result.Issues = append(result.Issues, "Recorded install channel cannot be resolved: "+reason)
 		} else if catalogApp, inCatalog := catalogByName[normalizeInstallLookup(app.Name)]; inCatalog && recordReader != nil {

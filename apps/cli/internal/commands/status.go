@@ -229,9 +229,11 @@ func runStatus(errOut io.Writer, repo types.Repository, settings config.CrossPla
 	}
 
 	// Check status for each application
+	drift := agentapi.ConfigDrift(ctx, settings, repo, appsToCheck)
 	results := make([]status.AppStatus, 0, len(appsToCheck))
 	for _, app := range appsToCheck {
 		appStatus := checkAppStatus(ctx, &app, repo, settings, verbose)
+		appStatus.ConfigDrift = drift[app.Name]
 		reason := unresolvedChannelReason(repo, settings, app)
 		if reason != "" {
 			appStatus.Issues = []string{"Recorded install channel cannot be resolved: " + reason}
@@ -478,7 +480,7 @@ func addConfigFileStatus(name string, appStatus *status.AppStatus) {
 		case err != nil:
 			appStatus.Issues = append(appStatus.Issues, status.FailedCheck(file.Destination, err))
 		case state == "missing":
-			appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Configuration file %s is missing; DevEx leaves a deleted file deleted until its source changes", file.Destination))
+			appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Configuration file %s is missing. DevEx leaves it deleted.", file.Destination))
 		default:
 			continue
 		}
@@ -737,6 +739,12 @@ func outputResults(results []status.AppStatus, format string, verbose bool) erro
 	}
 }
 
+func duplicatesDrift(result status.AppStatus, issue string) bool {
+	return slices.ContainsFunc(result.ConfigDrift, func(d status.ConfigDrift) bool {
+		return d.Kind == agentapi.ConfigMissing && strings.HasPrefix(issue, "Configuration file "+d.Path+" is missing")
+	})
+}
+
 func outputTable(results []status.AppStatus, verbose bool) {
 	if len(results) == 0 {
 		fmt.Println("No applications found")
@@ -778,9 +786,13 @@ func outputTable(results []status.AppStatus, verbose bool) {
 		// Show details in verbose mode; a channel the config no longer
 		// chooses is shown either way, since only the user can act on it.
 		for _, issue := range result.Issues {
-			if verbose || channels.IsDriftNote(issue) {
+			if (verbose || channels.IsDriftNote(issue)) && !duplicatesDrift(result, issue) {
 				fmt.Printf("  • %s\n", issue)
 			}
+		}
+
+		for _, finding := range result.ConfigDrift {
+			fmt.Printf("  • %s\n", finding.Detail)
 		}
 
 		// Show uninstall information in verbose mode

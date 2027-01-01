@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -34,7 +35,9 @@ with the manager, packages and versions the native package manager reports
 DevEx records the version, manager and machine of each application when it
 installs it. Drift lists applications DevEx tracks that are no longer
 installed, whose installed version changed since DevEx installed them, whose
-records come from another machine, or that have no recorded definition. With
+records come from another machine, or that have no recorded definition.
+It also reports changed configuration, edited or missing copies and startup
+lines, and configuration DevEx could not compare. With
 --include-unmanaged, catalog applications installed natively but not tracked
 by DevEx are listed and reported as unmanaged. The machine is identified by a
 salted hash of /etc/machine-id; the hostname is included only with
@@ -69,6 +72,20 @@ Nothing is changed. Use --check in automation to exit nonzero on drift.`,
 			result, err := inventory.Build(cmd.Context(), repo, options)
 			if err != nil {
 				return err
+			}
+			_, merged, _, err := agentapi.ConfiguredApplications(cmd.Context(), settings)
+			if err != nil {
+				return err
+			}
+			apps := make([]types.AppConfig, len(result.Items))
+			for i, item := range result.Items {
+				apps[i].Name = item.Name
+			}
+			findings := agentapi.ConfigDrift(cmd.Context(), merged, repo, apps)
+			for _, item := range result.Items {
+				for _, d := range findings[item.Name] {
+					result.Drift = append(result.Drift, inventory.Drift{App: item.Name, Kind: d.Kind, Detail: d.Detail})
+				}
 			}
 			out := cmd.OutOrStdout()
 			switch format {

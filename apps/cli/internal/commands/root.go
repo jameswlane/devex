@@ -110,7 +110,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			// installed plugins, so configuration validation never fetches the
 			// registry index for them; that metadata may be incomplete, so
 			// provider names it omits are not errors.
-			if localPluginsOnly(cmd) {
+			if localPluginsOnly(cmd) || isConfigApply(cmd) {
 				viper.Set("skip-plugin-download", true)
 				defer providers.SkipChecks()()
 			}
@@ -123,6 +123,9 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			warnIgnoredSections(cmd, settings)
 			if err := checkInstallConcurrency(); err != nil {
 				return err
+			}
+			if isConfigApply(cmd) {
+				return config.LoadCatalogOffline(cmd.Context(), settings)
 			}
 			if cmd.HasParent() && requiresCatalog(cmd) {
 				if err := loadCommandCatalog(cmd, settings); err != nil {

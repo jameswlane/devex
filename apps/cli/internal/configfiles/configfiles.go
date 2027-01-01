@@ -495,6 +495,9 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		message := fmt.Sprintf("%s: config_files %q -> %q: %v", app, mapping.Source, mapping.Destination, err)
 		result.Warnings = append(result.Warnings, message)
+		if opts.Update != nil {
+			opts.Update.Problems = append(opts.Update.Problems, Problem{Destination: destinationKey(mapping.Destination), Detail: message})
+		}
 		if emit != nil {
 			emit("Warning: " + message)
 		}
@@ -601,6 +604,7 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		if update != nil {
 			update.Changed = true
+			update.Copies = append(update.Copies, file)
 			update.appliedCopy(i)
 		}
 		result.recordCopy(file)
@@ -778,6 +782,7 @@ func (p copyPass) existing(rel string) ([]byte, error) {
 func (p copyPass) unchangedCopy(file File, own bool) File {
 	if p.update != nil {
 		p.update.appliedCopy(p.index)
+		p.update.Matches = append(p.update.Matches, file.Destination)
 		return File{}
 	}
 	if p.emit != nil {

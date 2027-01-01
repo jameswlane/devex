@@ -1,0 +1,164 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+)
+
+func isConfigApply(cmd *cobra.Command) bool {
+	return cmd.Name() == "apply" && cmd.Parent() != nil && cmd.Parent().Name() == "config"
+}
+
+func newConfigApplyCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
+	if repo != nil {
+		undo.RegisterConfigRepository(devexpaths.ForHome(settings.HomeDir).Config, repo)
+	}
+	var dry bool
+	cmd := &cobra.Command{
+		Use:   "apply [app...]",
+		Short: "Update configuration for applications installed by DevEx",
+		Long: `Apply changes to configuration files, startup lines, PATH entries, aliases
+and systemd user units on the installed channel. DevEx keeps copies you
+edited or deleted. It skips package installation and shell and copy hooks.
+
+With no names, check every tracked application still in your configuration.
+Use --dry-run to preview changes and devex undo to reverse the last apply.`,
+		Example:      "  devex config apply --dry-run\n  devex config apply neovim",
+		SilenceUsage: true,
+		Annotations:  map[string]string{catalogAnnotation: catalogRequired},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return applyConfiguration(cmd.Context(), cmd.OutOrStdout(), repo, settings, args, dry)
+		},
+	}
+	cmd.Flags().BoolVar(&dry, "dry-run", false, "Show changes without applying them")
+	return cmd
+}
+
+func applyConfiguration(ctx context.Context, out io.Writer, repo types.Repository, settings config.CrossPlatformSettings, args []string, dry bool) error {
+	_, settings, _, err := agentapi.ConfiguredApplications(ctx, settings)
+	if err != nil {
+		return err
+	}
+	selection, err := agentapi.SelectConfig(repo, settings, args)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(selection.Skipped)) {
+		reason := selection.Skipped[name]
+		if len(args) > 0 {
+			return fmt.Errorf("%s: %w. Run 'devex install %s'", name, reason, tui.InstallArg(name))
+		}
+		fmt.Fprintf(out, "Skipped %s: %v\n", name, reason)
+	}
+	apps := selection.Apps
+	results := tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
+	var finishErr error
+	if !dry && ctx.Err() == nil {
+		finishErr = applyPending(ctx, repo, settings, apps, results)
+	}
+	return errors.Join(ctx.Err(), reportConfigApply(out, results, len(selection.Skipped), dry, finishErr))
+}
+
+func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int, dry bool, finishErr error) error {
+	updated, failed := 0, 0
+	for _, r := range results {
+		printLines(out, r.Lines)
+		switch {
+		case r.Err != nil:
+			failed++
+			fmt.Fprintln(out, r.Status())
+		case r.Pending() && finishErr == nil:
+			updated++
+			verb := "updated"
+			if dry {
+				verb = "would update"
+			}
+			fmt.Fprintf(out, "%s %s\n", verb, r.Name)
+		}
+	}
+	fmt.Fprintf(out, "%d updated, %d failed, %d skipped\n", updated, failed, skipped+len(results)-updated-failed)
+	if failed > 0 {
+		finishErr = errors.Join(finishErr, fmt.Errorf("configuration failed for %d application(s)", failed))
+	}
+	return finishErr
+}
+
+func applyPending(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, results []tui.InstalledUpdate) error {
+	var pending []types.CrossPlatformApp
+	var targets []undo.ApplyTarget
+	var indices []int
+	for i, r := range results {
+		if r.Err != nil || !r.Pending() {
+			continue
+		}
+		indices = append(indices, i)
+		pending = append(pending, apps[i])
+		targets = append(targets, applyTarget(r))
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	manager := undo.NewUndoManager(devexpaths.ForHome(settings.HomeDir).Config)
+	release, err := manager.LockConfiguration()
+	if err != nil {
+		return err
+	}
+	defer release()
+	finish, err := manager.BeginConfigApply(ctx, repo, targets)
+	if err != nil {
+		return fmt.Errorf("record config apply: %w", err)
+	}
+	ctx = state.WithInstallationAudit(ctx, "plain", struct {
+		Apps     []types.CrossPlatformApp
+		Settings config.CrossPlatformSettings
+	}{pending, settings})
+	contexts := map[string]context.Context{}
+	ends := map[string]func(error){}
+	for _, app := range pending {
+		contexts[app.Name], ends[app.Name] = state.BeginApplication(ctx, app.Name, "plain", app)
+	}
+	updates := tui.UpdateInstalled(state.WithAuditApplications(ctx, contexts), repo, settings, pending, nil)
+	for i, r := range updates {
+		results[indices[i]] = r
+		ends[r.Name](r.Err)
+	}
+	return finish()
+}
+
+func applyTarget(r tui.InstalledUpdate) undo.ApplyTarget {
+	target := undo.ApplyTarget{Name: r.Name}
+	for _, file := range r.Files.Copies {
+		target.Paths = append(target.Paths, file.Destination)
+	}
+	for _, step := range r.Steps {
+		if step.Unchanged {
+			continue
+		}
+		if strings.HasPrefix(step.Action, "systemd_user") {
+			if step.Unit != "" && !slices.Contains(target.Units, step.Unit) {
+				target.Units = append(target.Units, step.Unit)
+			}
+			if step.File != "" {
+				target.Paths = append(target.Paths, step.File)
+			}
+		} else {
+			target.Shell = true
+		}
+	}
+	return target
+}

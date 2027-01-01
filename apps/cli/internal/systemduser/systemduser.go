@@ -147,10 +147,11 @@ type session struct {
 	rec       record
 	dry       bool
 	// deactivated makes a dry run treat all units as stopped and disabled.
-	deactivated bool
-	steps       []Step
-	available   error
-	checked     bool
+	deactivated    bool
+	preserveRecord bool
+	steps          []Step
+	available      error
+	checked        bool
 }
 
 func open(dir, app string, dry bool) (*session, error) {
@@ -166,7 +167,7 @@ func open(dir, app string, dry bool) (*session, error) {
 }
 
 func (s *session) save() error {
-	if s.dry {
+	if s.dry || s.preserveRecord {
 		return nil
 	}
 	var err error
@@ -284,7 +285,8 @@ func (s *session) planFile(want Wanted, e *entry) (filePlan, error) {
 	case same:
 		e.SHA256 = plan.sum
 	case e.SHA256 == plan.sum:
-		// The user edited the file, and the source is the one DevEx installed.
+		// Report an edit even while the source still matches the record.
+		plan.operation = OpKeep
 	default:
 		own, _, err := ownFile(*e)
 		if err != nil {

@@ -1,0 +1,556 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+var _ = Describe("Config apply", func() {
+	const (
+		prior        = "prior"
+		bash         = "bash"
+		rc           = ".bashrc"
+		updateLine   = "Update "
+		otherChannel = "other"
+		extra        = "extra.cfg"
+		changed      = "config_changed"
+		edited       = "config_edited"
+		missing      = "config_missing"
+		unknown      = "config_unknown"
+		name         = "Test Editor"
+		slug         = "test-editor"
+		key          = "installed-app-definition:test editor"
+		marker       = "installed-app-lifecycle:test editor"
+		source       = "source.txt"
+		dest         = "editor.cfg"
+		before       = "first copy"
+		after        = "second copy"
+		apply        = "apply"
+		dry          = "--dry-run"
+		format       = "--format"
+		statusCmd    = "status"
+		inventoryCmd = "inventory"
+		jsonFmt      = "json"
+	)
+	var (
+		home     string
+		repo     *toggleFailSetRepo
+		settings config.CrossPlatformSettings
+		out      bytes.Buffer
+		app      types.CrossPlatformApp
+		manager  *undo.UndoManager
+	)
+	path := func(rel string) string { return filepath.Join(home, rel) }
+	write := func(rel, content string) {
+		GinkgoHelper()
+		Expect(os.WriteFile(path(rel), []byte(content), 0o600)).To(Succeed())
+	}
+	read := func(rel string) string {
+		GinkgoHelper()
+		b, e := fs.ReadFile(os.DirFS(home), rel)
+		Expect(e).NotTo(HaveOccurred())
+		return string(b)
+	}
+	run := func(args ...string) error {
+		out.Reset()
+		root := NewRootCmd("test", repo, settings)
+		root.SetArgs(args)
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		return root.ExecuteContext(context.Background())
+	}
+	undoLast := func() error { return run("undo", "--force") }
+	configure := func(args ...string) error { return run(append([]string{"config", apply}, args...)...) }
+	track := func(a types.CrossPlatformApp) {
+		GinkgoHelper()
+		Expect(repo.SaveApp(a.ToLegacyAppConfig())).To(Succeed())
+		data, err := json.Marshal(a)
+		Expect(err).NotTo(HaveOccurred())
+		id := strings.ToLower(a.Name)
+		Expect(repo.Set("installed-app-definition:"+id, string(data))).To(Succeed())
+		Expect(repo.Set("installed-app-lifecycle:"+id, "complete")).To(Succeed())
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, a)
+	}
+	snapshot := func() map[string]any { return snapshotState(home, repo.MockRepository) }
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		GinkgoT().Setenv("DEVEX_DISABLE_UPDATE_CHECK", "true")
+		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
+		repo = &toggleFailSetRepo{MockRepository: mocks.NewMockRepository()}
+		settings = config.CrossPlatformSettings{HomeDir: home}
+		manager = undo.NewUndoManager(devexpaths.ForHome(home).Config)
+		app = types.CrossPlatformApp{Name: name, Category: "Utilities", Description: "sample", Install: []types.InstallOption{{Provider: types.InstallMethodConfig}}, ConfigFiles: []types.ConfigFile{{Source: path(source), Destination: path(dest)}}}
+		write(source, before)
+		track(app)
+		Expect(configfiles.Apply(context.Background(), name, app.ConfigFiles, false, nil).Warnings).To(BeEmpty())
+		write(source, after)
+	})
+	It("previews and applies the same changes without writing on preview or a second pass", func() {
+		original := snapshot()
+		Expect(configure(slug, dry)).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring(updateLine + path(dest)))
+		Expect(snapshot()).To(Equal(original))
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring(updateLine + path(dest)))
+		Expect(read(dest)).To(Equal(after))
+		applied := snapshot()
+		Expect(configure(name)).To(Succeed())
+		Expect(snapshot()).To(Equal(applied))
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(dest)).To(Equal(before))
+		Expect(configure(dry)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(updateLine + path(dest)))
+	})
+	It("rejects the entire request for an unknown name", func() {
+		original := snapshot()
+		Expect(configure(slug + ",absent")).To(MatchError(ContainSubstring("devex install absent")))
+		Expect(snapshot()).To(Equal(original))
+	})
+	It("refuses an unfinished installation and skips it in a batch", func() {
+		Expect(repo.Set(marker, "incomplete")).To(Succeed())
+		Expect(configure(name)).To(MatchError(ContainSubstring("finish")))
+		Expect(configure()).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Skipped " + name))
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("refuses a missing definition", func() {
+		Expect(repo.Set(key, "")).To(Succeed())
+		Expect(configure(name)).To(MatchError(ContainSubstring("saved definition")))
+	})
+	It("respects organization policy", func() {
+		old := security.SystemOrgPolicyPath
+		DeferCleanup(func() { security.SystemOrgPolicyPath = old })
+		security.SystemOrgPolicyPath = path("policy.yaml")
+		write("policy.yaml", "version: \"1\"\napplications:\n  deny: ["+name+"]\n")
+		Expect(configure()).To(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("failed " + name))
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("refuses to change anything when history is unreadable", func() {
+		stateDir := devexpaths.ForHome(home).State
+		Expect(os.MkdirAll(stateDir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte("{"), 0o600)).To(Succeed())
+		Expect(configure()).To(MatchError(ContainSubstring("history")))
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("compares records before undo without touching other files", func() {
+		Expect(configure()).To(Succeed())
+		Expect(configfiles.Forget(name)).To(Succeed())
+		Expect(undoLast()).To(MatchError(ContainSubstring("record")))
+		Expect(read(dest)).To(Equal(after))
+	})
+	It("uses a private snapshot owned by the invoking user under sudo", func() {
+		if runtime.GOOS == "windows" {
+			Skip("sudo requires Unix")
+		}
+		_, user := sdktest.UnderSudo(GinkgoT(), nil)
+		home = user
+		var owned []string
+		DeferCleanup(homeowner.SetChownForTest(func(file *os.File, _ string, uid, gid int) error {
+			Expect(uid).To(Equal(1000))
+			Expect(gid).To(Equal(1000))
+			owned = append(owned, file.Name())
+			return nil
+		}))
+		settings.HomeDir = home
+		settings.ApplicationOverrides[0].ConfigFiles = []types.ConfigFile{{Source: path(source), Destination: path(dest)}}
+		write(source, after)
+		Expect(configure()).To(Succeed())
+		Expect(read(dest)).To(Equal(after))
+		Expect(owned).To(ContainElement(ContainSubstring("config-apply")))
+		entries, err := os.ReadDir(filepath.Join(devexpaths.ForHome(home).State, "config-apply"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1))
+		info, err := entries[0].Info()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+		Expect(undoLast()).To(Succeed())
+		Expect(path(dest)).NotTo(BeAnExistingFile())
+	})
+	It("restores the user's displaced original by rename, including timestamps", func() {
+		const added = "added.conf"
+		write(added, prior)
+		info, err := os.Stat(path(added))
+		Expect(err).NotTo(HaveOccurred())
+		settings.ApplicationOverrides[0].ConfigFiles = append(app.ConfigFiles, types.ConfigFile{Source: path(source), Destination: path(added)})
+		Expect(configure()).To(Succeed())
+		Expect(read(added)).To(Equal(after))
+		backup, err := filepath.Glob(path(added + ".*.devex-bak"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(backup).To(HaveLen(1))
+		op, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(op.Metadata).To(HaveLen(1))
+		Expect(run("config", "undo", "operation", op.ID, "--force")).To(Succeed(), out.String())
+		restored, err := os.Stat(path(added))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(restored.ModTime()).To(Equal(info.ModTime()))
+		Expect(restored.Mode()).To(Equal(info.Mode()))
+		Expect(read(added)).To(Equal(prior))
+		Expect(backup[0]).NotTo(BeAnExistingFile())
+		Expect(configfiles.Cleanup(name, false, nil)).To(Succeed())
+		Expect(path(dest)).NotTo(BeAnExistingFile())
+		Expect(read(added)).To(Equal(prior))
+	})
+	It("leaves the original backup from installation available to uninstall", func() {
+		Expect(configfiles.Cleanup(name, false, nil)).To(Succeed())
+		write(dest, "my original")
+		write(source, before)
+		Expect(configfiles.Apply(context.Background(), name, app.ConfigFiles, false, nil).Warnings).To(BeEmpty())
+		write(source, after)
+		Expect(configure()).To(Succeed())
+		Expect(undoLast()).To(Succeed())
+		Expect(configfiles.Cleanup(name, false, nil)).To(Succeed())
+		Expect(read(dest)).To(Equal("my original"))
+	})
+	It("finishes the other application after an error", func() {
+		broken := app
+		broken.Name = "Broken"
+		broken.ConfigFiles = []types.ConfigFile{{Source: path("absent"), Destination: path("unused")}}
+		track(broken)
+		Expect(configure()).To(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring("failed Broken"))
+		Expect(out.String()).To(ContainSubstring("updated " + name))
+		Expect(read(dest)).To(Equal(after))
+	})
+	It("keeps a dropped application until it is explicitly named", func() {
+		const file = "list.yaml"
+		write(file, "applications: []\n")
+		Expect(repo.Set(inventory.ConfigKey(name), path(file))).To(Succeed())
+		Expect(configure("--config", path(file))).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("removed from"))
+		Expect(read(dest)).To(Equal(before))
+		Expect(configure(slug, "--config", path(file))).To(Succeed(), out.String())
+		Expect(read(dest)).To(Equal(after))
+	})
+	It("uses the installed channel and skips package, shell and copy hooks", func() {
+		const forbidden = "must-not-exist"
+		oldCheck, oldPrepare := nativeApplicationInstalled, prepareApplicationInstallers
+		DeferCleanup(func() { nativeApplicationInstalled, prepareApplicationInstallers = oldCheck, oldPrepare })
+		nativeApplicationInstalled = func(context.Context, types.CrossPlatformApp) (bool, error) { Fail("package query"); return false, nil }
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { Fail("installer initialized"); return nil }
+		hooks := types.Hooks{PostInstall: []types.InstallCommand{{Shell: "exit 1"}, {Copy: &types.CopyCommand{Source: path(source), Destination: path(forbidden)}}}}
+		settings.ApplicationOverrides[0].Install = []types.InstallOption{{ID: otherChannel, Provider: "script", ConfigFiles: []types.ConfigFile{{Source: path(source), Destination: path(forbidden)}}}, {Provider: types.InstallMethodConfig, Hooks: hooks}}
+		viper.Set("channels", map[string]string{name: otherChannel})
+		Expect(configure(slug)).To(Succeed(), out.String())
+		Expect(path(forbidden)).NotTo(BeAnExistingFile())
+		Expect(read(dest)).To(Equal(after))
+	})
+	It("explains missing channels, missing definitions in the catalog and unsupported hosts", func() {
+		settings.ApplicationOverrides[0].Install = []types.InstallOption{{ID: otherChannel, Provider: "script"}}
+		Expect(configure(name)).To(MatchError(ContainSubstring("recorded channel")))
+		settings.ApplicationOverrides[0].Install = nil
+		Expect(configure(name)).To(MatchError(ContainSubstring("platform")))
+		settings.ApplicationOverrides = nil
+		Expect(configure(name)).To(MatchError(ContainSubstring("not in the current configuration")))
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("keeps the partial update undoable when saving the definition fails", func() {
+		settings.ApplicationOverrides[0].ConfigFiles = []types.ConfigFile{{Source: path(source), Destination: path(extra)}}
+		repo.failSet = true
+		Expect(configure()).To(HaveOccurred())
+		Expect(out.String()).To(ContainSubstring(regWriteFailedMsg))
+		Expect(read(extra)).To(Equal(after))
+		repo.failSet = false
+		Expect(undoLast()).To(Succeed())
+		Expect(path(extra)).NotTo(BeAnExistingFile())
+	})
+	It("can retry an undo after its last datastore write failed", func() {
+		settings.ApplicationOverrides[0].ConfigFiles = []types.ConfigFile{{Source: path(source), Destination: path(extra)}}
+		Expect(configure()).To(Succeed())
+		repo.failSet = true
+		Expect(undoLast()).To(MatchError(ContainSubstring(regWriteFailedMsg)))
+		repo.failSet = false
+		Expect(undoLast()).To(Succeed())
+		Expect(path(extra)).NotTo(BeAnExistingFile())
+		Expect(configure(dry)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(extra))
+	})
+	It("blocks an older undo after a killed apply", func() {
+		Expect(configure()).To(Succeed())
+		_, err := manager.BeginConfigApply(context.Background(), repo, []undo.ApplyTarget{{Name: name, Paths: []string{path(dest)}}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(undoLast()).To(MatchError(ContainSubstring("did not finish")))
+		Expect(read(dest)).To(Equal(after))
+	})
+	DescribeTable("checks every definition before undo", func(uninstalled bool) {
+		Expect(configure()).To(Succeed())
+		if uninstalled {
+			Expect(repo.DeleteApp(name)).To(Succeed())
+		} else {
+			Expect(repo.Set(key, "later install")).To(Succeed())
+		}
+		Expect(undoLast()).To(MatchError(ContainSubstring(name)))
+		Expect(read(dest)).To(Equal(after))
+	}, Entry("after uninstall", true), Entry("after a later install", false))
+	It("preserves edits outside the startup block and rejects changes inside", func() {
+
+		write(rc, "# mine\n")
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{Alias: map[string]string{"ed": "myeditor"}, Path: []string{"~/tools"}, ShellInit: map[string]string{bash: "export EDITOR=myeditor"}}}
+		Expect(configure()).To(Succeed(), out.String())
+		applied := read(rc)
+		Expect(applied).To(ContainSubstring("alias ed="))
+		Expect(applied).To(ContainSubstring("tools"))
+		write(rc, strings.ReplaceAll(applied, "myeditor", "new-editor"))
+		Expect(undoLast()).To(MatchError(ContainSubstring(rc)))
+		Expect(read(dest)).To(Equal(after))
+		write(rc, "# keep\n"+applied)
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(rc)).To(Equal("# keep\n# mine\n"))
+	})
+	It("restores both owners when a startup line changes hands", func() {
+		const shared = "export SHARED_EXAMPLE=1"
+		const other = "Other"
+		hook := types.InstallCommand{ShellInit: map[string]string{bash: shared}}
+		app.Hooks.PostInstall = []types.InstallCommand{hook}
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set(key, string(data))).To(Succeed())
+		Expect(shellrc.InstallHook(context.Background(), name, hook)).To(Succeed())
+		Expect(shellrc.Register(name, shellrc.Actions{})).To(Succeed())
+		app.Name = other
+		app.ConfigFiles = nil
+		track(app)
+		original := read(rc)
+		Expect(configure(slug)).To(Succeed(), out.String())
+		lines, err := shellrc.Current(other)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lines.Init[bash]).To(ContainElement(shared))
+		Expect(undoLast()).To(Succeed())
+		lines, err = shellrc.Current(other)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lines.Empty()).To(BeTrue())
+		lines, err = shellrc.Current(name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lines.Init[bash]).To(ContainElement(shared))
+		Expect(read(rc)).To(Equal(original))
+	})
+	It("undoes a user unit update with its enabled and running state", func() {
+		fake := testhelper.FakeSystemctl(GinkgoT())
+		const unit = "editor.service"
+		const definition = "[Service]\nExecStart=/bin/sleep 1\n[Install]\nWantedBy=default.target\n"
+		write(unit, definition)
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: unit, Source: path(unit)}}}
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(fake.State(unit)).To(Equal("enabled active"))
+		installed := filepath.Join(".config", "systemd", "user", unit)
+		write(installed, definition+"# edited\n")
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(edited))
+		write(installed, definition)
+		write(unit, strings.ReplaceAll(definition, "sleep 1", "sleep 2"))
+		fake.Calls()
+		Expect(configure(dry)).To(Succeed())
+		Expect(fake.Calls()).To(BeEmpty())
+		Expect(configure()).To(Succeed())
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(".config/systemd/user/" + unit)).To(Equal(definition))
+		Expect(fake.State(unit)).To(Equal("enabled active"))
+	})
+	It("writes audit events without a resumable run", func() {
+		dbPath := path("audit.db")
+		viper.Set(state.DBPathConfigKey, dbPath)
+		Expect(configure()).To(Succeed())
+		db, err := state.OpenBoltStore(dbPath, 0o600)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(db.Close)
+		events, err := db.ListAudit(state.AuditFilter{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).NotTo(BeEmpty())
+		runs, err := db.ListRuns(context.Background(), state.RunFilter{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runs).To(BeEmpty())
+	})
+	mcpDrift := func() []status.ConfigDrift {
+		GinkgoHelper()
+		ctx := context.Background()
+		server := mcpserver.New(mcpserver.Options{Version: "test", Settings: settings, Repo: repo})
+		a, b := mcp.NewInMemoryTransports()
+		srv, err := server.Connect(ctx, a, nil)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(srv.Close)
+		client := mcp.NewClient(&mcp.Implementation{Name: "drift-test", Version: "0"}, nil)
+		session, err := client.Connect(ctx, b, nil)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(session.Close)
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_status", Arguments: map[string]any{}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.IsError).To(BeFalse(), "%v", result.Content)
+		data, err := json.Marshal(result.StructuredContent)
+		Expect(err).NotTo(HaveOccurred())
+		var response mcpserver.StatusOutput
+		Expect(json.Unmarshal(data, &response)).To(Succeed())
+		Expect(response.Apps).To(HaveLen(1))
+		return response.Apps[0].ConfigDrift
+	}
+	DescribeTable("shares configuration drift across status, inventory and MCP", func(kind string) {
+		switch kind {
+		case edited:
+			write(dest, "changed by hand")
+		case missing:
+			Expect(os.Remove(path(dest))).To(Succeed())
+		case unknown:
+			Expect(os.Remove(path(source))).To(Succeed())
+		}
+		original := snapshot()
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed(), out.String())
+		var results []status.AppStatus
+		Expect(json.Unmarshal(out.Bytes(), &results)).To(Succeed())
+		Expect(results).To(HaveLen(1))
+		findings := results[0].ConfigDrift
+		Expect(findings).To(HaveLen(1), out.String())
+		d := findings[0]
+		Expect(d.Kind).To(Equal(kind))
+		Expect(d.Path).To(Equal(path(dest)))
+		if kind == changed {
+			Expect(d.Detail).To(ContainSubstring("devex config apply"))
+		}
+		if kind == missing {
+			Expect(results[0].Issues).To(HaveLen(1))
+			Expect(results[0].Issues[0]).NotTo(ContainSubstring("until its source changes"))
+		} else {
+			Expect(results[0].Status).To(Equal("healthy"))
+		}
+		Expect(run(statusCmd, format, "yaml")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("config_drift:"))
+		var statusErr error
+		table := sdktest.CaptureStdout(GinkgoT(), func() { statusErr = run(statusCmd) })
+		Expect(statusErr).NotTo(HaveOccurred())
+		Expect(table).To(ContainSubstring(d.Detail))
+		Expect(run(inventoryCmd, format, jsonFmt, "--check")).To(HaveOccurred())
+		var inv inventory.Inventory
+		Expect(json.Unmarshal(out.Bytes(), &inv)).To(Succeed())
+		Expect(inv.Drift).To(ContainElement(inventory.Drift{App: name, Kind: kind, Detail: d.Detail}))
+		Expect(run(inventoryCmd)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Drift: " + name + " " + kind + ": " + d.Detail))
+		Expect(mcpDrift()).To(Equal(findings))
+		if kind == edited || kind == missing {
+			Expect(configure()).To(Succeed())
+		}
+		Expect(snapshot()).To(Equal(original))
+	}, Entry("source changed", changed), Entry("copy edited", edited), Entry("copy deleted", missing), Entry("source missing", unknown))
+	It("does not report a newer copy identical to the source", func() {
+		write(dest, after)
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring("config_drift"))
+	})
+	It("identifies the other owner when another application supplied the current copy", func() {
+		another := app
+		another.Name = "Second"
+		track(another)
+		Expect(configfiles.Apply(context.Background(), another.Name, app.ConfigFiles, false, nil).Warnings).To(BeEmpty())
+		write(source, "third version")
+		Expect(run(statusCmd, "--app", slug, format, jsonFmt)).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("copy installed by Second"))
+		Expect(out.String()).NotTo(ContainSubstring("was edited"))
+	})
+	It("detects edited aliases and missing startup lines without exposing their values", func() {
+
+		hook := types.InstallCommand{Alias: map[string]string{"ed": "editor"}, ShellInit: map[string]string{bash: "export EDITOR=editor"}, Path: []string{"~/bin-test"}}
+		Expect(shellrc.InstallHook(context.Background(), name, hook)).To(Succeed())
+		text := strings.ReplaceAll(read(rc), "alias ed='editor'", "alias ed='hidden-value'")
+		write(rc, strings.ReplaceAll(text, "export EDITOR=editor", ""))
+		write(source, before)
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(edited))
+		Expect(out.String()).To(ContainSubstring(missing))
+		Expect(out.String()).NotTo(ContainSubstring("hidden-value"))
+		Expect(os.Remove(path(rc))).To(Succeed())
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("PATH ~/bin-test"))
+	})
+	It("reports drift even if the tracked package cannot be probed", func() {
+		another := app
+		another.Name = "Unavailable"
+		another.Install = []types.InstallOption{{Provider: "unknown-check"}}
+		another.ConfigFiles = []types.ConfigFile{{Source: path(source), Destination: path(extra)}}
+		track(another)
+		results, _ := agentapi.Status(context.Background(), settings, repo, agentapi.StatusRequest{Names: []string{another.Name}}, func(context.Context, types.AppConfig) (bool, error) { return false, os.ErrPermission })
+		Expect(results).To(HaveLen(1))
+		Expect(results[0].Status).To(Equal("error"))
+		Expect(results[0].ConfigDrift).To(HaveLen(1))
+	})
+	It("does not report drift on a fresh install of the embedded catalog", func() {
+		bundled, err := config.BundledApplications()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bundled).NotTo(BeEmpty())
+		for _, goos := range []string{"linux", "darwin", "windows"} {
+			restoreOS := types.PinCatalogOSForTesting(goos)
+			restorePlatform := types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: goos, Distribution: "ubuntu", Version: "24.04"})
+			DeferCleanup(restoreOS)
+			DeferCleanup(restorePlatform)
+			repo = &toggleFailSetRepo{MockRepository: mocks.NewMockRepository()}
+			settings.ApplicationOverrides = nil
+			for _, entry := range bundled {
+				if entry.IsSupported() {
+					track(entry)
+				}
+			}
+			tracked, err := repo.ListApps()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tracked).NotTo(BeEmpty(), goos)
+			findings := agentapi.ConfigDrift(context.Background(), settings, repo, tracked)
+			for appName, drift := range findings {
+				Expect(drift).To(BeEmpty(), "%s %s", goos, appName)
+			}
+		}
+	})
+	It("guards a later installation even with the same definition", func() {
+		Expect(configure()).To(Succeed())
+		Expect(repo.Set(inventory.ReceiptKey(name), `{"version":"newer","manager":"config"}`)).To(Succeed())
+		Expect(undoLast()).To(MatchError(ContainSubstring("installation")))
+		Expect(read(dest)).To(Equal(after))
+	})
+	It("redacts startup lines in drift and preview", func() {
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EXAMPLE_PASSWORD=unpublished-value"}}}
+		Expect(configure(dry)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring("unpublished-value"))
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("REDACTED"))
+		Expect(out.String()).NotTo(ContainSubstring("unpublished-value"))
+	})
+	It("refuses undo after an edit, even with force", func() {
+		Expect(configure()).To(Succeed())
+		op, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(op).NotTo(BeNil())
+		write(dest, "mine")
+		_, err = manager.UndoOperation(op.ID, true)
+		Expect(err).To(MatchError(ContainSubstring(dest)))
+		Expect(read(dest)).To(Equal("mine"))
+	})
+})

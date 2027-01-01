@@ -371,3 +371,24 @@ var _ = Describe("Runtime logging CLI output", func() {
 		Expect(stderr.String()).To(ContainSubstring("invalid log-level"))
 	})
 })
+
+var _ = Describe("Config apply startup", func() {
+	It("leaves an empty profile untouched on both preview and apply", func(ctx SpecContext) {
+		if runtime.GOOS != "windows" && sdk.NewPrivilegeResolver().Elevated {
+			Skip("an elevated process uses its account home")
+		}
+		home := GinkgoT().TempDir()
+		binary := devex.CLIBinary()
+		_, env := isolatedGoRunEnv(home)
+		for _, args := range [][]string{{"config", "apply", "--dry-run"}, {"config", "apply"}} {
+			command := exec.CommandContext(ctx, binary, args...)
+			command.Env = env
+			data, err := command.CombinedOutput()
+			Expect(err).NotTo(HaveOccurred(), string(data))
+			Expect(string(data)).To(ContainSubstring("0 updated"))
+			entries, err := os.ReadDir(home)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(entries).To(BeEmpty())
+		}
+	})
+})

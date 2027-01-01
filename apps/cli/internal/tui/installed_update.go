@@ -28,8 +28,13 @@ type InstalledUpdate struct {
 	Lines     []string
 	Updated   bool
 	needsSave bool
+	Files     configfiles.Update `json:"-" yaml:"-"`
+	Steps     []HookStep         `json:"-" yaml:"-"`
 	Err       error
 }
+
+// Pending includes ownership handovers and finishing a previously interrupted save.
+func (u InstalledUpdate) Pending() bool { return u.Updated || u.needsSave }
 
 func (u InstalledUpdate) Status() string {
 	if u.Outcome() == OutcomeCanceled {
@@ -125,39 +130,62 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 	return results
 }
 
+// CheckInstalledDefinition explains why a tracked app cannot be updated on its own.
+func CheckInstalledDefinition(repo types.Repository, app types.CrossPlatformApp) error {
+	_, reason, err := readInstalledDefinition(repo, app)
+	if reason != "" {
+		return errors.New(reason)
+	}
+	return err
+}
+
 func installedDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, error) {
+	saved, _, err := readInstalledDefinition(repo, app)
+	return saved, err
+}
+
+// Install skips ineligible applications. Config apply also needs the reason.
+func readInstalledDefinition(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, string, error) {
 	var saved types.CrossPlatformApp
 	if repo == nil {
-		return saved, nil
+		return saved, "datastore unavailable", nil
 	}
 	tracked, err := repo.GetApp(app.Name)
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, err
+		return saved, "", err
 	}
 	if tracked == nil {
-		return saved, nil
+		return saved, "not installed by DevEx", nil
 	}
 	lifecycle, err := repo.Get(lifecycleKey(app.Name))
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, err
+		return saved, "", err
 	}
-	if lifecycle != lifecycleComplete || channels.CheckRefusedChannelSwitch(repo, app) != nil {
-		return saved, nil //nolint:nilerr // a refused switch keeps the saved option; the error isn't a failure
+	if lifecycle != lifecycleComplete {
+		return saved, "last install did not finish", nil
 	}
+	if err := channels.CheckRefusedChannelSwitch(repo, app); err != nil {
+		return saved, err.Error(), nil
+	}
+	return savedForChannel(repo, app)
+}
+
+func savedForChannel(repo types.Repository, app types.CrossPlatformApp) (types.CrossPlatformApp, string, error) {
+	var saved types.CrossPlatformApp
 	data, err := repo.Get(installedDefPrefix + normalizeLookup(app.Name))
 	if err != nil && !strings.Contains(err.Error(), notFoundSubstr) {
-		return saved, err
+		return saved, "", err
 	}
 	if data == "" {
-		return saved, nil
+		return saved, "no saved definition", nil
 	}
 	if err := json.Unmarshal([]byte(data), &saved); err != nil {
-		return types.CrossPlatformApp{}, fmt.Errorf("read installed definition: %w", err)
+		return types.CrossPlatformApp{}, "", fmt.Errorf("read installed definition: %w", err)
 	}
 	if !strings.EqualFold(saved.Name, app.Name) || !saved.IsSupported() || !strings.EqualFold(saved.SelectedChannel(), app.SelectedChannel()) {
-		return types.CrossPlatformApp{}, nil
+		return types.CrossPlatformApp{}, "saved definition does not match the installed channel or platform", nil
 	}
-	return saved, nil
+	return saved, "", nil
 }
 
 func (c *installedChange) prepare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
@@ -167,19 +195,25 @@ func (c *installedChange) prepare(ctx context.Context, repo types.Repository, se
 	return c.compare(ctx, repo, settings, app, preview, dry)
 }
 
+// UpdateRedactor covers values in both the old and the new configuration.
+func UpdateRedactor(settings config.CrossPlatformSettings, saved, app types.CrossPlatformApp) func(string) string {
+	return state.AuditRedactor(struct {
+		Apps    []types.CrossPlatformApp
+		Plugins map[string]map[string]any
+	}{[]types.CrossPlatformApp{saved, app}, settings.Plugins})
+}
+
 // compare applies the changes of app, or only lists them in a dry run.
 func (c *installedChange) compare(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.CrossPlatformApp, preview *HookPreview, dry bool) error {
 	saved, err := installedDefinition(repo, app)
 	if err != nil || saved.Name == "" {
 		return err
 	}
-	c.redact = state.AuditRedactor(struct {
-		Apps    []types.CrossPlatformApp
-		Plugins map[string]map[string]any
-	}{[]types.CrossPlatformApp{saved, app}, settings.Plugins})
+	c.redact = UpdateRedactor(settings, saved, app)
 	old, next := saved.SelectedOption(), app.SelectedOption()
 	files := configfiles.Update{Previous: old.ConfigFiles}
 	result := configfiles.ApplyWithOptions(ctx, app.Name, next.ConfigFiles, dry, c.emit, configfiles.Options{Update: &files, Protected: dotfiles.ProtectedDirs(settings.HomeDir)})
+	c.Files = files
 	if err := errors.Join(result.Changed, files.Err, ctx.Err()); err != nil {
 		return err
 	}
@@ -294,6 +328,8 @@ func (c *installedChange) addStage(ctx context.Context, preview *HookPreview, ho
 
 func (c *installedChange) describeStage(stage string, steps []HookStep) error {
 	for _, step := range steps {
+		step.Stage = stage
+		c.Steps = append(c.Steps, step)
 		if step.Unchanged {
 			continue
 		}
@@ -301,7 +337,6 @@ func (c *installedChange) describeStage(stage string, steps []HookStep) error {
 			return errors.New(c.redact(step.Error))
 		}
 		c.Updated = true
-		step.Stage = stage
 		for _, line := range step.Lines() {
 			c.emit(line)
 		}
@@ -317,6 +352,7 @@ func (c *installedChange) finish(ctx context.Context, repo types.Repository, res
 	}
 	if c.unitsChanged {
 		steps, err := retireOldUnits(ctx, c.saved, preview, dry)
+		c.Steps = append(c.Steps, steps...)
 		for _, step := range steps {
 			c.Updated = true
 			c.emit(step.unitStep().Line(dry))
@@ -365,6 +401,7 @@ func (c *installedChange) removeOld(ctx context.Context, repo types.Repository, 
 	}
 	if dry {
 		steps := collectPreviewSteps(removed, nil, preview.RemovedKeys(), c.redact, c.emit)
+		c.Steps = append(c.Steps, steps...)
 		c.Updated = c.Updated || len(steps) > 0
 		preview.Remove(removed)
 	} else {

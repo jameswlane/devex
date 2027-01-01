@@ -1,0 +1,624 @@
+package undo
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/google/uuid"
+
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
+
+	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
+)
+
+const (
+	configApply = "config-apply"
+	snapshotKey = "snapshot"
+	copyRecord  = "config-files"
+	shellRecord = "shell-lines"
+	unitRecord  = "systemd-units"
+)
+
+type configRepository struct {
+	base string
+	repo types.Repository
+}
+
+var activeRepository atomic.Pointer[configRepository]
+
+// RegisterConfigRepository supplies the CLI's open datastore to every undo
+// entry point, including recovery. Never use it for another configuration.
+func RegisterConfigRepository(base string, repo types.Repository) {
+	activeRepository.Store(&configRepository{base, repo})
+}
+
+type ApplyTarget struct {
+	Name         string
+	Paths, Units []string
+	Shell        bool
+}
+
+type applySnapshot struct {
+	Files       map[string]*appliedFile
+	Records     []appliedRecord
+	Definitions map[string]*appliedValue
+	Receipts    map[string]string
+	Units       map[string]appliedUnits
+	Restoring   bool
+}
+
+type appliedValue struct {
+	Before []byte
+	After  string
+}
+type appliedFile struct {
+	appliedValue
+	Backup     string
+	Shell      *setupundo.Change
+	BlockAfter string
+}
+type appliedRecord struct {
+	Name, Kind string
+	appliedValue
+}
+type appliedUnits struct {
+	Names  []string
+	Before []systemduser.Stopped
+	After  string
+}
+
+func checksum(data []byte) string {
+	if data == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+func digestJSON(value any) string {
+	data, _ := json.Marshal(value)
+	return checksum(data)
+}
+
+func applyReceipt(repo types.Repository, name string) (string, error) {
+	value, err := repo.Get("installed-app-receipt:" + strings.ToLower(strings.TrimSpace(name)))
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		return "", err
+	}
+	return checksum([]byte(value)), nil
+}
+
+func definitionKey(name string) string {
+	return "installed-app-definition:" + strings.ToLower(strings.TrimSpace(name))
+}
+
+func (r appliedRecord) read(home string) ([]byte, error) {
+	if r.Kind != copyRecord && r.Kind != shellRecord && r.Kind != unitRecord {
+		return nil, errors.New("unknown application record")
+	}
+	var data json.RawMessage
+	_, err := records.Load(home, records.Dir(home, r.Kind), r.Name, &data)
+	return data, err
+}
+
+func (s *applySnapshot) captureRecords(home string, repo types.Repository) error {
+	apps, err := repo.ListApps()
+	if err != nil {
+		return err
+	}
+	// Removing a shared line or unit can transfer it to any tracked application.
+	for _, app := range apps {
+		for _, kind := range []string{copyRecord, shellRecord, unitRecord} {
+			if kind == copyRecord && s.Definitions[app.Name] == nil {
+				continue
+			}
+			r := appliedRecord{Name: app.Name, Kind: kind}
+			r.Before, err = r.read(home)
+			if err != nil {
+				return err
+			}
+			s.Records = append(s.Records, r)
+		}
+	}
+	return nil
+}
+
+func (s *applySnapshot) captureShell(home string) error {
+	for _, path := range setupundo.ShellRCPaths(home) {
+		// A declared whole-file copy of an rc file must still be guarded as a copy.
+		if s.Files[path] != nil {
+			continue
+		}
+		target, err := filepath.EvalSymlinks(path)
+		if errors.Is(err, os.ErrNotExist) {
+			target = path
+		} else if err != nil {
+			return err
+		}
+		if rel, err := filepath.Rel(home, target); err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("startup file outside home: %s", target)
+		}
+		exists, entries, err := managed.Read(path)
+		if err != nil {
+			return err
+		}
+		s.Files[target] = &appliedFile{Shell: &setupundo.Change{Kind: setupundo.KindShellRC, Path: path, Target: target, Existed: exists, Entries: entries}}
+	}
+	return nil
+}
+
+func (u appliedUnits) deactivate(ctx context.Context, name string, dry bool) ([]systemduser.Stopped, error) {
+	units, err := systemduser.Recorded(name)
+	if err != nil {
+		return nil, err
+	}
+	keep := slices.DeleteFunc(units, func(unit string) bool { return slices.Contains(u.Names, unit) })
+	_, stopped, err := systemduser.Deactivate(ctx, name, systemduser.RetireOptions{Keep: keep}, systemduser.Options{Dry: dry, PreserveRecord: true})
+	return stopped, err
+}
+
+func (s *applySnapshot) capture(ctx context.Context, home string, repo types.Repository, targets []ApplyTarget) error {
+	s.Files = map[string]*appliedFile{}
+	s.Definitions = map[string]*appliedValue{}
+	s.Receipts = map[string]string{}
+	s.Units = map[string]appliedUnits{}
+	for _, target := range targets {
+		if err := s.captureApp(ctx, repo, target); err != nil {
+			return err
+		}
+	}
+	return s.captureFiles(home, repo, targets)
+}
+
+func (s *applySnapshot) captureApp(ctx context.Context, repo types.Repository, target ApplyTarget) error {
+	data, err := repo.Get(definitionKey(target.Name))
+	if err != nil {
+		return err
+	}
+	s.Definitions[target.Name] = &appliedValue{Before: []byte(data)}
+	s.Receipts[target.Name], err = applyReceipt(repo, target.Name)
+	if err != nil {
+		return err
+	}
+	for _, path := range target.Paths {
+		s.Files[path] = &appliedFile{}
+	}
+	if len(target.Units) > 0 {
+		u := appliedUnits{Names: target.Units}
+		u.Before, err = u.deactivate(ctx, target.Name, true)
+		if err != nil {
+			return err
+		}
+		s.Units[target.Name] = u
+	}
+	return nil
+}
+
+func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets []ApplyTarget) error {
+	if slices.ContainsFunc(targets, func(t ApplyTarget) bool { return t.Shell }) {
+		if err := s.captureShell(home); err != nil {
+			return err
+		}
+	}
+	if err := s.captureRecords(home, repo); err != nil {
+		return err
+	}
+	return configfiles.WithDestinations(dotfiles.ProtectedDirs(home), func(d configfiles.Destinations) error {
+		for path, f := range s.Files {
+			data, err := d.Read(path)
+			if err != nil {
+				return fmt.Errorf("snapshot %s: %w", path, err)
+			}
+			f.Before = data
+		}
+		return nil
+	})
+}
+
+// BeginConfigApply records an unfinished operation before any file changes.
+// The caller holds the configuration lock through the returned finish call.
+func (um *UndoManager) BeginConfigApply(ctx context.Context, repo types.Repository, targets []ApplyTarget) (func() error, error) {
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	var s applySnapshot
+	if err := s.capture(ctx, home, repo, targets); err != nil {
+		return nil, err
+	}
+	id := uuid.NewString()
+	dir := records.Dir(home, configApply)
+	if err := records.Save(home, dir, id, s); err != nil {
+		return nil, err
+	}
+	ts := now()
+	op := &UndoOperation{ID: configApply + "-" + ts.Format("20060102-150405"), Operation: configApply, Description: "Apply application configuration", Timestamp: ts, CanUndo: true, CannotUndo: "config apply did not finish; its changes cannot be verified", Metadata: map[string]any{snapshotKey: id}}
+	if err := um.saveToHistory(op); err != nil {
+		return nil, errors.Join(fmt.Errorf("save undo history: %w", err), records.Remove(home, dir, id))
+	}
+	return func() error {
+		changed, err := s.complete(context.WithoutCancel(ctx), home, repo)
+		if err != nil {
+			return err
+		}
+		if changed {
+			if err := records.Save(home, dir, id, s); err != nil {
+				return err
+			}
+		} else if err := records.Remove(home, dir, id); err != nil {
+			return err
+		}
+		return um.finishApply(home, op.ID, changed)
+	}, nil
+}
+
+func (um *UndoManager) finishApply(home, id string, changed bool) error {
+	release, err := um.lockHistory()
+	if err != nil {
+		return err
+	}
+	defer release()
+	history, err := um.getHistory()
+	if err != nil {
+		return err
+	}
+	keep := map[string]bool{}
+	found := false
+	for _, op := range history.Operations {
+		if op.ID == id {
+			op.CanUndo, op.CannotUndo = changed, ""
+			found = true
+		}
+		if key, ok := op.Metadata[snapshotKey].(string); ok && op.Operation == configApply {
+			keep[fmt.Sprintf("%x.json", sha256.Sum256([]byte(key)))] = true
+		}
+	}
+	if !found {
+		return errors.New("config apply is missing from undo history")
+	}
+	if err := um.saveHistory(history); err != nil {
+		return err
+	}
+	return pruneSnapshots(home, keep)
+}
+
+func pruneSnapshots(home string, keep map[string]bool) error {
+	dir := records.Dir(home, configApply)
+	base, rel := filepath.Dir(dir), filepath.Base(dir)
+	if child, err := filepath.Rel(home, dir); err == nil && filepath.IsLocal(child) {
+		base, rel = home, child
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	root, err := parent.OpenRoot(rel)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	files, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if len(file.Name()) == sha256.Size*2+len(".json") && strings.HasSuffix(file.Name(), ".json") && !keep[file.Name()] {
+			if err := root.Remove(file.Name()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *applySnapshot) complete(ctx context.Context, home string, repo types.Repository) (bool, error) {
+	changed := false
+	for name, v := range s.Definitions {
+		data, err := repo.Get(definitionKey(name))
+		if err != nil {
+			return false, err
+		}
+		v.After = checksum([]byte(data))
+		changed = changed || v.After != checksum(v.Before)
+	}
+	for name, u := range s.Units {
+		state, err := u.deactivate(ctx, name, true)
+		if err != nil {
+			return false, err
+		}
+		u.After = digestJSON(state)
+		changed = changed || u.After != digestJSON(u.Before)
+		s.Units[name] = u
+	}
+	if err := s.finishRecords(home); err != nil {
+		return false, err
+	}
+	err := configfiles.WithDestinations(dotfiles.ProtectedDirs(home), s.finishFiles)
+	return changed || len(s.Files) > 0 || slices.ContainsFunc(s.Records, func(r appliedRecord) bool { return checksum(r.Before) != r.After }), err
+}
+
+func (s *applySnapshot) finishFiles(d configfiles.Destinations) error {
+	for path, f := range s.Files {
+		data, err := d.Read(path)
+		if err != nil {
+			return err
+		}
+		f.After = checksum(data)
+		if f.After == checksum(f.Before) {
+			delete(s.Files, path)
+			continue
+		}
+		if f.Shell != nil {
+			f.BlockAfter, err = f.shellDigest()
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *applySnapshot) finishRecords(home string) error {
+	kept := s.Records[:0]
+	for _, r := range s.Records {
+		data, err := r.read(home)
+		if err != nil {
+			return err
+		}
+		r.After = checksum(data)
+		if r.After == checksum(r.Before) && s.Definitions[r.Name] == nil {
+			continue
+		}
+		kept = append(kept, r)
+		if r.Kind == copyRecord && r.After != "" {
+			if err := s.findBackups(data, r.Before); err != nil {
+				return err
+			}
+		}
+	}
+	s.Records = kept
+	return nil
+}
+
+func (s *applySnapshot) findBackups(data, before []byte) error {
+	var current, old configfiles.Result
+	if err := json.Unmarshal(data, &current); err != nil {
+		return err
+	}
+	if before != nil {
+		if err := json.Unmarshal(before, &old); err != nil {
+			return err
+		}
+	}
+	if current.Pending != nil {
+		current.Files = append(current.Files, *current.Pending)
+	}
+	for _, file := range current.Files {
+		f := s.Files[file.Destination]
+		if f != nil && file.Backup != "" && !slices.ContainsFunc(old.Files, func(prev configfiles.File) bool { return prev.Backup == file.Backup }) {
+			f.Backup = file.Backup
+		}
+	}
+	return nil
+}
+
+func (f appliedFile) shellDigest() (string, error) {
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return "", err
+	}
+	if f.Shell.Kind != setupundo.KindShellRC || !slices.Contains(setupundo.ShellRCPaths(home), f.Shell.Path) {
+		return "", errors.New("invalid startup file in config apply snapshot")
+	}
+	target, err := filepath.EvalSymlinks(f.Shell.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if target != f.Shell.Target {
+		return "", changedSince(f.Shell.Path)
+	}
+	_, entries, err := managed.Read(f.Shell.Path)
+	return digestJSON(entries), err
+}
+
+func changedSince(path string) error {
+	return fmt.Errorf("%s changed since config apply; nothing was undone", path)
+}
+
+func (v appliedValue) accepts(current []byte, retry bool) bool {
+	hash := checksum(current)
+	return hash == v.After || (retry && hash == checksum(v.Before))
+}
+
+func (s *applySnapshot) checkFiles(d configfiles.Destinations) error {
+	for path, f := range s.Files {
+		data, err := d.Read(path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if f.Shell != nil {
+			if err := f.checkBlock(path, data, s.Restoring); err != nil {
+				return err
+			}
+			continue
+		}
+		if !f.accepts(data, s.Restoring) {
+			return changedSince(path)
+		}
+		if f.Backup != "" && checksum(data) != checksum(f.Before) {
+			backup, err := d.Read(f.Backup)
+			if err != nil || backup == nil || checksum(backup) != checksum(f.Before) {
+				return changedSince(f.Backup)
+			}
+		}
+	}
+	return nil
+}
+
+func (f appliedFile) checkBlock(path string, data []byte, retry bool) error {
+	block, err := f.shellDigest()
+	if err != nil {
+		return err
+	}
+	if block == f.BlockAfter || retry && (block == digestJSON(f.Shell.Entries) || checksum(data) == checksum(f.Before)) {
+		return nil
+	}
+	return changedSince(path)
+}
+
+func (s *applySnapshot) check(home string, repo types.Repository) error {
+	for name, v := range s.Definitions {
+		app, err := repo.GetApp(name)
+		receipt, receiptErr := applyReceipt(repo, name)
+		if err != nil || app == nil || receiptErr != nil || receipt != s.Receipts[name] {
+			return changedSince(name + " installation")
+		}
+		data, err := repo.Get(definitionKey(name))
+		if err != nil || !v.accepts([]byte(data), s.Restoring) {
+			return changedSince(name + " saved definition")
+		}
+		lifecycle, err := repo.Get("installed-app-lifecycle:" + strings.ToLower(strings.TrimSpace(name)))
+		if err != nil || lifecycle != "complete" {
+			return changedSince(name + " install state")
+		}
+	}
+	for _, r := range s.Records {
+		data, err := r.read(home)
+		if err != nil || !r.accepts(data, s.Restoring) {
+			return changedSince(r.Name + " " + r.Kind + " record")
+		}
+	}
+	if s.Restoring {
+		return nil
+	}
+	return s.checkUnits()
+}
+
+func (s *applySnapshot) checkUnits() error {
+	for name, u := range s.Units {
+		current, err := u.deactivate(context.Background(), name, true)
+		if err != nil {
+			return err
+		}
+		if digestJSON(current) != u.After {
+			return changedSince(name + " systemd user units")
+		}
+	}
+	return nil
+}
+
+func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
+	active := activeRepository.Load()
+	if active == nil || active.base != um.baseDir {
+		return errors.New("config apply undo requires the installation datastore")
+	}
+	home, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	id, _ := op.Metadata[snapshotKey].(string)
+	var s applySnapshot
+	dir := records.Dir(home, configApply)
+	found, err := records.Load(home, dir, id, &s)
+	if err != nil {
+		return err
+	}
+	if !found || id == "" || len(s.Definitions) == 0 {
+		return errors.New("missing config apply snapshot")
+	}
+	if err := s.check(home, active.repo); err != nil {
+		return err
+	}
+	return configfiles.WithDestinations(dotfiles.ProtectedDirs(home), func(d configfiles.Destinations) error {
+		if err := s.checkFiles(d); err != nil {
+			return err
+		}
+		s.Restoring = true
+		if err := records.Save(home, dir, id, s); err != nil {
+			return err
+		}
+		return s.restore(home, active.repo, d)
+	})
+}
+
+func (s *applySnapshot) restore(home string, repo types.Repository, d configfiles.Destinations) error {
+	ctx := context.Background()
+	for name, u := range s.Units {
+		if _, err := u.deactivate(ctx, name, false); err != nil {
+			return err
+		}
+	}
+	for path, f := range s.Files {
+		if err := f.restore(ctx, path, d); err != nil {
+			return err
+		}
+	}
+	for _, r := range s.Records {
+		if err := r.restore(home); err != nil {
+			return err
+		}
+	}
+	for name, u := range s.Units {
+		if err := systemduser.Reactivate(ctx, name, u.Before); err != nil {
+			return err
+		}
+	}
+	for name, v := range s.Definitions {
+		if checksum(v.Before) != v.After {
+			if err := repo.Set(definitionKey(name), string(v.Before)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (r appliedRecord) restore(home string) error {
+	dir := records.Dir(home, r.Kind)
+	if checksum(r.Before) == r.After {
+		return nil
+	}
+	if r.Before == nil {
+		return records.Remove(home, dir, r.Name)
+	}
+	return records.Save(home, dir, r.Name, json.RawMessage(r.Before))
+}
+
+func (f appliedFile) restore(ctx context.Context, path string, d configfiles.Destinations) error {
+	current, err := d.Read(path)
+	if err != nil || checksum(current) == checksum(f.Before) {
+		return err
+	}
+	if checksum(current) == f.After {
+		return d.Restore(path, f.Backup, f.Before, current)
+	}
+	if f.Shell == nil {
+		return changedSince(path)
+	}
+	block, err := f.shellDigest()
+	if err != nil || block == digestJSON(f.Shell.Entries) {
+		return err
+	}
+	if block != f.BlockAfter {
+		return changedSince(path)
+	}
+	_, err = restoreSetupChanges(ctx, []setupundo.Change{*f.Shell})
+	return err
+}

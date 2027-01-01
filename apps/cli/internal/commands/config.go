@@ -103,6 +103,7 @@ Examples:
 	}
 
 	// Add subcommands
+	cmd.AddCommand(newConfigApplyCmd(repo, settings))
 	cmd.AddCommand(newConfigShowCmd(settings, getPluginBootstrap))
 	cmd.AddCommand(newConfigEffectiveCmd(settings))
 	cmd.AddCommand(newConfigEditCmd(settings))

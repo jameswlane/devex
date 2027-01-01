@@ -66,6 +66,8 @@ func (unavailableError) Unwrap() error   { return ErrUnavailable }
 type Options struct {
 	// Dry only returns the steps and changes nothing.
 	Dry bool `json:"dry,omitempty"`
+	// PreserveRecord leaves record restoration to a configuration snapshot.
+	PreserveRecord bool `json:"preserve_record,omitempty"`
 	// Deactivated is for steps after a Deactivate that was a dry run too.
 	Deactivated bool `json:"deactivated,omitempty"`
 }
@@ -269,6 +271,7 @@ func perform(ctx context.Context, req request) (response, error) {
 		return response{}, err
 	}
 	s.deactivated = req.Deactivated
+	s.preserveRecord = req.PreserveRecord
 	var result response
 	switch req.Action {
 	case actApply:

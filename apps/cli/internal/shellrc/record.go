@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+
+	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
@@ -318,4 +321,45 @@ func (a Actions) DropsEntries(next Actions) (bool, error) {
 		return false, err
 	}
 	return !a.without(next, home).Empty(), nil
+}
+
+// Inspect compares only lines DevEx owns. Directory records predate per-shell
+// ownership, so a guard in any supported startup file accounts for a directory.
+func (a Actions) Inspect(ctx context.Context, report func(path, entry string, edited bool, err error)) error {
+	home, err := userHome()
+	if err != nil {
+		return err
+	}
+	found := map[string]bool{}
+	for _, shell := range shells {
+		if len(a.Init[shell])+len(a.Dirs) == 0 {
+			continue
+		}
+		path := startupFile(home, shell)
+		_, entries, err := managed.Read(path)
+		if err != nil {
+			report(path, "", false, err)
+			continue
+		}
+		for _, entry := range a.Init[shell] {
+			if !hasEntry(entries, entry) {
+				alias := strings.HasPrefix(entry, "alias ") || strings.HasPrefix(entry, "abbr ")
+				report(path, entry, alias && managed.Conflicts(strings.Join(entries, "\n"), entry), nil)
+			}
+		}
+		for _, dir := range a.Dirs {
+			forms := actionEntries(Actions{Dirs: []string{dir}}, shell, home)
+			found[dir] = found[dir] || slices.ContainsFunc(forms, func(line string) bool { return hasEntry(entries, line) })
+		}
+	}
+	for _, dir := range a.Dirs {
+		if !found[dir] {
+			report(startupFile(home, SelectedShell(ctx)), "PATH "+dir, false, nil)
+		}
+	}
+	return nil
+}
+
+func hasEntry(entries []string, want string) bool {
+	return slices.ContainsFunc(entries, func(line string) bool { return EntryKey(line) == EntryKey(want) })
 }
