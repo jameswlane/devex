@@ -72,8 +72,10 @@ type appliedValue struct {
 }
 type appliedFile struct {
 	appliedValue
-	Mode   os.FileMode
-	Backup string
+	Mode os.FileMode
+	// Backup holds the file as it was before, so that undo can move it back.
+	Backup  string
+	backups []string
 }
 type appliedShell struct {
 	Change setupundo.Change
@@ -157,12 +159,6 @@ func (u appliedUnits) deactivate(ctx context.Context, name string, dry bool) ([]
 	keep := slices.DeleteFunc(units, func(unit string) bool { return slices.Contains(u.Names, unit) })
 	_, stopped, err := systemduser.Deactivate(ctx, name, systemduser.RetireOptions{Keep: keep}, systemduser.Options{Dry: dry, PreserveRecord: true})
 	return stopped, err
-}
-
-// idle means that no unit has to be enabled or started again. Without a user
-// systemd there is nothing left to do then: the next one reads the files afresh.
-func (u appliedUnits) idle() bool {
-	return !slices.ContainsFunc(u.Before, func(unit systemduser.Stopped) bool { return unit.Stopped || unit.Disabled })
 }
 
 func (s *applySnapshot) capture(ctx context.Context, home string, repo types.Repository, targets []ApplyTarget) error {
@@ -382,6 +378,17 @@ func (s *applySnapshot) finishFiles(d configfiles.Destinations) error {
 		f.After = checksum(data)
 		if f.After == checksum(f.Before) {
 			delete(s.Files, path)
+			continue
+		}
+		// When two applications wrote the file, one backup holds the copy of the other.
+		for _, backup := range f.backups {
+			data, err := d.Read(backup)
+			if err != nil {
+				return err
+			}
+			if data != nil && f.Before != nil && checksum(data) == checksum(f.Before) {
+				f.Backup = backup
+			}
 		}
 	}
 	return nil
@@ -425,7 +432,7 @@ func (s *applySnapshot) findBackups(data, before []byte) error {
 	for _, file := range current.Files {
 		f := s.Files[file.Destination]
 		if f != nil && file.Backup != "" && !slices.ContainsFunc(old.Files, func(prev configfiles.File) bool { return prev.Backup == file.Backup }) {
-			f.Backup = file.Backup
+			f.backups = append(f.backups, file.Backup)
 		}
 	}
 	return nil
@@ -620,7 +627,7 @@ func (s *applySnapshot) restore(home string, repo types.Repository, d configfile
 		}
 	}
 	for name, u := range s.Units {
-		if err := systemduser.Restore(ctx, name, u.Before); err != nil && (!u.idle() || !errors.Is(err, systemduser.ErrUnavailable)) {
+		if err := systemduser.Restore(ctx, name, u.Before); err != nil {
 			return err
 		}
 	}

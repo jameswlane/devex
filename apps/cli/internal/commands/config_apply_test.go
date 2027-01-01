@@ -375,6 +375,27 @@ var _ = Describe("Config apply", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(record.Pending).To(BeNil())
 	}, Entry("that only moved the original away", false), Entry("that had written the copy", true))
+	DescribeTable("can undo an apply in which two applications wrote the same file", func(original string) {
+		const other, shared = "Other", "shared.cfg"
+		second := app
+		second.Name, second.ConfigFiles = other, nil
+		track(second)
+		write("other.txt", "from the other")
+		if original != "" {
+			write(shared, original)
+		}
+		settings.ApplicationOverrides[0].ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path(source), Destination: path(shared)})
+		settings.ApplicationOverrides[1].ConfigFiles = []types.ConfigFile{{Source: path("other.txt"), Destination: path(shared)}}
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(shared)).To(BeElementOf(after, "from the other"))
+		Expect(undoLast()).To(Succeed(), out.String())
+		if original == "" {
+			Expect(path(shared)).NotTo(BeAnExistingFile())
+		} else {
+			Expect(read(shared)).To(Equal(original))
+		}
+		Expect(read(dest)).To(Equal(before))
+	}, Entry("that did not exist", ""), Entry("that the user had", "my own"))
 	It("undoes two applies, the later one first", func() {
 		Expect(configure()).To(Succeed())
 		write(source, "third copy")
@@ -550,22 +571,23 @@ var _ = Describe("Config apply", func() {
 		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o644)), "systemd's own mode, not that of a private copy")
 		Expect(fake.State(unit)).To(Equal("enabled active"))
 	})
-	It("undoes a unit file while no user systemd runs", func() {
+	It("undoes a unit file while no user systemd runs, and leaves the unit enabled", func() {
 		fake := testhelper.FakeSystemctl(GinkgoT())
 		const unit = "offline.service"
-		const definition = "[Service]\nExecStart=/bin/sleep 1\n"
+		const definition = "[Service]\nExecStart=/bin/sleep 1\n[Install]\nWantedBy=default.target\n"
 		installed := ".config/systemd/user/" + unit
 		off := false
 		write(unit, definition)
-		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: unit, Source: path(unit), Enable: &off, Now: &off}}}
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: unit, Source: path(unit), Now: &off}}}
 		Expect(configure()).To(Succeed(), out.String())
-		Expect(fake.State(unit)).To(BeEmpty())
-		fake.Set(GinkgoT(), "off", "")
 		write(unit, strings.ReplaceAll(definition, "sleep 1", "sleep 2"))
-		applied := configure()
-		Expect(read(installed)).To(ContainSubstring("sleep 2"), "%v %s", applied, out.String())
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(installed)).To(ContainSubstring("sleep 2"))
+		Expect(fake.State(unit)).To(Equal("enabled"))
+		fake.Set(GinkgoT(), "off", "")
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(installed)).To(Equal(definition))
+		Expect(fake.State(unit)).To(Equal("enabled"))
 	})
 	It("writes audit events without a resumable run", func() {
 		dbPath := path("audit.db")

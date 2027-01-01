@@ -91,7 +91,7 @@ devex config apply [app...] [flags]
 - **Without application names:** Checks every installed application that your configuration still defines and prints `Skipped <app>: <reason>` for any application it cannot update (for example, an unfinished install, a missing saved definition, an unavailable recorded channel, or an application removed from the active `applications:` list).
 - **With application names:** Checks every named application first and refuses the whole request without changing anything if any of them cannot be updated.
 - **Installed channel:** Always uses the channel DevEx installed the application with, so a changed `channels:` or `stack:` preference never switches channels.
-- **Edited or deleted files:** Keeps configuration copies and systemd user unit files you edited or deleted. DevEx copies files and does not link them.
+- **Edited or deleted files:** Keeps configuration copies you edited or deleted, and systemd user unit files you edited. It installs a deleted unit file again. DevEx copies files and does not link them.
 - **Copy failures:** Fails the command if a configuration file cannot be copied (unlike `devex install`, which only warns for package-backed applications).
 - **Undo:** `devex undo` (or `devex config undo last`) reverses the last apply if nothing it touched changed since. See [Configuration apply undo](/docs/cli-reference/recovery#configuration-apply-config-apply).
 

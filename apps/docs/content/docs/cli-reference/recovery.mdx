@@ -264,6 +264,8 @@ Running `devex undo` (or `devex config undo last`) without an ID never skips suc
 
 Before changing anything, undo checks every file (and backup), DevEx startup block, systemd user unit, application record, and saved definition touched by the apply. If any of them changed since the apply, undo refuses and changes nothing, even with `--force`. Lines outside the DevEx block in a startup file may change and are kept. If a `config apply` did not finish, undo refuses to skip past it.
 
+For this, DevEx keeps the earlier contents of the files it replaced in a private snapshot in its state folder (`config-apply/`). `devex undo --list` never prints them. The next `devex config apply` removes the snapshots of operations you already undid.
+
 ### Custom Template Undo
 
 `devex undo` reverses `devex template custom create`, `install`, `update`, and `remove` without changing your configuration or other templates.
