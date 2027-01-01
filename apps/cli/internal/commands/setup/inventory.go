@@ -61,6 +61,8 @@ func (m *SetupModel) renderChangeInventory() string {
 		title   string
 	}{
 		{tui.OutcomeInstalled, "Installed"},
+		{tui.OutcomeRestartNeeded, "Restart needed"},
+		{tui.OutcomeAdministratorRequired, "Administrator rights needed"},
 		{tui.OutcomeUpdated, "Updated"},
 		{tui.OutcomeSkipped, "Already installed, skipped"},
 		{tui.OutcomeFailed, "Failed"},

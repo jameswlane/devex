@@ -345,7 +345,7 @@ func (m *SetupModel) succeededHarnessIDs() []string {
 			continue
 		}
 		// Only an agent this run installed or found installed gets configured.
-		if outcome := recorded[app.Name]; outcome != tui.OutcomeInstalled && outcome != tui.OutcomeSkipped {
+		if outcome := recorded[app.Name]; !outcome.Installed() && outcome != tui.OutcomeSkipped {
 			continue
 		}
 		ids = append(ids, id)

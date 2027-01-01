@@ -552,17 +552,7 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 	ctx = context.WithValue(ctx, confirmedChangesKey{}, approved)
 	if snapshot.Policy.RollbackOnFailure {
 		fmt.Fprintln(errOut, rollbackEnabledNotice)
-		err := runRollbackBatch(ctx, errOut, snapshot.Roots, repo, settings, provider)
-		if observe != nil {
-			status := "installed"
-			if err != nil {
-				status = "failed"
-			}
-			for _, app := range snapshot.Roots {
-				observe(app.Name, status, err)
-			}
-		}
-		return err
+		return runObservedRollback(ctx, errOut, snapshot.Roots, repo, settings, provider, observe)
 	}
 	// A confirmed install always runs the plain lifecycle, never the TUI, and never switches channels.
 	return runPlainInstallObserved(ctx, out, snapshot.Roots, repo, settings, provider, observe, false)
@@ -639,7 +629,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return fmt.Errorf("installation failed: %w", err)
 	}
 
-	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome == tui.OutcomeInstalled }) {
+	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome.Installed() }) {
 		return nil
 	}
 	// Switch to zsh as the final step (after all installations are complete)

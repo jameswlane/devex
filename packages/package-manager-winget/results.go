@@ -63,12 +63,75 @@ func wingetRestart(err error) bool {
 	return ok && (code == hrRestartToFinish || code == hrRestartInitiated)
 }
 
+func studioRestart(result *sdk.Result) {
+	restartNotice(result.Item)
+	result.Data = []byte(`{"restart_required":true}`)
+}
+
+func studioRefusals(items []WingetItem, err error) []sdk.Result {
+	var auth *sdk.AuthorizationError
+	if !errors.As(err, &auth) {
+		return nil
+	}
+	var results []sdk.Result
+	for _, item := range items {
+		if item.VisualStudio != nil {
+			results = append(results, studioFailure(item, err))
+		}
+	}
+	return results
+}
+
+func studioFailure(item WingetItem, err error) sdk.Result {
+	result := sdk.Result{Item: item.itemID(), Status: sdk.StatusFailed, Error: err.Error()}
+	code, _ := hresult(err)
+	var auth *sdk.AuthorizationError
+	switch {
+	case errors.As(err, &auth), code == hrCommandRequiresAdmin, code == 740, code == hrElevationCancelled:
+		result.Data = []byte(`{"reason":"administrator_rights"}`)
+	case code == hrInstallCancelledByUser, code == 1602, code == 5004, code == 0xC000013A:
+		result.Data = []byte(`{"reason":"cancelled"}`)
+	}
+	return result
+}
+
+func explainStudioWinget(id string, err error) error {
+	code, _ := hresult(err)
+	switch code {
+	case 0x8A150107:
+		return fmt.Errorf("winget could not download %s. Check the network connection: %w", id, err)
+	case hrBlockedByPolicy:
+		return fmt.Errorf("winget could not install %s. Check policy and Visual Studio Installer logs in %%TEMP%%\\dd_*.log for failed installer checks: %w", id, err)
+	}
+	return explain(sdk.CommandInstall, id, "machine", err)
+}
+
+// https://learn.microsoft.com/visualstudio/install/use-command-line-parameters-to-install-visual-studio#error-codes
+var setupReasons = map[uint32]string{
+	1602:       "installation cancelled",
+	5004:       "installation cancelled",
+	0xC000013A: "installation cancelled because the installer closed",
+	1001:       "another installation is running",
+	1618:       "another installation is running",
+	1003:       "Visual Studio is in use. Close it and retry",
+	8006:       "Visual Studio is in use. Close it and retry",
+	5003:       "download failed. Check the network connection",
+	0xC0005291: "download failed. Check the network connection",
+	5005:       "invalid installer arguments",
+	5007:       "this computer does not meet the requirements",
+	8001:       "Arm machine check failed",
+	8002:       "background download precheck failed",
+	8003:       "a selected component is out of support",
+	8004:       "target directory check failed",
+	8005:       "source payload verification failed",
+	8010:       "unsupported operating system. Check the Visual Studio system requirements",
+}
+
 func setupResult(err error) (bool, error) {
 	code, ok := hresult(err)
 	if !ok {
 		return false, err
 	}
-	var reason string
 	switch code {
 	case 3010, 1641:
 		return true, nil
@@ -76,15 +139,10 @@ func setupResult(err error) (bool, error) {
 		return false, sdk.NewAuthorizationRequiredError(visualStudioAdmin, err)
 	case hrElevationCancelled:
 		return false, sdk.NewAuthorizationDeniedError("Windows elevation was declined for Visual Studio", sdk.ExitStatus(err), err)
-	case 1602, 5004:
-		reason = "installation cancelled"
-	case 1001, 1618:
-		reason = "another installation is running"
-	case 1003, 8006:
-		reason = "Visual Studio is in use. Close it and retry"
-	case 5007, 8010:
-		reason = "this computer does not meet the requirements"
-	default:
+	}
+
+	reason := setupReasons[code]
+	if reason == "" {
 		reason = `check the logs in %TEMP%\dd_*.log`
 	}
 	return false, fmt.Errorf("setup.exe for Visual Studio failed with code %d: %s: %w", code, reason, err)

@@ -534,6 +534,7 @@ func runUninstall(ctx context.Context, apps []string, category string, all bool,
 
 // uninstallExecution selects what executeUninstall does for resolved applications.
 type uninstallExecution struct {
+	restartNeeded                                               func(string)
 	category                                                    string
 	dryRun, force, keepConfig, keepData, removeOrphans, cascade bool
 	backup, stopServices, cleanupSystem, removeDockerData       bool
@@ -803,10 +804,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		} else if !noPlugin && (installed || target.structured || app.HasProviderSources()) {
 			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
+		restart := false
+		if target.visualStudio() {
+			restart, err = installers.StudioChange(uninstallResp, app.Name, err)
+		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {
 			var manual *sdk.ManualRemovalRequiredError
-			if errors.As(err, &manual) {
+			if outcome := tui.ChangeFailure(err); outcome != tui.OutcomeFailed {
+				fmt.Fprintln(out, outcome.FailureMessage(app.Name, err))
+			} else if errors.As(err, &manual) {
 				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
 			} else {
 				fmt.Printf("  %s Failed to uninstall: %v\n", red("❌"), err)
@@ -859,7 +866,14 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		removed[strings.ToLower(app.Name)] = true
 		if installed {
 			success++
-			fmt.Printf("  %s Successfully uninstalled\n", green("✅"))
+			if restart {
+				fmt.Fprintln(out, tui.RestartMessage(app.Name))
+				if opts.restartNeeded != nil {
+					opts.restartNeeded(app.Name)
+				}
+			} else {
+				fmt.Printf("  %s Successfully uninstalled\n", green("✅"))
+			}
 		} else {
 			skipped++
 			if target.configures() {

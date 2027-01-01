@@ -1524,6 +1524,36 @@ func (r *recordingProviderItemInstaller) UninstallItem(_ context.Context, appNam
 }
 
 var _ = Describe("structured uninstall presence", func() {
+	DescribeTable("shows distinct Visual Studio uninstall results", func(data, label string, failed bool) {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		repo := mocks.NewMockRepository()
+		const pkg = "Microsoft.VisualStudio.Community"
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "IDE"}, InstallMethod: "winget", InstallScope: "system",
+			Packages: []string{pkg}, ProviderConfig: map[string]any{"packages": []string{pkg}, "visual_studio": map[string]any{"components": []string{"android"}}},
+		})).To(Succeed())
+		result := sdk.Result{Item: "IDE", Status: sdk.StatusRemoved, Data: []byte(data)}
+		if failed {
+			result.Status = sdk.StatusFailed
+			result.Error = "installer stopped"
+		}
+		recorder := &recordingProviderItemInstaller{installedPackage: pkg, uninstallResp: sdk.Response{Results: []sdk.Result{result}}}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return recorder }))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "IDE", "--force", "--backup=false", "--keep-config", "--keep-data"})
+		err := cmd.Execute()
+		Expect(out.String()).To(ContainSubstring(label+" IDE:"), "%v", err)
+		Expect(err != nil).To(Equal(failed))
+		_, err = repo.GetApp("IDE")
+		Expect(err == nil).To(Equal(failed))
+	}, Entry("restart", `{"restart_required":true}`, "restart needed", false),
+		Entry("cancelled", `{"reason":"cancelled"}`, "cancelled", true),
+		Entry("admin", `{"reason":"administrator_rights"}`, "administrator rights needed", true))
+
 	It("keeps the record and aborts before removal on a probe error", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
