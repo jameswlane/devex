@@ -83,6 +83,47 @@ The checksum file is fetched before the download. It can't be fetched with
 `--offline`, so an item with `checksum_url` needs a connection even when the
 artifact is in the cache.
 
+`devex upgrade` fetches the checksum file again and compares it with the
+checksum recorded at install. When they match, it downloads and changes nothing.
+When the file lists another checksum, it installs the new release. An item that
+also has a `sha256` is fixed to that file, so its upgrade follows the catalog
+only.
+
+### Vendors with and without a checksum file
+
+The address in `url` must end in the file name that the checksum file lists.
+
+JetBrains publishes `<url>.sha256` for each release of the Toolbox App. The
+address without a version has no file name, so the configuration names a version:
+
+```yaml
+install:
+  - provider: curlpipe
+    platforms: [linux/amd64]
+    curlpipe:
+      url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612.tar.gz
+      destination: /opt/jetbrains-toolbox
+      extract_path: jetbrains-toolbox-3.10.2.90612
+      installed_binary: /opt/jetbrains-toolbox/bin/jetbrains-toolbox
+      verification:
+        policy: required
+        checksum_url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612.tar.gz.sha256
+```
+
+Zoom publishes no checksum file and no detached signature for its `.deb`. Its
+latest release can be installed, but not checked:
+
+```yaml
+install:
+  - provider: deb
+    platforms: [debian/amd64, ubuntu/amd64]
+    deb:
+      packages: [zoom]
+      url: https://zoom.us/client/latest/zoom_amd64.deb
+```
+
+To check it, use the address of one version with a `sha256` you made yourself.
+
 ## Built-in keys
 
 DevEx also compiles in a few vendor release keys. When `public_key` is omitted
@@ -166,11 +207,15 @@ downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
 checksum files cannot be used offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
 (skips the cache).
 
-Plugins record the pin an item was installed from (`url`, `sha256` and
-`signature_url`) with `sdk.RecordArtifactPin` under `<state>/artifacts` (or
+Plugins record the pin an item was installed from (`url`, `sha256`,
+`signature_url` and the checksum that the file in `checksum_url` listed) with `sdk.RecordArtifactPin` under `<state>/artifacts` (or
 `/var/lib/devex/artifacts` as root), read it with `sdk.InstalledArtifactPin`,
 and decide upgrades with `sdk.DecideArtifactUpgrade`: an installed item whose
 pin matches the catalog is skipped, one whose pin differs or was never recorded
 is reinstalled, and an item that is not installed is reported as not installed.
+`sdk.LatestPin` gives the pin to compare: it fetches the checksum file, not the
+artifact. `sdk.InstalledPin` gives the one to record. A plugin that puts
+`VerificationResult.Detail()` in its change reports the checksum to DevEx, which
+keeps it in the install receipt.
 How a plugin treats unpinned items and what counts as installed is up to the
 plugin; see the `curlpipe`, `deb` and `appimage` READMEs.

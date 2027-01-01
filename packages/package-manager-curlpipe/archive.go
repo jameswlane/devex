@@ -7,7 +7,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
+	"regexp"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -33,9 +34,12 @@ func isReleaseArchive(source string) bool {
 	return false
 }
 
-// releaseArchiveHosts are the sources a release archive may come from. The
-// archive is unpacked with elevated privileges, so --force does not widen it.
-var releaseArchiveHosts = []string{"github.com"}
+// Limits on a release archive, far above any real one. They keep a broken or
+// hostile archive from filling the disk. Variables for tests.
+var (
+	maxDownloadSize int64 = 4 << 30
+	maxUnpackedSize int64 = 20 << 30
+)
 
 // Seams for tests.
 var (
@@ -74,6 +78,7 @@ const placeTreeScript = `set -eu
 archive=$1; dest=$2; shift 2
 stage="$(mktemp -d "$dest/.devex-stage.XXXXXX")"
 committed=""
+is_folder() { [ -d "$1" ] && [ ! -L "$1" ]; }
 finish() {
   status=$?
   trap '' HUP INT TERM
@@ -82,8 +87,10 @@ finish() {
   if [ -z "$committed" ] && [ -f "$stage/entries" ]; then
     while IFS= read -r f; do
       if [ -L "$stage/old/$f" ] || { [ -e "$stage/old/$f" ] && [ ! -d "$stage/old/$f" ]; }; then
+        # mv would move into a folder that a placed link points to.
+        if [ -L "$dest/$f" ]; then rm -f "$dest/$f"; fi
         mv -f "$stage/old/$f" "$dest/$f" || keep=1
-      elif [ ! -e "$stage/new/$f" ] && [ ! -d "$stage/old/$f" ]; then
+      elif [ ! -e "$stage/new/$f" ] && [ ! -L "$stage/new/$f" ] && [ ! -d "$stage/old/$f" ]; then
         rm -rf "$dest/$f"
       fi
     done < "$stage/entries"
@@ -99,23 +106,33 @@ trap finish EXIT
 trap 'exit 1' HUP INT TERM
 mkdir "$stage/new" "$stage/old"
 tar --no-same-owner -xf "$archive" -C "$stage/new" "$@"
+# A link must stay inside the unpacked folder, wherever that folder is.
+find "$stage/new" -type l > "$stage/links"
+root="$(cd -P "$stage/new" && pwd)"
+while IFS= read -r l; do
+  target="$(readlink -f "$l")" || target=""
+  case "$target/" in
+    "$root"/*) ;;
+    *) echo "link member ${l#"$stage/new/"} points outside the archive" >&2; exit 1 ;;
+  esac
+done < "$stage/links"
 # Parents come before their children, so a directory that is new to $dest
 # moves as a whole and its children are then already gone from new/.
 (cd "$stage/new" && find . ! -name . -print) > "$stage/list"
 while IFS= read -r f; do
-  if [ -d "$stage/new/$f" ]; then
+  if is_folder "$stage/new/$f"; then
     if [ -L "$dest/$f" ] || { [ -e "$dest/$f" ] && [ ! -d "$dest/$f" ]; }; then
       echo "$dest/$f is not a directory" >&2; exit 1
     fi
-  elif [ -d "$dest/$f" ]; then
+  elif is_folder "$dest/$f" || { [ -d "$dest/$f" ] && [ ! -L "$stage/new/$f" ]; }; then
     echo "$dest/$f is a directory" >&2; exit 1
   fi
 done < "$stage/list"
 mv "$stage/list" "$stage/entries"
 while IFS= read -r f; do
-  if [ -d "$stage/new/$f" ]; then
+  if is_folder "$stage/new/$f"; then
     if [ -d "$dest/$f" ]; then mkdir "$stage/old/$f"; else mv -f "$stage/new/$f" "$dest/$f"; fi
-  elif [ -e "$stage/new/$f" ]; then
+  elif [ -e "$stage/new/$f" ] || [ -L "$stage/new/$f" ]; then
     if [ -e "$dest/$f" ] || [ -L "$dest/$f" ]; then mv -f "$dest/$f" "$stage/old/$f"; fi
     mv -f "$stage/new/$f" "$dest/$f"
   fi
@@ -153,8 +170,61 @@ func validateReleaseArchive(r resolvedCurlpipe) error {
 	if err != nil || parsed.Scheme != "https" {
 		return fmt.Errorf("release archive URL for %s must use https: %q", r.id, r.url)
 	}
-	if !slices.Contains(releaseArchiveHosts, parsed.Hostname()) {
-		return fmt.Errorf("release archive host %s for %s is not trusted (allowed: %s)", parsed.Hostname(), r.id, strings.Join(releaseArchiveHosts, ", "))
+	return nil
+}
+
+// specialMember matches the line tar prints for a hard link, device, pipe or
+// socket.
+var specialMember = regexp.MustCompile(`^[bchps][r-][w-]`)
+
+// checkArchiveMembers refuses an archive with members that could write outside
+// the folder it is unpacked in, or that unpacks to more than maxUnpackedSize.
+// entries are the names tar lists. Where a symbolic link points is checked by
+// placeTreeScript, which sees the unpacked links.
+func checkArchiveMembers(ctx context.Context, archive, name string, entries []string) error {
+	verbose, err := runArchiveCommand(ctx, "tar", "-tvf", archive)
+	if err != nil {
+		return fmt.Errorf("failed to read archive %s: %w: %s", name, err, strings.TrimSpace(verbose))
+	}
+	lines := strings.Split(strings.TrimRight(verbose, "\n"), "\n")
+	links := map[string]bool{}
+	for i, line := range lines {
+		if specialMember.MatchString(line) {
+			return fmt.Errorf("archive %s contains a hard link or device member, which is not supported: %s", name, strings.TrimSpace(line))
+		}
+		if !strings.HasPrefix(line, "l") {
+			continue
+		}
+		// Both listings have one line per member, in the same order.
+		if len(lines) != len(entries) || !strings.Contains(line, " "+entries[i]+" -> ") {
+			return fmt.Errorf("archive %s contains a link member that can't be checked: %s", name, strings.TrimSpace(line))
+		}
+		links[path.Clean(entries[i])] = true
+	}
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		clean := path.Clean(entry)
+		if links[clean] && seen[clean] {
+			return fmt.Errorf("archive %s contains the link member %q more than once", name, entry)
+		}
+		seen[clean] = true
+		// Unpacking a member below a link would write where the link points.
+		for dir := path.Dir(clean); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if links[dir] {
+				return fmt.Errorf("archive %s contains %q below the link member %q", name, entry, dir)
+			}
+		}
+	}
+	counted, err := runArchiveCommand(ctx, "sh", "-c", `tar -xOf "$1" 2>/dev/null | head -c "$2" | wc -c`, "sh", archive, strconv.FormatInt(maxUnpackedSize+1, 10))
+	if err != nil {
+		return fmt.Errorf("failed to read archive %s: %w", name, err)
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(counted), 10, 64)
+	if err != nil {
+		return fmt.Errorf("failed to measure archive %s: %w", name, err)
+	}
+	if size > maxUnpackedSize {
+		return fmt.Errorf("archive %s unpacks to more than %d bytes", name, maxUnpackedSize)
 	}
 	return nil
 }
@@ -165,46 +235,49 @@ func validateReleaseArchive(r resolvedCurlpipe) error {
 // destination (for example /usr/local/bin). Otherwise the whole archive, or
 // its extract_path directory, is extracted into destination (for example
 // /opt), keeping its runtime files next to the binary.
-func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) error {
+func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe) (verified sdk.VerificationResult, err error) {
 	if err := validateReleaseArchive(r); err != nil {
-		return err
+		return verified, err
 	}
 	parsed, _ := url.Parse(r.url)
 	name := path.Base(parsed.Path)
 
 	workDir, err := os.MkdirTemp("", "devex-archive-*")
 	if err != nil {
-		return fmt.Errorf("failed to create archive work directory: %w", err)
+		return verified, fmt.Errorf("failed to create archive work directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
 	archive := filepath.Join(workDir, name)
 	if err := os.WriteFile(archive, nil, 0o600); err != nil {
-		return err
+		return verified, err
 	}
-	verified, err := sdk.FetchArtifact(ctx, r.url, archive, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+	verified, err = sdk.FetchArtifact(ctx, r.url, archive, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
 		if err := downloadArtifact(ctx, source, destination); err != nil {
 			return fmt.Errorf("failed to download %s: %w", source, err)
+		}
+		// curl can't tell the size in advance when the server doesn't send it.
+		if info, err := os.Stat(destination); err != nil || info.Size() > maxDownloadSize {
+			return fmt.Errorf("%s is larger than %d bytes", source, maxDownloadSize)
 		}
 		return nil
 	})
 	if err != nil {
-		return err
+		return verified, err
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
+	return verified, unpackReleaseArchive(ctx, cc, r, workDir, name)
+}
 
+// unpackReleaseArchive installs the verified archive called name in workDir.
+func unpackReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolvedCurlpipe, workDir, name string) error {
+	archive := filepath.Join(workDir, name)
 	listing, err := runArchiveCommand(ctx, "tar", "-tf", archive)
 	if err != nil {
 		return fmt.Errorf("failed to read archive %s: %w: %s", name, err, strings.TrimSpace(listing))
 	}
-	// Link members could redirect later writes outside the destination.
-	verbose, err := runArchiveCommand(ctx, "tar", "-tvf", archive)
-	if err != nil {
-		return fmt.Errorf("failed to read archive %s: %w: %s", name, err, strings.TrimSpace(verbose))
-	}
-	for _, line := range strings.Split(verbose, "\n") {
-		if strings.HasPrefix(line, "l") || strings.HasPrefix(line, "h") {
-			return fmt.Errorf("archive %s contains a link member, which is not supported: %s", name, strings.TrimSpace(line))
-		}
+	entries := strings.Split(strings.TrimRight(listing, "\n"), "\n")
+	if err := checkArchiveMembers(ctx, archive, name, entries); err != nil {
+		return err
 	}
 	prefix := ""
 	if r.extractPath != "" {
@@ -216,7 +289,7 @@ func installReleaseArchive(ctx context.Context, cc *sdk.CommandContext, r resolv
 	}
 	binaryEntry := ""
 	var prefixEntries []string
-	for _, entry := range strings.Split(strings.TrimSpace(listing), "\n") {
+	for _, entry := range entries {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue
