@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/base64"
@@ -152,15 +151,16 @@ func (s signature) problem(publisher string) string {
 	return ""
 }
 
-func systemRoot() string { return cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`) }
-
-func msiexec() string { return systemRoot() + `\System32\msiexec.exe` }
+func msiexec() string { return systemDirectory() + `\msiexec.exe` }
 
 func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".msi" {
 		args := []string{"/i", file.path, "/qn", "/norestart"}
+		// A package can default to either one.
 		if scope == sdk.ScopeSystem {
-			args = append(args, "ALLUSERS=1") // a package can default to one account
+			args = append(args, "ALLUSERS=1")
+		} else {
+			args = append(args, "ALLUSERS=2", "MSIINSTALLPERUSER=1")
 		}
 		return w.run(ctx, item, scope, msiexec(), append(args, item.InstallArgs...))
 	}
@@ -198,7 +198,7 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 }
 
 // productCode names an application in Windows Installer.
-var productCode = regexp.MustCompile(`^\{[0-9A-Fa-f-]{36}\}$`)
+var productCode = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$`)
 
 // splitUninstall splits an uninstall command from the registry. Its program is
 // quoted, or ends at the first .exe.
@@ -249,7 +249,7 @@ const (
 func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.OperationScope, name string, args []string) (restart bool, err error) {
 	code := 0
 	if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
-		fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s.\n", item.name())
+		fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s. Once you agree, stopping DevEx doesn't stop it.\n", item.name())
 		var result struct {
 			Code     int  `json:"code"`
 			Declined bool `json:"declined"`
@@ -327,7 +327,7 @@ func runScript(ctx context.Context, script string, input, output any) error {
 	var stdout, stderr bytes.Buffer
 	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: scope},
-		Name:      systemRoot() + `\System32\WindowsPowerShell\v1.0\powershell.exe`,
+		Name:      systemDirectory() + `\WindowsPowerShell\v1.0\powershell.exe`,
 		Args:      []string{"-NoProfile", "-NonInteractive", "-Command", scriptStart + script},
 		Env:       []string{scriptInput + "=" + string(encoded)},
 	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})

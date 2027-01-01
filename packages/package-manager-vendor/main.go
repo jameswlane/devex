@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"errors"
@@ -38,6 +39,8 @@ type artifact struct {
 	version string // "" when the file doesn't say
 	// checksum is the digest of the checked file, as "sha256:<hex>".
 	checksum string
+	// replaces is set when the application is installed already.
+	replaces bool
 	close    func()
 }
 
@@ -233,18 +236,21 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		return sdk.Result{}, err
 	}
-	verified, err := sdk.FetchArtifact(ctx, item.URL, path, verification, sdk.FetchOptionsFrom(cc), downloadTo(cc, item.id()))
+	// The checksum is taken before the SDK checks a signature beside the file, so
+	// a change after that check is noticed.
+	var checksum string
+	verified, err := sdk.FetchArtifact(ctx, item.URL, path, verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+		err := downloadTo(cc, item.id())(ctx, source, destination)
+		if err == nil {
+			checksum, err = checksumOf(destination, "")
+		}
+		return err
+	})
 	if err != nil {
 		return sdk.Result{}, err
 	}
 	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s", item.name(), p.host.signedBy(item)), 0)
-	checksum := verified.Checksum
-	if checksum == "" {
-		if checksum, err = checksumOf(path, ""); err != nil {
-			return sdk.Result{}, err
-		}
-	}
-	file, err := p.host.open(ctx, item, path, checksum)
+	file, err := p.host.open(ctx, item, path, cmp.Or(verified.Checksum, checksum))
 	if err != nil {
 		return sdk.Result{}, err
 	}
@@ -264,6 +270,12 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	case now != nil && now.manager != "":
 		return sdk.Result{}, fmt.Errorf("%s now belongs to %s, so DevEx changed nothing", item.name(), now.manager)
 	}
+	if now != nil {
+		if reason, err := leftAlone(item, now); reason != "" || err != nil {
+			cc.Progress(item.id(), reason, 0)
+			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: now.version}, err
+		}
+	}
 	found = now
 	if err := p.host.ready(ctx, item, found, scope); err != nil {
 		return sdk.Result{}, err
@@ -271,13 +283,16 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 
 	pin := sdk.InstalledPin(item.URL, verification, verified)
 	if found != nil {
-		if reason := notNewer(item, file, found); reason != "" {
+		if reason, known := notNewer(item, file, found); reason != "" {
 			cc.Progress(item.id(), reason, 0)
-			record(item, pin)
+			if known {
+				record(item, pin)
+			}
 			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}, nil
 		}
 	}
 	cc.Progress(item.id(), strings.TrimSpace("Installing "+item.name()+" "+file.version), 0)
+	file.replaces = found != nil
 	restart, err := p.host.install(ctx, item, file, scope)
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("install %s: %w", item.name(), err)
@@ -304,16 +319,17 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 }
 
 // notNewer says why a download doesn't replace the installed version, or
-// returns "". An application that updated itself is never taken back.
-func notNewer(item VendorItem, file *artifact, found *installation) string {
+// returns "". An application that updated itself is never taken back. known is
+// false when the versions have no order.
+func notNewer(item VendorItem, file *artifact, found *installation) (reason string, known bool) {
 	order, known := compareVersions(file.version, found.version)
 	switch {
 	case known && order <= 0:
-		return fmt.Sprintf("%s %s is already up to date.", item.name(), found.version)
+		return fmt.Sprintf("%s %s is already up to date.", item.name(), found.version), known
 	case !known:
-		return fmt.Sprintf("DevEx can't tell whether the download (version %q) is newer than %s %q, so it changed nothing.", file.version, item.name(), found.version)
+		return fmt.Sprintf("DevEx can't tell whether the download (version %q) is newer than %s %q, so it changed nothing.", file.version, item.name(), found.version), known
 	}
-	return ""
+	return "", known
 }
 
 // record remembers which download an application came from, so that an upgrade

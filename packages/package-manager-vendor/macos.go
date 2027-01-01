@@ -119,6 +119,12 @@ func (m macOS) scope(item VendorItem, requested sdk.OperationScope) (sdk.Operati
 	return sdk.ScopeUser, ""
 }
 
+// mounted reports whether a disk image is open in an otherwise empty folder.
+func mounted(folder string) bool {
+	entries, err := os.ReadDir(folder)
+	return err != nil || len(entries) > 0
+}
+
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
@@ -185,19 +191,19 @@ func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string)
 	}
 	// RunQuery gives hdiutil no input, so an image that asks to accept a
 	// license stops here instead of being accepted.
-	if _, _, err := sdk.RunQuery(ctx, "hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, file); err != nil {
-		// A canceled hdiutil can have opened the image already.
-		_, _, _ = sdk.RunQuery(context.WithoutCancel(ctx), "hdiutil", "detach", "-force", mount)
-		return nil, fmt.Errorf("open the disk image for %s (DevEx never accepts a license in one): %w", item.name(), err)
-	}
-	opened := &artifact{path: filepath.Join(mount, item.App), close: func() {
-		detach := context.WithoutCancel(ctx)
-		if _, _, err := sdk.RunQuery(detach, "hdiutil", "detach", mount); err != nil {
-			if _, _, err := sdk.RunQuery(detach, "hdiutil", "detach", "-force", mount); err != nil {
+	detach := func() {
+		ctx := context.WithoutCancel(ctx)
+		if _, _, err := sdk.RunQuery(ctx, "hdiutil", "detach", mount); err != nil {
+			if _, _, err := sdk.RunQuery(ctx, "hdiutil", "detach", "-force", mount); err != nil && mounted(mount) {
 				fmt.Fprintf(os.Stderr, "Warning: the disk image for %s is still open at %s: %v\n", item.name(), mount, err)
 			}
 		}
-	}}
+	}
+	if _, _, err := sdk.RunQuery(ctx, "hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, file); err != nil {
+		detach() // a canceled hdiutil can have opened the image already
+		return nil, fmt.Errorf("open the disk image for %s (DevEx never accepts a license in one): %w", item.name(), err)
+	}
+	opened := &artifact{path: filepath.Join(mount, item.App), close: detach}
 	if info, err := os.Lstat(opened.path); err != nil || !info.IsDir() {
 		opened.close()
 		return nil, fmt.Errorf("the disk image for %s has no %s", item.name(), item.App)
@@ -280,7 +286,7 @@ func pkgVersion(ctx context.Context, file, id string) (string, error) {
 // administrator runs this on a disk image that the user opened.
 const replaceApp = `set -eu
 PATH=$1; shift
-new=$1 app=$2 requirement=$3
+new=$1 app=$2 requirement=$3 replaces=$4
 stage=$(mktemp -d "$(dirname "$app")/.devex.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -288,6 +294,10 @@ copy="$stage/$(basename "$app")"
 ditto "$new" "$copy"
 codesign --verify --deep --strict -R "$requirement" "$copy"
 trap '' HUP INT TERM
+if [ -e "$app" ] && [ "$replaces" != yes ]; then
+	echo "$app appeared during the install, so DevEx changed nothing" >&2
+	exit 1
+fi
 if [ -e "$app" ]; then mv "$app" "$stage/old"; fi
 if [ ! -e "$app" ] && mv "$copy" "$app"; then exit 0; fi
 if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
@@ -297,7 +307,7 @@ fi
 exit 1`
 
 // installPkg installs a copy that only an administrator can change, and only
-// when it still is the file that was checked.
+// when it still is the file that was checked and has the right signer.
 const installPkg = `set -eu
 PATH=$1; shift
 stage=$(mktemp -d /var/tmp/devex.XXXXXX)
@@ -306,6 +316,10 @@ trap 'exit 1' HUP INT TERM
 cp "$1" "$stage/download.pkg"
 if ! echo "$3  $stage/download.pkg" | shasum -a "$2" -c - >/dev/null 2>&1; then
 	echo "another program changed the download after DevEx checked it" >&2
+	exit 1
+fi
+if ! pkgutil --check-signature "$stage/download.pkg" | grep -q "^ *1\. Developer ID Installer: .*($4) *\$"; then
+	echo "the download is not signed by Apple team $4" >&2
 	exit 1
 fi
 installer -pkg "$stage/download.pkg" -target /`
@@ -323,9 +337,13 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest)
+		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher)
 	}
-	return false, m.changeApp(ctx, item, scope, replaceApp, file.path, m.appPath(item), notarizedBy(item.Publisher))
+	replaces := "no"
+	if file.replaces {
+		replaces = "yes"
+	}
+	return false, m.changeApp(ctx, item, scope, replaceApp, file.path, m.appPath(item), notarizedBy(item.Publisher), replaces)
 }
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {

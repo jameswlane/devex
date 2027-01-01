@@ -540,8 +540,10 @@ install:
   terminal opens one Windows UAC prompt for that installer only, and an
   unattended regular terminal stops before downloading and asks for a terminal
   opened with **Run as administrator**.
-- **License terms.** DevEx never accepts vendor license terms. Arguments such
-  as `--accept-license`, `/AcceptEula` or `ACCEPT_EULA=1` are refused.
+- **License terms.** DevEx never passes arguments that accept a vendor's license
+  terms. Arguments such as `--accept-license`, `/AcceptEula` or `ACCEPT_EULA=1`
+  are refused. DevEx can't see what an installer treats as acceptance, so check
+  the vendor's documentation of its quiet mode before you add an entry.
 - **Upgrade and uninstall.** `devex upgrade` only upgrades applications this
   plugin installed (never apps from winget or installed by hand) and never goes
   to an older version. `devex uninstall` runs `msiexec /x` for `.msi` packages.

@@ -4,8 +4,19 @@ import (
 	"errors"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+// systemDirectory asks Windows, because an administrator's terminal can have
+// inherited another SystemRoot from an ordinary program.
+func systemDirectory() string {
+	directory, err := windows.GetSystemDirectory()
+	if err != nil {
+		return `C:\Windows\System32`
+	}
+	return directory
+}
 
 const uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
 
