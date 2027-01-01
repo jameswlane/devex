@@ -1,6 +1,7 @@
 package status
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,12 +181,19 @@ func readServerConfig(path, root string) (string, error) {
 }
 
 func readIncludes(path, root string, depth int) (string, error) {
+	if depth > maxIncludeDepth {
+		return "", fmt.Errorf("%s: more than %d files include each other", path, maxIncludeDepth)
+	}
 	content, err := readHostFile(path)
-	if err != nil || depth > maxIncludeDepth {
+	if err != nil {
 		return "", err
 	}
 	var config strings.Builder
+	match := "Match all\n"
 	for line := range strings.Lines(activeLines(content)) {
+		if sshMatch.MatchString(line) {
+			match = line
+		}
 		include := includeLine.FindStringSubmatch(line)
 		if include == nil {
 			config.WriteString(line)
@@ -206,6 +214,10 @@ func readIncludes(path, root string, depth int) (string, error) {
 					return "", err
 				}
 				config.WriteString(included + "\n")
+				// A Match block of OpenSSH ends with the file that it is in.
+				if sshMatch.MatchString(included) {
+					config.WriteString(match)
+				}
 			}
 		}
 	}
@@ -381,14 +393,33 @@ func validateRedisSecurity(ctx context.Context) []string {
 	return issues
 }
 
-// sshSetting returns the value of a setting. OpenSSH uses the first one it
-// finds, and its own default when there is none.
-func sshSetting(config, name, fallback string) string {
-	setting := regexp.MustCompile(`(?im)^\s*` + name + `(?:\s+|\s*=\s*)"?([^\s"#]+)`)
-	if match := setting.FindStringSubmatch(config); match != nil {
-		return strings.ToLower(match[1])
+// sshMatch matches the line that starts a block for some connections only, or
+// for all of them again.
+var sshMatch = regexp.MustCompile(`(?im)^\s*Match\s+(.+)$`)
+
+// sshSetting returns the values that a setting has for some connection. Outside
+// Match blocks, OpenSSH uses the first value, or else its own default. A block
+// overrides that for the connections it matches.
+func sshSetting(config, name, fallback string) []string {
+	setting := regexp.MustCompile(`(?i)^\s*` + name + `(?:\s+|\s*=\s*)"?([^\s"#]+)`)
+	var global string
+	var values []string
+	conditional := false
+	for line := range strings.Lines(config) {
+		if match := sshMatch.FindStringSubmatch(line); match != nil {
+			conditional = !strings.EqualFold(strings.TrimSpace(match[1]), "all")
+			continue
+		}
+		match := setting.FindStringSubmatch(line)
+		switch {
+		case match == nil:
+		case conditional:
+			values = append(values, strings.ToLower(match[1]))
+		case global == "":
+			global = strings.ToLower(match[1])
+		}
 	}
-	return fallback
+	return append(values, cmp.Or(global, fallback))
 }
 
 // validateSSHSecurity checks SSH security configuration
@@ -402,19 +433,19 @@ func validateSSHSecurity() []string {
 	}
 
 	var issues []string
-	if sshSetting(config, "PermitRootLogin", "prohibit-password") == "yes" {
+	if slices.Contains(sshSetting(config, "PermitRootLogin", "prohibit-password"), "yes") {
 		issues = append(issues, "SSH root login is enabled")
 	}
-	if sshSetting(config, "PasswordAuthentication", "yes") == "yes" {
+	if slices.Contains(sshSetting(config, "PasswordAuthentication", "yes"), "yes") {
 		issues = append(issues, "SSH password authentication enabled (prefer key-based)")
 	}
-	if sshSetting(config, "PermitEmptyPasswords", "no") == "yes" {
+	if slices.Contains(sshSetting(config, "PermitEmptyPasswords", "no"), "yes") {
 		issues = append(issues, "SSH allows empty passwords")
 	}
-	if strings.Contains(sshSetting(config, "Protocol", "2"), "1") {
+	if strings.Contains(sshSetting(config, "Protocol", "2")[0], "1") {
 		issues = append(issues, "SSH using insecure Protocol 1")
 	}
-	if sshSetting(config, "X11Forwarding", "no") == "yes" {
+	if slices.Contains(sshSetting(config, "X11Forwarding", "no"), "yes") {
 		issues = append(issues, "SSH X11 forwarding enabled (potential security risk)")
 	}
 	return issues

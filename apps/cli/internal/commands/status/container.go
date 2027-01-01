@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // InContainer reports whether app runs in a Docker container, where the host's
@@ -104,7 +105,14 @@ func askDocker(ctx context.Context, args ...string) (string, error) {
 
 // ask returns what a command prints. Its error is the command's own reason.
 func ask(ctx context.Context, name string, args ...string) (string, error) {
-	return commandOutput(exec.CommandContext(ctx, name, args...).Output()) //nolint:gosec // callers pass fixed commands
+	output, reason, err := sdk.RunQuery(ctx, name, args...)
+	// Some tools, such as pg_isready, give the reason as their output.
+	output = strings.TrimSpace(output)
+	var exit *exec.ExitError
+	if reason = cmp.Or(strings.TrimSpace(reason), output); errors.As(err, &exit) && reason != "" {
+		return "", errors.New(reason)
+	}
+	return output, err
 }
 
 // commandOutput returns the output of a command that succeeded, or else the
@@ -112,8 +120,7 @@ func ask(ctx context.Context, name string, args ...string) (string, error) {
 func commandOutput(output []byte, err error) (string, error) {
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		// Some tools, such as pg_isready, give the reason as their output.
-		if detail := cmp.Or(strings.TrimSpace(string(exit.Stderr)), strings.TrimSpace(string(output))); detail != "" {
+		if detail := strings.TrimSpace(string(exit.Stderr)); detail != "" {
 			return "", errors.New(detail)
 		}
 	}

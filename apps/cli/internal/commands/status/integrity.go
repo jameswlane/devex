@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,7 +36,12 @@ func allMissing(paths []string) bool {
 
 // readHostFile returns the text of the file at path, or "" when there is none.
 func readHostFile(path string) (string, error) {
-	content, err := os.ReadFile(hostRoot + path) // #nosec G304 -- fixed paths, and the one PostgreSQL names
+	name := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(path)), "/")
+	content, err := fs.ReadFile(os.DirFS(hostRoot+"/"), name) // which refuses a name that leads out of the root
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) { // it has the name without the root
+		err = &fs.PathError{Op: pathErr.Op, Path: hostRoot + path, Err: pathErr.Err}
+	}
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return "", nil
 	}
@@ -73,10 +79,10 @@ func CheckFileIntegrity(ctx context.Context, app *types.AppConfig) []string {
 
 		for _, file := range criticalFiles {
 			if file == "/etc/docker/daemon.json" {
-				// This file is optional
+				// This file is optional, and Docker accepts an empty one
 				if content, err := readHostFile(file); err != nil {
 					issues = append(issues, FailedCheck("Docker daemon.json", err))
-				} else if content != "" && !json.Valid([]byte(content)) {
+				} else if strings.TrimSpace(content) != "" && !json.Valid([]byte(content)) {
 					issues = append(issues, fmt.Sprintf("Docker daemon.json is not valid JSON: %s", file))
 				}
 			} else {

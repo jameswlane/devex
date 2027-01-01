@@ -180,6 +180,17 @@ var _ = Describe("Checks that can't run", func() {
 		Expect(CheckFileIntegrity(context.Background(), app("docker"))).To(ContainElement(HavePrefix("Failed to check Docker daemon.json: ")))
 	})
 
+	DescribeTable("checks daemon.json as Docker does", func(content string, valid bool) {
+		file("/etc/docker/daemon.json", content)
+		matcher := ContainElement(HavePrefix("Docker daemon.json is not valid JSON"))
+		if valid {
+			matcher = Not(matcher)
+		}
+		Expect(CheckFileIntegrity(context.Background(), app("docker"))).To(matcher)
+	},
+		Entry("empty", "", true), Entry("blank", " \n", true), Entry("an object", "{}", true), Entry("broken", "{", false),
+	)
+
 	DescribeTable("says that a log file can't be read", func(name, path, check string) {
 		Expect(logs(name)).To(BeEmpty())
 		unreadable(path)
@@ -335,6 +346,19 @@ JSON`)
 				"/etc/ssh/sshd_config":                      "Include /etc/ssh/sshd_config.d/*.conf\nPasswordAuthentication yes\nPermitRootLogin no\n",
 				"/etc/ssh/sshd_config.d/50-cloud-init.conf": "PasswordAuthentication no\nPermitRootLogin yes",
 			}, "SSH root login is enabled"),
+			Entry("a Match block allows it for some users", map[string]string{
+				"/etc/ssh/sshd_config": "PasswordAuthentication no\nPermitRootLogin no\nMatch User demo\n\tPasswordAuthentication yes\nMatch Address 10.0.0.0/8\n\tPermitRootLogin yes\n",
+			}, "SSH root login is enabled", passwords),
+			Entry("a Match block forbids it only for some users", map[string]string{
+				"/etc/ssh/sshd_config": "Match User demo\n\tPasswordAuthentication no\n",
+			}, passwords),
+			Entry("a Match block for all", map[string]string{
+				"/etc/ssh/sshd_config": "Match User demo\n\tX11Forwarding no\nMatch all\n\tPasswordAuthentication no\n",
+			}),
+			Entry("a Match block ends with its file", map[string]string{
+				"/etc/ssh/sshd_config":             "Include sshd_config.d/*.conf\nPasswordAuthentication no\n",
+				"/etc/ssh/sshd_config.d/demo.conf": "Match User demo\n\tX11Forwarding no\n",
+			}),
 		)
 
 		It("reads the files that Nginx includes", func() {
@@ -357,8 +381,14 @@ JSON`)
 			Expect(check("apache2")).To(Equal([]string{"Apache directory browsing may be enabled"}))
 		})
 
-		It("stops at files that include each other", func() {
+		It("says that files include each other without end", func() {
 			write(map[string]string{"/etc/ssh/sshd_config": "PasswordAuthentication no\nInclude sshd_config\n"})
+			Expect(check("ssh")).To(Equal([]string{"Failed to check SSH security: /etc/ssh/sshd_config: more than 16 files include each other"}))
+		})
+
+		It("reads a file behind an absolute link", func() {
+			write(map[string]string{"/srv/sshd_config": "PasswordAuthentication no\n", "/etc/ssh/other": ""})
+			Expect(os.Symlink(hostRoot+"/srv/sshd_config", hostRoot+"/etc/ssh/sshd_config")).To(Succeed())
 			Expect(check("ssh")).To(BeEmpty())
 		})
 
