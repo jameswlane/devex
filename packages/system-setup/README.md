@@ -382,14 +382,18 @@ features:
   that waited for the restart).
 - Windows can switch related optional features and capabilities along with a
   listed one. DevEx compares Windows before and after the run, and reports and
-  records those changes too.
+  records those changes too. A service that Windows starts as a dependency of a
+  listed service is reported, but not recorded, so `--restore` does not stop
+  it.
 - Turning an item off also removes its services (for example `sshd` with
   `OpenSSH.Server`). DevEx records how those services were set, and `--restore`
   sets them again after turning the item back on.
 - Enabling `OpenSSH.Server` causes Windows to add the firewall rule
   `OpenSSH-Server-In-TCP` (TCP port 22). If that run added the rule, DevEx
-  records it and `--restore` removes it. DevEx itself never adds a firewall
-  rule.
+  records it and `--restore` removes it. If DevEx turned `OpenSSH.Server` off
+  when the rule was not there before, `--restore` turns `OpenSSH.Server` back
+  on and removes the firewall rule Windows adds with it, so the port stays
+  closed as it was. DevEx itself never adds a firewall rule.
 - Enabling capabilities downloads them from Windows Update, which can take
   several minutes.
 - Each `--apply` that changes something writes
