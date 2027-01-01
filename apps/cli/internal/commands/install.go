@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -884,6 +885,8 @@ type plannedInstall struct {
 	// the digest, which covers the definition itself.
 	Origin        *config.AppOrigin   `json:"origin,omitempty"`
 	Changes       []sdk.PlannedAction `json:"changes,omitempty"`
+	Notes         []string            `json:"notes,omitempty"`
+	Downloads     []string            `json:"downloads,omitempty"`
 	ChecksumFiles []string            `json:"checksum_files,omitempty"`
 	Signatures    []string            `json:"signatures,omitempty"`
 	Hooks         []tui.HookStep      `json:"hooks,omitempty"`
@@ -990,6 +993,8 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		}
 		if err == nil {
 			planned[i].Changes = changes.actions
+			planned[i].Notes = changes.notes
+			planned[i].Downloads = changes.downloads
 			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].Signatures = changes.signatures
 			planned[i].UnknownEffects = false
@@ -1221,6 +1226,8 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		switch {
 		case opt.Provider == types.InstallMethodConfig:
 			fmt.Fprintf(out, "Would configure %s%s (installs no package)\n", app.Name, channelDetail)
+		case privilege == nil && changes.scope != "":
+			fmt.Fprintf(out, "Would install %s%s (scope: %s)\n", app.Name, channelDetail, changes.scope)
 		case privilege == nil:
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata%s)\n", app.Name, channelDetail, note)
 		default:
@@ -1252,6 +1259,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			continue
 		}
 		privilege := plan.DeferredPrivilege(app.Name, privilegeOf(app))
+		if privilege == nil && app.SelectedOption().Provider == types.InstallMethodVendor {
+			// This plugin declares no privilege, as each app has its own scope.
+			privilege = &sdk.OperationPrivilege{Scope: cmp.Or(changes.scope, sdk.ScopeUser)}
+		}
 		if privilege == nil {
 			continue
 		}

@@ -155,6 +155,10 @@ func (plan channelSwitchPlan) check(ctx context.Context, settings config.CrossPl
 			return fmt.Errorf("cannot switch to channel %s: no uninstall support for %q", plan.NewChannel, cfg.InstallMethod)
 		}
 	}
+	if types.CatalogOS() == "windows" && isDockerDesktop(cfg) {
+		// The new copy can still be refused once the old one and its data are gone.
+		return fmt.Errorf("removing Docker Desktop also deletes its images, containers and volumes, so DevEx doesn't do that as part of a switch. To keep this copy, set 'docker: %s' under channels. To switch, back up what you need, run 'devex uninstall --app Docker', then run this command again", plan.OldChannel)
+	}
 	if err := installers.CheckChannelInstall(ctx, plan.App, cfg.Packages, settings, preview, plugins); err != nil {
 		return fmt.Errorf("channel %s can't be installed here: %w", plan.NewChannel, err)
 	}

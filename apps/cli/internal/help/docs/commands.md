@@ -152,7 +152,7 @@ devex uninstall [flags]
 - `--forget <name>` - Clear only the tracking record and saved definition without running a package manager
 - `--keep-config` - Keep configuration files and shell startup lines
 - `--keep-data` - Keep user data and databases
-- `--remove-docker-data` - Permanently delete Docker data directories on Linux after uninstalling Docker
+- `--remove-docker-data` - Permanently delete Docker's images, containers and volumes with Docker, on Linux and Windows
 - `--remove-orphans` - Remove orphaned dependencies
 - `--stop-services` - Stop services before uninstalling
 

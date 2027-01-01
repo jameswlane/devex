@@ -266,9 +266,22 @@ effect on Linux and Windows, where DevEx does not change when the computer sleep
 
 ## Docker Desktop
 
-On macOS, `devex install docker` installs Docker Desktop through Homebrew Cask
-(`docker-desktop`). Linux installs Docker Engine instead (see the
+On macOS, `devex install docker` installs Docker Desktop from Docker's own
+download through the `vendor` provider:
+
+- Apple silicon: `https://desktop.docker.com/mac/main/arm64/Docker.dmg`
+- Intel: `https://desktop.docker.com/mac/main/amd64/Docker.dmg`
+
+Homebrew is not required for Docker. Linux installs Docker Engine (see the
 [Linux guide](/platforms/linux)).
+
+The download always carries the newest release. Before installing, DevEx checks
+the file against Docker's `checksums.txt` beside it, Apple Team ID
+`9BNSXJN65R`, and Apple's notarization. A mismatch installs nothing.
+
+In a dry run (`devex install docker --dry-run`), DevEx prints
+`Would download <address>, which must have <signer>` and, when administrator
+rights are needed, `<app> needs administrator rights: <reason>.`.
 
 Before installing Docker Desktop, DevEx checks two prerequisites:
 
@@ -279,15 +292,26 @@ If a prerequisite is missing, DevEx stops the Docker install and says how to fix
 it without changing system settings. A check that cannot run
 (`Could not check <name>.`) only warns and does not block installation.
 
-Homebrew and the first start of Docker Desktop can ask for an administrator
-password. DevEx says so before the install.
+When your account can write to `/Applications`, DevEx installs Docker Desktop
+without an administrator password. Otherwise DevEx asks once, and the plan says
+why.
+
+Homebrew Cask (`docker-desktop`) is selectable with `--channel brew` or under
+`channels:` in your configuration. It repackages the same download, is not
+marked official, and is never chosen by default. Only with the `brew` channel
+does DevEx warn beforehand that Homebrew and the first start of Docker Desktop
+can ask for an administrator password.
 
 An existing Docker Desktop installation, or any existing `docker` command, is
-left alone.
+left alone. A Docker Desktop installed with Homebrew keeps the `brew` channel
+for upgrade and uninstall. `devex upgrade` upgrades only a Docker Desktop that
+DevEx installed from Docker's download, and never installs an older version than
+the app updated itself to.
 
-DevEx never accepts Docker's terms. After installation, open Docker Desktop once
-and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
-If you install container applications while Docker Desktop is starting, DevEx prints
+DevEx never accepts Docker's terms and never opens Docker Desktop. After
+installation, open Docker Desktop once and accept its terms if asked
+(`Open Docker Desktop and accept its terms if asked.`). If you install container
+applications while Docker Desktop is starting, DevEx prints
 `Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
 seconds for `docker info` to succeed. Until `docker info` succeeds, container
 applications (and apps that depend on them) are left to do, printed under

@@ -512,6 +512,7 @@ Setup adapts to your platform:
   
   <Tab value="macOS">
     - Uses Homebrew as primary package manager
+    - Uses `vendor` for verified downloads such as [Docker Desktop](/platforms/macos#docker-desktop)
     - Configures macOS defaults and dock
     - Installs from Mac App Store when available
     - Sets up macOS-specific development tools
@@ -520,7 +521,7 @@ Setup adapts to your platform:
   <Tab value="Windows">
     - Checks Developer Mode, long paths, PowerShell 7 and Windows Terminal first ([details](/docs/platforms/windows#prerequisite-checks-in-devex-setup))
     - Never runs `sudo`; run user-scope installs and hooks from a regular terminal, and machine-scope packages or `scope: system` shell hooks from a terminal opened with **Run as administrator**
-    - Uses `winget` for Windows packages and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
+    - Uses `winget` for Windows packages, `vendor` for verified downloads such as [Docker Desktop](/platforms/windows#docker-desktop), and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
     - Makes up to three attempts when a `winget` installed check returns `0x8A150001`. If the winget plugin is missing, DevEx warns once for all winget applications. If an individual check still fails, DevEx shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
     - Shows the shell selection step (`zsh`, `bash`, `fish`, `powershell`), defaulting to the current shell or `bash`. Choosing `powershell` configures each installed PowerShell edition (5.1 and 7+) through `tool-shell` 0.4.0 or newer; open a new PowerShell window afterward ([PowerShell profiles](/docs/platforms/windows#powershell-profiles-and-modules))
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
