@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/hookscope"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 )
 
@@ -26,24 +28,26 @@ var shells = []string{"bash", "zsh", "fish"}
 type shellKey struct{}
 
 type actionsRequest struct {
-	Init   map[string]string `json:"init,omitempty"`
-	Dirs   []string          `json:"dirs,omitempty"`
-	Shell  string            `json:"shell,omitempty"`
-	Remove *removeRequest    `json:"remove,omitempty"`
+	// Hook holds only shell actions.
+	Hook   types.InstallCommand `json:"hook,omitzero"`
+	Shell  string               `json:"shell,omitempty"`
+	Remove *removeRequest       `json:"remove,omitempty"`
 	// Preview asks for the changes without making them.
 	Preview bool `json:"preview,omitempty"`
 }
 
-// Action is one line ApplyActions puts in a startup file.
+// Action is one line ApplyHook puts in a startup file.
 type Action struct {
-	// Entry is the line; Dir is the PATH directory it adds, empty for shell_init.
+	// Entry is the line; Dir is the PATH directory it adds and Alias the alias it
+	// defines. Both are empty for shell_init.
 	Entry string `json:"entry"`
 	Dir   string `json:"dir,omitempty"`
+	Alias string `json:"alias,omitempty"`
 	// Present means the shell already has it, so nothing is written.
 	Present bool `json:"present,omitempty"`
 }
 
-// Preview lists what ApplyActions would put in File.
+// Preview lists what ApplyHook would put in File.
 type Preview struct {
 	File    string   `json:"file"`
 	Actions []Action `json:"actions,omitempty"`
@@ -55,8 +59,8 @@ type removeRequest struct {
 	DryRun bool    `json:"dry_run,omitempty"`
 }
 
-// Actions are the shell_init lines, by shell, and PATH directories that one or
-// more applications declare.
+// Actions are the shell_init and alias lines, by shell, and PATH directories
+// that one or more applications declare.
 type Actions struct {
 	Init map[string][]string `json:"init,omitempty"`
 	Dirs []string            `json:"dirs,omitempty"`
@@ -105,8 +109,8 @@ func SelectedShell(ctx context.Context) string {
 	return strings.TrimSuffix(filepath.Base(os.Getenv("SHELL")), ".exe")
 }
 
-// ApplyActions merges an app's actions with other managed shell entries.
-func ApplyActions(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
+// ApplyHook merges a hook's shell actions with other managed shell entries.
+func ApplyHook(ctx context.Context, hook types.InstallCommand) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -116,22 +120,22 @@ func ApplyActions(ctx context.Context, init map[string]string, dirs []string) (b
 		return false, err
 	}
 	if user != nil {
-		return applyActionsAsUser(ctx, init, dirs)
+		return applyActionsAsUser(ctx, hook)
 	}
-	return applyActionsInProcess(ctx, init, dirs)
+	return applyActionsInProcess(ctx, hook)
 }
 
-// PreviewActions reports what ApplyActions would do for the same user, shell
-// and startup file, without changing anything.
-func PreviewActions(ctx context.Context, init map[string]string, dirs []string) (Preview, error) {
+// PreviewHook reports what ApplyHook would do for the same user, shell and
+// startup file, without changing anything.
+func PreviewHook(ctx context.Context, hook types.InstallCommand) (Preview, error) {
 	user, err := homeowner.InvokingUser()
 	if err != nil {
 		return Preview{}, err
 	}
 	if user == nil {
-		return previewActionsInProcess(ctx, init, dirs)
+		return previewActionsInProcess(ctx, hook)
 	}
-	stdout, err := runActionsAsUser(ctx, actionsRequest{Init: init, Dirs: dirs, Preview: true})
+	stdout, err := runActionsAsUser(ctx, actionsRequest{Hook: shellActionsOf(hook), Preview: true})
 	if err != nil {
 		return Preview{}, fmt.Errorf("preview shell actions as user: %w", err)
 	}
@@ -140,6 +144,11 @@ func PreviewActions(ctx context.Context, init map[string]string, dirs []string) 
 		return Preview{}, fmt.Errorf("parse shell actions preview: %w", err)
 	}
 	return preview, nil
+}
+
+// shellActionsOf returns hook without its commands.
+func shellActionsOf(hook types.InstallCommand) types.InstallCommand {
+	return types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path, Alias: hook.Alias}
 }
 
 func runActionsAsUser(ctx context.Context, req actionsRequest) ([]byte, error) {
@@ -151,8 +160,8 @@ func runActionsAsUser(ctx context.Context, req actionsRequest) ([]byte, error) {
 	return homeowner.RunSelf(ctx, actionsHelperArg, req)
 }
 
-func applyActionsAsUser(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
-	stdout, err := runActionsAsUser(ctx, actionsRequest{Init: init, Dirs: dirs})
+func applyActionsAsUser(ctx context.Context, hook types.InstallCommand) (bool, error) {
+	stdout, err := runActionsAsUser(ctx, actionsRequest{Hook: shellActionsOf(hook)})
 	if err != nil {
 		return false, fmt.Errorf("apply shell actions as user: %w", err)
 	}
@@ -232,9 +241,19 @@ func actionEntries(a Actions, shell, home string) []string {
 }
 
 // EntryKey is equal for lines that the DevEx block treats as the same entry.
-func EntryKey(entry string) string {
-	entry = strings.NewReplacer("${HOME}", "$HOME", "~/", "$HOME/").Replace(entry)
-	return strings.Join(strings.Fields(entry), " ")
+func EntryKey(entry string) string { return managed.Key(entry) }
+
+// aliasEntry returns the startup line that defines an alias in shell. The value
+// is quoted, so the shell reads it as text and runs it only when the alias is
+// used.
+func aliasEntry(shell, name, value string) string {
+	if shell == "fish" {
+		// fish's own alias builds a function and runs its text, so a value such
+		// as "a; end; b" would run b at startup. abbr keeps the value as text.
+		// Without -g, fish before 3.6 saves it for good, outside this file.
+		return fmt.Sprintf("abbr -a -g -- %s '%s'", name, strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value))
+	}
+	return fmt.Sprintf("alias %s='%s'", name, strings.ReplaceAll(value, `'`, `'\''`))
 }
 
 func expandHome(dir, home string) string {
@@ -291,9 +310,9 @@ func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdou
 	var result any
 	var err error
 	if req.Preview {
-		result, err = previewActionsInProcess(ctx, req.Init, req.Dirs)
+		result, err = previewActionsInProcess(ctx, req.Hook)
 	} else {
-		result, err = applyActionsInProcess(ctx, req.Init, req.Dirs)
+		result, err = applyActionsInProcess(ctx, req.Hook)
 	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
@@ -306,8 +325,8 @@ func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdou
 	return true, nil
 }
 
-func applyActionsInProcess(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
-	plan, err := planActions(ctx, init, dirs)
+func applyActionsInProcess(ctx context.Context, hook types.InstallCommand) (bool, error) {
+	plan, err := planActions(ctx, hook)
 	if err != nil {
 		return false, err
 	}
@@ -320,8 +339,8 @@ func applyActionsInProcess(ctx context.Context, init map[string]string, dirs []s
 
 // previewActionsInProcess merges the planned lines into a private copy of the
 // startup file, so the preview keeps and refuses the same lines as the real run.
-func previewActionsInProcess(ctx context.Context, init map[string]string, dirs []string) (Preview, error) {
-	plan, err := planActions(ctx, init, dirs)
+func previewActionsInProcess(ctx context.Context, hook types.InstallCommand) (Preview, error) {
+	plan, err := planActions(ctx, hook)
 	if err != nil {
 		return Preview{}, err
 	}
@@ -372,7 +391,10 @@ func (p Preview) missing() []string {
 
 // planActions resolves the startup file of the selected shell and the lines
 // for it. PATH directories the shell already has are marked present.
-func planActions(ctx context.Context, init map[string]string, dirs []string) (Preview, error) {
+func planActions(ctx context.Context, hook types.InstallCommand) (Preview, error) {
+	if err := (types.InstallCommand{Alias: hook.Alias}).Validate(); err != nil {
+		return Preview{}, err
+	}
 	shell := SelectedShell(ctx)
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -382,14 +404,17 @@ func planActions(ctx context.Context, init map[string]string, dirs []string) (Pr
 	if plan.File == "" {
 		return Preview{}, fmt.Errorf("cannot apply shell actions: unsupported or unset shell %q", shell)
 	}
-	if line := init[shell]; line != "" {
+	if line := hook.ShellInit[shell]; line != "" {
 		plan.Actions = append(plan.Actions, Action{Entry: line})
+	}
+	for _, name := range slices.Sorted(maps.Keys(hook.Alias)) {
+		plan.Actions = append(plan.Actions, Action{Entry: aliasEntry(shell, name, hook.Alias[name]), Alias: name})
 	}
 	content, err := os.ReadFile(plan.File)
 	if err != nil && !os.IsNotExist(err) {
 		return Preview{}, err
 	}
-	for _, dir := range dirs {
+	for _, dir := range hook.Path {
 		expanded := expandHome(dir, home)
 		if managed.HasPath(string(content), dir) {
 			entry, _ := managed.PathEntry(shell, dir)

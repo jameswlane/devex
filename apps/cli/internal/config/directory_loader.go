@@ -214,6 +214,7 @@ func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 		if err != nil {
 			return nil, err
 		}
+		written := writtenSettings(path)
 		for key, value := range fileViper.AllSettings() {
 			// Old init wrote shell/editor/languages preferences here rather than
 			// installable shell definitions. Keep those preferences out of Shell.
@@ -226,6 +227,9 @@ func loadLegacyConfigDirectory(configDir string) (*viper.Viper, error) {
 			// and git settings are read with yaml.v3 instead.
 			if key == "plugins" || key == "git" {
 				continue
+			}
+			if original, ok := valueOf(written, key); ok {
+				value = withWrittenAliases(value, original)
 			}
 			v.Set(key, value)
 		}

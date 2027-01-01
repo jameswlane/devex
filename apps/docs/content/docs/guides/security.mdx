@@ -470,10 +470,17 @@ URLs in `plugins.package-manager-mise.settings` (such as `node.mirror_url`) are
 marked as `url` and checked too.
 
 Some downloads are built into a plugin and happen only in some cases: the mise
-installer when mise is missing (`https://mise.run`), Docker's own repository on
-Fedora and RHEL when Docker Engine is missing (`https://download.docker.com/`),
-GNOME extensions without a local `archive` (`https://extensions.gnome.org/`) and
-Oh My Zsh (`https://github.com/ohmyzsh/ohmyzsh.git`). A plugin lists the commands
+installer when mise is missing on Linux and macOS (`https://mise.run`), Docker's own
+repository on Fedora and RHEL when Docker Engine is missing
+(`https://download.docker.com/`), GNOME extensions without a local `archive`
+(`https://extensions.gnome.org/`) and Oh My Zsh
+(`https://github.com/ohmyzsh/ohmyzsh.git`). On Windows, the `mise` catalog entry
+downloads `https://mise.run/powershell` through `curlpipe` and verifies it
+against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`
+with the same built-in key (the verified script then checks the mise zip against
+`SHASUMS256.txt` fetched from GitHub Releases), and organization `sources` rules
+check both URLs directly from the catalog option. A `sources` allow list that
+names only `https://mise.run/` needs `https://github.com/jdx/mise/` too. A plugin lists the commands
 that can do this under `x-devex-described-sources`. For those commands, DevEx
 asks the plugin what this request would download, and checks those URLs right
 before the request runs. A request that downloads nothing passes any allow list.
@@ -525,7 +532,7 @@ offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything
 not denied. Additional rules can limit hooks to user privileges, set a minimum
 command-security level, disable user security overrides, and deny shell
-commands, including `shell_init` lines, with regular expressions. User
+commands, including `shell_init` lines and `alias` values, with regular expressions. User
 configuration may be stricter, but DevEx warns and clamps it when it would
 weaken the policy.
 
@@ -575,7 +582,7 @@ selections, `devex setup --dry-run` checks only applications that are not
 already installed; with an `applications` list it checks every listed
 application, like `devex install --dry-run`. For already-installed DevEx
 applications, a denying policy fails the update when there are `config_files`,
-`shell_init`, or `path` changes to apply, but still skips an application with
+`shell_init`, `alias`, or `path` changes to apply, but still skips an application with
 no changes (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On Windows, the
 `devex setup --dry-run` prerequisite preflight also checks each missing
 prerequisite application against the policy and marks denied items as `Cannot`

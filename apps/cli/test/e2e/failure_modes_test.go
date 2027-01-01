@@ -15,8 +15,8 @@ import (
 var _ = Describe("Startup dependency checks", func() {
 	It("explains a missing required tool on stderr instead of failing silently", func() {
 		home := sandbox.isolatedHome()
-		_, output, err := sandbox.runWithStderr(home, sandbox.binary, 30*time.Second, map[string]string{"PATH": pathWithout("unzip")}, "status", "--no-tui")
-		Expect(err).To(HaveOccurred(), "the CLI must refuse to start without unzip:\n%s", output)
+		_, output, err := sandbox.runWithStderr(home, sandbox.binary, 30*time.Second, map[string]string{"PATH": pathWithout("unzip")}, "install", "ripgrep")
+		Expect(err).To(HaveOccurred(), "an install must refuse to start without unzip:\n%s", output)
 		Expect(output).To(ContainSubstring("missing dependency: unzip"), "the error must name the missing tool")
 		Expect(output).To(MatchRegexp(`(apt-get install|dnf install|zypper install|pacman -S)`), "the error must say how to install it")
 	})

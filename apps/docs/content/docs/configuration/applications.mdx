@@ -353,7 +353,7 @@ Leave an option out when the package cannot install through it, and say why in a
 
 Direct-download options put `url` and `verification` directly in the provider section (`curlpipe:`, `deb:`, or `appimage:`), not under `options:`.
 
-- `curlpipe`: `url`, `verification`, `installed_binary`, `destination`, and `install_env`. For an install script, `destination` is where DevEx looks for `installed_binary`, and `install_env` is a map of string values passed only to the vendor's install script (not allowed on release archives; never put secrets there). A release archive can come from any HTTPS host. It needs an absolute `destination`, and a `sha256`, `checksum_url` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it. An archive with a path or link that leads outside it is refused, and so is one above 4 GiB or 20 GiB unpacked. Because `package-manager-curlpipe` declares the `requires-installed-binary` capability, `devex status` only probes `is-installed` when `installed_binary` is set and reports `unknown` otherwise.
+- `curlpipe`: `url`, `latest`, `verification`, `installed_binary`, `destination`, and `install_env`. Set `latest: true` when `url` always serves the vendor's newest release and only a signature checks it; it can't be combined with `sha256`. For an install script, `destination` is where DevEx looks for `installed_binary`, and `install_env` is a map of string values passed only to the vendor's install script (not allowed on release archives; never put secrets there). A release archive can come from any HTTPS host. It needs an absolute `destination`, and a `sha256`, `checksum_url` or `signature_url`; it can also set `extract_path`. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`, and `installed_binary` can be an absolute path inside it. An archive with a path or link that leads outside it is refused, and so is one above 4 GiB or 20 GiB unpacked. Because `package-manager-curlpipe` declares the `requires-installed-binary` capability, `devex status` only probes `is-installed` when `installed_binary` is set and reports `unknown` otherwise.
 - `deb`: `packages`, `url` and `verification`. `devex uninstall` removes the `packages` names with `dpkg`.
 - `appimage`: `url` (required by config validation — a package name alone is rejected because it cannot supply the download URL), `installed_binary`, and `verification`. Without `installed_binary`, the AppImage is named after the first `packages` entry, then the application name. The name must start with a letter or digit and contain only letters, digits, `.`, `_` and `-` (an application name with spaces fails), so set `installed_binary` explicitly. Both `curlpipe` and `appimage` declare `downloads-artifacts`, so `devex add --custom` rejects them on supported hosts and expects these options in YAML directly.
 - `verification`: `policy` (`optional` default or `required`), `sha256`, `checksum_url`, `signature_url`, `public_key` (local path), and `fingerprint`. `checksum_url` is an HTTPS address of a checksum the vendor publishes: a file next to the download (`<url>.sha256`), a list such as `SHA256SUMS`, or electron-builder's `latest-linux.yml`. DevEx fetches it at install time and looks for the exact file name in `url`. It satisfies `policy: required`, but a checksum from the same server shows that the download is complete, not who made it. See [DOWNLOAD_VERIFICATION.md](https://github.com/jameswlane/devex/blob/main/packages/plugin-sdk/DOWNLOAD_VERIFICATION.md) for the full verification contract.
@@ -371,7 +371,7 @@ install:
       installed_binary: lazygit
 ```
 
-Before DevEx runs the plugin, organization `sources` policy checks the option's `url`, `verification.checksum_url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or `signature_url` is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. For an item with `checksum_url` and no `sha256`, upgrade fetches the checksum file and reinstalls only when it lists another checksum than the one recorded at install, so a URL that always serves the latest release is downloaded only when it changed. An installed item with no recorded pin is reinstalled once. A pinned `curlpipe` item without `installed_binary` counts as installed only when its pin was recorded. Upgrade leaves `deb` and `appimage` items and pinned `curlpipe` items alone when they are not installed. It downloads installed unpinned `deb` and `appimage` items again, and skips the reinstall when the file is byte for byte the one already installed. An unpinned `curlpipe` script is re-run on every upgrade, installed or not. `self_updating` options are skipped.
+Before DevEx runs the plugin, organization `sources` policy checks the option's `url`, `verification.checksum_url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or `signature_url` is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. A `curlpipe` item that sets `latest: true` isn't pinned by its `signature_url`: every upgrade checks the signature again and re-runs its script, or reinstalls its release archive when that is installed. For an item with `checksum_url` and no `sha256`, upgrade fetches the checksum file and reinstalls only when it lists another checksum than the one recorded at install, so a URL that always serves the latest release is downloaded only when it changed. An installed item with no recorded pin is reinstalled once. A pinned `curlpipe` item without `installed_binary` counts as installed only when its pin was recorded. Upgrade leaves `deb` and `appimage` items and pinned `curlpipe` items alone when they are not installed. It downloads installed unpinned `deb` and `appimage` items again, and skips the reinstall when the file is byte for byte the one already installed. An unpinned `curlpipe` script is re-run on every upgrade, installed or not. `self_updating` options are skipped.
 
 If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks and checksum files cannot be used offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache. `devex cache clear` (and `devex cache cleanup` for files past age or size limits) removes cached artifacts and keeps the recorded pins; once a `.deb` download is removed, a failed upgrade can't go back to that version.
 
@@ -391,7 +391,7 @@ In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words
 
 ### Plugin steps
 
-`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
+`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) verified against `install.ps1.sig` with mise's built-in OpenPGP release key, with `winget` (`jdx.mise`) as the alternative channel:
 
 ```yaml
 verify:
@@ -410,6 +410,11 @@ install:
     scope: user
     curlpipe:
       url: https://mise.run/powershell
+      latest: true
+      verification:
+        policy: required
+        signature_url: https://github.com/jdx/mise/releases/latest/download/install.ps1.sig
+        fingerprint: 24853EC9F655CE80B48E6C3A8B81C9D17413A06D
       installed_binary: mise
   - provider: winget
     platforms: [windows]
@@ -440,6 +445,7 @@ Applications and install options support `hooks.pre_install` and `hooks.post_ins
 - `scope`: `user` (default) or `system`
 - `copy`: mapping with `source` and `destination` (use `$HOME`, not `~`; `destination` must include the file name because a directory is refused; copied under the invoking user; cannot overwrite protected user configuration, including when the destination reaches it through a symlink or when a protected folder such as `~/.ssh` or `~/.config` is itself a symlink, which fails the application's install — use `config_files` instead)
 - `shell_init`: mapping of `bash`, `zsh`, or `fish` to a single startup line
+- `alias`: mapping of alias names to the command each one stands for (see [Aliases](#aliases))
 - `path`: list of directories added to `PATH` through managed shell rc edits
 - `sleep`: integer number of seconds to wait
 
@@ -459,6 +465,8 @@ hooks:
     - shell_init:
         bash: 'eval "$(example init bash)"'
         zsh: 'eval "$(example init zsh)"'
+      alias:
+        ex: example --color
       path:
         - ~/.local/share/example/bin
     - sleep: 1
@@ -468,7 +476,7 @@ Each `shell` script is passed intact as one argument to `bash -c`. Quotes, pipes
 
 Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with `sudo` on Linux or macOS). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a `shell` script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. On Linux and macOS, DevEx reads each `shell` hook as Bash does to find the `sudo` calls in it, including quoted forms, `bash -c` and `eval` scripts, here-documents fed to a shell, and a variable such as `SUDO="sudo"` that is used as the command. It asks for `sudo` authorization before the install starts and runs `sudo` in the hook without a password prompt (`sudo -n`). A script that the hook starts with another shell, such as `sh -c`, or that calls `sudo` by its full path uses `sudo` as it is. The word `sudo` in plain text, such as an `echo`, does not count.
 
-On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, and `path` hooks work in both regular and elevated terminals without `bash`:
+On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, `alias`, and `path` hooks work in both regular and elevated terminals without `bash`:
 
 - **`sudo` is refused:** Any `shell` hook that invokes `sudo` is refused during planning and execution with `sudo is not supported on Windows. Open a terminal with Run as administrator for system operations`. Use `scope: system` in an elevated terminal instead.
 - **`bash` on `PATH`:** `shell` hooks require `bash` on `PATH` (for example from Git Bash). Without `bash`, DevEx refuses the application before installing anything.
@@ -478,9 +486,9 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `
 
 ### Shell startup lines
 
-Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
+Use `shell_init`, `alias` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
 
-DevEx records the `shell_init` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
+DevEx records the `shell_init` and `alias` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` or `alias` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
 
 Old lines are removed at the end of the run, after all installs finish. An application whose install failed keeps its old lines. If removing old lines fails, the install still counts and prints `Warning: could not remove old startup lines: <reason>`.
 
@@ -490,9 +498,33 @@ A run prints `Remove from <file>: <line>`. A dry run prints `Would remove from <
 
 Switching an application to another install channel removes the old channel's startup lines before the new channel adds its own. On uninstall, unless `--keep-config` is set, DevEx removes the application's recorded entries from the DevEx block under the same ownership and unavailable-definition rules. `devex uninstall --backup` saves these recorded lines too, and `devex rollback --restore-config` puts them back.
 
+### Aliases
+
+`alias` defines shell aliases that go into the same DevEx block as `shell_init` lines. DevEx records, updates and removes them in the same way.
+
+```yaml
+hooks:
+  post_install:
+    - alias:
+        "..": cd ..
+        "...": cd ../..
+        gs: git status --short
+```
+
+Write each alias once, for all shells. bash and zsh get `alias ..='cd ..'`. fish gets an abbreviation, `abbr -a -g -- .. 'cd ..'`, which expands as you type, because fish's own `alias` can run parts of the value at startup.
+
+- **Names** hold letters, digits, and `_ . : , @ % + -`, and don't start with `+` or `-`. Words that startup files use themselves, such as `case`, `export`, or `source`, are refused.
+- **Values** are a single line without control characters. DevEx quotes them, so the shell runs nothing of a value while it reads the startup file. Variables and `$(...)` are evaluated when you use the alias.
+- **Your own alias wins.** When the startup file already defines the name outside the DevEx block, with `alias` or with fish's `abbr`, DevEx adds nothing and the dry run prints `is already set up`.
+- **Two applications with the same name:** both lines are in the block, and the last one counts.
+- As with an alias you write by hand, bash and zsh apply it to the lines that follow it in the startup file. Avoid naming one after a command that those lines run.
+- An [organization policy](/docs/guides/security#organization-installation-policies) with `deny_commands` checks the values.
+
+### Order and dry run
+
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 
-`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
+`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init`, `alias` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
 
 ## Overrides
 
@@ -545,7 +577,7 @@ For an existing plain Neovim configuration (`init.lua` or `init.vim`), DevEx may
 
 ## Updating already-installed applications
 
-`devex install` and `devex setup` apply changed `config_files`, `shell_init`, and `path` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
+`devex install` and `devex setup` apply changed `config_files`, `shell_init`, `alias`, and `path` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
 
 This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. Other already-installed applications are skipped.
 
@@ -562,7 +594,7 @@ This applies when DevEx installed the application, the install is complete, a sa
 
 ### Shell startup lines on update
 
-New `shell_init` and `path` entries are added to the DevEx block, and dropped entries are removed under the ownership and unavailable-definition rules in [Shell startup lines](#shell-startup-lines). An entry that was already in the saved definition is not added again if you deleted it from the startup file.
+New `shell_init`, `alias` and `path` entries are added to the DevEx block, and dropped entries are removed under the ownership and unavailable-definition rules in [Shell startup lines](#shell-startup-lines). An entry that was already in the saved definition is not added again if you deleted it from the startup file.
 
 ### Output, dry runs, rollback, and policy
 
@@ -600,7 +632,7 @@ post-install hooks. Already-installed applications must not be reinstalled;
 report skips and any file or startup-line updates.
 
 Post-install hooks must stay within the selected application's scope. Use
-`post_install` declarative `shell_init` and `path` actions for shell integration,
+`post_install` declarative `shell_init`, `alias` and `path` actions for shell integration,
 so DevEx targets the selected shell and backs up its managed changes. Raw
 `>> ~/.zshrc` (and other shell rc appends) fail config validation. Do not use
 other redirects, scripts, or commands to bypass that rule or change unrelated

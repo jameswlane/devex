@@ -40,7 +40,7 @@ func InstallHookPrivilege(command types.InstallCommand) (sdk.OperationPrivilege,
 	if scope != sdk.ScopeUser && scope != sdk.ScopeSystem {
 		return sdk.OperationPrivilege{}, fmt.Errorf("invalid install hook scope %q: use user or system", command.Scope)
 	}
-	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Sleep != 0 || len(command.ShellInit) > 0 || len(command.Path) > 0) {
+	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Sleep != 0 || command.HasShellActions()) {
 		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, shell actions or delays")
 	}
 	return sdk.OperationPrivilege{Scope: scope}, nil
@@ -201,8 +201,8 @@ func NonInteractiveSudoShell(command string) string {
 // ApplyShellActions executes only appName's declarative actions, and records what
 // they add for its uninstall; shell text is never evaluated here.
 func ApplyShellActions(ctx context.Context, appName string, command types.InstallCommand) error {
-	if len(command.ShellInit) == 0 && len(command.Path) == 0 {
+	if !command.HasShellActions() {
 		return nil
 	}
-	return shellrc.Install(ctx, appName, command.ShellInit, command.Path)
+	return shellrc.InstallHook(ctx, appName, command)
 }

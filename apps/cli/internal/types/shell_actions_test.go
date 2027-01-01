@@ -24,6 +24,35 @@ var _ = Describe("Shell action validation", func() {
 	})
 })
 
+var _ = Describe("Alias validation (#849)", func() {
+	parse := func(text string) (types.InstallCommand, error) {
+		var command types.InstallCommand
+		err := yaml.Unmarshal([]byte(text), &command)
+		return command, err
+	}
+	It("reads the names and values of the configuration as they are", func() {
+		command, err := parse("alias:\n  \"..\": cd ..\n  LL: \"ls -l \"\n  gs: 'git status\t-sb'\n")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(command.Alias).To(Equal(map[string]string{"..": "cd ..", "LL": "ls -l ", "gs": "git status\t-sb"}))
+		Expect(command.Validate()).To(Succeed())
+		Expect(command.HasShellActions()).To(BeTrue())
+		Expect(types.InstallCommand{Shell: "true"}.HasShellActions()).To(BeFalse())
+	})
+	It("refuses anything but a mapping", func() {
+		_, err := parse("alias: [ll]\n")
+		Expect(err).To(HaveOccurred())
+	})
+	DescribeTable("refuses names that a shell reads in another way", func(name string) {
+		Expect(types.InstallCommand{Alias: map[string]string{name: "ls"}}.Validate()).To(MatchError(ContainSubstring("invalid alias name")))
+	}, Entry("empty", ""), Entry("space", "a b"), Entry("equals", "a=b"), Entry("option", "-p"), Entry("plus option", "+x"),
+		Entry("slash", "a/b"), Entry("quote", "a'b"), Entry("expansion", "a$b"), Entry("separator", "a;b"), Entry("newline", "a\nb"),
+		Entry("glob", "a*"), Entry("umlaut", "ä"), Entry("keyword", "case"), Entry("command of the block", "export"), Entry("dot", "."))
+	DescribeTable("refuses values that don't fit on one line", func(value, reason string) {
+		Expect(types.InstallCommand{Alias: map[string]string{"x": value}}.Validate()).To(MatchError(ContainSubstring(reason)))
+	}, Entry("empty", "", "has no command"), Entry("blank", "  ", "has no command"), Entry("newline", "ls\ntouch x", "single line"),
+		Entry("carriage return", "ls\rtouch x", "single line"), Entry("line separator", "ls\u2028x", "single line"), Entry("escape", "ls\x1b[0m", "single line"))
+})
+
 var _ = Describe("Consent validation for user configuration", func() {
 	DescribeTable("rejects raw access to protected configuration", func(raw string) {
 		Expect((types.InstallCommand{Shell: raw}).Validate()).To(HaveOccurred())

@@ -234,6 +234,28 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		Expect(model.planItemDetails(planItem{app: app})).To(ContainElement(ContainSubstring("other launch example")))
 	})
 
+	It("says how the download of a catalog entry is checked", func() {
+		app := func(verification map[string]any) types.CrossPlatformApp {
+			section := map[string]any{"url": "https://mise.run/powershell"}
+			if verification != nil {
+				section["verification"] = verification
+			}
+			return types.CrossPlatformApp{Name: "mise", Install: []types.InstallOption{{
+				Provider: "curlpipe", Platforms: []string{"linux"}, Config: section,
+			}}}
+		}
+		signed := app(map[string]any{
+			"policy":        "required",
+			"signature_url": "https://vendor.test/install.ps1.sig",
+			"fingerprint":   sdk.MiseReleaseKeyFingerprint,
+		})
+		Expect(model.planItemDetails(planItem{app: signed})).To(ContainElement(
+			"      curlpipe: https://mise.run/powershell (verified by signature from key " + sdk.MiseReleaseKeyFingerprint + ")"))
+		for _, unchecked := range []map[string]any{nil, {"policy": "optional"}} {
+			Expect(model.planItemDetails(planItem{app: app(unchecked)})).To(ContainElement("      curlpipe: https://mise.run/powershell"))
+		}
+	})
+
 	It("shows the package list update only when something installs through apt", func() {
 		Expect(model.View().Content).To(ContainSubstring("Update package lists once"))
 

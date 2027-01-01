@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -621,5 +622,39 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 		Expect(downloads).To(BeEmpty())
+	})
+
+	It("upgrades an installed archive that sets latest on every upgrade", func() {
+		archive, _ := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v1\n"})
+		data, err := fs.ReadFile(os.DirFS(filepath.Dir(archive)), filepath.Base(archive))
+		Expect(err).NotTo(HaveOccurred())
+		signer, keyPath, fingerprint := newTestSigner("archive-signer")
+		const sigPath = "/example/tool/releases/latest/download/tool.tar.gz.sig"
+		server := serveSignaturePath(sigPath, signOpenPGPMessage(signer, data))
+
+		const archiveURL = "https://github.com/example/tool/releases/latest/download/tool.tar.gz"
+		fixtures[archiveURL] = archive
+		it := item(archiveURL, "")
+		it.Latest = true
+		it.Verification = sdk.ArtifactVerification{
+			Policy:        "required",
+			SignatureURL:  server.URL + sigPath,
+			PublicKeyPath: keyPath,
+			Fingerprint:   fingerprint,
+		}
+
+		resp, err := run(sdk.CommandUpgrade, it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(downloads).To(BeEmpty())
+
+		_, err = run(sdk.CommandInstall, it)
+		Expect(err).NotTo(HaveOccurred())
+		downloads = nil
+
+		resp, err = run(sdk.CommandUpgrade, it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+		Expect(downloads).To(Equal([]string{archiveURL}))
 	})
 })

@@ -255,7 +255,7 @@ scope together with its `pre_install` and `post_install` `shell` hooks:
 
 DevEx also never runs `sudo` on Windows in `devex status`, `devex uninstall`, `devex shell` or the Docker plugin: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker's configuration check fails, and `devex shell` refuses (including with `--dry-run`) because Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
 
-Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, and
+Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, `alias`, and
 `path` hooks work in both regular and elevated terminals without `bash`. In an
 elevated terminal, a `copy` hook can write only inside the current user's home
 directory; other destinations fail with
@@ -308,7 +308,10 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
 On Windows, `package-manager-curlpipe` runs vendor PowerShell install scripts.
 It downloads the script with Windows' built-in `curl.exe`, applies the same
 trusted-domain allowlist and checksum or signature verification used on Linux
-and macOS, saves the file with a `.ps1` extension, and runs:
+and macOS, saves the file with a `.ps1` extension, holds a read-only share lock
+(`FILE_SHARE_READ`) on that file from before verification until `powershell.exe`
+exits so another process cannot overwrite, delete, or rename it in between, and
+runs:
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>
@@ -347,7 +350,7 @@ Common workstation apps with native Windows options:
 
 | Application | Default channel | Scope | Notes |
 | --- | --- | --- | --- |
-| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; older installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` (`jdx.mise`, available via `--channel winget`) in winget's own folders even if the terminal opened before that install. |
+| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Verifies the PowerShell script against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig` using mise's built-in OpenPGP release key (`24853EC9F655CE80B48E6C3A8B81C9D17413A06D`) before running it. The verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases and installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. For up to an hour after a mise release, `mise.run` can still serve the previous script, which the new signature doesn't match. The script then doesn't run: try again later, or install with `--channel winget` (`jdx.mise`). `devex upgrade` re-runs the verified script to pick up new releases. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; earlier installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` in winget's own folders even if the terminal opened before that install. |
 | Build Essential | `winget` (`Microsoft.VisualStudio.2022.BuildTools`) | Machine | Installs Visual Studio 2022 Build Tools with the C++ build tools workload (`Microsoft.VisualStudio.Workload.VCTools`), the x64/x86 compiler, the Windows 11 SDK, and CMake (using Visual Studio 2022 for `node-gyp` compatibility). Requires an elevated terminal (**Run as administrator**) and several GB of disk space (`min_disk_space_mb: 10240`). Does not include `make` or the ARM64 compiler. Microsoft's license terms for Visual Studio Build Tools apply. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |

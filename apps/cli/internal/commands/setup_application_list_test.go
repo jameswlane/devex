@@ -55,7 +55,7 @@ var _ = Describe("devex setup --non-interactive with an applications list", func
 		installed = nil
 		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
 			installed = append(installed, app.Name)
-			_, err := shellrc.ApplyActions(ctx, map[string]string{"bash": "export DEMO=bash", "zsh": "export DEMO=zsh"}, nil)
+			_, err := shellrc.ApplyHook(ctx, types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=bash", "zsh": "export DEMO=zsh"}})
 			return err
 		}
 	})

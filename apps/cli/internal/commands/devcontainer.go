@@ -196,7 +196,7 @@ func devcontainerCatalog(ctx context.Context, settings config.CrossPlatformSetti
 	if !viper.IsSet("applications") {
 		return known, nil
 	}
-	data, err := yaml.Marshal(viper.Get("applications"))
+	data, err := yaml.Marshal(config.ApplicationsList())
 	if err != nil {
 		return nil, fmt.Errorf("invalid applications: %w", err)
 	}

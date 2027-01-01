@@ -85,7 +85,7 @@ func listedEntries() ([]listedEntry, bool, []error) {
 	if !viper.IsSet("applications") {
 		return nil, false, nil
 	}
-	listNode, fromFile, err := applicationsListNode(viper.Get("applications"))
+	listNode, fromFile, err := applicationsListNode(config.ApplicationsList())
 	if err != nil {
 		return nil, true, []error{err}
 	}
@@ -281,29 +281,31 @@ func collectMappingPositions(viperNode, fileNode *yaml.Node, plan *[]nodePositio
 	if err != nil {
 		return false
 	}
-	type mappingPair struct {
-		key *yaml.Node
-		val *yaml.Node
-	}
-	fileMap := make(map[string]mappingPair, len(fileEntries)/2)
-	for i := 0; i+1 < len(fileEntries); i += 2 {
-		k := strings.ToLower(fileEntries[i].Value)
-		if _, dup := fileMap[k]; dup {
-			return false
-		}
-		fileMap[k] = mappingPair{key: fileEntries[i], val: fileEntries[i+1]}
-	}
-	if len(viperNode.Content)/2 != len(fileMap) {
+	if len(viperNode.Content) != len(fileEntries) {
 		return false
+	}
+	// Viper lower-cases keys, but not the names of aliases
+	// (config.ApplicationsList).
+	find := func(key string) int {
+		found := -1
+		for i := 0; i+1 < len(fileEntries); i += 2 {
+			if fileEntries[i].Value == key {
+				return i
+			}
+			if strings.ToLower(fileEntries[i].Value) == key {
+				found = i
+			}
+		}
+		return found
 	}
 	for i := 0; i+1 < len(viperNode.Content); i += 2 {
 		vKey, vVal := viperNode.Content[i], viperNode.Content[i+1]
-		pair, ok := fileMap[vKey.Value]
-		if !ok {
+		at := find(vKey.Value)
+		if at < 0 {
 			return false
 		}
-		*plan = append(*plan, nodePosition{target: vKey, line: pair.key.Line, column: pair.key.Column})
-		if !collectMatchingPositions(vVal, pair.val, plan, depth) {
+		*plan = append(*plan, nodePosition{target: vKey, line: fileEntries[at].Line, column: fileEntries[at].Column})
+		if !collectMatchingPositions(vVal, fileEntries[at+1], plan, depth) {
 			return false
 		}
 	}

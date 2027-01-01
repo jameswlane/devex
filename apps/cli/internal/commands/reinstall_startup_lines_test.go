@@ -515,6 +515,64 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			Expect(bashrc()).To(Equal(userBashrc))
 		}, Entry("plain", false), Entry("TUI", true))
 
+		DescribeTable("adds, changes and removes aliases like shell_init lines (#849)", func(ctx SpecContext, stream bool) {
+			aliases := func(pairs map[string]string) types.CrossPlatformApp {
+				return scriptApp(appStay, "true", types.InstallCommand{Alias: pairs})
+			}
+			v1 := aliases(map[string]string{"..": "cd ..", "say": "echo 'one'", "gone": "true"})
+			v2 := aliases(map[string]string{"..": "cd ..", "say": "echo 'two'", "new": "ls | wc -l"})
+			apply := func(app types.CrossPlatformApp) string {
+				GinkgoHelper()
+				before := snapshot()
+				out.Reset()
+				Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)).To(Succeed())
+				lines := out.String()
+				Expect(snapshot()).To(Equal(before), "the dry run changes nothing")
+				if stream {
+					Expect(tui.NewStreamingInstaller(nil, repo, ctx, settings).InstallApps(ctx, []types.CrossPlatformApp{app}, settings)).To(Succeed())
+				} else {
+					Expect(plainInstall(ctx, app)).To(Succeed())
+				}
+				return lines
+			}
+			block := func(lines ...string) string {
+				return userBashrc + managed.Start + "\n" + managed.Comment + "\n" + strings.Join(lines, "\n") + "\n" + managed.End + "\n"
+			}
+			const parent, two, count = `alias ..='cd ..'`, `alias say='echo '\''two'\'''`, `alias new='ls | wc -l'`
+
+			lines := apply(v1)
+			for _, line := range []string{parent, `alias gone='true'`, `alias say='echo '\''one'\'''`} {
+				Expect(lines).To(ContainSubstring("  Post-install alias: add " + line + " to " + bashrcPath() + "\n"))
+			}
+			Expect(bashrc()).To(Equal(block(parent, `alias gone='true'`, `alias say='echo '\''one'\'''`)))
+
+			v1.Verify.Binary, v2.Verify.Binary = "sh", "sh"
+			preparePackageBatch = present
+			lines = apply(v2)
+			Expect(lines).To(And(
+				ContainSubstring("  Post-install alias: add "+count+" to "+bashrcPath()+"\n"),
+				ContainSubstring("  Post-install alias: add "+two+" to "+bashrcPath()+"\n"),
+				ContainSubstring(wouldRemPre+bashrcPath()+": alias gone='true'\n"),
+				ContainSubstring(wouldRemPre+bashrcPath()+`: alias say='echo '\''one'\'''`),
+				Not(ContainSubstring(parent)),
+			))
+			Expect(bashrc()).To(Equal(block(parent, count, two)))
+			Expect(definition().SelectedOption().Hooks).To(Equal(v2.SelectedOption().Hooks))
+
+			after := snapshot()
+			lines = apply(v2)
+			Expect(lines).NotTo(ContainSubstring("alias"))
+			Expect(snapshot()).To(Equal(after), "a second run changes nothing")
+
+			viper.Set("dry-run", true)
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			viper.Set("dry-run", false)
+			Expect(out.String()).To(And(ContainSubstring(wouldRemPre+bashrcPath()+": "+parent), ContainSubstring(wouldRemPre+bashrcPath()+": "+two)))
+			Expect(snapshot()).To(Equal(after))
+			Expect(uninstallApps(flagApp, appStay)).To(Succeed())
+			Expect(bashrc()).To(Equal(userBashrc))
+		}, Entry("plain", false), Entry("TUI", true))
+
 		It("retries missing sources and missing previously unrecorded files without taking over a user's copy", func(ctx SpecContext) {
 			write(matched, first)
 			write(added, original)

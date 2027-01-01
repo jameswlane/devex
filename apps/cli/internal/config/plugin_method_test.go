@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("plugin install method in the catalog (#757)", func() {
@@ -52,6 +53,12 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		Expect(win.Official).To(BeTrue())
 		Expect(win.Scope).To(Equal("user"))
 		Expect(win.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(win.Config["latest"]).To(BeTrue(), "without latest, upgrade would treat the signature as a pin and skip mise")
+		verification, ok := win.Config["verification"].(map[string]any)
+		Expect(ok).To(BeTrue(), "Windows mise option must declare verification")
+		Expect(verification["policy"]).To(Equal("required"))
+		Expect(verification["signature_url"]).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.ps1.sig"))
+		Expect(verification["fingerprint"]).To(Equal(sdk.MiseReleaseKeyFingerprint))
 		Expect(win.InstalledBinary()).To(Equal("mise"))
 		Expect(win.Verify.Binary).To(Equal("mise"))
 		Expect(win.UninstallCommand()).To(And(

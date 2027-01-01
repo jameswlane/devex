@@ -562,6 +562,12 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 				return err
 			}
 		}
+		// So is what an alias stands for: it runs when the alias is used.
+		for _, command := range hook.Alias {
+			if err := p.CheckHook(strings.TrimSpace(command), sdk.OperationScope(hook.Scope)); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

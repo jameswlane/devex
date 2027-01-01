@@ -28,7 +28,7 @@ less devex-install.sh  # Review the script contents
 curl -fsSL https://get.devex.sh/install | bash
 ```
 
-The installer needs `curl`, `git` and `unzip`. If any are missing, it stops and prints the command that installs them.
+The installer needs `curl`, `git` and `unzip`. If any are missing, it stops and prints the command that installs them. On a fresh Mac it goes on, and DevEx itself offers to install Git when a command needs it; see [Git on a fresh Mac](/platforms/macos#git-on-a-fresh-mac).
 
 This installer will:
 1. **Download the latest DevEx release** for your platform
@@ -185,6 +185,8 @@ Native Windows support is experimental, using `winget`, PowerShell `curlpipe` in
 ```powershell
 irm https://get.devex.sh/install.ps1 | iex
 ```
+
+When DevEx installs `mise` on Windows, it verifies `https://mise.run/powershell` against `install.ps1.sig` from GitHub Releases using mise's built-in OpenPGP release key before running PowerShell (the verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases). When the signature doesn't match, nothing runs. See [Windows](/docs/platforms/windows) for what to do then.
 
 ## Docker Installation
 
