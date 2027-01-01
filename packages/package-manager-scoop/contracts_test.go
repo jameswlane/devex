@@ -824,6 +824,18 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 			Expect(callArgs()[len(callArgs())-3:]).To(Equal([][]string{{"export"}, {"install", "--no-update-scoop", "main/jq"}, {"export"}}))
 		})
 
+		It("rejects settings and items that are not objects before running scoop", func() {
+			badSettings := scoopReq(sdk.CommandInstall, nil, scoopItems("jq")...)
+			badSettings.Settings = json.RawMessage(`["global"]`)
+			badItem := scoopReq(sdk.CommandInstall, nil, scoopItems("jq")...)
+			badItem.Items = []json.RawMessage{json.RawMessage(`["jq"]`)}
+			for _, req := range []sdk.Request{badSettings, badItem} {
+				_, err := plugin.ExecuteRequest(context.Background(), req, nil)
+				Expect(err).To(MatchError(ContainSubstring("must be objects")))
+			}
+			Expect(callArgs()).To(BeEmpty())
+		})
+
 		It("fails to upgrade a package that is not installed", func() {
 			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, nil)})
 			_, err := plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)

@@ -563,7 +563,7 @@ func (p *ScoopPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContex
 		for _, ref := range item.refs {
 			userApp, userOK := findUserApp(state.Apps, ref.app)
 			if !userOK {
-				if _, globalOK := findGlobalApp(state.Apps, ref.app); globalOK {
+				if isGlobalApp(state.Apps, ref.app) {
 					return results, fmt.Errorf("scoop package %s is installed globally, not for the current user; DevEx manages only user-scoped Scoop packages", ref.app)
 				}
 				continue
@@ -689,7 +689,7 @@ func (p *ScoopPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext,
 		for _, ref := range item.refs {
 			prev, ok := findUserApp(state.Apps, ref.app)
 			if !ok {
-				if _, globalOK := findGlobalApp(state.Apps, ref.app); globalOK {
+				if isGlobalApp(state.Apps, ref.app) {
 					return results, fmt.Errorf("scoop package %s is installed globally, not for the current user; DevEx manages only user-scoped Scoop packages", ref.app)
 				}
 				return results, fmt.Errorf("scoop package %s is not installed", ref.raw)

@@ -141,7 +141,7 @@ func checkJSONForGlobal(raw json.RawMessage) error {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
-		return nil
+		return fmt.Errorf("scoop settings and items must be objects: %w", err)
 	}
 	for k := range fields {
 		if strings.EqualFold(k, "global") || strings.EqualFold(k, "g") {

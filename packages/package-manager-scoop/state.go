@@ -146,16 +146,13 @@ func findUserApp(apps []exportApp, name string) (exportApp, bool) {
 	return exportApp{}, false
 }
 
-func findGlobalApp(apps []exportApp, name string) (exportApp, bool) {
+func isGlobalApp(apps []exportApp, name string) bool {
 	for _, app := range apps {
-		if !hasInfoToken(app.Info, "Global install") {
-			continue
-		}
-		if strings.EqualFold(app.Name, name) {
-			return app, true
+		if hasInfoToken(app.Info, "Global install") && strings.EqualFold(app.Name, name) {
+			return true
 		}
 	}
-	return exportApp{}, false
+	return false
 }
 
 func findBucket(buckets []exportBucket, name string) (exportBucket, bool) {
