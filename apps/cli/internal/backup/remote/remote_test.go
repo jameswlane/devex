@@ -444,4 +444,26 @@ var _ = Describe("Remote backups", func() {
 		_, err = remote.Decrypt([]byte("plain"), "pw")
 		Expect(err).To(MatchError(ContainSubstring("not an encrypted")))
 	})
+
+	It("checks a push and a pull in a dry run, and writes nothing (#1695)", func() {
+		preview := location
+		preview.DryRun = true
+		_, err := preview.Push(ctx, manager, id, remote.Policy{})
+		Expect(err).To(HaveOccurred(), "a push without a passphrase is refused")
+		_, err = preview.Push(ctx, manager, id, secret)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.objects).To(BeEmpty())
+		_, err = preview.Pull(ctx, manager, id, secret)
+		Expect(err).To(HaveOccurred())
+
+		_, err = location.Push(ctx, manager, id, secret)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manager.DeleteBackup(id)).To(Succeed())
+		_, err = preview.Pull(ctx, manager, id, remote.Policy{})
+		Expect(err).To(MatchError(ContainSubstring("DEVEX_BACKUP_PASSPHRASE")))
+		manifest, err := preview.Pull(ctx, manager, id, secret)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manifest.ID).To(Equal(id))
+		Expect(manager.ListBackups("", 0)).To(BeEmpty())
+	})
 })

@@ -17,11 +17,15 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/stackdetect"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // newStackDetectExecutor returns a plugin executor with tool-stackdetector
 // installed. Only that plugin is downloaded, and only when it is missing.
 var newStackDetectExecutor = func(ctx context.Context) (stackdetect.Executor, error) {
+	if dryRunRequested() {
+		return previewStackDetector(ctx)
+	}
 	plugins, err := bootstrap.NewPluginBootstrap(false)
 	if err != nil {
 		return nil, fmt.Errorf("initialize plugins: %w", err)
@@ -30,6 +34,27 @@ var newStackDetectExecutor = func(ctx context.Context) (stackdetect.Executor, er
 		return nil, err
 	}
 	return plugins, nil
+}
+
+// previewStackDetector installs nothing: a missing detector goes to DevEx's
+// cache. The detector only reads the project, so a dry run can use it.
+func previewStackDetector(ctx context.Context) (stackdetect.Executor, error) {
+	previews, err := bootstrap.NewPreviewPlugins(true)
+	if err != nil {
+		return nil, fmt.Errorf("initialize plugins: %w", err)
+	}
+	previews.Prepare(ctx, map[string][]string{stackdetect.PluginName: {""}})
+	if _, err := previews.Metadata(stackdetect.PluginName, ""); err != nil {
+		return nil, err
+	}
+	return installedPluginExecutor{previews.Source(stackdetect.PluginName)}, nil
+}
+
+// installedPluginExecutor runs plugins without installing or updating them.
+type installedPluginExecutor struct{ plugins *bootstrap.PluginBootstrap }
+
+func (e installedPluginExecutor) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	return e.plugins.RunInstalledPlugin(ctx, name, req, sdk.PluginRunOptions{IO: streams})
 }
 
 // detectCommand reports whether cmd is detect or one of its subcommands; they
@@ -127,7 +152,11 @@ your configuration.`,
 				Summary      stackdetect.Summary      `json:"summary"`
 				Technologies []stackdetect.Technology `json:"technologies"`
 			}{report.ProjectPath, report.Summary, stackdetect.Filter(report.Technologies, opts.confidence, opts.category)}
-			if output != "" {
+			if output != "" && dryRunRequested() {
+				if err := previewFile(cmd.ErrOrStderr(), output); err != nil {
+					return fmt.Errorf("save detection results: %w", err)
+				}
+			} else if output != "" {
 				file, err := os.OpenFile(output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 				if err != nil {
 					return fmt.Errorf("save detection results: %w", err)

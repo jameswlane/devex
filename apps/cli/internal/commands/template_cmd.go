@@ -307,7 +307,7 @@ of your template ecosystem.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			// Initialize and scan templates
 			if err := tvm.InitializeTemplateVersioning(); err != nil {
@@ -369,7 +369,7 @@ with the latest available versions to identify update opportunities.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			// Initialize template versioning
 			if err := tvm.InitializeTemplateVersioning(); err != nil {
@@ -431,7 +431,7 @@ templates are managed with 'devex template custom'.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			// Initialize template versioning
 			if err := tvm.InitializeTemplateVersioning(); err != nil {
@@ -506,7 +506,7 @@ version details, manifest data, and update status.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			// Initialize template versioning
 			if err := tvm.InitializeTemplateVersioning(); err != nil {
@@ -549,7 +549,7 @@ update availability, and system health.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			// Initialize template versioning
 			if err := tvm.InitializeTemplateVersioning(); err != nil {
@@ -588,7 +588,7 @@ all discovered templates in the version tracking system.`,
 			if err != nil {
 				return err
 			}
-			tvm := templates.NewTemplateVersionManager(baseDir)
+			tvm := newTemplateVersions(baseDir)
 
 			fmt.Println("Initializing template versioning system...")
 
@@ -607,9 +607,14 @@ all discovered templates in the version tracking system.`,
 				return fmt.Errorf("failed to get summary: %w", err)
 			}
 
-			green := color.New(color.FgGreen).SprintFunc()
-			fmt.Printf("%s Template versioning initialized successfully!\n", green("✓"))
-			fmt.Printf("Registered %d templates (%d builtin, %d user)\n",
+			registered := "Registered"
+			if dryRunRequested() {
+				registered = "Would register"
+			} else {
+				green := color.New(color.FgGreen).SprintFunc()
+				fmt.Printf("%s Template versioning initialized successfully!\n", green("✓"))
+			}
+			fmt.Printf("%s %d templates (%d builtin, %d user)\n", registered,
 				summary.TotalTemplates, summary.BuiltinTemplates, summary.UserTemplates)
 
 			if summary.UpdatesAvailable > 0 {
@@ -623,6 +628,16 @@ all discovered templates in the version tracking system.`,
 	}
 
 	return cmd
+}
+
+// newTemplateVersions returns the manager of the recorded template versions. A
+// dry run keeps them in memory.
+func newTemplateVersions(baseDir string) *templates.TemplateVersionManager {
+	manager := templates.NewTemplateVersionManager(baseDir)
+	if dryRunRequested() {
+		manager.Preview()
+	}
+	return manager
 }
 
 func templateVersionBaseDir() (string, error) {

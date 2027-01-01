@@ -45,7 +45,7 @@ Examples:
 			targetShell := args[0]
 
 			verbose := viper.GetBool("verbose")
-			dryRun := viper.GetBool("dry-run")
+			dryRun := dryRunRequested()
 
 			return executeShellSwitch(ctx, targetShell, verbose, dryRun)
 		},
@@ -78,7 +78,7 @@ func executeShellSwitch(ctx context.Context, targetShell string, verbose, dryRun
 	}
 
 	if dryRun {
-		log.Info("Dry run - would switch shell", "target", targetShell, "path", shellPath)
+		fmt.Printf("Would change the login shell to %s\n", shellPath)
 		return nil
 	}
 

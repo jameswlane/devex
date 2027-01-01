@@ -704,12 +704,20 @@ func removeRequestForResource(resource state.ManagedResource) (templates.Executi
 	}, true
 }
 
+// openStateStore opens the state database, or a private copy of it in a dry run.
+func openStateStore(path string) (*state.BoltStore, error) {
+	if dryRunRequested() {
+		return state.OpenBoltStoreCopy(path)
+	}
+	return state.OpenBoltStore(path, 0o600)
+}
+
 func openTemplateStateStore() (state.StateStore, error) {
 	dbPath, err := state.ConfiguredDBPath()
 	if err != nil {
 		return nil, err
 	}
-	return state.OpenBoltStore(dbPath, 0o600)
+	return openStateStore(dbPath)
 }
 
 func resolveTemplatePluginExecutor(getPluginBootstrap pluginBootstrapProvider) (templateexec.PluginExecutor, error) {
