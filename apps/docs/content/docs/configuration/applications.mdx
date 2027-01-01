@@ -259,11 +259,20 @@ The Linux channel is the vendor's own and is the one marked official. The Homebr
 | ChatGPT | `apt chatgpt` (OpenAI's signed repo, `amd64`/`arm64`; Ubuntu 24.04+ or Debian 13+) | `brew --cask chatgpt` | `winget OpenAI.ChatGPT` | Linux app in preview; needs an account |
 | Cider | `apt cider` (signed `repo.cider.sh` repo, `amd64`/`arm64`; Debian/Ubuntu) | Unsupported | Unsupported | The download is free, but the app needs a paid license and an Apple Music subscription |
 | Claude Desktop | `apt claude-desktop` (Anthropic's signed repo, `amd64`/`arm64`; Ubuntu 22.04+ or Debian 12+) | `brew --cask claude` | `winget Anthropic.Claude` | Linux app in beta; needs an account |
+| Flatseal | `flatpak com.github.tchx84.Flatseal` | Unsupported | Unsupported | Reviews and changes the permissions of Flatpak apps |
+| Forge Sparks | `flatpak com.mardojai.ForgeSparks` | Unsupported | Unsupported | Needs an account on GitHub, GitLab, Gitea or Forgejo |
+| Gear Lever | `flatpak it.mijorus.gearlever` | Unsupported | Unsupported | Adds AppImages to the menu. The author has suspended development for now |
+| GNOME Boxes | `flatpak org.gnome.Boxes` | Unsupported | Unsupported | Creates and runs virtual machines |
 | JetBrains Toolbox | Pinned tarball (`amd64`/`arm64`, glibc, checked against JetBrains' SHA-256 file) in `/opt/jetbrains-toolbox` | `brew --cask jetbrains-toolbox` | `winget JetBrains.Toolbox` | Run `/opt/jetbrains-toolbox/bin/jetbrains-toolbox` once to add it to the applications menu |
+| LocalSend | `flatpak org.localsend.localsend_app` | `brew --cask localsend` | `winget LocalSend.LocalSend` | LocalSend names all three channels |
+| Remmina | `flatpak org.remmina.Remmina` | Unsupported | Unsupported | Remote desktop client for RDP, VNC, SSH and SPICE |
 | Slack | `apt slack-desktop` (Slack's signed repo, `amd64`; Debian/Ubuntu) | `brew --cask slack` | `winget SlackTechnologies.Slack` | Linux app in beta; needs an account. DevEx turns off the package's own job that adds the repo a second time, in `/etc/default/slack` |
+| Warehouse | `flatpak io.github.flattool.Warehouse` | Unsupported | Unsupported | Manages installed Flatpak apps, their data and remotes |
 | Zoom | `deb zoom` (Zoom's latest `.deb`, `amd64`; Debian/Ubuntu) | `brew --cask zoom` | `winget Zoom.Zoom` (needs an elevated terminal) | **The Linux download is not checked**: Zoom publishes no checksum or signature for it |
 
-Uninstalling removes the app, and the apt source and key DevEx added. It keeps your data, such as `~/.config/Slack`, `~/.zoom` and the IDEs and settings in `~/.local/share/JetBrains`.
+The Flatpak apps come from Flathub, where their developers publish them. DevEx installs Flatpak first if it is missing, and adds the Flathub remote.
+
+Uninstalling removes the app, and the apt source and key DevEx added. It keeps your data, such as `~/.config/Slack`, `~/.zoom`, the IDEs and settings in `~/.local/share/JetBrains` and each Flatpak app's folder in `~/.var/app`. The shared Flatpak runtimes and the Flathub remote stay too.
 
 ### Homebrew formulae, Casks, and taps
 

@@ -34,7 +34,54 @@ var _ = Describe("Desktop apps catalog (#853)", func() {
 		Entry(nil, "Claude Desktop"),
 		Entry(nil, "JetBrains Toolbox"),
 		Entry(nil, "Cider"),
+		Entry(nil, "Flatseal"),
+		Entry(nil, "Warehouse"),
+		Entry(nil, "Gear Lever"),
+		Entry(nil, "Forge Sparks"),
+		Entry(nil, "GNOME Boxes"),
+		Entry(nil, "LocalSend"),
+		Entry(nil, "Remmina"),
 	)
+
+	DescribeTable("installs the developers' own Flatpak from Flathub",
+		func(name, id string) {
+			for _, distribution := range []string{"ubuntu", "fedora", "arch"} {
+				opt, ok := desktopAppOption(name, "linux", distribution, "", "arm64")
+				Expect(ok).To(BeTrue(), distribution)
+				Expect(opt.Provider).To(Equal("flatpak"))
+				Expect(opt.Official).To(BeTrue())
+				Expect(opt.Packages()).To(Equal([]string{id}))
+				Expect(opt.DependsOn).To(ContainElement("flatpak"))
+				// A fresh Flatpak installation has no Flathub remote.
+				Expect(opt.Hooks.PreInstall).To(HaveLen(1))
+				Expect(opt.Hooks.PreInstall[0].Scope).To(Equal("system"))
+				Expect(opt.Hooks.PreInstall[0].Shell).To(Equal("flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo"))
+				// Without a command of its own, the plugin removes the package
+				// and leaves the user's files in ~/.var/app.
+				Expect(opt.UninstallCommand()).To(BeEmpty())
+			}
+		},
+		Entry(nil, "Flatseal", "com.github.tchx84.Flatseal"),
+		Entry(nil, "Warehouse", "io.github.flattool.Warehouse"),
+		Entry(nil, "Gear Lever", "it.mijorus.gearlever"),
+		Entry(nil, "Forge Sparks", "com.mardojai.ForgeSparks"),
+		Entry(nil, "GNOME Boxes", "org.gnome.Boxes"),
+		Entry(nil, "LocalSend", "org.localsend.localsend_app"),
+		Entry(nil, "Remmina", "org.remmina.Remmina"),
+	)
+
+	It("marks LocalSend's Homebrew and winget packages official, as LocalSend names them", func() {
+		mac, ok := desktopAppOption("LocalSend", "macos", "", "", "arm64")
+		Expect(ok).To(BeTrue())
+		Expect(mac.Provider).To(Equal("brew"))
+		Expect(mac.Packages()).To(Equal([]string{"localsend"}))
+		Expect(mac.Official).To(BeTrue())
+		windows, ok := desktopAppOption("LocalSend", "windows", "", "", "amd64")
+		Expect(ok).To(BeTrue())
+		Expect(windows.Provider).To(Equal("winget"))
+		Expect(windows.Packages()).To(Equal([]string{"LocalSend.LocalSend"}))
+		Expect(windows.Official).To(BeTrue())
+	})
 
 	DescribeTable("installs from the vendor's signed apt repository",
 		func(name, version, arch, pkg, uri, key, fingerprint string) {
