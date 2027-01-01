@@ -139,7 +139,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	actions, refusal := moduleRefusal(description, redact)
 	for _, action := range actions {
-		if action.Kind == sdk.ActionPackage && app.SelectedOption().StatesItsChanges() {
+		if app.SelectedOption().StatesItsChanges() && (changes.scope == "" || action.Scope == sdk.ScopeSystem) {
 			changes.scope = action.Scope
 		}
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem
@@ -154,7 +154,11 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 		action.Detail = redact(action.Detail)
 		changes.actions = append(changes.actions, action)
-		if line := sideChangeLine(description.Command, action, installsForUser); line != "" {
+		line := sideChangeLine(description.Command, action, installsForUser)
+		if app.SelectedOption().Provider == types.InstallMethodWindowsFeature {
+			line = "Would " + terminalText(action.Detail) + ": " + terminalText(action.Target)
+		}
+		if line != "" {
 			changes.sideLines = append(changes.sideLines, line)
 		}
 	}

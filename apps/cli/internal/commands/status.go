@@ -803,6 +803,9 @@ func outputTable(results []status.AppStatus, verbose bool) {
 		if issueCount > 0 {
 			issueStr = fmt.Sprintf("%d issue(s)", issueCount)
 		}
+		if result.RestartRequired {
+			issueStr = "Restart Windows"
+		}
 
 		fmt.Printf("%-20s %-15s %-10s %-10s %s\n",
 			result.Name,
@@ -1132,7 +1135,8 @@ func GetAppVersionForTesting(ctx context.Context, app *types.AppConfig) string {
 
 // extractGenericVersion attempts to extract a version number from generic output
 func extractGenericVersion(output string) string {
-	output = strings.TrimSpace(output)
+	// wsl.exe writes UTF-16, which is ASCII with a zero byte after each character.
+	output = strings.TrimSpace(strings.ReplaceAll(output, "\x00", ""))
 	if output == "" {
 		return ""
 	}

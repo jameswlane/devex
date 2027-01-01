@@ -660,6 +660,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	outcomes := tui.NewOutcomeRecorder()
 	err := startInteractiveInstall(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare)
 	release()
+	reportInstalled(out, outcomes)
 	if err != nil {
 		if initErr != nil || errors.Is(err, tui.ErrPendingInstalls) {
 			return err
@@ -683,6 +684,22 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 
 	span.SetStatus(codes.Ok, "Installation completed successfully")
 	return nil
+}
+
+// reportInstalled repeats the results that disappear with the full-screen view.
+func reportInstalled(out io.Writer, outcomes *tui.OutcomeRecorder) {
+	for _, result := range outcomes.Results() {
+		switch result.Outcome {
+		case tui.OutcomeInstalled:
+			fmt.Fprintf(out, "installed %s\n", result.Name)
+		case tui.OutcomeUpdated:
+			fmt.Fprintf(out, "updated %s\n", result.Name)
+		case tui.OutcomeSkipped:
+			fmt.Fprintf(out, "skipped %s (already installed)\n", result.Name)
+		case tui.OutcomeRestartNeeded:
+			fmt.Fprintln(out, tui.RestartMessage(result.Name))
+		}
+	}
 }
 
 type templateInstallOptions struct {
@@ -1234,6 +1251,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		switch {
 		case opt.Provider == types.InstallMethodConfig:
 			fmt.Fprintf(out, "Would configure %s%s (installs no package)\n", app.Name, channelDetail)
+		case types.CatalogOS() == "windows" && opt.SystemRequirements.DockerDesktop && opt.Provider != types.InstallMethodVendor:
+			// DevEx runs without these rights and Docker's installer asks for them.
+			fmt.Fprintf(out, "Would install %s%s (scope: system; Docker's installer asks for administrator rights%s)\n", app.Name, channelDetail, note)
 		case privilege == nil && changes.scope != "":
 			fmt.Fprintf(out, "Would install %s%s (scope: %s)\n", app.Name, channelDetail, changes.scope)
 		case privilege == nil:
