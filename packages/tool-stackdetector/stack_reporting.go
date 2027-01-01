@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,7 +76,7 @@ func (p *StackDetectorPlugin) handleReport(ctx context.Context, cc *sdk.CommandC
 		// JSON and YAML output machine-readable.
 		fmt.Fprintf(os.Stderr, "📄 Generating stack report for: %s\n", target.dir)
 
-		analysis, err := p.performProjectAnalysis(target.dir)
+		analysis, err := p.performProjectAnalysis(ctx, target.dir)
 		if err != nil {
 			wrapped := fmt.Errorf("failed to analyze project: %w", err)
 			results = append(results, sdk.Result{
@@ -202,6 +203,7 @@ func (p *StackDetectorPlugin) determinePrimaryLanguage(technologies []Technology
 		"Java":       7,
 		"PHP":        6,
 		"Ruby":       6,
+		"Elixir":     6,
 		"C++":        5,
 		"C":          5,
 	}
@@ -218,11 +220,26 @@ func (p *StackDetectorPlugin) determinePrimaryLanguage(technologies []Technology
 		}
 	}
 
-	if primaryLang == "" {
-		return "Unknown"
+	if primaryLang != "" {
+		return primaryLang
 	}
 
-	return primaryLang
+	// Without a language of its own, a runtime or a build tool tells it. It does
+	// not outrank a language: many projects have a package.json for their tools.
+	impliedLanguage := map[string]string{
+		"Node.js":              "JavaScript",
+		"Python (Pipenv)":      "Python",
+		"Java (Maven)":         "Java",
+		"Java/Kotlin (Gradle)": "Java/Kotlin",
+		"Dart/Flutter":         "Dart",
+	}
+	for _, tech := range technologies {
+		if language, found := impliedLanguage[tech.Name]; found {
+			return language
+		}
+	}
+
+	return "Unknown"
 }
 
 // determineProjectType identifies the type of project
@@ -418,7 +435,7 @@ summary:
 technologies:
 `,
 		report.GeneratedAt.Format(time.RFC3339),
-		report.ProjectPath,
+		strconv.Quote(report.ProjectPath),
 		report.Summary.PrimaryLanguage,
 		report.Summary.ProjectType,
 		report.Summary.ComplexityLevel,
@@ -430,7 +447,27 @@ technologies:
 			tech.Name, tech.Category, tech.Confidence)
 	}
 
+	yaml += fmt.Sprintf("project_size:\n  total_files: %d\n  code_files: %d\n  config_files: %d\n  document_files: %d\n  lines_of_code: %d\n",
+		report.ProjectSize.TotalFiles, report.ProjectSize.CodeFiles, report.ProjectSize.ConfigFiles,
+		report.ProjectSize.DocumentFiles, report.ProjectSize.LinesOfCode)
+	yaml += yamlList("recommendations", report.Recommendations)
+	yaml += yamlList("issues", report.Issues)
+
 	return yaml, nil
+}
+
+// yamlList formats a list of texts. The quotes keep a colon or a path in a text
+// from changing its meaning.
+func yamlList(key string, items []string) string {
+	if len(items) == 0 {
+		return key + ": []\n"
+	}
+	var list strings.Builder
+	list.WriteString(key + ":\n")
+	for _, item := range items {
+		list.WriteString("  - " + strconv.Quote(item) + "\n")
+	}
+	return list.String()
 }
 
 // formatReportText formats the report as human-readable text
@@ -458,7 +495,8 @@ func (p *StackDetectorPlugin) formatReportText(report *StackReport) string {
 	fmt.Fprintf(&text, "Total Files: %d\n", report.ProjectSize.TotalFiles)
 	fmt.Fprintf(&text, "Code Files: %d\n", report.ProjectSize.CodeFiles)
 	fmt.Fprintf(&text, "Config Files: %d\n", report.ProjectSize.ConfigFiles)
-	fmt.Fprintf(&text, "Documentation Files: %d\n\n", report.ProjectSize.DocumentFiles)
+	fmt.Fprintf(&text, "Documentation Files: %d\n", report.ProjectSize.DocumentFiles)
+	fmt.Fprintf(&text, "Lines of Code: %d\n\n", report.ProjectSize.LinesOfCode)
 
 	// Technologies
 	fmt.Fprintf(&text, "🔧 Technologies (%d detected)\n", len(report.Technologies))

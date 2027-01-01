@@ -1,9 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"strings"
+	"regexp"
+	"slices"
 	"sync"
 )
 
@@ -60,6 +69,24 @@ func (sc *statCache) stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
+// failures returns a message for each path in dir whose lookup failed, other than
+// because nothing is there.
+func (sc *statCache) failures(dir string) []string {
+	sc.mutex.RLock()
+	defer sc.mutex.RUnlock()
+	var messages []string
+	for path, result := range sc.cache {
+		if result.err != nil && !errors.Is(result.err, fs.ErrNotExist) {
+			name, err := filepath.Rel(dir, path)
+			if err != nil {
+				name = path
+			}
+			messages = append(messages, unreadMessage(name, result.err))
+		}
+	}
+	return messages
+}
+
 // fileExists checks if a file exists using cached stat results
 func (sc *statCache) fileExists(path string) bool {
 	_, err := sc.stat(path)
@@ -81,8 +108,13 @@ func (sc *statCache) isDir(path string) bool {
 
 // DetectStack performs comprehensive stack detection in the given directory
 func (p *StackDetectorPlugin) DetectStack(dir string) []Technology {
-	var detected []Technology
+	technologies, _ := p.detectStack(dir)
+	return technologies
+}
 
+// detectStack also returns a message for each file that it could not read, so
+// that a technology missing for that reason does not pass as absent.
+func (p *StackDetectorPlugin) detectStack(dir string) (detected []Technology, unread []string) {
 	// Create a stat cache for this detection session
 	cache := newStatCache()
 
@@ -95,13 +127,20 @@ func (p *StackDetectorPlugin) DetectStack(dir string) []Technology {
 	detected = append(detected, dirDetections...)
 
 	// Content-based detection (for more specific technologies)
-	contentDetections := p.detectByContent(dir, cache)
+	contentDetections, unread := p.detectByContent(dir, cache)
+	unread = append(unread, cache.failures(dir)...)
 	detected = append(detected, contentDetections...)
 
 	// Remove duplicates and sort by confidence
 	detected = p.deduplicateAndSort(detected)
 
-	return detected
+	return detected, unread
+}
+
+// sortedKeys returns the keys of a detector table in a fixed order, because the
+// order of a map changes between runs.
+func sortedKeys[V any](table map[string]V) []string {
+	return slices.Sorted(maps.Keys(table))
 }
 
 // detectByFiles detects technologies based on the presence of specific files
@@ -129,10 +168,10 @@ func (p *StackDetectorPlugin) detectByFiles(dir string, cache *statCache) []Tech
 			Description: "Python project using Pipenv for dependency management",
 		},
 		"pyproject.toml": {
-			Name:        "Python (Poetry)",
-			Category:    "Package Manager",
+			Name:        "Python",
+			Category:    "Language",
 			Confidence:  9,
-			Description: "Python project using Poetry for dependency management",
+			Description: "Python project with a pyproject.toml configuration",
 		},
 		"Cargo.toml": {
 			Name:        "Rust",
@@ -233,7 +272,8 @@ func (p *StackDetectorPlugin) detectByFiles(dir string, cache *statCache) []Tech
 	}
 
 	// Check for files
-	for file, tech := range fileDetectors {
+	for _, file := range sortedKeys(fileDetectors) {
+		tech := fileDetectors[file]
 		path := filepath.Join(dir, file)
 		if cache.fileExists(path) {
 			tech.Files = []string{file}
@@ -305,7 +345,8 @@ func (p *StackDetectorPlugin) detectByDirectories(dir string, cache *statCache) 
 		},
 	}
 
-	for dirName, tech := range dirDetectors {
+	for _, dirName := range sortedKeys(dirDetectors) {
+		tech := dirDetectors[dirName]
 		path := filepath.Join(dir, dirName)
 		if cache.isDir(path) {
 			tech.Files = []string{dirName + "/"}
@@ -316,34 +357,110 @@ func (p *StackDetectorPlugin) detectByDirectories(dir string, cache *statCache) 
 	return detected
 }
 
-// detectByContent performs content-based detection for more specific identification
-func (p *StackDetectorPlugin) detectByContent(dir string, cache *statCache) []Technology {
-	var detected []Technology
-
-	// Check package.json for specific frameworks
-	if packageTech := p.detectFromPackageJson(dir, cache); packageTech != nil {
-		detected = append(detected, *packageTech)
+// detectByContent performs content-based detection for more specific
+// identification. It also returns a message for each file it could not read.
+func (p *StackDetectorPlugin) detectByContent(dir string, cache *statCache) (detected []Technology, unread []string) {
+	for _, manifest := range []struct {
+		name   string
+		detect func([]byte) ([]Technology, error)
+	}{
+		{"package.json", p.detectFromPackageJson},
+		{"pyproject.toml", p.detectFromPyproject},
+	} {
+		if !cache.fileExists(filepath.Join(dir, manifest.name)) {
+			continue
+		}
+		content, err := readManifest(dir, manifest.name)
+		if err != nil {
+			unread = append(unread, unreadMessage(manifest.name, err))
+			continue
+		}
+		technologies, err := manifest.detect(content)
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("Could not parse %s: %v", manifest.name, err))
+			continue
+		}
+		detected = append(detected, technologies...)
 	}
 
 	// Check for specific configuration patterns
 	detected = append(detected, p.detectFrameworkConfigs(dir, cache)...)
 
-	return detected
+	return detected, unread
 }
 
-// detectFromPackageJson analyzes package.json content for framework detection
-func (p *StackDetectorPlugin) detectFromPackageJson(dir string, cache *statCache) *Technology {
-	packagePath := filepath.Join(dir, "package.json")
-	if !cache.fileExists(packagePath) {
-		return nil
-	}
+// maxManifestBytes is far more than a manifest that a person writes needs.
+const maxManifestBytes = 10 << 20
 
-	content, err := os.ReadFile(packagePath)
+// readManifest reads a file of the project. The project can be someone else's,
+// so a link may not lead out of it, a pipe may not block the scan, and a huge
+// file may not fill the memory.
+func readManifest(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	content, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	if err == nil && len(content) > maxManifestBytes {
+		err = fmt.Errorf("larger than %d MiB", maxManifestBytes>>20)
+	}
+	return content, err
+}
 
-	contentStr := string(content)
+// detectFromPyproject detects Poetry from its table in pyproject.toml, a file
+// that every other Python build tool uses too.
+func (p *StackDetectorPlugin) detectFromPyproject(content []byte) ([]Technology, error) {
+	if !poetryTable.Match(content) {
+		return nil, nil
+	}
+	return []Technology{{
+		Name:        "Python (Poetry)",
+		Category:    "Package Manager",
+		Confidence:  9,
+		Description: "Python project using Poetry for dependency management",
+		Files:       []string{"pyproject.toml"},
+	}}, nil
+}
+
+var poetryTable = regexp.MustCompile(`(?m)^\s*\[tool\.poetry[\].]`)
+
+// packageManifest holds the dependency tables of a package.json file.
+type packageManifest struct {
+	Dependencies         map[string]any `json:"dependencies"`
+	DevDependencies      map[string]any `json:"devDependencies"`
+	PeerDependencies     map[string]any `json:"peerDependencies"`
+	OptionalDependencies map[string]any `json:"optionalDependencies"`
+}
+
+func (m packageManifest) has(name string) bool {
+	for _, table := range []map[string]any{m.Dependencies, m.DevDependencies, m.PeerDependencies, m.OptionalDependencies} {
+		if _, found := table[name]; found {
+			return true
+		}
+	}
+	return false
+}
+
+// detectFromPackageJson detects every framework that package.json depends on.
+func (p *StackDetectorPlugin) detectFromPackageJson(content []byte) ([]Technology, error) {
+	var manifest packageManifest
+	// Node.js accepts a byte order mark at the start of the file.
+	if err := json.Unmarshal(bytes.TrimPrefix(content, []byte("\xef\xbb\xbf")), &manifest); err != nil {
+		return nil, err
+	}
 
 	// Look for popular frameworks in dependencies
 	frameworks := map[string]Technology{
@@ -359,7 +476,7 @@ func (p *StackDetectorPlugin) detectFromPackageJson(dir string, cache *statCache
 			Confidence:  9,
 			Description: "Vue.js progressive JavaScript framework",
 		},
-		"angular": {
+		"@angular/core": {
 			Name:        "Angular",
 			Category:    "Framework",
 			Confidence:  9,
@@ -379,102 +496,136 @@ func (p *StackDetectorPlugin) detectFromPackageJson(dir string, cache *statCache
 		},
 	}
 
-	for dep, tech := range frameworks {
-		if strings.Contains(contentStr, "\""+dep+"\"") {
+	var detected []Technology
+	for _, dep := range sortedKeys(frameworks) {
+		if manifest.has(dep) {
+			tech := frameworks[dep]
 			tech.Files = []string{"package.json"}
-			return &tech
+			detected = append(detected, tech)
 		}
 	}
 
-	return nil
+	return detected, nil
 }
 
 // detectFrameworkConfigs detects specific framework configuration files
 func (p *StackDetectorPlugin) detectFrameworkConfigs(dir string, cache *statCache) []Technology {
 	var detected []Technology
 
-	configDetectors := map[string]Technology{
-		"webpack.config.js": {
-			Name:        "Webpack",
-			Category:    "Build Tool",
-			Confidence:  8,
-			Description: "Webpack module bundler",
+	configDetectors := []struct {
+		tech  Technology
+		files []string
+	}{
+		{
+			tech: Technology{
+				Name:        "Webpack",
+				Category:    "Build Tool",
+				Confidence:  8,
+				Description: "Webpack module bundler",
+			},
+			files: scriptConfig("webpack.config"),
 		},
-		"vite.config.js": {
-			Name:        "Vite",
-			Category:    "Build Tool",
-			Confidence:  9,
-			Description: "Vite build tool",
+		{
+			tech: Technology{
+				Name:        "Vite",
+				Category:    "Build Tool",
+				Confidence:  9,
+				Description: "Vite build tool",
+			},
+			files: scriptConfig("vite.config"),
 		},
-		"rollup.config.js": {
-			Name:        "Rollup",
-			Category:    "Build Tool",
-			Confidence:  8,
-			Description: "Rollup module bundler",
+		{
+			tech: Technology{
+				Name:        "Rollup",
+				Category:    "Build Tool",
+				Confidence:  8,
+				Description: "Rollup module bundler",
+			},
+			files: scriptConfig("rollup.config"),
 		},
-		"tailwind.config.js": {
-			Name:        "Tailwind CSS",
-			Category:    "CSS Framework",
-			Confidence:  8,
-			Description: "Tailwind CSS utility-first framework",
+		{
+			tech: Technology{
+				Name:        "Tailwind CSS",
+				Category:    "CSS Framework",
+				Confidence:  8,
+				Description: "Tailwind CSS utility-first framework",
+			},
+			files: scriptConfig("tailwind.config"),
 		},
-		".eslintrc": {
-			Name:        "ESLint",
-			Category:    "Linting",
-			Confidence:  7,
-			Description: "ESLint JavaScript linter",
+		{
+			tech: Technology{
+				Name:        "ESLint",
+				Category:    "Linting",
+				Confidence:  7,
+				Description: "ESLint JavaScript linter",
+			},
+			files: append(rcConfig(".eslintrc"), scriptConfig("eslint.config")...),
 		},
-		".prettierrc": {
-			Name:        "Prettier",
-			Category:    "Code Formatting",
-			Confidence:  7,
-			Description: "Prettier code formatter",
+		{
+			tech: Technology{
+				Name:        "Prettier",
+				Category:    "Code Formatting",
+				Confidence:  7,
+				Description: "Prettier code formatter",
+			},
+			files: append(rcConfig(".prettierrc"), scriptConfig("prettier.config")...),
 		},
 	}
 
-	for configFile, tech := range configDetectors {
-		if p.configFileExists(dir, configFile, cache) {
-			tech.Files = []string{configFile}
-			detected = append(detected, tech)
+	for _, detector := range configDetectors {
+		for _, file := range detector.files {
+			if cache.fileExists(filepath.Join(dir, file)) {
+				detector.tech.Files = []string{file}
+				detected = append(detected, detector.tech)
+				break
+			}
 		}
 	}
 
 	return detected
 }
 
-// configFileExists checks if a configuration file exists with various extensions
-func (p *StackDetectorPlugin) configFileExists(dir, baseFile string, cache *statCache) bool {
-	extensions := []string{"", ".js", ".ts", ".json", ".yaml", ".yml"}
-
-	for _, ext := range extensions {
-		path := filepath.Join(dir, baseFile+ext)
-		if cache.fileExists(path) {
-			return true
-		}
-	}
-	return false
+// scriptConfig returns the file names of a configuration written as a script.
+func scriptConfig(base string) []string {
+	return withExtensions(base, ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
 }
 
-// deduplicateAndSort removes duplicates and sorts technologies by confidence
+// rcConfig returns the file names of a configuration whose extension is optional.
+func rcConfig(base string) []string {
+	return withExtensions(base, "", ".js", ".mjs", ".cjs", ".ts", ".json", ".json5", ".yaml", ".yml", ".toml")
+}
+
+func withExtensions(base string, extensions ...string) []string {
+	files := make([]string, len(extensions))
+	for i, extension := range extensions {
+		files[i] = base + extension
+	}
+	return files
+}
+
+// deduplicateAndSort merges the files of duplicates and sorts technologies by
+// confidence, then by name, so that every run gives the same order.
 func (p *StackDetectorPlugin) deduplicateAndSort(technologies []Technology) []Technology {
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	var result []Technology
 
 	for _, tech := range technologies {
-		if !seen[tech.Name] {
-			seen[tech.Name] = true
+		index, found := seen[tech.Name]
+		if !found {
+			seen[tech.Name] = len(result)
 			result = append(result, tech)
+			continue
 		}
+		files := append(slices.Clone(result[index].Files), tech.Files...)
+		if tech.Confidence > result[index].Confidence {
+			result[index] = tech
+		}
+		result[index].Files = files
 	}
 
-	// Sort by confidence (highest first)
-	for i := 0; i < len(result)-1; i++ {
-		for j := i + 1; j < len(result); j++ {
-			if result[i].Confidence < result[j].Confidence {
-				result[i], result[j] = result[j], result[i]
-			}
-		}
-	}
+	slices.SortFunc(result, func(a, b Technology) int {
+		return cmp.Or(cmp.Compare(b.Confidence, a.Confidence), cmp.Compare(a.Name, b.Name))
+	})
 
 	return result
 }
