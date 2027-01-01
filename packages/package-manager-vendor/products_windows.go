@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"unsafe"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"golang.org/x/sys/windows"
@@ -16,6 +17,34 @@ func systemDirectory() string {
 		return `C:\Windows\System32`
 	}
 	return directory
+}
+
+var productInfo = windows.NewLazySystemDLL("msi.dll").NewProc("MsiGetProductInfoW")
+
+// packageScope asks Windows Installer who has a package, because the Installed
+// apps list shows a package for one account among those for all users. It
+// returns "" for a package of another account, and listed when it can't tell.
+func packageScope(code string, listed sdk.OperationScope) sdk.OperationScope {
+	product, err := windows.UTF16PtrFromString(code)
+	if err != nil {
+		return listed
+	}
+	property, err := windows.UTF16PtrFromString("AssignmentType")
+	if err != nil {
+		return listed
+	}
+	var value [8]uint16
+	size := uint32(len(value))
+	result, _, _ := productInfo.Call(uintptr(unsafe.Pointer(product)), uintptr(unsafe.Pointer(property)), uintptr(unsafe.Pointer(&value[0])), uintptr(unsafe.Pointer(&size)))
+	switch {
+	case windows.Errno(result) == windows.ERROR_UNKNOWN_PRODUCT:
+		return ""
+	case result != 0:
+		return listed
+	case windows.UTF16ToString(value[:]) == "0":
+		return sdk.ScopeUser
+	}
+	return sdk.ScopeSystem
 }
 
 const uninstallKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`
@@ -54,10 +83,17 @@ func installedProducts() ([]product, error) {
 				return found
 			}
 			msi, _, _ := key.GetIntegerValue("WindowsInstaller")
+			scope := source.scope
+			if msi == 1 {
+				if scope = packageScope(name, scope); scope == "" {
+					_ = key.Close()
+					continue
+				}
+			}
 			products = append(products, product{
 				key: name, name: text("DisplayName"), version: text("DisplayVersion"),
 				uninstall: text("UninstallString"), quietUninstall: text("QuietUninstallString"),
-				msi: msi == 1, scope: source.scope,
+				msi: msi == 1, scope: scope,
 			})
 			_ = key.Close()
 		}

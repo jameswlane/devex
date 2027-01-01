@@ -134,7 +134,8 @@ Copy the `O=` (organization) value from the subject line.
     prompt, and refuses to run from an administrator terminal. With
     `scope: system`, an administrator terminal runs without a prompt, an
     interactive regular terminal opens one Windows UAC prompt for that
-    installer only (showing the program and its signer), and an unattended
+    installer only (showing the program and its signer, which for an `.msi` is
+    Windows Installer itself), and an unattended
     regular terminal stops before downloading and asks you to run in a terminal
     opened with **Run as administrator**. If an app is installed in the other
     scope, match `scope` to it. If it is installed for both your account and
@@ -196,5 +197,6 @@ Copy the `O=` (organization) value from the subject line.
 | `0` | Success. DevEx checks that the application appeared in **Installed apps** (on install) or disappeared (on uninstall). |
 | `1641`, `3010` | Restart initiated or required. Counts as success (`installed`, `upgraded`, or `removed`), prints `Restart Windows to finish with <app>. DevEx does not restart it for you.`, and sets `{"restart_required":true}` in result data. DevEx does not restart Windows. |
 | `1602` | Installer canceled. Failure. |
+| `1603` | Failure. With `scope: user`, DevEx adds that the installer may only install for every user, which needs `scope: system`. |
 | `1223` | Windows UAC prompt declined. Authorization denied failure; nothing changed. |
 | Other nonzero codes | Failure. DevEx reports the exit code. |
