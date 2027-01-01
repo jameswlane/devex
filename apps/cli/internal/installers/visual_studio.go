@@ -2,7 +2,9 @@ package installers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -42,6 +44,7 @@ func DescribeVisualStudio(ctx context.Context, plugins WingetDescriber, req sdk.
 	if err := CheckVisualStudio(ctx, plugins, req, true); err != nil {
 		return sdk.Description{}, err
 	}
+	req.Options.Offline = req.Options.Offline || viper.GetBool("offline")
 	return plugins.DescribePlugin(ctx, wingetPluginName, req)
 }
 
@@ -67,4 +70,101 @@ func CheckTerminalVisualStudio(ctx context.Context, manager *sdk.ExecutableManag
 	p := terminalPlugins{localPluginDescriber: localPluginDescriber{manager}}
 	p.store = pluginschema.NewStore(home, &p)
 	return CheckVisualStudio(ctx, &p, req, true)
+}
+
+var (
+	ErrInstallCancelled    = errors.New("installer cancelled")
+	ErrAdministratorRights = errors.New("administrator rights needed")
+	studioRestarts         sync.Map
+)
+
+// Keep the provider's message and error chain, including native exit codes.
+type studioError struct {
+	error
+	reason error
+}
+
+func (e studioError) Unwrap() error        { return e.error }
+func (e studioError) Is(target error) bool { return target == e.reason }
+
+type studioResult struct {
+	Restart bool   `json:"restart_required"`
+	Reason  string `json:"reason"`
+}
+
+func readStudioResult(result sdk.Result) studioResult {
+	var data studioResult
+	if json.Unmarshal(result.Data, &data) != nil {
+		return studioResult{}
+	}
+	return data
+}
+
+// StudioChange interprets the winget result only for a visual_studio item.
+func StudioChange(resp sdk.Response, name string, err error) (bool, error) {
+	result, found := resp.ResultFor(name)
+	data := readStudioResult(result)
+	if err == nil && result.Status == sdk.StatusFailed {
+		err = errors.New(result.Error)
+	}
+	if err == nil {
+		return data.Restart, nil
+	}
+	if found && result.Status != sdk.StatusFailed {
+		return data.Restart, err // another item of the request failed
+	}
+	if errors.Is(err, ErrInstallCancelled) || errors.Is(err, ErrAdministratorRights) {
+		return false, err
+	}
+	var auth *sdk.AuthorizationError
+	switch {
+	case data.Reason == "cancelled":
+		return false, studioError{err, ErrInstallCancelled}
+	case data.Reason == "administrator_rights", errors.As(err, &auth):
+		return false, studioError{err, ErrAdministratorRights}
+	}
+	return false, err
+}
+
+func noteStudioChanges(plugin string, req sdk.Request, resp sdk.Response, err error) error {
+	if plugin != wingetPluginName || req.Options.DryRun || (req.Command != sdk.CommandInstall && req.Command != sdk.CommandEnsureInstalled && req.Command != sdk.CommandUninstall) {
+		return err
+	}
+	for _, raw := range req.Items {
+		var item struct {
+			ID     string         `json:"id"`
+			Studio map[string]any `json:"visual_studio"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.Studio == nil {
+			continue
+		}
+		restart, changeErr := StudioChange(resp, item.ID, err)
+		err = changeErr
+		if req.Command != sdk.CommandUninstall {
+			key := checksumKey(plugin, item.ID)
+			if restart {
+				studioRestarts.Store(key, true)
+			} else {
+				studioRestarts.Delete(key)
+			}
+		}
+	}
+	return err
+}
+
+// NoteStudioCheck uses the app name because checks send a package ID on the wire.
+func NoteStudioCheck(name string, resp sdk.Response) {
+	key := checksumKey(wingetPluginName, name)
+	studioRestarts.Delete(key)
+	for _, result := range resp.Results {
+		if result.Status == sdk.StatusInstalled && readStudioResult(result).Restart {
+			studioRestarts.Store(key, true)
+		}
+	}
+}
+
+// TakeRestartRequired consumes the result once, after registration.
+func TakeRestartRequired(name string) bool {
+	_, ok := studioRestarts.LoadAndDelete(checksumKey(wingetPluginName, name))
+	return ok
 }

@@ -27,6 +27,7 @@ type InstalledUpdate struct {
 	Name      string
 	Lines     []string
 	Updated   bool
+	Restart   bool
 	needsSave bool
 	Files     configfiles.Update `json:"-" yaml:"-"`
 	Steps     []HookStep         `json:"-" yaml:"-"`
@@ -43,6 +44,9 @@ func (u InstalledUpdate) Status() string {
 	if u.Err != nil {
 		return fmt.Sprintf("failed %s: %v", u.Name, u.Err)
 	}
+	if u.Restart {
+		return RestartMessage(u.Name)
+	}
 	if u.Updated {
 		return fmt.Sprintf("updated %s (already installed)", u.Name)
 	}
@@ -55,6 +59,9 @@ func (u InstalledUpdate) Outcome() AppOutcome {
 	}
 	if u.Err != nil {
 		return OutcomeFailed
+	}
+	if u.Restart {
+		return OutcomeRestartNeeded
 	}
 	if u.Updated {
 		return OutcomeUpdated
@@ -126,6 +133,9 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 			c.Err = c.finish(ctx, repo, resolve, preview, dry)
 		}
 		results[i] = c.InstalledUpdate
+		if !dry && apps[i].SelectedOption().IsVisualStudio() {
+			results[i].Restart = installers.TakeRestartRequired(c.Name)
+		}
 	}
 	return results
 }
@@ -479,6 +489,11 @@ func UnchangedInstall(ctx context.Context, repo types.Repository, settings confi
 		}
 	}
 	if allPresent(ctx, repo, apps, tracked) {
+		for i, app := range apps {
+			if app.SelectedOption().IsVisualStudio() {
+				results[i].Restart = installers.TakeRestartRequired(app.Name)
+			}
+		}
 		return results
 	}
 	return nil

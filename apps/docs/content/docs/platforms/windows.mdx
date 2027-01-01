@@ -255,30 +255,112 @@ opt-in smoke test that installs and removes a real package.
 
 ### Visual Studio workloads and components
 
-A `provider: winget` option can declare `winget.visual_studio` with `workloads`
-and/or `components` for a single supported Visual Studio package (see
+DevEx ships an opt-in `Visual Studio` catalog entry (`default: false`) with six
+edition channels, each including the .NET desktop workload
+(`Microsoft.VisualStudio.Workload.ManagedDesktop`) and Windows SDK `10.0.26100`:
+
+- `winget` (default): Visual Studio Community 2026
+- `professional`: Visual Studio Professional 2026
+- `enterprise`: Visual Studio Enterprise 2026
+- `community-2022`: Visual Studio Community 2022
+- `professional-2022`: Visual Studio Professional 2022
+- `enterprise-2022`: Visual Studio Enterprise 2022
+
+Pick an edition with `--channel`, for example
+`devex install "Visual Studio" --channel professional`. Build Essential keeps
+using Visual Studio 2022 Build Tools.
+
+Any `provider: winget` option can declare `winget.visual_studio` with
+`workloads`, `components`, `windows_sdk`, and `extensions` for a single
+supported Visual Studio package (see
 [Applications Configuration](/configuration/applications#visual-studio-workloads-and-components)
 for the YAML schema and ID rules).
 
-- **Elevation:** Set `scope: system` on the option. Install, upgrade, and
-  uninstall must run from a terminal opened with **Run as administrator**.
-  `devex install --dry-run` works from any terminal and prints the command and
-  required IDs.
-- **Installed checks:** DevEx queries `vswhere.exe` and counts the option as
-  installed only when every listed workload and component ID is present in one
-  complete instance (an instance waiting for a restart also counts). A
-  workload's recommended components are not installed unless you list them.
-- **Install and modify:** For a new installation, DevEx passes the required IDs
-  to winget with `--override`. When a matching instance already exists, it runs
-  `setup.exe modify` on the newest one to add only the missing IDs. This can
-  take several minutes, and its log goes to `%TEMP%\dd_*.log`. After
-  either command, DevEx checks again with `vswhere.exe` and fails if any listed
-  ID is still missing.
+- **Licenses:** Community is free for individuals, open source, education and
+  research, and up to 5 users in an organization with no more than 250 PCs or
+  users and US$1 million annual revenue. Professional and Enterprise are paid
+  per user; without a subscription or product key they run as a 30-day trial.
+  Build Tools require a license for a Visual Studio edition, except to build
+  open source C++ dependencies. The dry run shows the license summary and its
+  terms page before a new product is installed. DevEx accepts nothing beyond
+  what winget's own flags accept, and never signs in or enters a product key.
+- **Elevation and timeout:** Set `scope: system` on the option. Install,
+  upgrade, and uninstall must run from a terminal opened with **Run as
+  administrator**. `devex install --dry-run` works from any terminal and prints
+  the commands, license notice, and required IDs. `devex setup` allows Visual
+  Studio installations at least two hours.
+- **Windows SDK by version (`windows_sdk`):** Set `windows_sdk: 10.0.26100`
+  (or `10.0.26100.0`) to select the matching SDK component. When that SDK would
+  be added, DevEx reads Microsoft's release catalog (about 18 MB). If Microsoft
+  no longer offers that version for the selected Visual Studio year, DevEx stops
+  before changing anything and lists the offered versions. An out-of-support
+  version installs with a note. Offline, or when Microsoft's list cannot be
+  read, DevEx prints a note that it was not checked and continues; if the
+  component is still missing afterwards, the install fails.
+- **Extensions (`extensions`):** List Marketplace extensions by `name` (the
+  `itemName` in the Marketplace address) and `vsix_id` (`"VsixId"` in the
+  Marketplace page source, or `Identity Id` in `extension.vsixmanifest` inside
+  the `.vsix`). DevEx installs extensions for all users as a second step after
+  workloads and components. Only signed Marketplace extensions are supported
+  (unsigned ones are refused), and extensions are not available for Build Tools.
+  Because Visual Studio Installer can report success without installing an
+  extension, DevEx checks with `vswhere.exe` afterwards and fails if any
+  extension is missing.
+- **Installed checks and additive changes:** DevEx queries `vswhere.exe` and
+  counts the option as installed only when every listed workload, component,
+  Windows SDK, and extension is present in one complete instance (an instance
+  waiting for a restart also counts). A workload's recommended components are
+  not installed unless you list them. For a new installation, DevEx passes the
+  required IDs to winget with `--override`. When a matching instance already
+  exists, it runs `setup.exe modify` on the newest one to add only what is
+  missing and never removes a component you added. Logs go to
+  `%TEMP%\dd_*.log`.
+- **Results:** When Windows needs a restart, DevEx prints
+  `restart needed <name>: restart Windows to finish`, counts the app as
+  installed, exits `0`, and adds `, 1 needs a restart` to the summary. Missing
+  elevation prints `administrator rights needed <name>: ...` and a cancelled
+  installer prints `cancelled <name>: ...`; both fail. Setup's final summary
+  groups these under **Restart needed** and **Administrator rights needed**.
 - **Upgrade and uninstall:** `devex upgrade` upgrades the package through
   winget. `devex uninstall` runs `setup.exe uninstall` in quiet mode and
   removes the **entire Visual Studio product**, including workloads and
   components DevEx did not add. If several matching instances are installed,
   DevEx lists their paths and leaves them alone.
+
+#### Check it yourself
+
+1. Preview the install from any terminal and confirm the license notice,
+   workload, and Windows SDK:
+
+   ```powershell
+   devex install "Visual Studio" --dry-run
+   ```
+
+2. Open a terminal with **Run as administrator** and run the install:
+
+   ```powershell
+   devex install "Visual Studio"
+   ```
+
+3. Verify with `vswhere.exe` that the `.NET desktop` workload and
+   `Microsoft.VisualStudio.Component.Windows11SDK.26100` are present:
+
+   ```powershell
+   & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" `
+     -all -products Microsoft.VisualStudio.Product.Community -include packages -format json |
+     ConvertFrom-Json |
+     ForEach-Object { $_.packages.id } |
+     Where-Object { $_ -in @(
+       "Microsoft.VisualStudio.Workload.ManagedDesktop",
+       "Microsoft.VisualStudio.Component.Windows11SDK.26100"
+     ) }
+   ```
+
+4. Run the install again and confirm it is skipped:
+
+   ```powershell
+   devex install "Visual Studio"
+   ```
 
 ### Installs that need two terminals
 
@@ -457,7 +539,8 @@ Common workstation apps with native Windows options:
 | Application | Default channel | Scope | Notes |
 | --- | --- | --- | --- |
 | `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Verifies the PowerShell script against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig` using mise's built-in OpenPGP release key (`24853EC9F655CE80B48E6C3A8B81C9D17413A06D`) before running it. The verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases and installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. For up to an hour after a mise release, `mise.run` can still serve the previous script, which the new signature doesn't match. The script then doesn't run: try again later, or install with `--channel winget` (`jdx.mise`). `devex upgrade` re-runs the verified script to pick up new releases. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; earlier installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` in winget's own folders even if the terminal opened before that install. |
-| Build Essential | `winget` (`Microsoft.VisualStudio.2022.BuildTools`) | Machine | Installs Visual Studio 2022 Build Tools with the C++ build tools workload (`Microsoft.VisualStudio.Workload.VCTools`), the x64/x86 compiler, the Windows 11 SDK, and CMake (using Visual Studio 2022 for `node-gyp` compatibility). Requires an elevated terminal (**Run as administrator**) and several GB of disk space (`min_disk_space_mb: 10240`). Does not include `make` or the ARM64 compiler. Microsoft's license terms for Visual Studio Build Tools apply. |
+| Build Essential | `winget` (`Microsoft.VisualStudio.2022.BuildTools`) | Machine | Installs Visual Studio 2022 Build Tools with the C++ build tools workload (`Microsoft.VisualStudio.Workload.VCTools`), the x64/x86 compiler, the Windows 11 SDK, and CMake (using Visual Studio 2022 for `node-gyp` compatibility). Requires an elevated terminal (**Run as administrator**) and several GB of disk space (`min_disk_space_mb: 10240`). Does not include `make` or the ARM64 compiler. Requires a Visual Studio license except to build open source C++ dependencies. |
+| Visual Studio | `winget` (`Microsoft.VisualStudio.Community`) | Machine | Opt-in (`default: false`). Installs Visual Studio Community 2026 by default with the .NET desktop workload (`Microsoft.VisualStudio.Workload.ManagedDesktop`) and Windows SDK `10.0.26100`. Other channels (`--channel`): `professional`, `enterprise`, `community-2022`, `professional-2022`, `enterprise-2022`. Requires an elevated terminal (**Run as administrator**) and at least 20 GB of disk space (`min_disk_space_mb: 20480`). See [Visual Studio workloads and components](#visual-studio-workloads-and-components) for license terms. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
 | Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). Also sets `installed_ids: [Google.Chrome.EXE]` so a copy installed by Google's own installer counts as installed without being upgraded or removed by DevEx. |

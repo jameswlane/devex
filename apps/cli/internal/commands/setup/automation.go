@@ -282,6 +282,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		if len(model.installation.failedRequirements) > 0 {
 			terminal.RefuseDesktop()
 		}
+		for _, name := range terminal.Administrator {
+			model.installation.outcomeRecorder().Record(name, tui.OutcomeAdministratorRequired, installers.ErrAdministratorRights)
+		}
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.waitingForDocker = len(terminal.Waiting) > 0
@@ -512,8 +515,13 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 	failed := make(map[string]bool)
 	fail := func(name string, err error, format string) {
 		failed[name] = true
-		outcomes.Record(name, tui.OutcomeFailed, err)
-		failures = append(failures, fmt.Sprintf(format, name, err))
+		outcome := tui.ChangeFailure(err)
+		outcomes.Record(name, outcome, err)
+		message := fmt.Sprintf(format, name, err)
+		if outcome != tui.OutcomeFailed {
+			message = outcome.FailureMessage(name, err)
+		}
+		failures = append(failures, message)
 	}
 	var skipped []types.CrossPlatformApp
 	for _, app := range apps {
@@ -560,7 +568,11 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
 		}
 		registered = append(registered, app)
-		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
+		outcome := tui.InstalledOutcome(app)
+		outcomes.Record(app.Name, outcome, nil)
+		if outcome == tui.OutcomeRestartNeeded {
+			fmt.Println(tui.RestartMessage(app.Name))
+		}
 	}
 	for _, u := range tui.UpdateInstalled(ctx, repo, settings, skipped, nil) {
 		for _, line := range u.Lines {
@@ -574,7 +586,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			fail(u.Name, u.Err, "failed to update %s: %v")
 			continue
 		}
-		if u.Updated {
+		if u.Updated || u.Restart {
 			fmt.Println(u.Status())
 		}
 		outcomes.Record(u.Name, u.Outcome(), nil)

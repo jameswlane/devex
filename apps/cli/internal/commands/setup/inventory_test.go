@@ -34,6 +34,18 @@ var _ = Describe("Completion change inventory", func() {
 		}
 	})
 
+	It("separates Visual Studio outcomes from installed and failed apps", func() {
+		outcomes := model.installation.outcomeRecorder()
+		outcomes.Record("bat", tui.OutcomeRestartNeeded, nil)
+		outcomes.Record("gh", tui.OutcomeAdministratorRequired, errors.New("rights"))
+		outcomes.Record("Go", tui.OutcomeCanceled, errors.New("installer closed"))
+		view := model.renderChangeInventory()
+		Expect(view).To(ContainSubstring("Restart needed (1): bat"))
+		Expect(view).To(ContainSubstring("Administrator rights needed (1): gh"))
+		Expect(view).To(ContainSubstring("Canceled (1): Go"))
+		Expect(view).NotTo(ContainSubstring("Installed ("))
+	})
+
 	It("lists each planned app under its actual outcome and every configuration change", func() {
 		outcomes := model.installation.outcomeRecorder()
 		outcomes.Record("bat", tui.OutcomeInstalled, nil)

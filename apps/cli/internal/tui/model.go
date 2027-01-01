@@ -83,6 +83,7 @@ type Model struct {
 	completedApps int64 // Atomic counter for completed apps to prevent race conditions
 	status        string
 	failedApps    int
+	restartApp    string
 	logs          *CircularBuffer // PERFORMANCE: Use circular buffer for efficient log storage
 	appStatus     sync.Map        // SECURITY: Thread-safe map for concurrent app status tracking
 
@@ -112,6 +113,7 @@ type AppStartedMsg struct {
 // AppCompleteMsg indicates that an application installation has completed,
 // either successfully or with an error.
 type AppCompleteMsg struct {
+	Restart bool
 	Updated bool
 	Skipped bool
 	AppName string
@@ -224,17 +226,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			break
 		}
 
-		if msg.Error != nil {
-			m.failedApps++
-			m.status = fmt.Sprintf("Error installing %s: %v", msg.AppName, msg.Error)
-		} else {
-			m.status = fmt.Sprintf("Successfully installed %s", msg.AppName)
-			if msg.Updated {
-				m.status = fmt.Sprintf("updated %s (already installed)", msg.AppName)
-			} else if msg.Skipped {
-				m.status = fmt.Sprintf("%s already installed; skipped", msg.AppName)
-			}
-		}
+		m.completeStatus(msg)
 
 		// Count completed apps by iterating over the sync.Map
 		completed := int64(0)
@@ -257,6 +249,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case msg.Error != nil: // Keep the failure and its cause visible.
 			case m.failedApps > 0:
 				m.status = fmt.Sprintf("%d application(s) failed", m.failedApps)
+			case m.restartApp != "":
+				m.status = RestartMessage(m.restartApp)
 			case !msg.Updated && !msg.Skipped:
 				m.status = "All applications installed successfully!"
 			}
@@ -737,4 +731,28 @@ func (m *Model) startInstallation() tea.Cmd {
 			Level:     "INFO",
 		}
 	}
+}
+
+func (m *Model) completeStatus(msg AppCompleteMsg) {
+	switch {
+	case msg.Error != nil:
+		m.failedApps++
+		m.status = fmt.Sprintf("Error installing %s: %v", msg.AppName, msg.Error)
+		if outcome := ChangeFailure(msg.Error); outcome != OutcomeFailed {
+			m.status = outcome.FailureMessage(msg.AppName, msg.Error)
+		}
+	case msg.Restart:
+		m.restartApp = msg.AppName
+		m.status = RestartMessage(msg.AppName)
+	case msg.Updated:
+		m.status = fmt.Sprintf("updated %s (already installed)", msg.AppName)
+	case msg.Skipped:
+		m.status = fmt.Sprintf("%s already installed; skipped", msg.AppName)
+	default:
+		m.status = installedMessage(msg.AppName)
+	}
+}
+
+func installedMessage(name string) string {
+	return fmt.Sprintf("Successfully installed %s", name)
 }

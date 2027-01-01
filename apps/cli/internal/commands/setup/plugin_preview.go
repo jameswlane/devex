@@ -149,7 +149,8 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + app.Name }
 
 func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app types.CrossPlatformApp) pluginPreview {
-	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
+	// Leave room for the plugin's 20-second SDK catalog lookup.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {

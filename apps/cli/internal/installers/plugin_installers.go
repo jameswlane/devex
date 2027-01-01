@@ -648,7 +648,10 @@ func markProviderNoResults(err error) error {
 }
 
 func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecutor, pluginName string, req sdk.Request, quiet bool) (response sdk.Response, err error) {
-	defer func() { noteChecksums(pluginName, req, response) }()
+	defer func() {
+		noteChecksums(pluginName, req, response)
+		err = noteStudioChanges(pluginName, req, response, err)
+	}()
 	validReq, validIndices, failed, err := ValidateProviderRequest(ctx, executor, pluginName, req)
 	if err != nil {
 		return sdk.Response{}, markProviderNoResults(err)
@@ -731,7 +734,8 @@ func dispatchValidatedProviderRequest(ctx context.Context, executor pluginExecut
 // keep stdout clean.
 func RunProviderRequest(ctx context.Context, provider string, req sdk.Request) (sdk.Response, error) {
 	if providerRequestRunnerForTesting != nil {
-		return providerRequestRunnerForTesting(ctx, provider, req)
+		resp, err := providerRequestRunnerForTesting(ctx, provider, req)
+		return resp, noteStudioChanges(providers.PluginPrefix+provider, req, resp, err)
 	}
 	if testMode {
 		results := make([]sdk.Result, 0, len(req.Items))
@@ -904,6 +908,9 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 			return false, err
 		}
 		return false, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
+	}
+	if (types.InstallOption{Provider: p.method, Config: providerConfig}).IsVisualStudio() {
+		NoteStudioCheck(appName, resp)
 	}
 	return len(resp.MissingItems()) == 0, nil
 }
