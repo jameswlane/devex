@@ -794,7 +794,9 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(resolved.InstalledBinary()).To(Equal("/usr/local/bin/ollama"), "absolute so a mise ollama on PATH is not mistaken for the system install")
 		Expect(resolved.DownloadURL()).To(BeEmpty())
 		Expect(resolved.DependsOn).To(Equal([]string{"curl", "zstd"}))
-		Expect(resolved.Hooks.PostInstall).To(HaveLen(1))
+		Expect(resolved.Hooks.PostInstall).To(HaveLen(2))
+		Expect(resolved.Hooks.PostInstall[1].Scope).To(Equal("system"))
+		Expect(resolved.Hooks.PostInstall[1].Shell).To(ContainSubstring("systemctl enable --now ollama"))
 		Expect(resolved.Hooks.PostInstall[0].Scope).To(Equal("system"))
 		Expect(resolved.Hooks.PostInstall[0].Shell).NotTo(ContainSubstring("install.sh"))
 		Expect(resolved.UninstallCommand()).To(And(

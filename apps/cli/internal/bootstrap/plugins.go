@@ -267,6 +267,16 @@ func (b *PluginBootstrap) Initialize(ctx context.Context) error {
 
 // InitializeWithProgress performs plugin bootstrap and reports per-plugin download progress.
 func (b *PluginBootstrap) InitializeWithProgress(ctx context.Context, progress sdk.PluginProgressCallback) error {
+	return b.initialize(ctx, progress, !b.skipDownload)
+}
+
+// InitializeOnDemand discovers installed plugins without refreshing them.
+// Missing providers are still downloaded at their first use.
+func (b *PluginBootstrap) InitializeOnDemand(ctx context.Context) error {
+	return b.initialize(ctx, nil, false)
+}
+
+func (b *PluginBootstrap) initialize(ctx context.Context, progress sdk.PluginProgressCallback, download bool) error {
 	// Try to get cached platform first
 	platform := b.cache.getCachedPlatform()
 	if platform == nil {
@@ -285,7 +295,7 @@ func (b *PluginBootstrap) InitializeWithProgress(ctx context.Context, progress s
 	b.platform = platform
 
 	// Download required plugins (unless skipped)
-	if !b.skipDownload {
+	if download {
 		// Try to get cached required plugins
 		requiredPlugins := b.cache.getCachedPlugins()
 		if requiredPlugins == nil {

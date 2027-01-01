@@ -127,6 +127,13 @@ var _ = Describe("Plugin-owned schemas", func() {
 			Expect(doc.Settings).To(HaveKey("properties"))
 		})
 
+		It("can preview a schema without populating the disk cache", func() {
+			_, err := pluginschema.NewReadOnlyStore(home, source).Load(ctx, plugin)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = store.Load(ctx, plugin)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(source.fetches).To(Equal(2))
+		})
 		It("asks a plugin once and serves the rest from the cache", func() {
 			_, err := store.Load(ctx, plugin)
 			Expect(err).ToNot(HaveOccurred())

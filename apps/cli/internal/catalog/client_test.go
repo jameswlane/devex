@@ -31,6 +31,15 @@ var _ = Describe("Registry catalog", func() {
 		client = NewClient(server.URL)
 	})
 	AfterEach(func() { server.Close() })
+	It("can use registry applications without creating a cache during a trial", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		result := (Store{Client: client, Dir: dir, ReadOnly: true}).Load(ctx, nil)
+		Expect(result.Source).To(Equal("registry"))
+		Expect(result.Apps).To(HaveLen(2))
+		files, err := os.ReadDir(dir)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(files).To(BeEmpty())
+	})
 	It("maps a recorded registry response, keeping install options and platform constraints", func() {
 		apps, _, _, err := client.List(context.Background(), Filters{}, "")
 		Expect(err).NotTo(HaveOccurred())

@@ -19,16 +19,21 @@ import (
 
 // RefreshCatalog updates the shared snapshot after command flags and config are parsed.
 func RefreshCatalog(ctx context.Context, settings CrossPlatformSettings) error {
-	return loadCatalog(ctx, settings, viper.GetBool("offline"))
+	return loadCatalog(ctx, settings, viper.GetBool("offline"), false)
 }
 
 // LoadCatalogOffline resolves the catalog from the local cache, or from the
 // bundled applications when no cache exists, without network access or writes.
 func LoadCatalogOffline(ctx context.Context, settings CrossPlatformSettings) error {
-	return loadCatalog(ctx, settings, true)
+	return loadCatalog(ctx, settings, true, true)
 }
 
-func loadCatalog(ctx context.Context, settings CrossPlatformSettings, offline bool) error {
+// PreviewCatalog follows the normal refresh policy without saving a snapshot.
+func PreviewCatalog(ctx context.Context, settings CrossPlatformSettings) error {
+	return loadCatalog(ctx, settings, viper.GetBool("offline"), true)
+}
+
+func loadCatalog(ctx context.Context, settings CrossPlatformSettings, offline, readOnly bool) error {
 	if settings.Catalog == nil {
 		return nil
 	}
@@ -36,7 +41,7 @@ func loadCatalog(ctx context.Context, settings CrossPlatformSettings, offline bo
 	if err != nil {
 		return err
 	}
-	store := catalog.Store{Client: catalog.NewClient(bootstrap.GetRegistryURL()), Dir: devexpaths.ForHome(settings.HomeDir).Cache, TTL: time.Hour, Offline: offline}
+	store := catalog.Store{Client: catalog.NewClient(bootstrap.GetRegistryURL()), Dir: devexpaths.ForHome(settings.HomeDir).Cache, TTL: time.Hour, Offline: offline, ReadOnly: readOnly}
 	result := store.Load(ctx, bundled)
 	if result.Source != "bundled" {
 		// The registry only adds applications this binary does not ship; see

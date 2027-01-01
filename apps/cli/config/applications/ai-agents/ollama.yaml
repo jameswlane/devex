@@ -42,7 +42,6 @@ install:
             curl -fsSL -o "$tmp/ollama.tar.zst" "https://ollama.com/download/ollama-linux-${arch}.tar.zst"
             zstd -t -q "$tmp/ollama.tar.zst"
             has_amd_gpu=0
-            has_nvidia_gpu=0
             for dev in /sys/bus/pci/devices/*; do
               [ -r "$dev/vendor" ] && [ -r "$dev/class" ] || continue
               vendor="$(cat "$dev/vendor" 2>/dev/null || true)"
@@ -51,7 +50,6 @@ install:
                 0x03*)
                   case "$vendor" in
                     0x1002) has_amd_gpu=1 ;;
-                    0x10de) has_nvidia_gpu=1 ;;
                   esac
                   ;;
               esac
@@ -67,6 +65,10 @@ install:
               zstd -d -q -c "$tmp/ollama-rocm.tar.zst" | tar -xf - -C /usr/local
             fi
             [ -x /usr/local/bin/ollama ] || { echo "Ollama archive did not provide /usr/local/bin/ollama" >&2; exit 1; }
+        # A throwaway container can check the program without a login or systemd.
+        - scope: system
+          shell: |
+            set -eu
             if ! id ollama >/dev/null 2>&1; then
               useradd -r -s /bin/false -U -m -d /usr/share/ollama ollama
             fi
@@ -103,6 +105,21 @@ install:
             else
               echo "Ollama service was not started: systemd is unavailable. Start Ollama manually with 'ollama serve'."
             fi
+            has_amd_gpu=0
+            has_nvidia_gpu=0
+            for dev in /sys/bus/pci/devices/*; do
+              [ -r "$dev/vendor" ] && [ -r "$dev/class" ] || continue
+              vendor="$(cat "$dev/vendor" 2>/dev/null || true)"
+              class="$(cat "$dev/class" 2>/dev/null || true)"
+              case "$class" in
+                0x03*)
+                  case "$vendor" in
+                    0x1002) has_amd_gpu=1 ;;
+                    0x10de) has_nvidia_gpu=1 ;;
+                  esac
+                  ;;
+              esac
+            done
             if [ "$has_nvidia_gpu" -eq 1 ] && ! nvidia-smi >/dev/null 2>&1; then
               echo "NVIDIA GPU detected without a working driver (nvidia-smi missing or failing); Ollama will run on CPU until NVIDIA drivers are installed."
               echo "  Ubuntu: sudo ubuntu-drivers install"

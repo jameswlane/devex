@@ -57,8 +57,9 @@ type PluginDescriber interface {
 // version and binary checksum, so an upgraded plugin is read again and an
 // unchanged one is not.
 type Store struct {
-	source PluginSource
-	dir    string
+	readOnly bool
+	source   PluginSource
+	dir      string
 
 	mu sync.Mutex
 	// memo and fail are keyed by plugin, version and binary identity, not by
@@ -70,6 +71,13 @@ type Store struct {
 // NewStore returns a store caching schemas under homeDir's cache directory.
 func NewStore(homeDir string, source PluginSource) *Store {
 	return &Store{source: source, dir: cacheDir(homeDir)}
+}
+
+// NewReadOnlyStore can query installed plugins without updating the schema cache.
+func NewReadOnlyStore(homeDir string, source PluginSource) *Store {
+	s := NewStore(homeDir, source)
+	s.readOnly = true
+	return s
 }
 
 // Load returns the schema for plugin, from memory, the on-disk cache, or the
@@ -151,7 +159,9 @@ func (s *Store) load(ctx context.Context, plugin, version string, binary *binary
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrUnavailable, plugin, err)
 	}
-	s.writeCache(doc, binary, schema)
+	if !s.readOnly {
+		s.writeCache(doc, binary, schema)
+	}
 	return doc, nil
 }
 

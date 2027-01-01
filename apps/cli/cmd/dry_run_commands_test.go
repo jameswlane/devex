@@ -30,10 +30,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/trybox"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -214,6 +216,12 @@ var dryRunCases = map[string][]dryRunCase{
 }
 
 func init() {
+	dryRunCases["try run-plan"] = refuses("x y", "only inside a devex try container")
+	if _, err := trybox.ImageFor(platform.DetectPlatform()); err != nil {
+		dryRunCases["try"] = refuses("ripgrep", err.Error())
+	} else {
+		dryRunCases["try"] = with("ripgrep", "Files to copy:", "docker info", "podman info", "docker context")
+	}
 	// These only print their help.
 	for _, group := range []string{
 		"agent", "agent skills", "approval", "cache", "config", "config backup", "config environment", "config team",

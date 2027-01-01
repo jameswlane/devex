@@ -59,21 +59,24 @@ var _ = Describe("Local model runtimes", func() {
 			Expect(linuxOpt.InstalledBinary()).To(Equal("/usr/local/bin/ollama"))
 			Expect(linuxOpt.DownloadURL()).NotTo(ContainSubstring("install.sh"))
 			Expect(linuxOpt.InstallCommand()).NotTo(ContainSubstring("install.sh"))
-			Expect(linuxOpt.Hooks.PostInstall).NotTo(BeEmpty())
+			Expect(linuxOpt.Hooks.PostInstall).To(HaveLen(2))
 
 			installShell := linuxOpt.Hooks.PostInstall[0].Shell
 			Expect(installShell).NotTo(ContainSubstring("install.sh"))
-			Expect(installShell).To(ContainSubstring(ollamaUnit))
+			serviceShell := linuxOpt.Hooks.PostInstall[1].Shell
+			Expect(serviceShell).To(ContainSubstring(ollamaUnit))
+			Expect(installShell).NotTo(ContainSubstring("systemctl"))
 			Expect(installShell).To(ContainSubstring("/usr/local/lib/ollama"))
 			Expect(installShell).To(ContainSubstring("https://ollama.com/download/ollama-linux-${arch}.tar.zst"))
 			Expect(installShell).To(ContainSubstring("https://ollama.com/download/ollama-linux-amd64-rocm.tar.zst"))
-			Expect(installShell).To(ContainSubstring("DEVEX_INVOKING_USER"))
-			Expect(installShell).To(ContainSubstring("sudo ubuntu-drivers install"))
-			Expect(installShell).To(ContainSubstring("https://wiki.debian.org/NvidiaGraphicsDrivers"))
+			Expect(serviceShell).To(ContainSubstring("DEVEX_INVOKING_USER"))
+			Expect(serviceShell).To(ContainSubstring("sudo ubuntu-drivers install"))
+			Expect(serviceShell).To(ContainSubstring("https://wiki.debian.org/NvidiaGraphicsDrivers"))
 
 			// Security validator must accept the shipped install hook under moderate defaults.
 			validator := security.NewCommandValidatorWithConfig(security.SecurityLevelModerate, nil)
 			Expect(validator.ValidateCommandForApp(installShell, app.Name)).To(Succeed())
+			Expect(validator.ValidateCommandForApp(serviceShell, app.Name)).To(Succeed())
 
 			// Uninstall must remove every path install creates.
 			uninstall := linuxOpt.UninstallCommand()

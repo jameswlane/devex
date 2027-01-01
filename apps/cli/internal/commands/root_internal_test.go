@@ -301,7 +301,7 @@ var _ = Describe("Command group unknown subcommand rejection", func() {
 		var walk func(cmd *cobra.Command)
 		walk = func(cmd *cobra.Command) {
 			for _, sub := range cmd.Commands() {
-				if sub.HasSubCommands() && sub.Name() != "detect" {
+				if sub.HasAvailableSubCommands() && sub.Name() != "detect" {
 					Expect(sub.Runnable()).To(BeTrue(), "command group %q must be runnable so Cobra validates arguments", sub.CommandPath())
 					err := sub.ValidateArgs([]string{"bogus"})
 					Expect(err).To(MatchError(ContainSubstring(`unknown command "bogus" for "`+sub.CommandPath()+`"`)), "command group %q", sub.CommandPath())

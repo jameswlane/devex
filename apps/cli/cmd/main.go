@@ -58,7 +58,12 @@ var (
 
 func main() {
 	// Deferred first so it runs last, after the database is closed.
-	defer handBack()
+	handBackNeeded := true
+	defer func() {
+		if handBackNeeded {
+			handBack()
+		}
+	}()
 	if selfupdate.RunNotificationHelper(context.Background(), os.Args[1:]) {
 		return
 	}
@@ -91,6 +96,20 @@ func main() {
 	defer stop()
 	// A provider lookup's registry fetch stops when the command is interrupted.
 	defer providers.UseContext(ctx)()
+	// A trial resolves the plan itself, after checking the platform. Even a
+	// read-only database would consult installation state on this computer.
+	if resolveStartupRoute(os.Args[1:]).under("try") {
+		handBackNeeded = false
+		root := commands.NewRootCmd(version, nil, config.CrossPlatformSettings{})
+		if err := root.ExecuteContext(ctx); err != nil {
+			if errors.Is(err, tui.ErrPendingInstalls) {
+				Exit(3)
+			} else {
+				Exit(1)
+			}
+		}
+		return
+	}
 	// Validation, rejected command lines, presentation routes and offline agent
 	// commands must not create databases, logs or initialize installation state
 	// before reporting.

@@ -275,7 +275,7 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 }
 
 func (m *SetupModel) willRepairDocker(app types.CrossPlatformApp, opt types.InstallOption) bool {
-	if opt.InstalledBinary() != "docker" {
+	if m.freshSystem || opt.InstalledBinary() != "docker" {
 		return false
 	}
 	osName := m.system.detectedPlatform.OS

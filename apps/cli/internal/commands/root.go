@@ -105,6 +105,9 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			if cmd.Name() == "completion" || cmd.Name() == "__complete" || cmd.Name() == "__completeNoDesc" {
 				return nil
 			}
+			if cmd.Name() == "try" || cmd.HasParent() && cmd.Parent().Name() == "try" {
+				return nil
+			}
 			// Local-only commands read provider metadata from the cache and
 			// installed plugins, so configuration validation never fetches the
 			// registry index for them; that metadata may be incomplete, so
@@ -253,6 +256,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 
 	// Register other commands
 	cmd.AddCommand(setupCmd)
+	cmd.AddCommand(newTryCmd(settings.HomeDir))
 	cmd.AddCommand(NewInstallCmdWithPluginProvider(repo, settings, runtime.getPluginBootstrap))
 	cmd.AddCommand(NewUninstallCmd(repo, settings))
 	cmd.AddCommand(newPackageMaintenanceCmdWithRepo("update", repo, settings, runtime.getPluginBootstrap))

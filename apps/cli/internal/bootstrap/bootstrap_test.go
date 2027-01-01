@@ -175,6 +175,25 @@ var _ = Describe("PluginBootstrap", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
+		It("defers downloads until a planned plugin is needed", func() {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/v1/registry" {
+					requests.Add(1)
+				}
+				http.NotFound(w, r)
+			}))
+			defer server.Close()
+			GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", server.URL)
+			pb, err := bootstrap.NewPluginBootstrap(false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pb.InitializeOnDemand(ctx)).To(Succeed())
+			Expect(pb.GetPlatform()).NotTo(BeNil())
+			Expect(requests.Load()).To(BeZero())
+			_, err = pb.EnsurePluginWithContext(ctx, "tool-example")
+			Expect(err).To(HaveOccurred())
+			Expect(requests.Load()).To(BeNumerically(">", 0))
+		})
 		It("should initialize successfully", func() {
 			err := pluginBootstrap.Initialize(ctx)
 			Expect(err).NotTo(HaveOccurred())
