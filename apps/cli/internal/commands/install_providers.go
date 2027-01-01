@@ -36,10 +36,17 @@ func printProviderChoices(out io.Writer, choices []agentapi.ProviderChoice) {
 	}
 }
 
+// asksForProviders leaves out runs whose config file DevEx can't save an answer
+// in: the next run would ask the same again.
+func asksForProviders(settings config.CrossPlatformSettings) bool {
+	_, readNext := channels.ChoicesPath(settings.HomeDir)
+	return readNext && interaction.IsInteractiveMode()
+}
+
 // Rebuild from the original request after each answer. A different option
 // can introduce new dependencies or drop ones we have already asked about.
 func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings config.CrossPlatformSettings, dryRun bool, provider pluginBootstrapProvider, request agentapi.PlanRequest) (agentapi.SelectionResult, bool, error) {
-	ask := !dryRun && cmd != nil && interaction.IsInteractiveMode() && installHasTerminal(cmd)
+	ask := !dryRun && cmd != nil && asksForProviders(settings) && installHasTerminal(cmd)
 	for {
 		selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, request)
 		if err != nil || !ask {
@@ -126,7 +133,7 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 		return selection, false, err
 	}
 	selection.Warnings = nil // already printed by the preview
-	path := channels.ActiveConfigPath(selection.Settings.HomeDir)
+	path, _ := channels.ChoicesPath(selection.Settings.HomeDir)
 	var save []types.CrossPlatformApp
 	for _, app := range selection.Apps {
 		if _, answered := request.AppChannels[app.Name]; answered {

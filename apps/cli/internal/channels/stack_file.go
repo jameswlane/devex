@@ -2,7 +2,6 @@ package channels
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -70,13 +69,20 @@ func SaveStack(homeDir string, stack Stack) error {
 	})
 }
 
-// ActiveConfigPath is the file the next run reads `channels:` and `stack:`
-// from: the one in use, or the user config.yaml when there is none.
-func ActiveConfigPath(homeDir string) string {
-	if path := viper.ConfigFileUsed(); path != "" {
-		return path
+// ChoicesPath returns the file to save `channels:` and `stack:` choices in, and
+// whether the next run reads them there. That is the config file in use. DevEx
+// writes only YAML, so for another format it is the user config.yaml, which a
+// run with that file doesn't read.
+func ChoicesPath(homeDir string) (path string, readNext bool) {
+	path = viper.ConfigFileUsed()
+	if path == "" {
+		return UserConfigPath(homeDir), true
 	}
-	return UserConfigPath(homeDir)
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".yaml", ".yml":
+		return path, true
+	}
+	return UserConfigPath(homeDir), false
 }
 
 // SaveChoices writes stack, unless it is nil, and the selected channel of each
@@ -235,21 +241,14 @@ func editConfig(path string, edit func(*yaml.Node) error) error {
 	if err := edit(doc.Content[0]); err != nil {
 		return err
 	}
-	out, err := encodeConfig(path, doc)
+	out, err := encodeConfig(doc)
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	return replaceConfig(target, out)
 }
 
-// encodeConfig writes doc in the format that Viper expects from path's extension.
-func encodeConfig(path string, doc *yaml.Node) ([]byte, error) {
-	extension := strings.ToLower(filepath.Ext(path))
-	if extension == ".json" {
-		styleAsJSON(doc)
-	} else if extension != ".yaml" && extension != ".yml" {
-		return nil, fmt.Errorf("DevEx can save choices only in a YAML or JSON file, not %q; add them under channels: or stack: yourself", extension)
-	}
+func encodeConfig(doc *yaml.Node) ([]byte, error) {
 	// The usual two spaces; the default of four would re-indent the whole file.
 	var out bytes.Buffer
 	encoder := yaml.NewEncoder(&out)
@@ -257,26 +256,8 @@ func encodeConfig(path string, doc *yaml.Node) ([]byte, error) {
 	if err := errors.Join(encoder.Encode(doc), encoder.Close()); err != nil {
 		return nil, err
 	}
-	if extension == ".json" {
-		var indented bytes.Buffer
-		err := json.Indent(&indented, out.Bytes(), "", "  ")
-		return indented.Bytes(), err
-	}
 	var check map[string]any
 	return out.Bytes(), yaml.Unmarshal(out.Bytes(), &check)
-}
-
-// styleAsJSON makes the YAML encoder write JSON.
-func styleAsJSON(node *yaml.Node) {
-	switch {
-	case node.Kind == yaml.MappingNode || node.Kind == yaml.SequenceNode:
-		node.Style = yaml.FlowStyle
-	case node.Kind == yaml.ScalarNode && node.ShortTag() == "!!str":
-		node.Style = yaml.DoubleQuotedStyle
-	}
-	for _, child := range node.Content {
-		styleAsJSON(child)
-	}
 }
 
 // Follow the last component too, including a link to a new file.

@@ -114,7 +114,8 @@ func (m *SetupModel) renderDependencyChoices(b *strings.Builder, plan []planItem
 	if viper.GetBool("dry-run") {
 		return
 	}
+	path, _ := channels.ChoicesPath(m.settings.HomeDir)
 	for _, app := range m.dependencyChoices(plan) {
-		fmt.Fprintf(b, "  • Save %s = %s to %s\n", displayText(app.Name), displayText(app.SelectedChannel()), displayText(channels.ActiveConfigPath(m.settings.HomeDir)))
+		fmt.Fprintf(b, "  • Save %s = %s to %s\n", displayText(app.Name), displayText(app.SelectedChannel()), displayText(path))
 	}
 }

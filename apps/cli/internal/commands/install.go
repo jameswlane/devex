@@ -352,7 +352,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 		defer reportDroppedApps(out, repo, selection)
 	}
 	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
-	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && interaction.IsInteractiveMode() {
+	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
 	}
 	return err

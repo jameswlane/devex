@@ -124,7 +124,7 @@ func (m *SetupModel) saveChoices(plan []planItem) error {
 		stack = &m.selections.stack
 	}
 	dependencies := m.dependencyChoices(plan)
-	path := channels.ActiveConfigPath(m.settings.HomeDir)
+	path, _ := channels.ChoicesPath(m.settings.HomeDir)
 	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies); err != nil {
 		return fmt.Errorf("save choices to %s: %w", path, err)
 	}

@@ -232,7 +232,9 @@ var _ = Describe("Install provider questions (#178)", func() {
 		beforeInstall()
 	})
 	It("stops before installation if the save fails", func() {
-		viper.SetConfigFile(home)
+		folder := filepath.Join(home, "folder.yaml")
+		Expect(os.Mkdir(folder, 0o750)).To(Succeed())
+		viper.SetConfigFile(folder)
 		Expect(run("2\ny\n")).To(MatchError(ContainSubstring("save dependency channels")))
 		beforeInstall()
 	})
@@ -252,6 +254,16 @@ var _ = Describe("Install provider questions (#178)", func() {
 		Expect(installed).To(Equal([]string{dep + "=apt", root + "=apt"}))
 		Expect(read()).To(Equal(original))
 	}, Entry("redirected", false), Entry("non-interactive rollback", true, rollback, "--non-interactive"))
+	It("doesn't ask when the config file's format can't hold the answer", func() {
+		viper.SetConfigFile(filepath.Join(home, "project.json"))
+		Expect(run("2\ny\n")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(prompt))
+		Expect(installed).To(Equal([]string{dep + "=apt", root + "=apt"}))
+		viper.Set("dry-run", true)
+		Expect(run("")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(hint))
+		beforeInstall()
+	})
 	It("adds the hint only to interactive text previews", func() {
 		viper.Set("dry-run", true)
 		Expect(run("")).To(Succeed())

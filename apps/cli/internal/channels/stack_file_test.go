@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
@@ -75,19 +76,19 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 		Entry("alias", "base: {channels: &ch {other: apt, Text Search: apt}}\nchannels: *ch\n"),
 		Entry("merge key", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: *b\n"),
 		Entry("list of merged mappings", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: [{verbose: true}, *b]\n"))
-	It("keeps a JSON file JSON", func() {
-		path = filepath.Join(home, "settings.json")
-		Expect(os.WriteFile(path, []byte(`{"verbose": true, "applications": ["one", "2"], "timeout": 1.5, "none": null}`), 0o600)).To(Succeed())
-		Expect(save()).To(Succeed())
-		saved, err := fs.ReadFile(os.DirFS(home), "settings.json")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(saved).To(MatchJSON(`{"verbose": true, "applications": ["one", "2"], "timeout": 1.5, "none": null, "channels": {"Text Search": "snap"}}`))
-	})
-	It("refuses a format it can't write", func() {
-		path = filepath.Join(home, "settings.toml")
-		Expect(save()).To(MatchError(ContainSubstring("YAML or JSON")))
-		Expect(path).NotTo(BeAnExistingFile())
-	})
+	DescribeTable("saves in the config file in use only when DevEx can write it", func(file string, used bool) {
+		DeferCleanup(viper.Reset)
+		if file != "" {
+			viper.SetConfigFile(filepath.Join(home, file))
+		}
+		saved, readNext := channels.ChoicesPath(home)
+		Expect(readNext).To(Equal(used))
+		if file == "" || !used {
+			Expect(saved).To(Equal(channels.UserConfigPath(home)))
+			return
+		}
+		Expect(saved).To(Equal(filepath.Join(home, file)))
+	}, Entry("none in use", "", true), Entry("yaml", "a.yaml", true), Entry("yml", "a.YML", true), Entry("json", "a.json", false), Entry("toml", "a.toml", false))
 	It("writes the stack and the channels in one step or not at all", func() {
 		stack := channels.Stack{Default: []string{"snap"}}
 		Expect(channels.SaveChoices(home, path, &stack, selected)).To(Succeed())
