@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path"
@@ -19,6 +20,10 @@ const pluginName = "package-manager-curlpipe"
 
 // targetOS defaults to runtime.GOOS; tests override it via SetTargetOS.
 var targetOS = runtime.GOOS
+
+// lockScriptForRead holds a read-only share lock on a downloaded script on
+// Windows; tests may replace it to verify lock-failure handling.
+var lockScriptForRead = lockScriptFile
 
 var installEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
@@ -158,10 +163,35 @@ func resolveInstallEnv(id string, env map[string]string) ([]string, error) {
 	return assignments, nil
 }
 
+// isMovingSignatureURL reports whether raw is a GitHub moving release
+// signature address whose path contains /releases/latest/download/.
+func isMovingSignatureURL(raw string) bool {
+	if raw == "" {
+		return false
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.Contains(path.Clean(parsed.Path), "/releases/latest/download/")
+}
+
 // fixed reports whether the vendor or the catalog says which file the URL
-// serves, so an upgrade can tell whether that changed.
+// serves, so an upgrade can tell whether that changed. A signature at
+// GitHub's moving /releases/latest/download/ path without sha256 or
+// checksum_url proves who signed the latest file, not which release it is.
 func (r resolvedCurlpipe) fixed() bool {
-	return r.verification.ChecksumURL != "" || sdk.PinOf(r.url, r.verification).IsPinned()
+	if r.verification.ChecksumURL != "" {
+		return true
+	}
+	pin := sdk.PinOf(r.url, r.verification)
+	if pin.SHA256 != "" {
+		return true
+	}
+	if pin.SignatureURL != "" {
+		return !isMovingSignatureURL(pin.SignatureURL)
+	}
+	return false
 }
 
 // installed reports whether the item is present: its installed_binary when it
@@ -317,6 +347,15 @@ func (p *CurlpipePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusAlreadyInstalled})
 				continue
 			}
+		} else if r.archive() {
+			installed, err := r.installed()
+			if err != nil {
+				return results, err
+			}
+			if !installed {
+				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusNotInstalled})
+				continue
+			}
 		}
 		result, err := p.installOne(ctx, cc, r)
 		if result.Status == sdk.StatusInstalled {
@@ -359,6 +398,13 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		p.logger.Printf("[DRY RUN] Would install %s from: %s%s\n", r.id, r.url, r.envSuffix())
 		if r.verification.ChecksumURL != "" {
 			p.logger.Printf("[DRY RUN] Would check it against checksum file: %s\n", sdk.ShownURL(r.verification.ChecksumURL))
+		}
+		if r.verification.SignatureURL != "" {
+			if r.verification.Fingerprint != "" {
+				p.logger.Printf("[DRY RUN] Would verify signature from: %s (fingerprint %s)\n", sdk.ShownURL(r.verification.SignatureURL), r.verification.Fingerprint)
+			} else {
+				p.logger.Printf("[DRY RUN] Would verify signature from: %s\n", sdk.ShownURL(r.verification.SignatureURL))
+			}
 		}
 		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
 	}
@@ -449,8 +495,15 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	tempPath := tempFile.Name()
 	_ = tempFile.Close()
-	defer func() { _ = os.Remove(tempPath) }()
+	var scriptLock io.Closer
+	defer func() {
+		if scriptLock != nil {
+			_ = scriptLock.Close()
+		}
+		_ = os.Remove(tempPath)
+	}()
 
+	downloaded := false
 	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
 		if !p.IsAvailable() {
 			return fmt.Errorf("curl is not available on this system")
@@ -458,10 +511,31 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 		if err := downloadArtifact(ctx, source, destination); err != nil {
 			return fmt.Errorf("failed to download script from '%s': %w", source, err)
 		}
+		lock, err := lockScriptForRead(destination)
+		if err != nil {
+			return fmt.Errorf("failed to lock script before verification: %w", err)
+		}
+		scriptLock = lock
+		downloaded = true
 		return nil
 	})
 	if err != nil {
 		return verified, err
+	}
+	if !downloaded {
+		lock, err := lockScriptForRead(tempPath)
+		if err != nil {
+			return verified, fmt.Errorf("failed to lock cached script before verification: %w", err)
+		}
+		scriptLock = lock
+		if scriptLock != nil {
+			if _, err := sdk.VerifyArtifact(ctx, tempPath, sdk.ArtifactVerification{
+				Policy: "required",
+				SHA256: r.verification.SHA256,
+			}); err != nil {
+				return verified, fmt.Errorf("cached script verification failed after locking: %w", err)
+			}
+		}
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 
