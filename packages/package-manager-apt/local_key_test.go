@@ -302,6 +302,9 @@ var _ = Describe("APT keys from the configuration", func() {
 			key, err := rsa.GenerateKey(rand.Reader, 2048)
 			Expect(err).NotTo(HaveOccurred())
 			return string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+		}),
+		Entry("OpenSSH", func() string {
+			return string(pem.EncodeToMemory(&pem.Block{Type: "OPENSSH PRIVATE KEY", Bytes: secretKey(vendor)}))
 		}))
 
 	It("refuses a binary private key in key_file", func() {
