@@ -321,7 +321,7 @@ if [ -e "$app" ]; then mv "$app" "$stage/old"; fi
 if [ ! -e "$app" ] && mv "$copy" "$app"; then
 	# When another program put a folder there just now, mv moved ours into it.
 	[ -e "$app/$(basename "$app")" ] || exit 0
-	rm -rf "$app/$(basename "$app")"
+	rm -rf "$app/$(basename "$app")" || : # the previous version must still survive
 fi
 if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
 	trap - EXIT

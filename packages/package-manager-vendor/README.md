@@ -153,7 +153,8 @@ Copy the `O=` (organization) value from the subject line.
   its checksum passed. On macOS, it verifies the signature again on the staged
   copy before moving it into `/Applications`, keeping the old app until the new
   one is ready, and installs a `.pkg` from a copy that only an administrator can
-  change. On Windows, DevEx locks the downloaded file from before the signature
+  change. If you stop DevEx while it copies an app with administrator rights,
+  macOS can still finish that copy. On Windows, DevEx locks the downloaded file from before the signature
   check until the installer exits so another program cannot change it. If you
   stop DevEx while an installer with administrator rights runs, the lock ends,
   and DevEx leaves the download in place and names its folder. An uninstaller
