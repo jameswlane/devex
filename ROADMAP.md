@@ -154,7 +154,7 @@ install:
 
 ### Windows-Specific Features
 - [x] **Windows Features** - Turn optional features and capabilities on or off and start listed services via `devex plugin run system-setup features`, with preview, restart reporting, and `--restore` ([#134](https://github.com/jameswlane/devex/issues/134))
-- [ ] **PowerShell Configuration** - Profile and modules ([#135](https://github.com/jameswlane/devex/issues/135))
+- [x] **PowerShell Configuration** - Startup lines in the profiles of Windows PowerShell 5.1 and PowerShell 7, and listed modules for the current user from a trusted repository ([#135](https://github.com/jameswlane/devex/issues/135))
 - [x] **Windows Terminal** - Merge `defaults`, `profiles`, and `schemes` into Windows Terminal's `settings.json` via `devex plugin run system-setup terminal`, with preview, backups, and `--restore` ([#136](https://github.com/jameswlane/devex/issues/136))
 
 ### Development Environment
