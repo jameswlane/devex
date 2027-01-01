@@ -204,6 +204,8 @@ Only a plain `devex install` switches an installed application to another channe
 
 If the check fails, the application stays on the old channel and the run prints `kept <app> on channel <old>: channel <new> can't be installed here: <reason>` (or `cannot switch to channel <new>: <reason>` when the old channel cannot be removed). That application counts as failed with a non-zero exit status, and the remaining applications still install. An application installed through a `script` option with an `uninstall_command` can switch channels too; without one, DevEx keeps the old installation and reports it as failed without stopping the rest of the run.
 
+On Windows, DevEx never switches Docker Desktop, because removing it also deletes its images, containers and volumes. Run `devex uninstall --app Docker` first, then install it from the other channel.
+
 In `--dry-run`, a switch that fails the check prints `Would keep <app> on channel <old>: <reason>`. A switch that passes prints `Would switch ...`, lists the old channel's startup file lines that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. If the new channel's plugin is unavailable during `--dry-run`, the preview notes that the channel could not be checked.
 
 If the install fails after the old channel was removed (for example, a wrong checksum, a failing hook, or `Ctrl+C`), the run prints:
