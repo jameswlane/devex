@@ -1063,7 +1063,11 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			fmt.Fprintf(out, "  Hooks and configuration copies: scope=user, intended user=%s\n", user.IntendedUser.Username)
 		}
 		printHookSteps(out, pre)
-		configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
+		files := configfiles.Apply(ctx, app.Name, opt.ConfigFiles, true, func(message string) { fmt.Fprintln(out, message) })
+		if opt.Provider == types.InstallMethodConfig && len(files.Warnings) > 0 {
+			fmt.Fprintf(out, "Would fail to configure %s: its configuration files can't be applied\n", app.Name)
+			continue
+		}
 		printHookSteps(out, post)
 
 		pluginName := types.InstallPluginName(opt.Provider, opt.InstallCommand())
@@ -1078,9 +1082,12 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			privilege = tui.InstallPrivilege(opt, changes.plugin)
 		}
 		channelDetail := formatDryRunChannelDetail(app)
-		if privilege == nil {
+		switch {
+		case opt.Provider == types.InstallMethodConfig:
+			fmt.Fprintf(out, "Would configure %s%s (installs no package)\n", app.Name, channelDetail)
+		case privilege == nil:
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata%s)\n", app.Name, channelDetail, note)
-		} else {
+		default:
 			plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: *privilege, Name: pluginName})
 			if err != nil {
 				return fmt.Errorf("preview %s privilege: %w", app.Name, err)

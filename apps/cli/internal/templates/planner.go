@@ -604,8 +604,11 @@ func (p *TemplatePlanner) planAppStep(ctx context.Context, result PlannedStep, s
 	}
 	plugin := "package-manager-" + app.InstallMethod
 	// These install without a plugin: a script runs in the CLI's shell, and a
-	// hook-driven curlpipe app does its work in its hooks.
-	noPlugin := app.InstallMethod == "script" || (command == sdk.CommandInstall && app.IsHookDrivenCurlpipe())
+	// hook-driven curlpipe or config app does its work in its hooks and files.
+	noPlugin := types.InstallsWithoutPlugin(app.InstallMethod) || (command == sdk.CommandInstall && app.IsHookDrivenCurlpipe())
+	if app.InstallMethod == types.InstallMethodConfig && command != sdk.CommandInstall {
+		return result, fmt.Errorf("app %s installs no package, so its step supports only the install command, not %q; 'devex uninstall --app %q' takes its configuration back", app.Name, command, app.Name)
+	}
 	if noPlugin {
 		plugin = ""
 		if action.Ref != "" && len(action.Args) > 0 {

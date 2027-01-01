@@ -57,11 +57,12 @@ func snapshotState(home string, repo *mocks.MockRepository) map[string]any {
 	GinkgoHelper()
 	tree := map[string]any{}
 	root := os.DirFS(home)
-	Expect(fs.WalkDir(root, ".", func(path string, d fs.DirEntry, err error) error {
+	Expect(fs.WalkDir(root, ".", func(path string, _ fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		info, err := d.Info()
+		// Not d.Info(): on Windows a listing can hold an old time of a folder.
+		info, err := os.Lstat(filepath.Join(home, path))
 		if err != nil {
 			return err
 		}

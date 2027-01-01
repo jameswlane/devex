@@ -436,6 +436,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Entry("typo", "linux", "aptt", "unknown install method", "apt"),
 		Entry("no plugin provides it", "windows", "chocolatey", `unknown install method "chocolatey"`, "mise"),
 		Entry("plugin for another platform", "macos", "pacman", "not available on this platform", "brew"),
+		Entry("installs no package", "linux", "config", "only config_files and hooks", "apt"),
 		Entry("download methods need verification", "linux", "curlpipe", "checksum verification", "apt"),
 	)
 

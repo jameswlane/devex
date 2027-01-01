@@ -466,8 +466,8 @@ func (p *OrgPolicy) CheckPlannedApp(ctx context.Context, app types.AppConfig, re
 		sectionCommand = ""
 	}
 	cfg, err := p.checkAppConfigBase(ctx, app, sectionCommand)
-	if err != nil || app.InstallMethod == "script" {
-		// A script step sends no request.
+	if err != nil || types.InstallsWithoutPlugin(app.InstallMethod) {
+		// Such a step sends no request.
 		return err
 	}
 	if len(cfg) == 0 {
@@ -503,8 +503,10 @@ func (p *OrgPolicy) checkOption(ctx context.Context, appName, command string, op
 		return err
 	}
 	plugin := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-	if err := p.CheckPlugin(plugin); err != nil {
-		return err
+	if opt.Provider != types.InstallMethodConfig {
+		if err := p.CheckPlugin(plugin); err != nil {
+			return err
+		}
 	}
 	switch {
 	case opt.Provider == "script":

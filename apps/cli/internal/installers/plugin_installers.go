@@ -1330,9 +1330,9 @@ func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycle
 
 	// Shared lifecycle stage: package install -> config_files -> post-install hooks.
 	// Config-file problems are warnings: the audit step records them as a failed
-	// step, but they don't fail the install.
+	// step, but they don't fail the install, unless the app is nothing else.
 	var changed error
-	_ = state.AuditStep(ctx, "config-files", len(app.ConfigFiles) > 0, func() error {
+	filesErr := state.AuditStep(ctx, "config-files", len(app.ConfigFiles) > 0, func() error {
 		result := configfiles.Apply(ctx, app.Name, app.ConfigFiles, false, func(message string) {
 			if strings.HasPrefix(message, "Warning:") {
 				log.Warn(message)
@@ -1348,6 +1348,9 @@ func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycle
 	})
 	if changed != nil {
 		return fmt.Errorf("apply configuration files: %w", changed)
+	}
+	if filesErr != nil && app.InstallMethod == types.InstallMethodConfig {
+		return fmt.Errorf("apply configuration files: %w", filesErr)
 	}
 
 	// Execute post-install commands
@@ -1386,13 +1389,13 @@ func InstallManager(ctx context.Context, apps []types.CrossPlatformApp) *sdk.Exe
 
 // PrepareAppPlugin ensures the plugin behind app's install option is installed
 // and usable before any hooks or theme prompts run. Nothing is needed for
-// script options, hook-driven curlpipe options, or apps whose package step is
+// script and config options, hook-driven curlpipe options, or apps whose package step is
 // skipped.
 func PrepareAppPlugin(ctx context.Context, app types.AppConfig) error {
 	if PackagesInstalled(ctx, app.Name) {
 		return nil
 	}
-	if app.InstallMethod == "" || app.InstallMethod == "script" || app.IsHookDrivenCurlpipe() {
+	if app.InstallMethod == "" || types.InstallsWithoutPlugin(app.InstallMethod) || app.IsHookDrivenCurlpipe() {
 		return nil
 	}
 	var (
@@ -1488,6 +1491,9 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 		Install: func(installCtx context.Context) error {
 			if PackagesInstalled(installCtx, app.Name) {
 				log.Info("Packages were installed in the batch transaction", "app", app.Name)
+				return nil
+			}
+			if app.InstallMethod == types.InstallMethodConfig {
 				return nil
 			}
 			// A script option's command runs in the CLI's own shell, as in the
