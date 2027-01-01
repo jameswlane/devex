@@ -44,7 +44,7 @@ mv)
   exec /bin/mv "$@" ;;
 plutil) cat "$last" ;;
 ps) cat "$MAC/processes" 2>/dev/null || : ;;
-ditto) [ ! -e "$MAC/full" ] || exit 1; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
+ditto) [ ! -e "$MAC/full" ] || exit 1; [ ! -e "$MAC/appears" ] || cp -R "$1" "$(dirname "$(dirname "$2")")/"; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
 codesign)
   case "$1" in
   --display) echo "TeamIdentifier=$(cat "$last/team")" >&2 ;;
@@ -52,7 +52,7 @@ codesign)
   esac ;;
 pkgutil)
   case "$1" in
-  --check-signature) cat "$MAC/signature" ;;
+  --check-signature) case "$2" in /var/tmp/*) cat "$MAC/signature-of-copy" 2>/dev/null && exit 0 ;; esac; cat "$MAC/signature" ;;
   --pkg-info) [ -e "$MAC/receipt" ] || exit 1; echo "version: $(cat "$MAC/receipt")" ;;
   esac ;;
 xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" > "$5/PackageInfo" ;;
@@ -131,6 +131,21 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
 	}
+
+	It("leaves an application alone that arrives while the new one is copied", func() {
+		flag("appears", "")
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("appeared during the install")))
+		onlyApp("Tool.app")
+	})
+
+	It("can change a folder this account owns, but not a read-only one", func() {
+		folder := GinkgoT().TempDir()
+		Expect(writable(folder)).To(BeTrue())
+		Expect(os.Chmod(folder, 0o500)).To(Succeed())
+		Expect(writable(folder)).To(Equal(os.Geteuid() == 0))
+		Expect(writable(filepath.Join(folder, "missing"))).To(BeFalse())
+	})
 
 	It("checks the download and copies the application, without an administrator", func() {
 		resp, err := send(plugin, sdk.CommandInstall, "", tool)
@@ -266,6 +281,18 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			_, err = send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("quit it")))
 			Expect(installed()).To(Equal("2.5"))
+		})
+
+		It("tries again later when it can't compare the versions", func() {
+			for range 2 {
+				site.publish(image, "Tool.app next "+team+" yes\n")
+				site.requested = nil
+				resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+				Expect(site.requested).To(ContainElement(image))
+			}
+			Expect(installed()).To(Equal("2.0"))
 		})
 
 		It("puts the old version back when the new one can't be moved into place", func() {
@@ -426,6 +453,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			flag("swapped", "")
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("another program changed the download")))
+			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+		})
+
+		It("installs nothing when the administrator's copy has another signer", func() {
+			flag("signature-of-copy", strings.Replace(signed, "ABCDE12345", "ZZZZZ99999", 1))
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("the download is not signed by Apple team ABCDE12345")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		})
 

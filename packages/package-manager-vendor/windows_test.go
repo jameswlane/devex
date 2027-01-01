@@ -316,14 +316,14 @@ var _ = Describe("Vendor downloads on Windows", func() {
 	})
 
 	It("installs and removes an .msi file with Windows Installer", func() {
-		tool.URL, tool.InstallArgs, tool.UninstallArgs = msi, []string{"ALLUSERS=2"}, nil
+		tool.URL, tool.InstallArgs, tool.UninstallArgs = msi, []string{"TOOLS=1"}, nil
 		site.publish(msi, "package")
 		pc.onInstall = func() {
 			pc.products = []product{{key: guid, name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeUser}}
 		}
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(pc.runs).To(ConsistOf(MatchRegexp(`\\System32\\msiexec\.exe /i .*download\.msi"? /qn /norestart ALLUSERS=2$`)))
+		Expect(pc.runs).To(ConsistOf(MatchRegexp(`\\System32\\msiexec\.exe /i .*download\.msi"? /qn /norestart ALLUSERS=2 MSIINSTALLPERUSER=1 TOOLS=1$`)))
 		_, err = send(plugin, sdk.CommandUninstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pc.runs).To(ContainElement(HaveSuffix(`\System32\msiexec.exe /x ` + guid + ` /qn /norestart`)))
