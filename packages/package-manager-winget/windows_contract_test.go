@@ -430,12 +430,12 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 	Context("Visual Studio inventory and changes", func() {
 		const (
 			empty = "[]"
-			shell = `{"instanceId":"A","installationPath":"C:\\Build Tools","channelId":"VisualStudio.17.Release","installationVersion":"17.10.1.0","isComplete":true,"isLaunchable":true,"packages":[]}`
+			shell = `{"instanceId":"A","installationPath":"C:\\Dev's Build Tools","channelId":"VisualStudio.17.Release","installationVersion":"17.10.1.0","isComplete":true,"isLaunchable":true,"packages":[]}`
 		)
 		query := []string{"-all", "-products", "Microsoft.VisualStudio.Product.BuildTools", "-version", "[17.0,18.0)", "-include", "packages", "-format", "json", "-utf8"}
 		add := "--add " + workload + " --add " + component
 		install := winArgv([]string{"install", "--id", buildTools, "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine", "--override", "--quiet --wait --norestart " + add})
-		modify := []string{"modify", "--installPath", `C:\Build Tools`, "--channelId", "VisualStudio.17.Release", "--quiet", "--norestart"}
+		modify := []string{"modify", "--installPath", `C:\Dev's Build Tools`, "--channelId", "VisualStudio.17.Release", "--quiet", "--norestart"}
 		all := winArgv(modify, strings.Fields(add))
 		partial := winArgv(modify, []string{"--add", component})
 		withIDs := func(ids ...string) string {
@@ -453,7 +453,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		complete := withIDs(workload, component)
 		incomplete := strings.Replace(complete, `"isComplete":true`, `"isComplete":false`, 1)
 		pending := strings.Replace(incomplete, `"isLaunchable":true`, `"isLaunchable":false,"isRebootRequired":true`, 1)
-		older := strings.ReplaceAll(strings.ReplaceAll(complete, "17.10", "17.9"), "Build Tools", "Older")
+		older := strings.ReplaceAll(strings.ReplaceAll(complete, "17.10", "17.9"), "Dev's Build Tools", "Older")
 		inventory := func(instances ...string) string { return "[" + strings.Join(instances, ",") + "]" }
 		var dir string
 		BeforeEach(func() {
@@ -553,7 +553,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(calls()).To(Equal([][]string{args}))
 		})
-		remove := []string{"uninstall", "--installPath", `C:\Build Tools`, "--quiet", "--norestart"}
+		remove := []string{"uninstall", "--installPath", `C:\Dev's Build Tools`, "--quiet", "--norestart"}
 		DescribeTable("removes the whole instance silently and verifies removal", func(code uint32) {
 			before(inventory(shell), 0)
 			script(remove, code, "", "")
@@ -574,7 +574,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(desc.Notes).To(ContainElement(ContainSubstring("whole Visual Studio product")))
 			Expect(desc.Notes).NotTo(ContainElement(ContainSubstring(component)))
-			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Build Tools" --quiet --norestart`))
+			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Dev's Build Tools" --quiet --norestart`))
 			req.Options.DryRun = true
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
@@ -584,7 +584,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		It("refuses to remove one of several instances even if only one satisfies the item", func() {
 			before(inventory(shell, older), 0)
 			_, err := run(sdk.CommandUninstall)
-			Expect(err).To(MatchError(And(ContainSubstring(`C:\Build Tools`), ContainSubstring(`C:\Older`))))
+			Expect(err).To(MatchError(And(ContainSubstring(`C:\Dev's Build Tools`), ContainSubstring(`C:\Older`))))
 			Expect(calls()).To(Equal([][]string{query}))
 		})
 		It("reports an absent product on uninstall", func() {

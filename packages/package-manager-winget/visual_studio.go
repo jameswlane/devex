@@ -174,7 +174,7 @@ func (s studioState) selectInstance(data []byte) (studioState, error) {
 		if in.ID == "" || in.Version == "" {
 			return s, errors.New("invalid vswhere JSON: missing instanceId or installationVersion")
 		}
-		if !filepath.IsAbs(in.Path) || strings.ContainsAny(in.Path, "\"'") || strings.IndexFunc(in.Path, unicode.IsControl) >= 0 {
+		if !filepath.IsAbs(in.Path) || strings.Contains(in.Path, `"`) || strings.IndexFunc(in.Path, unicode.IsControl) >= 0 {
 			return s, fmt.Errorf("invalid vswhere installationPath for %s", in.ID)
 		}
 		if in.Channel != "" && !studioChannel.MatchString(in.Channel) {
