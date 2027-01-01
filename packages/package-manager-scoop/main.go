@@ -290,22 +290,22 @@ func planInstall(items []resolvedItem, buckets []resolvedBucket, state scoopExpo
 		itemNeeds:    make([]bool, len(items)),
 		pkgInstalled: make(map[string]bool),
 	}
-	if !haveState {
-		plan.missingBuckets = append([]resolvedBucket(nil), buckets...)
-		for i := range items {
-			plan.itemNeeds[i] = true
-		}
-		plan.anyNeedInstall = len(items) > 0
-		return plan, nil
-	}
-
 	declaredSet := make(map[string]bool, len(buckets))
 	for _, b := range buckets {
 		declaredSet[strings.ToLower(b.name)] = true
 	}
 
+	planned := make(map[string]string) // app to the bucket an earlier reference installs it from
 	for i, item := range items {
 		for _, ref := range item.refs {
+			key := strings.ToLower(ref.app)
+			if from, ok := planned[key]; ok {
+				if ref.bucket != "" && !strings.EqualFold(from, ref.bucket) {
+					return plan, fmt.Errorf("scoop package %s is requested from both bucket %q and bucket %q", ref.app, from, ref.bucket)
+				}
+				plan.pkgInstalled[ref.raw] = true
+				continue
+			}
 			app, ok := findUserApp(state.Apps, ref.app)
 			if ok && !hasInfoToken(app.Info, "Install failed") {
 				if ref.bucket != "" && !strings.EqualFold(app.Source, ref.bucket) {
@@ -317,7 +317,8 @@ func planInstall(items []resolvedItem, buckets []resolvedBucket, state scoopExpo
 			plan.itemNeeds[i] = true
 			plan.anyNeedInstall = true
 			bucket := ref.installBucket()
-			if !declaredSet[strings.ToLower(bucket)] {
+			planned[key] = bucket
+			if haveState && !declaredSet[strings.ToLower(bucket)] {
 				if _, present := findBucket(state.Buckets, bucket); !present {
 					return plan, fmt.Errorf("scoop bucket %q for %s is not installed; declare it under plugins.package-manager-scoop.buckets", bucket, ref.installTarget())
 				}

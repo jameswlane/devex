@@ -5,6 +5,9 @@ package main_test
 import (
 	"context"
 	"os"
+	"os/exec"
+	"regexp"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -38,15 +41,17 @@ var _ = Describe("Scoop smoke test", Ordered, func() {
 		plugin = main.NewScoopPlugin()
 		Expect(plugin.IsAvailable()).To(BeTrue(), "scoop must be on PATH")
 
-		resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandIsInstalled, nil, scoopItems(app)...))
-		Expect(err).NotTo(HaveOccurred(), "is-installed failed")
-		if len(resp.MissingItems()) == 0 {
+		// is-installed calls a failed install missing, but the package is still there.
+		export, err := exec.Command("scoop", "export").Output()
+		Expect(err).NotTo(HaveOccurred(), "scoop export failed")
+		Expect(string(export)).To(ContainSubstring(`"apps"`))
+		name := regexp.QuoteMeta(app[strings.LastIndexByte(app, '/')+1:])
+		if regexp.MustCompile(`(?i)"Name":\s*"` + name + `"`).Match(export) {
 			Skip(app + " is already installed; choose an absent package with DEVEX_SCOOP_SMOKE_APP")
 		}
 		DeferCleanup(func() {
-			if check, checkErr := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandIsInstalled, nil, scoopItems(app)...)); checkErr == nil && len(check.MissingItems()) == 0 {
-				_, _ = sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUninstall, nil, scoopItems(app)...))
-			}
+			_, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUninstall, nil, scoopItems(app)...))
+			Expect(err).NotTo(HaveOccurred(), "remove what the smoke test installed")
 		})
 	})
 

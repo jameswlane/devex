@@ -764,6 +764,39 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 			}),
 		)
 
+		It("installs an app once when two references name it, and refuses two buckets for it", func() {
+			buckets := []map[string]any{
+				{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main"},
+				{"Name": "extras", "Source": "https://github.com/ScoopInstaller/Extras"},
+			}
+			dry := scoopReq(sdk.CommandInstall, nil, scoopItems("extras/lazygit", "lazygit")...)
+			dry.Options.DryRun = true
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, nil), Once: true})
+			results, err := plugin.ExecuteRequest(context.Background(), dry, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(results[1].Status).To(Equal(sdk.StatusAlreadyInstalled))
+
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, nil), Once: true})
+			_, err = plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandInstall, nil, scoopItems("lazygit", "extras/lazygit")...), nil)
+			Expect(err).To(MatchError(ContainSubstring("requested from both bucket")))
+			Expect(callArgs()).To(HaveEach(Equal([]string{"export"})))
+
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, nil), Once: true})
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, []map[string]any{app("lazygit", "0.44.0", "extras", "")}), Once: true})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandInstall, nil, scoopItems("extras/lazygit", "lazygit")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[1].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			installs := 0
+			for _, args := range callArgs() {
+				if args[0] == "install" {
+					installs++
+				}
+			}
+			Expect(installs).To(Equal(1))
+		})
+
 		It("fails to upgrade a package that is not installed", func() {
 			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, nil)})
 			_, err := plugin.ExecuteRequest(context.Background(), scoopReq(sdk.CommandUpgrade, nil, scoopItems("jq")...), nil)
