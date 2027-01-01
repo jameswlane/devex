@@ -447,6 +447,9 @@ func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
 	if reflect.DeepEqual(opt.SystemRequirements, SystemRequirements{}) {
 		opt.SystemRequirements = app.SystemRequirements
 	}
+	if opt.SystemRequirements.DockerDesktop {
+		opt.SystemRequirements.DesktopProvider = opt.Provider
+	}
 	if len(opt.ConfigFiles) == 0 {
 		opt.ConfigFiles = app.ConfigFiles
 	}
@@ -724,7 +727,10 @@ var ValidPackageNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$`
 
 // SystemRequirements defines system-level requirements for an application
 type SystemRequirements struct {
-	DockerDesktop        bool     `mapstructure:"docker_desktop" yaml:"docker_desktop,omitempty"`
+	DockerDesktop bool `mapstructure:"docker_desktop" yaml:"docker_desktop,omitempty"`
+	// DesktopProvider is the provider that installs Docker Desktop, filled by
+	// ResolvedOption: it decides who asks for administrator rights.
+	DesktopProvider      string   `mapstructure:"-" yaml:"-" json:"-"`
 	MinMemoryMB          int      `mapstructure:"min_memory_mb" yaml:"min_memory_mb,omitempty"`
 	MinDiskSpaceMB       int      `mapstructure:"min_disk_space_mb" yaml:"min_disk_space_mb,omitempty"`
 	DockerVersion        string   `mapstructure:"docker_version" yaml:"docker_version,omitempty"`

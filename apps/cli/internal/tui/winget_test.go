@@ -240,7 +240,9 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		GinkgoT().Setenv("LOCALAPPDATA", pathDir)
 		GinkgoT().Setenv("ProgramFiles", pathDir)
 		listed["Google.Chrome"] = true
-		Expect(installed(shippedApp("development/docker.yaml"), shippedApp("browsers/google-chrome.yaml"))).To(Equal(map[string]bool{"Google Chrome": true}))
+		docker, err := shippedApp("development/docker.yaml").WithChannel("winget")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed(docker, shippedApp("browsers/google-chrome.yaml"))).To(Equal(map[string]bool{"Google Chrome": true}))
 		Expect(queries).To(ConsistOf(
 			query{"winget", sdk.CommandIsInstalled, "", "Docker.DockerDesktop "},
 			query{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "},

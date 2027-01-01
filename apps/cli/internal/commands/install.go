@@ -1220,6 +1220,8 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		switch {
 		case opt.Provider == types.InstallMethodConfig:
 			fmt.Fprintf(out, "Would configure %s%s (installs no package)\n", app.Name, channelDetail)
+		case privilege == nil && changes.scope != "":
+			fmt.Fprintf(out, "Would install %s%s (scope: %s)\n", app.Name, channelDetail, changes.scope)
 		case privilege == nil:
 			fmt.Fprintf(out, "Would install %s%s (scope: unspecified; legacy or unavailable plugin metadata%s)\n", app.Name, channelDetail, note)
 		default:

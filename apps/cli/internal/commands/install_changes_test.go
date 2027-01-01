@@ -219,10 +219,12 @@ notes=
 case "$request" in
 *'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
 *'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
+*'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","detail":"must have a signature from ABCDE12345"}]';;
 esac
 command=install
 case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
 actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
+case "$request" in *Vended.app*) actions='{"kind":"package","target":"Vended","scope":"system","detail":"install"}';; esac
 case "$request" in *credentials*)
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append https://me:hunter22@private.example/x?token=hunter33\"}";;
 esac
@@ -314,16 +316,20 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		downloads.Store(0)
 		var registry *httptest.Server
 		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			plugin := strings.Replace(describingPlugin, "1.0.0", version, 1)
+			plugin, provider := strings.Replace(describingPlugin, "1.0.0", version, 1), "mise"
+			if strings.Contains(r.URL.Path, "vendor") {
+				provider = "vendor"
+				plugin = strings.NewReplacer("package-manager-mise", "package-manager-vendor", `["mise"]`, `["vendor"]`).Replace(plugin)
+			}
 			switch r.URL.Path {
-			case "/api/v1/plugins/package-manager-mise":
+			case "/api/v1/plugins/package-manager-" + provider:
 				_ = json.NewEncoder(w).Encode(sdk.PluginMetadata{
-					PluginInfo: sdk.PluginInfo{Name: "package-manager-mise", Version: version},
+					PluginInfo: sdk.PluginInfo{Name: "package-manager-" + provider, Version: version},
 					Binaries: map[string]sdk.PlatformBinary{runtime.GOOS + "-" + runtime.GOARCH: {
-						URL: registry.URL + "/binary", Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(plugin))), Size: int64(len(plugin)),
+						URL: registry.URL + "/binary/" + provider, Checksum: fmt.Sprintf("%x", sha256.Sum256([]byte(plugin))), Size: int64(len(plugin)),
 					}},
 				})
-			case "/binary", "/api/v1/plugins/package-manager-mise/download/" + runtime.GOOS + "-" + runtime.GOARCH:
+			case "/binary/" + provider, "/api/v1/plugins/package-manager-" + provider + "/download/" + runtime.GOOS + "-" + runtime.GOARCH:
 				downloads.Add(1)
 				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(plugin))
 			default:
@@ -379,6 +385,25 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		_, apps := runJSON("sourced", "js")
 		Expect(apps["sourced"].Changes).To(ContainElement(HaveField("Target", "https://packages.example/api/v2/")))
 		Expect(text + out.String()).NotTo(ContainSubstring("hunter"))
+	})
+
+	It("says where a vendor's download comes from and who it asks (#1741)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "darwin", Version: "15.0", Architecture: "arm64"}))
+		Expect(os.WriteFile(configFile, []byte(`applications:
+  - name: vended
+    description: Comes from its vendor's download
+    category: Development
+    install:
+      - provider: vendor
+        platforms: [macos]
+        vendor: {url: "https://vendor.test/Vended.dmg", publisher: ABCDE12345, app: Vended.app}
+`), 0o600)).To(Succeed())
+		Expect(run("vended")).To(And(
+			MatchRegexp(`Would install vended.* \(scope: system\)\n`),
+			ContainSubstring("Would download https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345\n"),
+			ContainSubstring("Vended needs administrator rights: "),
+		))
 	})
 
 	It("leaves out what is already there", func() {

@@ -80,6 +80,8 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
 			Expect(yaml.Unmarshal(data, &app)).To(Succeed())
+			app, err = app.WithChannel("brew")
+			Expect(err).NotTo(HaveOccurred())
 			opt := app.SelectedOption()
 			Expect(opt.Provider).To(Equal("brew"))
 			Expect(installer.UsesStructuredItem(context.Background(), opt.Config)).To(BeTrue())

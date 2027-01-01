@@ -380,6 +380,9 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case opt.DownloadURL() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s%s", opt.Provider, opt.DownloadURL(), downloadChecks(opt.Config)))
+		if publisher, ok := opt.Config["publisher"].(string); ok && opt.Provider == types.InstallMethodVendor {
+			lines = append(lines, "      Installs only if it is signed by "+displayText(publisher))
+		}
 	case types.HasStructuredProviderFields(opt.Config):
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.

@@ -231,7 +231,7 @@ func desktopWarnings(ctx context.Context, apps []types.CrossPlatformApp, install
 		if warning := warnings[app.Name]; warning != "" {
 			messages = append(messages, warning)
 		}
-		for _, result := range checkDesktop(ctx) {
+		for _, result := range checkDesktop(ctx, app.SelectedOption().Provider) {
 			switch result.Outcome {
 			case dockerdesktop.Failed:
 				failed[app.Name] = true

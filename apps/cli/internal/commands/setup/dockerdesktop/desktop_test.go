@@ -86,7 +86,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	})
 	checkOne := func(name string) Check {
 		GinkgoHelper()
-		for _, result := range p.check(context.Background()) {
+		for _, result := range p.check(context.Background(), "winget") {
 			if result.Name == name {
 				return result
 			}
@@ -95,7 +95,7 @@ var _ = Describe("Desktop prerequisites", func() {
 		return Check{}
 	}
 	It("passes with a hypervisor that masks the firmware flag", func() {
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).To(HaveLen(7))
 		Expect(results[:6]).To(HaveEach(HaveField("Outcome", Passed)))
 		Expect(results[6]).To(Equal(Check{"administrator", Warning, "Windows asks for administrator approval during the install."}))
@@ -111,7 +111,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	It("avoids cascading feature errors when WSL is missing", func() {
 		wslErr = exec.ErrNotFound
 		facts.Platform = 2
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).To(ContainElement(Check{"WSL 2", Failed, installWSL}))
 		Expect(results).NotTo(ContainElement(HaveField("Name", "Virtual Machine Platform")))
 	})
@@ -125,7 +125,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	}, Entry("exit 1", 1), Entry("another exit code", 3))
 	It("warns rather than blocking when queries fail", func() {
 		wslErr, cimErr = context.DeadlineExceeded, context.DeadlineExceeded
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).NotTo(ContainElement(HaveField("Outcome", Failed)))
 		Expect(results).To(ContainElements(HaveField("Name", "WSL 2"), HaveField("Name", "pending restart")))
 		for _, r := range results {
@@ -170,8 +170,13 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(checkOne("macOS").Outcome).To(Equal(outcome))
 		Expect(checkOne("administrator").Message).To(ContainSubstring("administrator password"))
 	}, Entry("old", "13.6", Failed), Entry("minimum", "14.0", Passed), Entry("unreadable", "", Warning))
+	It("leaves administrator rights to the vendor plugin, which knows whether this account needs them", func() {
+		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
+		p.os = darwin
+		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
+	})
 	It("runs no probes on Linux", func() {
-		Expect((probes{os: "linux"}).check(context.Background())).To(BeEmpty())
+		Expect((probes{os: "linux"}).check(context.Background(), "vendor")).To(BeEmpty())
 	})
 })
 
