@@ -20,6 +20,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -577,11 +578,15 @@ func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagn
 	}
 }
 
+var desktopState = dockerdesktop.State
+
 // diagnoseInstalledApp adds version, dependency, PATH, service, configuration,
 // integrity and health details to an installed application's status.
 func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	configures := app.InstallMethod == types.InstallMethodConfig
-	if installers.TakeRestartRequired(app.Name) {
+	// Docker's installer turns on Windows features without saying that they wait
+	// for a restart.
+	if installers.TakeRestartRequired(app.Name) || types.CatalogOS() == "windows" && isDockerDesktop(*app) && desktopState(ctx) == dockerdesktop.NeedsRestart {
 		appStatus.RestartRequired = true
 		appStatus.Issues = append(appStatus.Issues, "Restart Windows to finish")
 	}

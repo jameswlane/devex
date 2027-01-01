@@ -26,6 +26,8 @@ type backendChoice struct {
 	app     types.CrossPlatformApp
 	answer  string
 	options []dockerdesktop.Backend
+	// reason says why there are no options.
+	reason string
 }
 
 // withBackendAnswer puts the answer in front of the configuration.
@@ -62,9 +64,9 @@ func (m *SetupModel) backendUnanswered() bool {
 
 // loadBackends looks up what works on this computer. The checks take a moment,
 // so they run outside the screen's own loop.
-func (c backendChoice) loadBackends(ctx context.Context) []dockerdesktop.Backend {
+func (c backendChoice) loadBackends(ctx context.Context) ([]dockerdesktop.Backend, string) {
 	if !c.asked {
-		return nil
+		return nil, ""
 	}
 	return dockerBackends(ctx, c.app.SelectedOption().Provider)
 }
@@ -100,7 +102,7 @@ func (m *SetupModel) renderBackend(b *strings.Builder, highlighted planItem) {
 	switch {
 	case len(choice.options) > 0:
 	case choice.answer == types.BackendNone:
-		fmt.Fprintln(b, "    "+dockerdesktop.NoBackend)
+		fmt.Fprintln(b, "    "+choice.reason)
 	default:
 		fmt.Fprintln(b, "    Checking what works on this PC...")
 	}

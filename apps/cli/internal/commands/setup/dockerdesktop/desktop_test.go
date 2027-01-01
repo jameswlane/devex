@@ -226,6 +226,13 @@ var _ = Describe("Desktop prerequisites", func() {
 		Entry("Windows Home", 1, 0, false, true, true),
 		Entry("its platform is off", 2, 1, false, false, false),
 		Entry("a policy denies it", 1, 1, true, false, false))
+	It("offers nothing that can't work before the user changes the PC", func() {
+		off := false
+		facts.Hypervisor, facts.Firmware = &off, &off
+		backends, reason := p.offered(context.Background(), "vendor")
+		Expect(backends).To(BeEmpty())
+		Expect(reason).To(ContainSubstring("BIOS"))
+	})
 	It("says what winget's install for all users adds", func() {
 		for _, option := range p.backends(facts, "winget") {
 			Expect(option.Effect).To(ContainSubstring("Hyper-V"))

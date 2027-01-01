@@ -21,22 +21,35 @@ const BackendCheck = "backend"
 // BackendQuestion introduces the choice between backends.
 const BackendQuestion = "Docker Desktop runs Linux containers, so it needs one of these on this PC:"
 
-// Backends lists what works on this computer, the recommended one first.
-func Backends(ctx context.Context, provider string) []Backend {
-	p := host()
-	backends := p.backends(p.facts(ctx), provider)
+// Backends lists what works on this computer, the recommended one first. The
+// list is empty when nothing does, and reason then says why.
+func Backends(ctx context.Context, provider string) (backends []Backend, reason string) {
+	return host().offered(ctx, provider)
+}
+
+func (p probes) offered(ctx context.Context, provider string) (backends []Backend, reason string) {
+	facts := p.facts(ctx)
+	// Every backend needs these, and only the user can change them.
+	for _, check := range []Check{facts.version(), facts.virtualization()} {
+		if check.Outcome == Failed {
+			return nil, "Docker Desktop can't run on this PC yet. " + check.Message
+		}
+	}
+	if backends = p.backends(facts, provider); len(backends) == 0 {
+		return nil, noBackend
+	}
 	for i, backend := range backends {
 		if backend.Name == types.BackendWSL2 && p.wsl(ctx).Outcome == Passed {
 			backends[i].Effect = "Docker's default. Uses the WSL that this PC already has." + strings.TrimPrefix(backend.Effect, wslEffect)
 		}
 	}
-	return backends
+	return backends, ""
 }
 
 const wslEffect = "Docker's default. Installs Windows Subsystem for Linux, without Ubuntu or another distribution, and turns on Virtual Machine Platform. Needs a restart."
 
-// NoBackend says why Docker Desktop can't run Linux containers on this PC.
-const NoBackend = "Docker Desktop can't run on this PC: an organization policy turns off WSL (AllowWSL is 0 in HKLM\\SOFTWARE\\Policies\\WSL), and Docker has no other backend for Windows on Arm."
+// noBackend says why Docker Desktop can't run Linux containers on this PC.
+const noBackend = "Docker Desktop can't run on this PC: an organization policy turns off WSL (AllowWSL is 0 in HKLM\\SOFTWARE\\Policies\\WSL), and Docker has no other backend for Windows on Arm."
 
 // backends leaves out Docker VMM on Arm, where Docker doesn't have it, and
 // Hyper-V on Arm and on Windows Home, which doesn't have it, and WSL 2 where an
@@ -78,7 +91,7 @@ func (p probes) backendCheck(facts windowsFacts, provider, backend string) Check
 	}
 	switch {
 	case len(names) == 0:
-		return check(name, false, NoBackend)
+		return check(name, false, noBackend)
 	case backend == types.BackendHyperV && len(facts.Features) == 0:
 		return unknown(name)
 	case backend != "":
