@@ -70,6 +70,16 @@ var _ = Describe("Docker socket access", func() {
 			Expect(calls[3].ElevationRequested).To(BeTrue())
 		})
 
+		It("accepts an engine on a Mac that only sudo reaches", func() {
+			recorder.Script("sudo", []string{"--", "docker", "--host", defaultDockerSocket, "info"}, sdktest.Response{})
+			plugin := NewDockerPlugin()
+			plugin.goos = "darwin"
+			_, err := sdktest.RunProvider(context.Background(), plugin, ensureInstalledReq(false))
+			Expect(err).To(Succeed())
+			_, err = sdktest.RunProvider(context.Background(), plugin, installReq())
+			Expect(err).To(Succeed())
+		})
+
 		It("tells the user to log in again when sudo can't run docker", func() {
 			recorder.Script("docker", elevatedArgs("info"), sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 			recorder.Script("docker", elevatedArgs(runDockerArgs()...), sdktest.Response{ExitCode: 1})

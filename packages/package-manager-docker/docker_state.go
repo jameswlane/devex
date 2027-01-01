@@ -211,6 +211,8 @@ func (d *DockerInstaller) dockerdPIDAlive() bool {
 	return err == nil && strings.TrimSpace(string(comm)) == "dockerd"
 }
 
+// checkDesktopEngine fails in one line when a host that does not run dockerd
+// itself has no engine to talk to.
 func (d *DockerInstaller) checkDesktopEngine(ctx context.Context, elevate bool) error {
 	st, err := d.dockerStatus(ctx, elevate)
 	if err != nil {
@@ -220,8 +222,8 @@ func (d *DockerInstaller) checkDesktopEngine(ctx context.Context, elevate bool) 
 	case dockerStateReady:
 		return nil
 	case dockerStateNoAccess:
-		if elevate && d.dockerSudo != nil && *d.dockerSudo {
-			return nil
+		if elevate {
+			return nil // the docker commands use sudo, or say how to get access
 		}
 		return &dockerEndpointDeniedError{output: st.Detail}
 	case dockerStateStopped:

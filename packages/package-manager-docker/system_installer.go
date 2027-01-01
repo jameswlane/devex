@@ -132,7 +132,7 @@ func (d *DockerInstaller) describeContainers(changes *sdk.Changes, items []Docke
 // to the docker group. Each change runs, or is only recorded, through changes.
 func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Changes, addUser bool) error {
 	if !d.hostRunsDaemon() {
-		return d.checkDesktopEngine(ctx, false)
+		return d.checkDesktopEngine(ctx, !changes.Describing())
 	}
 	describing := changes.Describing()
 	if !describing {
