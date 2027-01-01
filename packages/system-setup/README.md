@@ -444,9 +444,12 @@ terminal:
   found by `name`, and a new scheme needs all 16 ANSI colors.
 - Nested objects such as `font` are merged key by key. Lists and single values
   are replaced. Comments, key order, and unconfigured settings stay as they
-  are.
-- Unknown keys, empty values, and invalid colors are refused before any file
-  changes. Put hex colors in quotes in YAML so `#` does not start a comment.
+  are; if replacing a value would lose a comment inside it, DevEx stops without
+  changing any file.
+- Unknown keys, values of the wrong type, empty values, and invalid colors are
+  refused before any file changes (`null` is allowed where Windows Terminal
+  accepts it). Put hex colors in quotes in YAML so `#` does not start a
+  comment.
 - Preview without `--apply` and the dry-run switches work the same as for
   `features`. No administrator rights are needed.
 - If any settings file cannot be read or is not valid JSON, nothing changes in
