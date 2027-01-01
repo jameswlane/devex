@@ -1666,7 +1666,7 @@ func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, na
 	if err != nil {
 		return nil, err
 	}
-	return diagnosticWaits.limit(ctx, method, func(ctx context.Context) ([]string, error) {
+	return diagnosticWaits.limit(ctx, diagnosticQuery{method: method, command: command}, func(ctx context.Context) ([]string, error) {
 		return packageQueryLines(ctx, method, req, name, true)
 	})
 }

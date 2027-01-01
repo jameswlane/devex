@@ -26,17 +26,17 @@ var _ = Describe("Time limit of package diagnostics", func() {
 		timeout, pause, waits := packageDiagnosticTimeout, packageDiagnosticPause, diagnosticWaits
 		DeferCleanup(func() { packageDiagnosticTimeout, packageDiagnosticPause, diagnosticWaits = timeout, pause, waits })
 		packageDiagnosticTimeout = 20 * time.Millisecond
-		diagnosticWaits = &diagnosticLimiter{until: map[string]time.Time{}}
+		diagnosticWaits = &diagnosticLimiter{until: map[diagnosticQuery]time.Time{}}
 
-		commands := sdk.PluginInfo{Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}}
+		commands := sdk.PluginInfo{Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}, {Name: sdk.CommandSecurityUpdates}}}
 		DeferCleanup(SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{"zypper": commands, "apt": commands}))
 		data, err := json.Marshal([]string{"from another repository"})
 		Expect(err).NotTo(HaveOccurred())
 		answering = sdk.Response{Results: []sdk.Result{{Item: "git", Status: sdk.StatusPlanned, Data: data}}}
 		asked, responds = nil, false
-		DeferCleanup(SetProviderRequestRunnerForTesting(func(ctx context.Context, method string, _ sdk.Request) (sdk.Response, error) {
+		DeferCleanup(SetProviderRequestRunnerForTesting(func(ctx context.Context, method string, req sdk.Request) (sdk.Response, error) {
 			asked = append(asked, method)
-			if responds || method == "apt" {
+			if responds || method == "apt" || req.Command == sdk.CommandSecurityUpdates {
 				return answering, nil
 			}
 			<-ctx.Done() // as zypper does while a server doesn't answer
@@ -56,6 +56,13 @@ var _ = Describe("Time limit of package diagnostics", func() {
 		Expect(err).To(MatchError(ContainSubstring("zypper took longer than")))
 		Expect(query(ctx, "apt")).To(Equal([]string{"from another repository"}))
 		Expect(asked).To(Equal([]string{"zypper", "apt"}))
+	}, SpecTimeout(10*time.Second))
+
+	It("still makes the other query of the same package manager", func(ctx SpecContext) {
+		_, err := query(ctx, "zypper")
+		Expect(err).To(HaveOccurred())
+		app := types.AppConfig{InstallMethod: "zypper", Packages: []string{"git"}}
+		Expect(InstalledPackageQuery(ctx, app, sdk.CommandSecurityUpdates, "git")).To(Equal([]string{"from another repository"}))
 	}, SpecTimeout(10*time.Second))
 
 	It("asks again after a pause", func(ctx SpecContext) {
