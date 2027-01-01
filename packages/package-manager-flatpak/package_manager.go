@@ -122,12 +122,12 @@ func (f *FlatpakInstaller) checkAvailable() error {
 }
 
 // getFlatpakVersion detects the Flatpak version with caching.
-func (f *FlatpakInstaller) getFlatpakVersion() (*FlatpakVersion, error) {
+func (f *FlatpakInstaller) getFlatpakVersion(ctx context.Context) (*FlatpakVersion, error) {
 	if f.versionCached && f.flatpakVersion != nil {
 		return f.flatpakVersion, nil
 	}
 
-	output, err := sdk.ExecCommandOutputWithContext(context.Background(), "flatpak", "--version")
+	output, err := sdk.ExecCommandOutputWithContext(ctx, "flatpak", "--version")
 	if err != nil {
 		return nil, fmt.Errorf("failed to detect Flatpak version: %w", err)
 	}
@@ -626,12 +626,13 @@ func (f *FlatpakInstaller) handleInfo(ctx context.Context, cc *sdk.CommandContex
 	return results, errors.Join(failures...)
 }
 
-func (f *FlatpakInstaller) isFlatpakInstalled() bool {
+// isFlatpakInstalled fails only when ctx ends before flatpak answers.
+func (f *FlatpakInstaller) isFlatpakInstalled(ctx context.Context) (bool, error) {
 	if !sdk.CommandExists("flatpak") {
-		return false
+		return false, nil
 	}
-	_, err := f.getFlatpakVersion()
-	return err == nil
+	_, err := f.getFlatpakVersion(ctx)
+	return err == nil, ctx.Err()
 }
 
 func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []FlatpakItem, settings FlatpakSettings) (sdk.Description, error) {
@@ -645,7 +646,11 @@ func (f *FlatpakInstaller) handleDescribe(ctx context.Context, cc *sdk.CommandCo
 	switch targetCommand {
 	case sdk.CommandEnsureInstalled:
 		if len(items) == 0 {
-			if f.isFlatpakInstalled() {
+			installed, err := f.isFlatpakInstalled(ctx)
+			if err != nil {
+				return sdk.Description{}, err
+			}
+			if installed {
 				desc.AlreadySatisfied = true
 				return desc, nil
 			}

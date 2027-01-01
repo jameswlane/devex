@@ -52,6 +52,7 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.mise.toml'
               - 'biome.json'
+              - '.golangci.yml'
               - 'scripts/turbo/**'
               - 'packages/turbo-go/**'
               - 'packages/Taskfile.plugin.yml'
@@ -66,6 +67,7 @@ jobs:
               - 'pnpm-workspace.yaml'
               - '.mise.toml'
               - 'biome.json'
+              - '.golangci.yml'
               - 'scripts/turbo/**'
               - 'packages/turbo-go/**'
               - 'packages/Taskfile.plugin.yml'
@@ -152,7 +154,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         id: mise
         with:
           install: true
@@ -181,7 +183,7 @@ jobs:
           key: ${{ runner.os }}-turbo-cli-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-turbo-cli-
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install: true
           cache: true
@@ -232,7 +234,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install: true
           cache: true
@@ -255,7 +257,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -293,7 +295,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -345,7 +347,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -383,7 +385,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -420,7 +422,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install: true
           cache: true
@@ -470,7 +472,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install: true
           cache: true
@@ -490,7 +492,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -533,7 +535,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
@@ -578,7 +580,7 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install: true
           cache: true

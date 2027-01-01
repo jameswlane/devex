@@ -75,7 +75,7 @@ var _ = Describe("Docker daemon selected by DOCKER_HOST or a context", func() {
 		})
 
 		DescribeTable("runs container commands there", func(command string, want ...[]string) {
-			var calls []sdktest.Call
+			calls := make([]sdktest.Call, 0, len(want))
 			for _, args := range want {
 				calls = append(calls, elevated(args...))
 			}

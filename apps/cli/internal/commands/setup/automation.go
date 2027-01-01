@@ -222,6 +222,11 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	model.loadAutomatedGitIdentity(ctx)
 
 	apps := planApps(plan)
+	defer func() {
+		for _, line := range agentapi.DroppedAppWarnings(repo, agentapi.SelectionResult{Apps: apps, Settings: settings}) {
+			fmt.Println(line)
+		}
+	}()
 
 	log.Info("Automated setup will install apps:", "appCount", len(apps), "shell", model.getSelectedShell(), "languages", model.getSelectedLanguages(), "databases", model.getSelectedDatabases())
 	// Apps whose DevEx lifecycle is unfinished run it again, so failed hooks are retried.
@@ -249,14 +254,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
 		}
-		if !viper.GetBool("dry-run") {
-			for _, app := range apps {
-				if model.selections.alreadyInstalled[app.Name] {
-					model.installation.outcomeRecorder().Record(app.Name, tui.OutcomeSkipped, nil)
-				}
-			}
-		}
+		terminal.Ready = append(terminal.Ready, tui.InstalledSubset(apps, model.selections.alreadyInstalled)...)
 		model.installation.deferredApps = terminal.DeferredApps()
+		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.refused = terminal.Refused
 		if !viper.GetBool("dry-run") && len(terminal.Refused) > 0 {
 			if err := model.recordRefusals(ctx, apps); err != nil {
@@ -416,6 +416,14 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		log.Warn("Batch package preparation failed; installing apps one at a time", "error", batchErr)
 	}
 	var failures []string
+	source := inventory.ApplicationList(settings)
+	var registered []types.CrossPlatformApp
+	defer func() {
+		if err := tui.RemoveOldStartupLines(ctx, repo, settings, registered, func(line string) { fmt.Println(line) }); err != nil {
+			log.Warn("Could not remove old startup lines", "error", err)
+			fmt.Printf("Warning: could not remove old startup lines: %v\n", err)
+		}
+	}()
 	// Apps run in plan order (prerequisites first); an app whose in-run
 	// prerequisite failed is not installed.
 	inRunDeps := tui.InRunDependencies(apps)
@@ -425,9 +433,10 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		outcomes.Record(name, tui.OutcomeFailed, err)
 		failures = append(failures, fmt.Sprintf(format, name, err))
 	}
+	var skipped []types.CrossPlatformApp
 	for _, app := range apps {
 		if alreadyInstalled[app.Name] || batch.Preinstalled[app.Name] {
-			outcomes.Record(app.Name, tui.OutcomeSkipped, nil)
+			skipped = append(skipped, app)
 			continue
 		}
 		if err := batch.BatchErrors[app.Name]; err != nil {
@@ -448,7 +457,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		for provider := range batch.RefreshedProviders {
 			appCtx = installers.WithProviderListsRefreshed(appCtx, provider)
 		}
-		settleLifecycle := tui.StartLifecycle(repo, app.Name)
+		settleLifecycle := tui.StartLifecycle(repo, app)
 		err := installAutomatedApp(appCtx, app, settings, repo)
 		settleLifecycle(err)
 		if err != nil {
@@ -459,7 +468,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			fail(app.Name, err, "failed to install %s: %v")
 			continue
 		}
-		if err := inventory.RegisterInstalled(appCtx, repo, app, func(recErr error) {
+		if err := source.Register(appCtx, repo, app, func(recErr error) {
 			log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 		}); err != nil {
 			fail(app.Name, err, "failed to register %s: %v")
@@ -468,9 +477,27 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 		if err := tui.RecordLifecycle(repo, app.Name, true); err != nil {
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
 		}
+		registered = append(registered, app)
 		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
 	}
-	return failures, nil
+	for _, u := range tui.UpdateInstalled(ctx, repo, settings, skipped, nil) {
+		for _, line := range u.Lines {
+			fmt.Println(line)
+		}
+		if u.Outcome() == tui.OutcomeCanceled {
+			outcomes.Record(u.Name, tui.OutcomeCanceled, u.Err)
+			continue
+		}
+		if u.Err != nil {
+			fail(u.Name, u.Err, "failed to update %s: %v")
+			continue
+		}
+		if u.Updated {
+			fmt.Println(u.Status())
+		}
+		outcomes.Record(u.Name, u.Outcome(), nil)
+	}
+	return failures, ctx.Err()
 }
 
 // RunAutomatedApplicationList is automated setup for an explicit applications
@@ -678,6 +705,15 @@ func pendingApps(apps []types.CrossPlatformApp, alreadyInstalled map[string]bool
 // PendingGitHostApps returns the prerequisites for the configured vcs-host
 // that are not already installed, without printing anything.
 func PendingGitHostApps(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
+	apps, err := GitHostApps(repo, settings)
+	if err != nil || len(apps) == 0 {
+		return nil, err
+	}
+	return pendingApps(apps, skippableInstalledApps(ctx, repo, apps)), nil
+}
+
+// GitHostApps includes prerequisites that are already present on the host.
+func GitHostApps(repo types.Repository, settings config.CrossPlatformSettings) ([]types.CrossPlatformApp, error) {
 	if configuredStack().Roles["vcs-host"] == "" {
 		return nil, nil
 	}
@@ -685,12 +721,7 @@ func PendingGitHostApps(ctx context.Context, repo types.Repository, settings con
 	if err != nil {
 		return nil, err
 	}
-	apps, err := model.gitHostPrerequisiteApps()
-	if err != nil {
-		return nil, err
-	}
-	installed := skippableInstalledApps(ctx, repo, apps)
-	return pendingApps(apps, installed), nil
+	return model.gitHostPrerequisiteApps()
 }
 
 // skippableInstalledApps asks any provider plugins already on disk which apps

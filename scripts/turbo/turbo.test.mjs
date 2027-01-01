@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -40,6 +41,7 @@ function fixture() {
 		"pnpm-workspace.yaml",
 		"pnpm-lock.yaml",
 		"biome.json",
+		".golangci.yml",
 		"packages/Taskfile.plugin.yml",
 		".mise.toml",
 		"scripts/turbo/run.mjs",
@@ -69,7 +71,6 @@ function fixture() {
 		"go.mod",
 		"go.sum",
 		"Taskfile.yml",
-		".golangci.yml",
 		"devex-plugin-apt.go",
 	])
 		write(root, `packages/package-manager-apt/${file}`, `original ${file}\n`);
@@ -115,14 +116,14 @@ function script(root, packagePath, scripts) {
 	write(root, file, JSON.stringify(manifest));
 }
 
-test("lint hashes module manifests, local/shared Taskfiles, root Biome, and SDK manifests", () => {
+test("lint hashes module manifests, local/shared Taskfiles, root Biome and golangci-lint config, and SDK manifests", () => {
 	const root = fixture();
 	let previous = task(root, "lint", "package-manager-apt").hash;
 	for (const file of [
 		"packages/package-manager-apt/go.mod",
 		"packages/package-manager-apt/go.sum",
 		"packages/package-manager-apt/Taskfile.yml",
-		"packages/package-manager-apt/.golangci.yml",
+		".golangci.yml",
 		"packages/Taskfile.plugin.yml",
 		"packages/plugin-sdk/go.mod",
 		"packages/plugin-sdk/go.sum",
@@ -415,15 +416,15 @@ test("strict environment passes registry runtime settings and web test/dev setti
 
 test("vulnerability scans execute on every invocation and propagate scanner failure", () => {
 	const root = fixture();
-	// Keep the actual package command/runner: only replace the Go executable.
+	// Keep the actual package command/runner: only replace Go and the scanner.
 	const bin = path.join(root, "fake-bin");
 	fs.appendFileSync(path.join(root, ".gitignore"), "scan-count\nfail-scan\n");
+	fakeNodeCommand(bin, "go", "console.log('go-test');");
 	fakeNodeCommand(
-		path.join(root, "fake-bin"),
-		"go",
+		bin,
+		"govulncheck",
 		`const fs = require('fs');
-if (process.argv[2] === 'env') { console.log('go-test'); process.exit(0); }
-require('assert/strict').deepEqual(process.argv.slice(2), ['run','golang.org/x/vuln/cmd/govulncheck@v1.9.0','./...']);
+require('assert/strict').deepEqual(process.argv.slice(2), ['./...']);
 fs.appendFileSync('scan-count', 'scan\\n');
 if (fs.existsSync('fail-scan')) process.exit(17);
 `,

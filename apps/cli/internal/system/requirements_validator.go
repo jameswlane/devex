@@ -22,15 +22,6 @@ type RequirementsValidator struct {
 	diskSpace      func(string) (int, error)
 }
 
-// NewRequirementsValidator creates a new requirements validator
-func NewRequirementsValidator() *RequirementsValidator {
-	return &RequirementsValidator{
-		versionChecker: NewVersionChecker(),
-		run:            utils.CommandExec.RunShellCommand,
-		diskSpace:      getDiskSpaceInfo,
-	}
-}
-
 // ValidationResult represents the result of a system requirement validation
 type ValidationResult struct {
 	Requirement string
@@ -67,11 +58,6 @@ func (vs ValidationStatus) String() string {
 	default:
 		return "UNKNOWN"
 	}
-}
-
-// ValidateRequirements validates all system requirements for an application
-func (rv *RequirementsValidator) ValidateRequirements(appName string, requirements types.SystemRequirements) ([]ValidationResult, error) {
-	return rv.ValidateRequirementsContext(context.Background(), appName, requirements)
 }
 
 // ValidateRequirementsContext validates requirements with caller cancellation.
@@ -550,38 +536,6 @@ func dpkgStatusInstalled(output string) bool {
 		}
 	}
 	return !seenLine
-}
-
-// HasFailures checks if any validation results have failures
-func (rv *RequirementsValidator) HasFailures(results []ValidationResult) bool {
-	for _, result := range results {
-		if result.Status == ValidationFailed {
-			return true
-		}
-	}
-	return false
-}
-
-// GetFailures returns only the failed validation results
-func (rv *RequirementsValidator) GetFailures(results []ValidationResult) []ValidationResult {
-	var failures []ValidationResult
-	for _, result := range results {
-		if result.Status == ValidationFailed {
-			failures = append(failures, result)
-		}
-	}
-	return failures
-}
-
-// GetWarnings returns only the warning validation results
-func (rv *RequirementsValidator) GetWarnings(results []ValidationResult) []ValidationResult {
-	var warnings []ValidationResult
-	for _, result := range results {
-		if result.Status == ValidationWarning {
-			warnings = append(warnings, result)
-		}
-	}
-	return warnings
 }
 
 // quoteRequirement treats configured command and service names as literal arguments.

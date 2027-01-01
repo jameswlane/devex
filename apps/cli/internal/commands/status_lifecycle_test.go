@@ -139,7 +139,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 	// checkStatus decodes all of stdout, so anything but the document fails.
 	checkStatus := func(format, name string, args ...string) ([]status.AppStatus, string, error) {
 		GinkgoHelper()
-		cmd := commands.NewStatusCmd(repo, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(repo, settings, nil)
 		var out, errOut bytes.Buffer
 		cmd.SetOut(&out)
 		cmd.SetErr(&errOut)
@@ -276,7 +276,9 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 	It("ignores a blank name, as install does", func() {
 		install("My Tool,")
 		expectInstalled("My Tool,", true)
-		uninstall("My Tool, ")
+		cmd := commands.NewUninstallCmd(repo, settings)
+		cmd.SetArgs([]string{"--apps", "My Tool, ", "--force"})
+		captureStatusStdout(func() { Expect(cmd.Execute()).To(Succeed()) })
 		expectInstalled(",My Tool", false)
 	})
 
@@ -291,7 +293,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 			Expect(err).To(MatchError(ContainSubstring("not known to DevEx")))
 		}
 		cmd := commands.NewUninstallCmd(repo, settings)
-		cmd.SetArgs([]string{"--app", ",", "--force"})
+		cmd.SetArgs([]string{"--apps", ",", "--force"})
 		captureStatusStdout(func() { Expect(cmd.Execute()).To(MatchError(ContainSubstring("application name is empty"))) })
 	})
 
@@ -448,7 +450,7 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 	})
 
 	It("reports tracking records it cannot read instead of an unknown app", func() {
-		cmd := commands.NewStatusCmd(unreadableRepository{repo}, settings)
+		cmd := commands.NewStatusCmdWithPluginProvider(unreadableRepository{repo}, settings, nil)
 		cmd.SetOut(&bytes.Buffer{})
 		cmd.SetArgs([]string{"--app", "My Tool", "--fix"})
 		Expect(cmd.Execute()).To(MatchError(ContainSubstring("database is locked")))

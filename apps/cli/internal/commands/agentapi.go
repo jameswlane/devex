@@ -53,4 +53,3 @@ func newConfigEffectiveCmd(settings config.CrossPlatformSettings) *cobra.Command
 	cmd.Flags().StringVar(&format, "format", "json", "Output format (json)")
 	return cmd
 }
-func init() { Register(NewPlatformCmd) }

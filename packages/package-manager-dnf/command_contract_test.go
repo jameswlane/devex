@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -120,6 +121,7 @@ var _ = Describe("DNF command contracts", func() {
 			advertised = append(advertised, command.Name)
 		}
 		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates, sdk.CommandPackageInfo, sdk.CommandDependents, sdk.CommandAutoremove, sdk.CommandEnsureInstalled, sdk.CommandIsInstalled, "add-repository", "enable-repository", "enable-copr", "import-key"}
+		covered = slices.Grow(covered, len(dnfContracts))
 		for _, contract := range dnfContracts {
 			covered = append(covered, contract.command)
 		}

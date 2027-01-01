@@ -335,17 +335,6 @@ func (b *PluginBootstrap) InitializeWithProgress(ctx context.Context, progress s
 	return nil
 }
 
-// RegisterCommands registers all plugin commands with the root command
-func (b *PluginBootstrap) RegisterCommands(rootCmd *cobra.Command) {
-	if err := b.manager.RegisterCommands(rootCmd); err != nil {
-		log.Warning("Failed to register some plugin commands: %v", err)
-		// Continue anyway - plugin commands are optional
-	}
-
-	// Add plugin management commands
-	rootCmd.AddCommand(b.createPluginManagementCmd())
-}
-
 // GetManager returns the plugin manager
 func (b *PluginBootstrap) GetManager() *sdk.ExecutableManager {
 	return b.manager
@@ -813,7 +802,7 @@ func (b *PluginBootstrap) applyPluginSettings(pluginName string, req *sdk.Reques
 		if err := json.Unmarshal(req.Settings, &fromRequest); err != nil {
 			// The request carries settings of a shape this plugin defines
 			// itself; configured keys cannot be merged into it.
-			return nil
+			return nil //nolint:nilerr // the plugin reads these settings itself
 		}
 		for key, value := range fromRequest {
 			// The plugin's decoder matches a field name without regard to
@@ -1049,13 +1038,7 @@ func (b *PluginBootstrap) SetSilent(silent bool) {
 	}
 }
 
-// NewPluginManagementCmd registers the management surface before Cobra resolves arguments.
-// Initialization is deferred so help works without network or filesystem access.
-func NewPluginManagementCmd() *cobra.Command {
-	return NewPluginManagementCmdWithSettings(nil)
-}
-
-// NewPluginManagementCmdWithSettings is NewPluginManagementCmd with the
+// NewPluginManagementCmdWithSettings returns the plugin command with the
 // `plugins:` section of the user's configuration, so a plugin run carries the
 // settings every other request carries.
 func NewPluginManagementCmdWithSettings(settings map[string]map[string]any) *cobra.Command {

@@ -239,10 +239,21 @@ func splitDirectCommand(command string) ([]string, error) {
 
 // ReadPackageInstall resolves what a command installed, for status, removal and
 // container lookups. They don't run it, so a command that only bash can run,
-// such as docker run -v ~/data:/data app:1, still names its image.
+// such as docker run -v ~/data:/data app:1, or a docker run command with
+// options DevEx does not execute directly (such as --rm or -it), still names
+// its image and known options.
 func ReadPackageInstall(method, command string, packages, options []string) (PackageInstallRequest, error) {
 	request, err := ResolvePackageInstall(method, command, packages, options)
-	if !errors.Is(err, ErrShellSyntax) || providers.Policy(method).Verb == "" {
+	if err == nil {
+		return request, nil
+	}
+	policy := providers.Policy(method)
+	if method == "docker" && len(packages) == 0 && policy.Known {
+		if parsed, ok, parseErr := readDockerRunInstall(policy, command, options); ok {
+			return parsed, parseErr
+		}
+	}
+	if !errors.Is(err, ErrShellSyntax) || policy.Verb == "" {
 		return request, err
 	}
 	split, splitErr := SplitCommand(command)
@@ -250,6 +261,69 @@ func ReadPackageInstall(method, command string, packages, options []string) (Pac
 		return request, err
 	}
 	return ResolvePackageInstall(method, JoinCommandWords(split.SourceWords), packages, options)
+}
+
+func readDockerRunInstall(policy providers.CatalogDeclaration, command string, extraOptions []string) (PackageInstallRequest, bool, error) {
+	split, err := SplitCommand(command)
+	if err != nil {
+		return PackageInstallRequest{}, true, err
+	}
+	words := split.SourceWords
+	start := 0
+	if len(words) > 1 && words[0] == "sudo" {
+		start++
+	}
+	if start >= len(words) || (words[start] != "docker" && !slices.Contains(policy.Aliases, words[start])) {
+		return PackageInstallRequest{}, false, nil
+	}
+	start++
+	if start >= len(words) || words[start] != policy.Verb {
+		return PackageInstallRequest{}, false, nil
+	}
+	start++
+
+	parsed := parseDockerRunWords(words[start:])
+	var request PackageInstallRequest
+	for _, opt := range parsed.options {
+		name := opt.name
+		if long := policy.Short[name]; long != "" {
+			name = long
+		}
+		if slices.Contains(policy.Values, name) {
+			if !opt.hasValue {
+				return request, true, fmt.Errorf("option %s requires a value", name)
+			}
+			if opt.value == "" || strings.ContainsAny(opt.value, "\x00\n\r") {
+				return request, true, fmt.Errorf("option %s requires a nonempty single-line value", name)
+			}
+			if allowed := policy.Choices[name]; len(allowed) > 0 && !slices.Contains(allowed, opt.value) {
+				return request, true, fmt.Errorf("docker option %s must be %s, not %q", name, strings.Join(allowed, " or "), opt.value)
+			}
+			request.Options = append(request.Options, name+"="+opt.value)
+			continue
+		}
+		if slices.Contains(policy.Flags, name) {
+			if !opt.hasValue || strings.EqualFold(opt.value, "true") {
+				request.Options = append(request.Options, name)
+			}
+		}
+	}
+	if len(extraOptions) > 0 {
+		resolvedExtra, err := ResolvePackageInstall("docker", "", []string{"validation"}, extraOptions)
+		if err != nil {
+			return request, true, err
+		}
+		request.Options = append(request.Options, resolvedExtra.Options...)
+	}
+	if parsed.image == "" {
+		return request, true, errors.New("the docker run command names no image")
+	}
+	if strings.HasPrefix(parsed.image, "-") || strings.ContainsAny(parsed.image, "\x00\n\r;&|<>`$") {
+		return request, true, fmt.Errorf("invalid package identifier %q", parsed.image)
+	}
+	request.Packages = []string{parsed.image}
+	request.Command = parsed.command
+	return request, true, nil
 }
 
 // CheckInstallCommandSyntax checks command syntax and plugin request options

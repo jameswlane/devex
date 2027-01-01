@@ -234,14 +234,14 @@ var _ = Describe("Install dry run parity", func() {
 		app := func(name string) types.CrossPlatformApp {
 			return types.CrossPlatformApp{Name: name, Description: "d", Category: "Utilities", Install: []types.InstallOption{{Provider: "brew", Config: map[string]any{"packages": []string{name}}}}}
 		}
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{app("listed"), app("absent")}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app("listed"), app("absent")}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Already installed: listed\n"))
 		Expect(out.String()).To(ContainSubstring("Would install absent"))
 
 		// Without its plugin on disk, an application stays in the plan.
 		out.Reset()
 		Expect(os.RemoveAll(plugins)).To(Succeed())
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{app("listed")}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app("listed")}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would install listed"))
 		Expect(plugins).NotTo(BeADirectory())
 		Expect(requests.Load()).To(BeZero())
@@ -263,7 +263,7 @@ var _ = Describe("Install dry run parity", func() {
 			GinkgoHelper()
 			out.Reset()
 			viper.Set("non-interactive", true)
-			Expect(previewInstallationWithRepo(context.Background(), apps, repo, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(context.Background(), apps, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 			return out.String()
 		}
 		BeforeEach(func() {
@@ -289,7 +289,7 @@ var _ = Describe("Install dry run parity", func() {
 			Expect(repo.AddApp("tree")).To(Succeed())
 			out.Reset()
 			viper.Reset()
-			Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{app("tree")}, repo, nil, &out)).To(Succeed())
+			Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app("tree")}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 			Expect(out.String()).To(ContainSubstring("Would install tree"))
 		})
 	})
@@ -350,7 +350,7 @@ var _ = Describe("Install dry run parity", func() {
 
 		selected, err := app.WithChannel("snap")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(previewInstallationWithRepo(context.Background(), []types.CrossPlatformApp{selected}, repo, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{selected}, repo, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Would switch tool from channel apt to snap"))
 		Expect(out.String()).To(ContainSubstring("Would remove from " + bashrc + ": export TOOL=1\n"))
 		Expect(out.String()).To(ContainSubstring("Post-install shell_init: add export TOOL=1 to " + bashrc + "\n"))

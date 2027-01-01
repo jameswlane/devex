@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -27,6 +28,26 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
+
+// brokenSource fails to read or write recorded configuration files.
+type brokenSource struct {
+	types.Repository
+	read, write bool
+}
+
+func (r *brokenSource) Get(key string) (string, error) {
+	if r.read && strings.HasPrefix(key, "installed-app-config:") {
+		return "", errors.New("marker read failed")
+	}
+	return r.Repository.Get(key)
+}
+
+func (r *brokenSource) Set(key, value string) error {
+	if r.write && value != "" && strings.HasPrefix(key, "installed-app-config:") {
+		return errors.New("marker write failed")
+	}
+	return r.Repository.Set(key, value)
+}
 
 type writerFunc func([]byte) (int, error)
 
@@ -98,6 +119,51 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return stat
 	}
+	It("does not invent a configuration source on restoring a tracked backup", func() {
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		backup()
+		Expect(clearUninstallRecords(repo, app.Name)).To(Succeed())
+		viper.SetConfigFile(filepath.Join(home, "another.yaml"))
+		viper.Set("applications", []string{app.Name})
+		Expect(run(false, false)).To(Succeed())
+		Expect(repo.GetApp(app.Name)).NotTo(BeNil())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(BeEmpty())
+	})
+	It("restores the configuration source of an application that was uninstalled", func() {
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(repo.Set(inventory.ConfigKey(app.Name), "team.yaml")).To(Succeed())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(BeEmpty())
+		Expect(run(false, false)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(Equal("team.yaml"))
+	})
+	It("refuses a backup without the recorded source, and restores the source on a second rollback", func() {
+		broken := &brokenSource{Repository: repo}
+		repo, bm = broken, NewBackupManager(broken)
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(repo.Set(inventory.ConfigKey(app.Name), "team.yaml")).To(Succeed())
+		broken.read = true
+		_, err := bm.CreateBackup(ctx, newRemovalTarget(ctx, app.ToLegacyAppConfig()))
+		Expect(err).To(MatchError(ContainSubstring("marker read failed")))
+		broken.read = false
+		Expect(uninstall(true)).To(Succeed())
+		broken.write = true
+		Expect(run(false, false)).To(MatchError(ContainSubstring("marker write failed")))
+		broken.write = false
+		Expect(run(false, false)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(Equal("team.yaml"))
+		Expect(repo.Set(inventory.ConfigKey(app.Name), "newer.yaml")).To(Succeed())
+		Expect(run(false, false)).To(Succeed())
+		Expect(inventory.ReadConfig(repo, app.Name)).To(Equal("newer.yaml"))
+	})
+	It("clears a stale source when restoring an untracked backup", func() {
+		backup()
+		const marker = "installed-app-config:demo"
+		Expect(repo.Set(marker, "earlier.yaml")).To(Succeed())
+		Expect(run(false, false)).To(Succeed())
+		Expect(repo.ListApps()).To(BeEmpty())
+		Expect(repo.Get(marker)).To(BeEmpty())
+	})
 	It("restores separate files and folders with equal names without touching a home file", func() {
 		other := filepath.Join(home, "other", "app.conf")
 		second := filepath.Join(home, "second", "data")

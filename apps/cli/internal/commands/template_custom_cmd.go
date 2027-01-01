@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -661,9 +662,12 @@ package contains all template files and manifest data.`,
 				return fmt.Errorf("failed to get template info: %w", err)
 			}
 
-			// Set default output path if not specified
 			if outputPath == "" {
-				outputPath = fmt.Sprintf("%s-v%s.zip", templateID, template.Version)
+				outputPath = fmt.Sprintf("%s-v%s.zip", strings.ReplaceAll(template.Reference(), "/", "_"), template.Version)
+				// It can be the export of another template.
+				if _, err := os.Lstat(outputPath); !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("%s already exists; use --output to replace it or to choose another file", outputPath)
+				}
 			}
 
 			// Export template
@@ -676,7 +680,7 @@ package contains all template files and manifest data.`,
 		},
 	}
 
-	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output file path (default: <template-id>-v<version>.zip)")
+	cmd.Flags().StringVarP(&outputPath, "output", "o", "", "Output file path (default: <template-id>-v<version>.zip, must not exist yet)")
 
 	return cmd
 }
@@ -706,7 +710,7 @@ func outputCustomTemplatesList(templates []*templates.CustomTemplateManifest) er
 		}
 
 		// Template info
-		fmt.Printf("  • %s (v%s)\n", template.Name, template.Version)
+		fmt.Printf("  • %s (v%s) [%s]\n", template.Name, template.Version, template.Reference())
 		if template.Description != "" {
 			fmt.Printf("    %s\n", template.Description)
 		}
@@ -743,14 +747,27 @@ func outputCustomTemplatesTable(templates []*templates.CustomTemplateManifest) e
 		}
 
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			template.ID, template.Name, template.Version, org, categories, description)
+			template.Reference(), template.Name, template.Version, org, categories, description)
 	}
 
 	return w.Flush()
 }
 
+type customTemplateItem struct {
+	*templates.CustomTemplateManifest `yaml:",inline"`
+	Reference                         string `json:"reference" yaml:"reference"`
+}
+
+func customTemplateItems(manifests []*templates.CustomTemplateManifest) []customTemplateItem {
+	items := make([]customTemplateItem, 0, len(manifests))
+	for _, m := range manifests {
+		items = append(items, customTemplateItem{m, m.Reference()})
+	}
+	return items
+}
+
 func outputCustomTemplatesJSON(templates []*templates.CustomTemplateManifest) error {
-	data, err := json.MarshalIndent(templates, "", "  ")
+	data, err := json.MarshalIndent(customTemplateItems(templates), "", "  ")
 	if err != nil {
 		return err
 	}
@@ -759,7 +776,7 @@ func outputCustomTemplatesJSON(templates []*templates.CustomTemplateManifest) er
 }
 
 func outputCustomTemplatesYAML(templates []*templates.CustomTemplateManifest) error {
-	data, err := yaml.Marshal(templates)
+	data, err := yaml.Marshal(customTemplateItems(templates))
 	if err != nil {
 		return err
 	}

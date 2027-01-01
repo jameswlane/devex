@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -28,7 +29,7 @@ var _ = Describe("uninstall dry-run preview for a structured brew item", func() 
 		GinkgoT().Setenv("DEVEX_ENV", "dev")
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		repo := mocks.NewMockRepository()

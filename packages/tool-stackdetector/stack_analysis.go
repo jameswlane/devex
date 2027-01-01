@@ -249,7 +249,7 @@ func (p *StackDetectorPlugin) analyzeProjectSize(dir string) (ProjectSize, error
 
 	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // Continue on errors
+			return nil //nolint:nilerr // continue on errors: one unreadable file must not stop the count
 		}
 
 		// Skip hidden directories and common ignore patterns

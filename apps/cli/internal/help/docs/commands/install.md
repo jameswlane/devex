@@ -75,23 +75,24 @@ Install all applications in the specified category. Run `devex list categories` 
 ```bash
 devex install neovim --channel snap
 ```
-Override the default install channel for one invocation. You can also set `DEVEX_CHANNEL` or configure `stack:` and `channels:` in `~/.config/devex/config.yaml`.
+Override the default install channel for one invocation. You can also set `DEVEX_CHANNEL` or configure `stack:` and `channels:` in `~/.config/devex/config.yaml`. When switching an installed application to another channel, `devex install` checks that the old channel can be removed and the new channel can be installed before removing anything, and keeps the old channel if the check fails. If the install fails after removal, it prints the command to reinstall the old channel.
 
 ### Preview an Installation Plan
 ```bash
 devex install git --dry-run
 devex install git --dry-run --format json
 ```
-Preview selected applications, resolved channels, already-installed skips (`Already installed: <name>`), pre-install and post-install hook steps (with URLs and sensitive values redacted), and the plan digest without downloading plugins or making changes.
+Preview selected applications, resolved channels, already-installed applications (`Already installed: <name>`, with any pending `config_files`, `shell_init`, and `path` changes listed below it and in `installed_changes` in JSON), pre-install and post-install hook steps, old startup lines that would be removed (`Would remove from <file>: <line>`, or `"action": "shell_remove"` in JSON), notices for applications removed from the active `applications:` list (in `warnings` in JSON, not covered by the digest), and the plan digest (which covers `installed_changes`) without changing your system; URLs and sensitive values are redacted, and a missing plugin is downloaded only into a preview cache.
 
 ### Install a Lifecycle Template
 ```bash
 devex install --template databases --answer databases=postgres,redis --non-interactive
+devex install --template databases --dry-run --format json --non-interactive
 ```
-Run a DevEx lifecycle template by ID or path.
+Run a DevEx lifecycle template by ID or path, or preview its execution plan as JSON with `--dry-run --format json`. Applications left out for an unknown platform are listed in the plan and install output.
 
 ### Upgrade Installed Applications
-Use `devex update` to refresh package repository metadata and `devex upgrade` to upgrade configured applications.
+Use `devex update` to refresh package repository metadata and `devex upgrade` to upgrade configured applications. While `devex install` skips an application whose `platforms` list contains an unknown word, if no option matches this host, and warns with a suggestion (even with `--quiet`), `devex upgrade` and `devex update` stop with an error for any listed application that cannot run on this machine.
 
 ## Supported Package Managers
 
@@ -126,7 +127,7 @@ DevEx selects package managers through plugins based on your platform and channe
 
 1. **Planning**: DevEx resolves the selected applications, their install channels for the current platform, and any required dependencies. Use `--dry-run` to inspect the plan first.
 2. **Dependency resolution**: Required catalog dependencies and provider prerequisites (such as `mise` or `Docker`) are ordered ahead of the applications that need them.
-3. **Execution**: For each application, DevEx runs pre-install hooks, installs the package via its plugin, copies any managed `config_files`, and runs post-install hooks.
+3. **Execution**: For each application, DevEx runs pre-install hooks, installs the package via its plugin, copies any managed `config_files`, and runs post-install hooks. For an application DevEx already installed on the same channel, DevEx applies changed `config_files`, `shell_init`, and `path` entries without reinstalling the package or running `shell` hooks (printing `updated <app> (already installed)` and `installed N of M applications, updated K` when `K > 0`), and skips it when nothing changed. After all installs finish, DevEx removes old recorded `shell_init` and `PATH` lines from the DevEx block for any application installed again with different ones.
 4. **Recording**: Installed applications, versions, and receipts are recorded in `~/.local/state/devex/datastore.db` for `devex status`, `devex inventory`, and `devex uninstall`.
 
 ## Examples
@@ -395,3 +396,9 @@ installing anything (also with `--config`), and `applications: []` selects no
 applications from the list. To run a custom interactive setup workflow file, pass
 `--setup-config`. For lifecycle templates, `--non-interactive` retains its
 meaning of failing for missing input answers.
+
+An application taken out of the `applications:` list stays installed. When run
+without names, `--categories`, or `--template`, `devex install`, `devex setup --non-interactive`,
+and their dry runs name each application that DevEx installed while that file
+listed it, on every run until it is uninstalled or listed again, without
+changing the exit code. One that a listed application still needs is not named.

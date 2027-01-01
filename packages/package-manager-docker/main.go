@@ -10,7 +10,6 @@ var version = "dev" // Set by goreleaser
 
 // NewDockerPlugin creates a new Docker plugin wired for protocol v2.
 func NewDockerPlugin() *DockerInstaller {
-
 	info := sdk.PluginInfo{
 		Catalog:     sdk.CatalogFromMetadata(metadataYAML),
 		APIVersion:  sdk.APIVersion,

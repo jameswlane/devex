@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -21,10 +22,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
-
-func init() {
-	Register(NewSetupCmd)
-}
 
 func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
@@ -117,6 +114,10 @@ Run 'devex setup' to begin the guided installation process.`,
 				}
 			}
 
+			// The explicit list reports its own skips through install.
+			if interactive || !viper.IsSet("applications") {
+				printPlatformWarnings(cmd, agentapi.SkippedPlatformWarnings(settings.GetAllApps()))
+			}
 			// Validate before choosing a path so no mode accepts an unknown name.
 			if err := setup.ValidateDefaultExclusions(settings, detectedPlatform); err != nil {
 				return err
@@ -183,12 +184,20 @@ Run 'devex setup' to begin the guided installation process.`,
 				if viper.IsSet("applications") {
 					channel := strings.TrimSpace(viper.GetString("channel"))
 					// A list that cannot be resolved fails here, before setup changes anything.
-					apps, _, err := agentapi.SelectApplications(ctx, settings, agentapi.PlanRequest{Channel: channel, Repo: repo, RefuseChannelSwitch: true})
+					settings.Verbose = verbose
+					selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, agentapi.PlanRequest{Channel: channel, Repo: repo, RefuseChannelSwitch: true})
 					if err != nil {
 						return err
 					}
-					return setup.RunAutomatedApplicationList(ctx, repo, settings, apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
-						return executeInstallWithChannelPolicy(ctx, nil, nil, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), nil, hostApps)
+					if hostApps, err := setup.GitHostApps(repo, settings); err == nil {
+						required := selection
+						required.Apps = slices.Concat(selection.Apps, hostApps)
+						defer reportDroppedApps(cmd.OutOrStdout(), repo, required)
+					}
+					return setup.RunAutomatedApplicationList(ctx, repo, settings, selection.Apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
+						spanCtx, span := tracer.Start(ctx, "install_command")
+						defer span.End()
+						return executeSelection(spanCtx, span, selection, true, dryRun, repo, cmd.OutOrStdout(), nil, hostApps)
 					})
 				}
 				return setup.RunAutomatedSetup(ctx, repo, settings)

@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -82,7 +83,7 @@ func (e *mcpExecutor) ResolveInstall(ctx context.Context, request agentapi.PlanR
 		request.Repo = e.repo
 	}
 	request.RefuseChannelSwitch = true
-	return agentapi.ResolveExecution(ctx, e.settings, request, currentExecutionPolicy(), currentExecutionTrust())
+	return resolveInstallExecution(ctx, e.settings, request, currentExecutionPolicy(), currentExecutionTrust())
 }
 
 func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSnapshot) ([]mcpserver.Outcome, error) {
@@ -94,6 +95,7 @@ func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSn
 	// the next request, or mutate the original flags and override maps.
 	original := *viper.GetViper()
 	scoped := viper.New()
+	scoped.SetConfigFile(viper.ConfigFileUsed())
 	if err := scoped.MergeConfigMap(viper.AllSettings()); err != nil {
 		return nil, err
 	}
@@ -182,6 +184,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	} else {
 		target.UnknownEffects = true
 	}
+	shown := target.ShellEntries
 	if options.RemoveConfig {
 		record, err := configfiles.ReadResult(app.Name)
 		if err != nil {
@@ -195,13 +198,13 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 		if err != nil {
 			return uninstallResolution{}, err
 		}
-		for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
-			for _, line := range actions.Init[shell] {
-				target.ShellEntries = append(target.ShellEntries, mcpserver.Sanitize(shell+": "+line))
-			}
-		}
-		for _, dir := range actions.Dirs {
-			target.ShellEntries = append(target.ShellEntries, "PATH: "+dir)
+		target.ShellEntries = shellEntries(actions)
+		// Only lines that are in the files now are shown, but the digest covers
+		// all: an earlier target of the plan may take a shared line out.
+		if present, err := shellrc.RemoveActions(ctx, actions, shellrc.Actions{}, true); err == nil {
+			shown = shellEntries(actions.Matching(present))
+		} else {
+			shown = target.ShellEntries
 		}
 	}
 	if options.RemoveData && len(app.CleanupFiles) > 0 {
@@ -231,8 +234,23 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	}
 	sum := sha256.Sum256(data)
 	target.Definition = hex.EncodeToString(sum[:])
+	target.ShellEntries = shown
 	resolution.target = target
 	return resolution, nil
+}
+
+// shellEntries lists actions as an uninstall plan shows them.
+func shellEntries(actions shellrc.Actions) []string {
+	entries := []string{}
+	for _, shell := range slices.Sorted(maps.Keys(actions.Init)) {
+		for _, line := range actions.Init[shell] {
+			entries = append(entries, mcpserver.Sanitize(shell+": "+line))
+		}
+	}
+	for _, dir := range actions.Dirs {
+		entries = append(entries, "PATH: "+dir)
+	}
+	return entries
 }
 
 func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options mcpserver.UninstallOptions) ([]mcpserver.UninstallTarget, error) {

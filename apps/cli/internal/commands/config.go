@@ -67,12 +67,7 @@ type ConfigSummary struct {
 	Plugins map[string]any `yaml:"plugins,omitempty" json:"plugins,omitempty"`
 }
 
-// NewConfigCmd creates a new config command
-func NewConfigCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
-	return NewConfigCmdWithPluginProvider(repo, settings, nil)
-}
-
-// NewConfigCmdWithPluginProvider is NewConfigCmd with the plugin system that
+// NewConfigCmdWithPluginProvider creates the config command. The plugin system
 // reads the config schemas plugins own, so `config validate` and `config show`
 // can check and redact the sections those plugins define.
 func NewConfigCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
@@ -243,10 +238,9 @@ Checks for:
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
 object {valid, errors, warnings, infos, diagnostics[]} where each diagnostic
-has a severity, a stable category (file_missing, file_invalid_yaml, schema,
-install_method_unknown, provider_unchecked, dependency_cycle,
-application_conflict, dependency_native, plugin_schema, plugin_unvalidated)
-and a message, plus a file and field when they apply.
+has a severity, a stable category (schema, install_method_unknown,
+provider_unchecked, dependency_cycle, application_conflict,
+dependency_native, plugin_schema, plugin_unvalidated) and a message, plus a file and field when they apply.
 
 When no provider list is available (offline with nothing cached), provider
 names cannot be checked. Validation then warns, and --strict fails with a
@@ -535,16 +529,6 @@ func outputConfigTable(summary *ConfigSummary, detailed bool) error {
 		}
 	}
 
-	return nil
-}
-
-// outputJSON displays the configuration summary as JSON
-func outputJSON(summary *ConfigSummary) error {
-	encoder := json.NewEncoder(os.Stdout)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(summary); err != nil {
-		return fmt.Errorf("failed to marshal summary: %w", err)
-	}
 	return nil
 }
 
@@ -2172,11 +2156,6 @@ func tarCommand() string {
 	return "tar"
 }
 
-// importConfiguration handles the configuration import functionality
-func importConfiguration(ctx context.Context, settings config.CrossPlatformSettings, inputFile string, merge, force, backup, validate, dryRun bool) error {
-	return runConfigurationImport(ctx, os.Stdout, settings, inputFile, merge, force, backup, validate, dryRun, "table")
-}
-
 func readConfigurationImport(ctx context.Context, inputFile string) (map[string]interface{}, error) {
 	switch {
 	case strings.HasSuffix(inputFile, ".tar.gz"), strings.HasSuffix(inputFile, ".tar"):
@@ -2322,15 +2301,6 @@ func validateImportData(data map[string]interface{}) error {
 	}
 
 	return nil
-}
-
-// applyImportedConfigurations applies the imported configurations to the file system
-func applyImportedConfigurations(data map[string]interface{}, settings config.CrossPlatformSettings, merge, force bool) error {
-	p, err := planConfigurationImport(context.Background(), settings, data, merge)
-	if err != nil {
-		return err
-	}
-	return applyImportPlan(context.Background(), p, force)
 }
 
 // newConfigBackupCmd creates the backup subcommand

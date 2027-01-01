@@ -118,15 +118,15 @@ func validateIsInstalledItems(items []GitItem) error {
 	return nil
 }
 
-func (p *GitPlugin) handleIsInstalled(_ context.Context, _ *sdk.CommandContext, items []GitItem, _ GitSettings) ([]sdk.Result, error) {
+func (p *GitPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext, items []GitItem, _ GitSettings) ([]sdk.Result, error) {
 	if err := validateIsInstalledItems(items); err != nil {
 		return nil, err
 	}
 	if !sdk.CommandExists("git") {
 		return []sdk.Result{{Item: "git", Status: sdk.StatusNotInstalled}}, nil
 	}
-	output, err := sdk.RunCommand("git", "--version")
-	output = strings.TrimSpace(output)
+	combined, err := sdk.NewCommandContext(ctx, "git", "--version").CombinedOutput()
+	output := strings.TrimSpace(string(combined))
 	if err != nil {
 		// Neither installed nor missing: "installed" would let callers rely on
 		// this Git, and "not_installed" would let them install over it.

@@ -141,7 +141,7 @@ devex uninstall [flags]
 
 **Options:**
 - `--all` - Uninstall all applications (requires confirmation)
-- `--app <name>` - Name of the application to uninstall
+- `--app <name>` - Name of one application to uninstall (a comma is part of the name)
 - `--apps <strings>` - Comma-separated list of applications to uninstall
 - `--backup` - Back up configuration and data files first; keep the application installed if the backup fails
 - `--cascade` - Allow noncritical dependency conflicts
@@ -242,7 +242,7 @@ List installed applications, available catalog applications, or categories.
 devex list <subcommand> [flags]
 ```
 
-Subcommands: `installed`, `available`, `categories`.
+Subcommands: `installed`, `available`, `categories`. `devex list available` warns on stderr with a suggestion when a configured application is skipped for an unknown word in its `platforms` list.
 
 **Options:**
 - `-c, --category <name>` - Filter by category
@@ -288,7 +288,7 @@ devex status --all --format json
 
 ### `devex update` and `devex upgrade`
 
-`devex update` refreshes package repository metadata once per selected package manager without upgrading packages. `devex upgrade` upgrades packages belonging to selected applications. An application the catalog pins, such as Antigravity on Linux, is reinstalled when the installed version differs from the pin; if that fails, the old version is kept. When DevEx can't upgrade an application, it says why.
+`devex update` refreshes package repository metadata once per selected package manager without upgrading packages. `devex upgrade` upgrades packages belonging to selected applications. An application the catalog pins, such as Antigravity on Linux, is reinstalled when the installed version differs from the pin; if that fails, the old version is kept. For applications with hooks, `devex upgrade` also removes old DevEx-managed startup lines that the updated definition no longer declares. When DevEx can't upgrade an application, it says why. If a listed application cannot run on this machine (including one with an unknown platform target), both `devex update` and `devex upgrade` stop with an error.
 
 ```bash
 devex update [apps...] [flags]
@@ -474,7 +474,7 @@ devex cache <subcommand> [flags]
 - `remove <key>` - Remove a specific cached item (use the SHA256 key for a verified download)
 - `stats` - Show cache statistics and usage information, including verified downloads and performance metrics
 
-Downloads from system-wide (root) installs in `/var/cache/devex/artifacts` are included only with `sudo` (`sudo devex cache stats`, `list`, `remove`, `cleanup`, or `clear`). Without `sudo`, `stats`, `list`, and `clear` print the command to run when there may be some.
+Downloads from system-wide (root) installs in `/var/cache/devex/artifacts` are included only with `sudo` (`sudo devex cache stats`, `list`, `remove`, `cleanup`, or `clear`). Without `sudo`, those commands print the `sudo` command to run when there may be some.
 
 **Examples:**
 ```bash

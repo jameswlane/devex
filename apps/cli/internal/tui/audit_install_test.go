@@ -60,7 +60,9 @@ var _ = Describe("TUI installation audit", func() {
 		DeferCleanup(installer.cancel)
 		installer.performanceAnalyzer = nil
 		app := types.CrossPlatformApp{Name: "audit-app", Install: []types.InstallOption{{Provider: "script", Config: map[string]any{"options": map[string]any{"command": "audit-tool install"}}}}}
-		err := installer.InstallApps(state.WithAuditVersion(ctx, "test-version"), []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})
+		DeferCleanup(log.SetCLIVersion, log.CLIVersion())
+		log.SetCLIVersion("test-version")
+		err := installer.InstallApps(ctx, []types.CrossPlatformApp{app}, config.CrossPlatformSettings{})
 		if outcome == "succeeded" {
 			Expect(err).NotTo(HaveOccurred())
 		} else {

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/agentskills"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -20,7 +21,7 @@ import (
 )
 
 func runAgentCommand(args ...string) (string, string, error) {
-	cmd := commands.NewAgentCmd()
+	cmd := commands.NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, agentsandbox.DefaultProbe(), nil)
 	var stdout, stderr bytes.Buffer
 	cmd.SetOut(&stdout)
 	cmd.SetErr(&stderr)
@@ -76,9 +77,11 @@ var _ = Describe("Agent skill installer", func() {
 		Expect(stdout).To(ContainSubstring("Destination: " + destination))
 		installed, err := os.ReadFile(filepath.Join(destination, "SKILL.md"))
 		Expect(err).NotTo(HaveOccurred())
-		embedded, err := agentskills.Skill()
+		bundle, err := agentskills.Bundle()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(installed)).To(Equal(embedded))
+		embedded, err := fs.ReadFile(bundle, "SKILL.md")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(installed)).To(Equal(string(embedded)))
 	})
 
 	DescribeTable("installs the complete bundle for each agent and scope",

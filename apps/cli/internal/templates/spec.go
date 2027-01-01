@@ -33,6 +33,7 @@ const (
 )
 
 type TemplateSpec struct {
+	appFindings   `yaml:"-" json:"-"`
 	SchemaVersion string                                 `yaml:"schema_version"`
 	ID            string                                 `yaml:"id"`
 	Name          string                                 `yaml:"name"`
@@ -96,6 +97,7 @@ type TemplateStepSpec struct {
 }
 
 type TemplateAppAction struct {
+	legacy    bool             // Converted applications contain literal text.
 	Ref       string           `yaml:"ref,omitempty"`
 	Optional  bool             `yaml:"optional,omitempty"`
 	Name      string           `yaml:"name,omitempty"`
@@ -254,6 +256,10 @@ func (tm *TemplateManager) GetUserTemplateSpec(id string) (*TemplateSpec, error)
 }
 
 func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
+	return validateTemplateSpec(spec, defaultSystemFacts())
+}
+
+func validateTemplateSpec(spec TemplateSpec, system map[string]string) error {
 	if spec.SchemaVersion != TemplateSchemaVersion {
 		return fmt.Errorf("unsupported template schema version '%s'", spec.SchemaVersion)
 	}
@@ -286,6 +292,9 @@ func (tm *TemplateManager) ValidateTemplateSpec(spec TemplateSpec) error {
 		}
 		seenSteps := make(map[string]bool)
 		for _, step := range steps {
+			if err := checkStepExpressions(step, spec.Inputs, system); err != nil {
+				return fmt.Errorf("invalid %s step %q: %w", action, step.ID, err)
+			}
 			if err := validateTemplateStep(step, seenSteps); err != nil {
 				return fmt.Errorf("invalid %s step '%s': %w", action, step.ID, err)
 			}
@@ -628,6 +637,7 @@ func ConvertLegacyTemplateToSpec(template Template) (TemplateSpec, error) {
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            slugifyTemplateID(template.Metadata.Name),
+		appFindings:   template.appFindings,
 		Name:          template.Metadata.Name,
 		Version:       template.Metadata.Version,
 		Description:   template.Metadata.Description,
@@ -660,7 +670,8 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 		return TemplateSpec{}, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"))
+	var diagnostics appFindings
+	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"), &diagnostics)
 	if err != nil {
 		return TemplateSpec{}, err
 	}
@@ -672,6 +683,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	spec := TemplateSpec{
 		SchemaVersion: TemplateSchemaVersion,
 		ID:            manifest.ID,
+		appFindings:   diagnostics,
 		Name:          manifest.Name,
 		Version:       manifest.Version,
 		Description:   manifest.Description,
@@ -688,7 +700,7 @@ func (tm *TemplateManager) convertDirectoryTemplateToSpec(fsys fs.FS, dir string
 	return spec, nil
 }
 
-func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConfig, error) {
+func loadDirectoryTemplateApplications(fsys fs.FS, name string, diagnostics *appFindings) ([]types.AppConfig, error) {
 	data, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read applications file: %w", err)
@@ -700,10 +712,44 @@ func loadDirectoryTemplateApplications(fsys fs.FS, name string) ([]types.AppConf
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return nil, fmt.Errorf("failed to parse applications file: %w", err)
 	}
-	return decodeTemplateApplicationNodes(raw.Applications)
+	return decodeTemplateApplicationNodes(raw.Applications, diagnostics)
 }
 
-func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error) {
+// Legacy applications are filtered before the planner sees the steps.
+// Keep all warnings for validation and only the omitted apps for the plan.
+type appFindings struct {
+	Diagnostics []config.Diagnostic
+	skipped     []SkippedStep
+}
+
+// SkippedApps lists the applications left out for a platform DevEx doesn't know.
+func (d appFindings) SkippedApps() []SkippedStep { return d.skipped }
+
+func (d *appFindings) record(app types.CrossPlatformApp, index int, skipped bool) {
+	warnings := config.PlatformWarnings(app)
+	for _, warning := range warnings {
+		warning.Field = fmt.Sprintf("applications[%d].%s", index, warning.Field)
+		d.Diagnostics = append(d.Diagnostics, warning)
+	}
+	if !skipped {
+		return
+	}
+	if len(warnings) > 0 {
+		var reasons []string
+		for _, warning := range warnings {
+			reasons = append(reasons, warning.Field+": "+strings.TrimPrefix(warning.Message, app.Name+": "))
+		}
+		d.skipped = append(d.skipped, SkippedStep{ID: slugifyTemplateID(app.Name), Reason: strings.Join(reasons, ", ")})
+		return
+	}
+	if supported := supportedTemplateAppPlatforms(app); len(supported) > 0 {
+		log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", app.Name, types.CatalogOS(), strings.Join(supported, ", ")))
+	} else {
+		log.Info(fmt.Sprintf("Skipped %s: not supported on %s", app.Name, types.CatalogOS()))
+	}
+}
+
+func decodeTemplateApplicationNodes(nodes []yaml.Node, diagnostics *appFindings) ([]types.AppConfig, error) {
 	appType := reflect.TypeOf(types.CrossPlatformApp{})
 	apps := make([]types.AppConfig, 0, len(nodes))
 	for i := range nodes {
@@ -738,12 +784,8 @@ func decodeTemplateApplicationNodes(nodes []yaml.Node) ([]types.AppConfig, error
 		// Convert the host-matching install option to AppConfig for template steps;
 		// skip entries whose install list has no option matching the current host.
 		opt := cross.SelectedOption()
+		diagnostics.record(cross, i, opt.Provider == "")
 		if opt.Provider == "" {
-			if supported := supportedTemplateAppPlatforms(cross); len(supported) > 0 {
-				log.Info(fmt.Sprintf("Skipped %s: not supported on %s (supported platforms: %s)", cross.Name, types.CatalogOS(), strings.Join(supported, ", ")))
-			} else {
-				log.Info(fmt.Sprintf("Skipped %s: not supported on %s", cross.Name, types.CatalogOS()))
-			}
 			continue
 		}
 		apps = append(apps, cross.ToLegacyAppConfig())
@@ -830,7 +872,7 @@ func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 		if app.InstallMethod == "" && app.InstallCommand == "" && len(app.Packages) == 0 {
 			steps = append(steps, TemplateStepSpec{
 				ID: slugifyTemplateID(app.Name), Order: (i + 1) * 10,
-				App: &TemplateAppAction{Ref: app.Name},
+				App: &TemplateAppAction{Ref: app.Name, legacy: true},
 			})
 			continue
 		}
@@ -866,6 +908,7 @@ func legacyAppsToSteps(apps []types.AppConfig) ([]TemplateStepSpec, error) {
 				Command:   "install",
 				Args:      args,
 				App:       &appCopy,
+				legacy:    true,
 				// `docker run <image>` has to lose its command words before the
 				// provider sees it, as it does for a catalog ref.
 				CatalogArgs: providers.Policy(app.InstallMethod).Verb != "",

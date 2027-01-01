@@ -183,10 +183,10 @@ func (tm *ThemeManager) showCurrentThemes() error {
 
 // isGTKTheme checks if a directory contains a GTK theme
 func (tm *ThemeManager) isGTKTheme(themePath string) bool {
-	if _, err := os.Stat(filepath.Join(themePath, "gtk-3.0")); err == nil {
+	if _, err := os.Stat(filepath.Join(themePath, "gtk-3.0")); err == nil { // #nosec G703 -- only checks for a file inside a theme folder
 		return true
 	}
-	if _, err := os.Stat(filepath.Join(themePath, "gtk-4.0")); err == nil {
+	if _, err := os.Stat(filepath.Join(themePath, "gtk-4.0")); err == nil { // #nosec G703 -- only checks for a file inside a theme folder
 		return true
 	}
 	return false
@@ -194,13 +194,13 @@ func (tm *ThemeManager) isGTKTheme(themePath string) bool {
 
 // isShellTheme checks if a directory contains a GNOME Shell theme
 func (tm *ThemeManager) isShellTheme(themePath string) bool {
-	_, err := os.Stat(filepath.Join(themePath, "gnome-shell"))
+	_, err := os.Stat(filepath.Join(themePath, "gnome-shell")) // #nosec G703 -- only checks for a file inside a theme folder
 	return err == nil
 }
 
 // isIconTheme checks if a directory contains an icon theme
 func (tm *ThemeManager) isIconTheme(themePath string) bool {
-	_, err := os.Stat(filepath.Join(themePath, "index.theme"))
+	_, err := os.Stat(filepath.Join(themePath, "index.theme")) // #nosec G703 -- only checks for a file inside a theme folder
 	return err == nil
 }
 

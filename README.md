@@ -95,6 +95,7 @@ DevEx follows enterprise patterns and best practices:
 ### Testing & Quality
 - **Ginkgo BDD**: Behavior-driven development testing
 - **golangci-lint**: Comprehensive Go linting (including cross-OS CLI checks in CI)
+- **Go audit (`mise run audit:go`)**: Fails on new likely bugs and dead code in every Go module
 - **Repository lint (`mise run lint:repo`)**: Enforces `gofmt`, `shellcheck`, `yamllint`, Biome, and `arbitre` on every pull request
 - **lefthook**: Git hooks for quality gates
 - **govulncheck**: Security vulnerability scanning
@@ -428,7 +429,7 @@ Go tasks. Root `.env*` files are not inputs: Next loads env files from each app.
 `pnpm vulncheck` scans all Go modules; use
 `pnpm turbo:run run vulncheck --filter=@devex/cli` for a focused scan, or
 `task vulncheck` from the CLI directory. The runner uses
-`go run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...` without a global install.
+the `govulncheck` that `mise install` installs.
 Turbo scanning is always uncached, and the CLI Taskfile has no source freshness
 shortcut: every invocation reads the current vulnerability database. Scanner
 findings and network/tool failures fail the command.

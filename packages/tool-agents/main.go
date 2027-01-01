@@ -362,7 +362,7 @@ func (p *AgentsPlugin) applyPlan(ctx context.Context, plan PlanResult) ([]sdk.Re
 				_, _ = io.WriteString(p.out, status.String())
 				if wrotePending {
 					if saveErr := saveManagedState(plan.StatePath, committed); saveErr != nil {
-						return results, fmt.Errorf("%w; also failed to restore managed state: %v", err, saveErr)
+						return results, fmt.Errorf("%w; also failed to restore managed state: %v", err, saveErr) //nolint:errorlint // the first error is wrapped; the second is only shown
 					}
 				}
 				return results, err

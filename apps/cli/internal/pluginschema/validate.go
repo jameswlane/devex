@@ -274,7 +274,7 @@ func checkEnum(allowed []any, value any) string {
 // key is the common case.
 func unknownFieldMessage(key string, properties map[string]any) string {
 	message := fmt.Sprintf("unknown field %q", key)
-	if nearest := nearestKey(key, properties); nearest != "" {
+	if nearest := NearestKey(key, properties); nearest != "" {
 		return message + fmt.Sprintf("; did you mean %q?", nearest)
 	}
 	if len(properties) == 0 {
@@ -283,8 +283,8 @@ func unknownFieldMessage(key string, properties map[string]any) string {
 	return message + "; this provider accepts " + strings.Join(sortedKeys(properties), ", ")
 }
 
-// nearestKey returns a declared field within one edit of key.
-func nearestKey(key string, properties map[string]any) string {
+// NearestKey returns a declared field within one edit of key.
+func NearestKey(key string, properties map[string]any) string {
 	for _, candidate := range sortedKeys(properties) {
 		if strings.EqualFold(candidate, key) || withinOneEdit(strings.ToLower(key), strings.ToLower(candidate)) {
 			return candidate
@@ -293,8 +293,8 @@ func nearestKey(key string, properties map[string]any) string {
 	return ""
 }
 
-// withinOneEdit reports whether a and b differ by one insertion, deletion or
-// substitution.
+// withinOneEdit reports whether a and b differ by one insertion, deletion, substitution
+// or swap of adjacent letters.
 func withinOneEdit(a, b string) bool {
 	if len(a) < len(b) {
 		a, b = b, a
@@ -307,7 +307,7 @@ func withinOneEdit(a, b string) bool {
 			continue
 		}
 		if len(a) == len(b) {
-			return a[i+1:] == b[i+1:]
+			return a[i+1:] == b[i+1:] || (i+1 < len(b) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:])
 		}
 		return a[i+1:] == b[i:]
 	}

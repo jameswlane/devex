@@ -45,7 +45,7 @@ var _ = Describe("The user's security.yaml (#1406)", func() {
 		write(userFile, "level: 0\nwarn_on_overrides: true\n")
 		Expect(validate(true).Diagnostics).To(BeEmpty())
 
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		loaded.HomeDir = settings.HomeDir
 		validator, err := loaded.GetCommandValidator()

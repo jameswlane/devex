@@ -69,9 +69,6 @@ type Options struct {
 	Clock func() time.Time
 }
 
-// ReadOnlyTools lists every tool the server registers.
-var ReadOnlyTools = []string{"list_apps", "detect_platform", "get_status", "validate_config", "plan_install"}
-
 type server struct {
 	opts Options
 	// slot serializes requests: agentapi reads process-global Viper state, so
@@ -248,6 +245,7 @@ type ListAppsInput struct {
 
 // ListAppsOutput is the list_apps result.
 type ListAppsOutput struct {
+	Warnings   []string                `json:"warnings,omitempty"`
 	Kind       string                  `json:"kind"`
 	Installed  []agentapi.InstalledApp `json:"installed"`
 	Available  []agentapi.AvailableApp `json:"available"`
@@ -300,6 +298,7 @@ func (s *server) listApps(ctx context.Context, _ *mcp.CallToolRequest, in ListAp
 	}
 	out.Installed, out.Total, out.Truncated = capped(result.Installed, limit)
 	if kind == "available" {
+		out.Warnings = result.Warnings
 		out.Available, out.Total, out.Truncated = capped(result.Available, limit)
 	}
 	if kind == "categories" {

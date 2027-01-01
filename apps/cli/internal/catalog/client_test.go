@@ -45,19 +45,6 @@ var _ = Describe("Registry catalog", func() {
 		Expect(apps[1].Name).To(Equal("GitHub CLI"))
 		Expect(apps[1].Install[0].Platforms).To(ContainElement("fedora@>=41"))
 	})
-	It("reads the recorded detail response by escaped name", func() {
-		detail, err := os.ReadFile("testdata/application.json")
-		Expect(err).NotTo(HaveOccurred())
-		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			Expect(r.URL.Path).To(Equal("/api/v1/applications/git"))
-			_, _ = w.Write(detail)
-		})
-		app, err := client.Get(context.Background(), "git")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(app.Install).To(HaveLen(1))
-		Expect(app.Install[0].Provider).To(Equal("apt"))
-		Expect(app.Install[0].Packages()).To(Equal([]string{"git"}))
-	})
 	It("keeps v2 install options, sources, depends_on, and hooks", func() {
 		a := Application{Name: "tool", DesktopEnvironments: []string{"gnome"}, Platforms: map[string]json.RawMessage{
 			"depends_on": json.RawMessage(`["curl"]`),
@@ -227,13 +214,6 @@ var _ = Describe("Registry catalog", func() {
 		Expect(result.Apps[0].Name).To(Equal("bundled"))
 		store.Offline = true
 		Expect(store.Load(context.Background(), nil).Source).To(Equal("bundled"))
-	})
-	It("returns a typed 404 for missing detail entries", func() {
-		server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) })
-		_, err := client.Get(context.Background(), "missing")
-		var apiErr *APIError
-		Expect(errors.As(err, &apiErr)).To(BeTrue())
-		Expect(apiErr.Status).To(Equal(404))
 	})
 	It("does not replace a complete cache with a failed continuation page", func() {
 		store := Store{Client: client, Dir: GinkgoT().TempDir()}

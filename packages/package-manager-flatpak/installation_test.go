@@ -66,7 +66,8 @@ var _ = Describe("Flatpak installation", func() {
 					_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), request().Scope(scope).Build())
 					Expect(err).NotTo(HaveOccurred())
 
-					var flatpak, asInvokingUser []sdktest.Call
+					flatpak := make([]sdktest.Call, 0, len(expected))
+					var asInvokingUser []sdktest.Call
 					for _, call := range expected {
 						viaSudo := underSudo && scope == "user"
 						if viaSudo {

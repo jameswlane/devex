@@ -12,19 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
-
-// APTVersion represents APT version information.
-type APTVersion struct {
-	Major int
-	Minor int
-	Patch int
-}
 
 // APTItem is the per-item payload accepted by the APT plugin.
 type APTItem struct {
@@ -80,10 +72,8 @@ type APTSettings struct {
 // APTInstaller implements APT package manager functionality as a protocol v2 plugin.
 type APTInstaller struct {
 	*sdk.PackageManagerPlugin
-	provider      *sdk.Provider[APTItem, APTSettings]
-	logger        sdk.Logger
-	aptVersion    *APTVersion
-	versionCached bool
+	provider *sdk.Provider[APTItem, APTSettings]
+	logger   sdk.Logger
 
 	// Overridable filesystem, clock, and HTTP hooks for isolated testing.
 	aptEtcDir     string
@@ -194,61 +184,13 @@ func (a *APTInstaller) checkAvailable() error {
 	return nil
 }
 
-// GetAPTVersion detects the APT version with caching.
-func (a *APTInstaller) GetAPTVersion() (*APTVersion, error) {
-	if a.versionCached && a.aptVersion != nil {
-		return a.aptVersion, nil
-	}
-
-	output, err := a.ExecManagerCommandOutput("search", "--version")
-	if err != nil {
-		output, err = sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "apt-get", "--version")
-		if err != nil {
-			return nil, fmt.Errorf("failed to detect APT version: %w", err)
-		}
-	}
-
-	versionRegex := regexp.MustCompile(`apt\s+(\d+)\.(\d+)\.(\d+)`)
-	matches := versionRegex.FindStringSubmatch(output)
-	if len(matches) < 4 {
-		versionRegex = regexp.MustCompile(`apt\s+(\d+)\.(\d+)`)
-		matches = versionRegex.FindStringSubmatch(output)
-		if len(matches) < 3 {
-			return nil, fmt.Errorf("failed to parse APT version from output: %s", output)
-		}
-		matches = append(matches, "0")
-	}
-
-	major, _ := strconv.Atoi(matches[1])
-	minor, _ := strconv.Atoi(matches[2])
-	patch, _ := strconv.Atoi(matches[3])
-
-	a.aptVersion = &APTVersion{
-		Major: major,
-		Minor: minor,
-		Patch: patch,
-	}
-	a.versionCached = true
-
-	a.getLogger().Debug("Detected APT version", "version", fmt.Sprintf("%d.%d.%d", major, minor, patch))
-	return a.aptVersion, nil
-}
-
-// GetAPTCommand returns the appropriate APT command based on version.
-func (a *APTInstaller) GetAPTCommand() string {
-	if version, err := a.GetAPTVersion(); err == nil && version.Major < 1 {
-		return "apt-get"
-	}
-	return "apt"
-}
-
-func (a *APTInstaller) isPackageInstalled(packageName string) (bool, error) {
-	installed, _, err := a.packageState(packageName)
+func (a *APTInstaller) isPackageInstalled(ctx context.Context, packageName string) (bool, error) {
+	installed, _, err := a.packageState(ctx, packageName)
 	return installed, err
 }
 
-func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
-	installed, version, _, err := a.queryPackageState(packageName)
+func (a *APTInstaller) packageState(ctx context.Context, packageName string) (bool, string, error) {
+	installed, version, _, err := a.queryPackageState(ctx, packageName)
 	return installed, version, err
 }
 
@@ -256,13 +198,13 @@ func (a *APTInstaller) packageState(packageName string) (bool, string, error) {
 // compares the installed version the way apt-get install does: exactly. A
 // successful query with no matching installed record still describes existing
 // dpkg state. Only exit 1 establishes absence for automatic compensation.
-func (a *APTInstaller) queryPackageState(packageName string) (installed bool, version string, residual bool, err error) {
+func (a *APTInstaller) queryPackageState(ctx context.Context, packageName string) (installed bool, version string, residual bool, err error) {
 	if err := a.validatePackageName(packageName); err != nil {
 		return false, "", false, err
 	}
 
 	name, wanted := splitRequest(packageName)
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", name)
+	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(ctx, a.GetTimeout("search"), "search", "dpkg-query", "-W", "-f=${Status}\t${Version}\n", name)
 	if err != nil {
 		if dpkgPackageAbsent(err) {
 			return false, "", false, nil
@@ -284,7 +226,7 @@ func (a *APTInstaller) queryPackageState(packageName string) (installed bool, ve
 // queryInstalledPackages probes all packages in one dpkg-query invocation.
 // dpkg-query exits 1 when some packages are absent while still printing the
 // known ones, so output is parsed on exit 0 or 1.
-func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool {
+func (a *APTInstaller) queryInstalledPackages(ctx context.Context, packages []string) map[string]bool {
 	installed := make(map[string]bool, len(packages))
 	if len(packages) == 0 {
 		return installed
@@ -293,7 +235,7 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	for _, pkg := range packages {
 		if _, version := splitRequest(pkg); version != "" {
 			// A failed query leaves the package to apt-get, like the one below.
-			installed[pkg], _ = a.isPackageInstalled(pkg)
+			installed[pkg], _ = a.isPackageInstalled(ctx, pkg)
 			continue
 		}
 		args = append(args, pkg)
@@ -301,7 +243,7 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	if len(args) == 2 {
 		return installed
 	}
-	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(a.GetTimeout("search"), "search", "dpkg-query", args...)
+	output, err := sdk.ExecCommandOutputWithTimeoutAndOperation(ctx, a.GetTimeout("search"), "search", "dpkg-query", args...)
 	if err != nil && !dpkgPackageAbsent(err) {
 		return installed
 	}
@@ -315,10 +257,10 @@ func (a *APTInstaller) queryInstalledPackages(packages []string) map[string]bool
 	return installed
 }
 
-func (a *APTInstaller) versionedResult(item APTItem, status sdk.ResultStatus, action string) sdk.Result {
+func (a *APTInstaller) versionedResult(ctx context.Context, item APTItem, status sdk.ResultStatus, action string) sdk.Result {
 	changes := packageChanges(item.effectivePackages(), action)
 	for i := range changes {
-		if installed, version, err := a.packageState(changes[i].Name); err == nil && installed {
+		if installed, version, err := a.packageState(ctx, changes[i].Name); err == nil && installed {
 			changes[i].Version = version
 		}
 	}
@@ -456,6 +398,27 @@ func (a *APTInstaller) applyDebconf(ctx context.Context, cc *sdk.CommandContext,
 	)
 }
 
+var aptMissingPackageRe = regexp.MustCompile(`(?m)^E: (Unable to locate package .+|Package .+ has no installation candidate|(?:Version|Release) .+ was not found)$`)
+
+// Only a definite package lookup failure is useful before a channel switch.
+// APT may be absent, or unable to simulate a transaction until lists refresh.
+func checkPackageAvailability(ctx context.Context, packages []string) error {
+	args := append([]string{"--simulate", "install", "--"}, packages...)
+	cmd := sdk.NewCommandContext(ctx, "apt-get", args...)
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	if missing := aptMissingPackageRe.FindSubmatch(output); missing != nil {
+		return fmt.Errorf("%s. If the package lists are out of date, run sudo apt-get update", missing[1])
+	}
+	return nil
+}
+
 func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -495,8 +458,17 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	if cc.Options.DryRun {
+		// Pre-install hooks can add a repository that isn't visible yet.
+		checkLists := cc.Request.Command == sdk.CommandInstall && len(settingsSources) == 0 &&
+			os.Getenv("DEVEX_PRE_INSTALL_HOOKS") != "1" && populatedAptLists(a.listsPath())
 		results := make([]sdk.Result, 0, len(items))
 		for i, item := range items {
+			if checkLists && itemSourceErr[i] == nil && len(itemSources[i]) == 0 {
+				itemSourceErr[i] = checkPackageAvailability(ctx, item.effectivePackages())
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			if itemSourceErr[i] != nil {
 				results = append(results, sdk.Result{
 					Item:   item.itemID(),
@@ -617,7 +589,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 	}
 
 	// Pre-check which packages are already installed via dpkg-query.
-	installedMap := a.queryInstalledPackages(packages)
+	installedMap := a.queryInstalledPackages(ctx, packages)
 
 	needsAnyInstall := false
 	for i, item := range items {
@@ -807,7 +779,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		if allPreinstalled {
 			version := ""
 			if len(pkgs) == 1 {
-				if installed, v, err := a.packageState(pkgs[0]); err == nil && installed {
+				if installed, v, err := a.packageState(ctx, pkgs[0]); err == nil && installed {
 					version = v
 				}
 			}
@@ -823,7 +795,7 @@ func (a *APTInstaller) handleInstall(ctx context.Context, cc *sdk.CommandContext
 		var verifyErr error
 		pkgChanges := packageChanges(pkgs, "installed")
 		for j, pkg := range pkgs {
-			installed, version, err := a.packageState(pkg)
+			installed, version, err := a.packageState(ctx, pkg)
 			if err != nil {
 				a.getLogger().Warning("Failed to verify installation of %s: %v", pkg, err)
 			} else if !installed {
@@ -886,7 +858,7 @@ func (a *APTInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 		version := ""
 		pkgs := item.effectivePackages()
 		for _, pkg := range pkgs {
-			installed, v, err := a.packageState(pkg)
+			installed, v, err := a.packageState(ctx, pkg)
 			if err != nil {
 				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
@@ -971,7 +943,7 @@ func (a *APTInstaller) handleUninstall(ctx context.Context, cc *sdk.CommandConte
 			continue
 		}
 		for _, pkg := range item.effectivePackages() {
-			installed, err := a.isPackageInstalled(pkg)
+			installed, err := a.isPackageInstalled(ctx, pkg)
 			if err != nil {
 				a.getLogger().Warning("Failed to check installation status of %s: %v", pkg, err)
 				installed = true
@@ -1267,7 +1239,7 @@ func (a *APTInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 			if results[i].Status == sdk.StatusFailed {
 				continue
 			}
-			result := a.versionedResult(item, sdk.StatusUpgraded, "upgraded")
+			result := a.versionedResult(ctx, item, sdk.StatusUpgraded, "upgraded")
 			result.Changes = append(results[i].Changes, result.Changes...)
 			results[i] = result
 		}
@@ -1399,7 +1371,7 @@ func (a *APTInstaller) showPackages(ctx context.Context, packages []string) (sdk
 		if showErr != nil {
 			failures = append(failures, fmt.Errorf("failed to get info for %s: %w", pkg, showErr))
 		}
-		installed, _, _, err := a.queryPackageState(pkg)
+		installed, _, _, err := a.queryPackageState(ctx, pkg)
 		if err != nil {
 			failures = append(failures, err)
 		}
@@ -1431,7 +1403,7 @@ func (a *APTInstaller) handleIsInstalled(ctx context.Context, _ *sdk.CommandCont
 		version := ""
 		pkgs := item.effectivePackages()
 		for _, pkg := range pkgs {
-			installed, v, residual, err := a.queryPackageState(pkg)
+			installed, v, residual, err := a.queryPackageState(ctx, pkg)
 			if err != nil {
 				return results, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}

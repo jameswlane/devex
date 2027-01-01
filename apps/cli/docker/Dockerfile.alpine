@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on Alpine Linux
 # Stage 1: Base system setup
-FROM alpine:3.19 AS base
+FROM alpine:3.25 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

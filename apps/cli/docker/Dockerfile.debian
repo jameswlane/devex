@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on Debian
 # Stage 1: Base system setup
-FROM debian:12-slim AS base
+FROM debian:13-slim AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

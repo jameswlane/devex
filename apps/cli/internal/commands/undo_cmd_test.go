@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -91,7 +92,7 @@ var _ = Describe("Undo history storage", func() {
 		Expect(listOutput).To(ContainSubstring(op.ID))
 		Expect(listOutput).To(ContainSubstring("edit custom"))
 
-		result, err := manager.UndoLast(true)
+		result, err := undoNewest(manager, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		Expect(result.RestoredFrom).To(Equal("backup"))
@@ -100,4 +101,26 @@ var _ = Describe("Undo history storage", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(restored)).To(Equal("before: true\n"))
 	})
+
+	DescribeTable("prints an empty list in a format a program can read", func(format string) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			cmd := NewUndoCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home})
+			cmd.SetArgs([]string{"--list", "--format", format})
+			err = cmd.Execute()
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(output)).To(Equal("[]"))
+	}, Entry("JSON", "json"), Entry("YAML", "yaml"))
 })
+
+// undoNewest undoes the newest operation, as `devex undo` does.
+func undoNewest(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

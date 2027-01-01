@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,20 +21,9 @@ var _ = Describe("Config", func() {
 		log.InitDefaultLogger(io.Discard)
 	})
 
-	Context("LoadConfigs", func() {
-		It("loads configurations without error", func() {
-			homeDir := "testdata"
-			files := []string{"config.yaml"}
-
-			v, err := config.LoadConfigs(homeDir, files) // Handle both return values
-			Expect(err).ToNot(HaveOccurred())
-			Expect(v).ToNot(BeNil()) // Ensure the returned viper instance is not nil
-		})
-	})
-
 	Context("LoadCrossPlatformSettings", func() {
 		It("loads cross-platform settings successfully", func() {
-			settings, err := config.LoadCrossPlatformSettings("testdata")
+			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), "testdata")
 			Expect(err).ToNot(HaveOccurred())
 			Expect(settings).ToNot(BeNil())
 		})

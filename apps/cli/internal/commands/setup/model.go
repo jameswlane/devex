@@ -41,10 +41,6 @@ const (
 	// UI Constants
 	WaitActivityInterval = 100 // milliseconds
 
-	// File permissions
-	DirectoryPermissions   = 0755
-	ExecutablePermissions  = 0755
-	RegularFilePermissions = 0644
 )
 
 // UISelections groups all user selection states for the setup interface
@@ -72,9 +68,15 @@ type UISelections struct {
 	desktopPlugin    string
 	// alreadyInstalled holds planned apps found installed on the Confirmation screen.
 	alreadyInstalled map[string]bool
+	installedChanges map[string][]string
 	checkWarnings    map[string]string
 	// pluginPreviews holds plugin steps' descriptions, keyed by pluginStep.key.
 	pluginPreviews map[string]pluginPreview
+	// planGeneration identifies the current Confirmation plan so a late async
+	// result for an older plan is ignored.
+	planGeneration int
+	planChecking   bool
+	planCancel     context.CancelFunc
 }
 
 // GitConfiguration holds Git-specific configuration state
@@ -97,15 +99,16 @@ type GitConfiguration struct {
 
 // InstallationState tracks the current installation progress and errors
 type InstallationState struct {
-	mu             sync.RWMutex // Protects all fields below
-	installing     bool
-	installStatus  string
-	progress       float64
-	installErrors  []string
-	terminalReport string
-	deferredApps   map[string]bool
-	refused        []tui.AppResult
-	hasErrors      bool
+	mu              sync.RWMutex // Protects all fields below
+	installing      bool
+	installStatus   string
+	progress        float64
+	installErrors   []string
+	terminalReport  string
+	deferredApps    map[string]bool
+	deferredReasons map[string]string
+	refused         []tui.AppResult
+	hasErrors       bool
 	// outcomes and changes feed the completion screen's change inventory.
 	outcomes        *tui.OutcomeRecorder
 	changes         []string
@@ -164,12 +167,6 @@ func (is *InstallationState) setInstalling(installing bool) {
 	is.mu.Lock()
 	defer is.mu.Unlock()
 	is.installing = installing
-}
-
-func (is *InstallationState) isInstalling() bool {
-	is.mu.RLock()
-	defer is.mu.RUnlock()
-	return is.installing
 }
 
 // PluginStatus represents the status of a single plugin

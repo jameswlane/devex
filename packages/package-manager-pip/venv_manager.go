@@ -69,7 +69,7 @@ func (p *PipPlugin) handleCreateVenv(ctx context.Context, cc *sdk.CommandContext
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("failed to create virtual environment: %w (also tried python: %v)", err, err2)
+			return nil, fmt.Errorf("failed to create virtual environment: %w (also tried python: %v)", err, err2) //nolint:errorlint // the first error is wrapped; the second is only shown
 		}
 	}
 

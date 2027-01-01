@@ -145,54 +145,6 @@ func (d *DebInstaller) validateURLOrigin(rawURL string) (*url.URL, error) {
 	return parsedURL, nil
 }
 
-// ValidateCommand validates command arguments to prevent injection
-func (d *DebInstaller) ValidateCommand(args []string) error {
-	for _, arg := range args {
-		if err := d.ValidateCommandArg(arg); err != nil {
-			return fmt.Errorf("invalid command argument '%s': %w", arg, err)
-		}
-	}
-	return nil
-}
-
-// ValidateCommandArg validates individual command arguments
-func (d *DebInstaller) ValidateCommandArg(arg string) error {
-	if arg == "" {
-		return fmt.Errorf("argument cannot be empty")
-	}
-
-	// Check for null bytes and dangerous control characters
-	for _, r := range arg {
-		if r == 0 {
-			return fmt.Errorf("argument contains null bytes")
-		}
-	}
-
-	// Check for shell metacharacters that could be used for command injection
-	dangerousChars := []string{";", "&", "|", "`", "$", "(", ")", "<", ">", "\\"}
-	for _, char := range dangerousChars {
-		if strings.Contains(arg, char) {
-			return fmt.Errorf("argument contains potentially dangerous character: %s", char)
-		}
-	}
-
-	return nil
-}
-
-// SanitizeOutput sanitizes command output for safe logging
-func (d *DebInstaller) SanitizeOutput(output string) string {
-	// Remove null bytes
-	output = strings.ReplaceAll(output, "\x00", "")
-
-	// Limit output length for logging
-	const maxLogLength = 1000
-	if len(output) > maxLogLength {
-		output = output[:maxLogLength] + "...[truncated]"
-	}
-
-	return output
-}
-
 func privateAddress(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()

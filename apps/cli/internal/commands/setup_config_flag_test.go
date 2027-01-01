@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -44,7 +45,7 @@ var _ = Describe("Setup config flags", func() {
 		base := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 	})
 

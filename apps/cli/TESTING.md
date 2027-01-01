@@ -28,11 +28,16 @@ The Ginkgo v2 end-to-end suite lives in `test/e2e`. It exercises the real CLI in
 
 ```bash
 task e2e:docker DISTRO=ubuntu-24.04
+task e2e:docker DISTRO=ubuntu-26.04
 task e2e:docker DISTRO=debian-12
+task e2e:docker DISTRO=debian-13
 task e2e:docker DISTRO=fedora-44
+task e2e:docker DISTRO=fedora-45
 task e2e:docker DISTRO=centos-stream-9
+task e2e:docker DISTRO=centos-stream-10
 task e2e:docker DISTRO=opensuse-tumbleweed
 task e2e:docker DISTRO=opensuse-leap-16.0
+task e2e:docker DISTRO=opensuse-leap-16.1
 task e2e:docker DISTRO=arch
 ```
 
@@ -148,7 +153,7 @@ The suite installs real packages and modifies the real user profile. It refuses 
 | `DEVEX_E2E_BINARY` | Path to the built `devex` binary under test. |
 | `DEVEX_E2E_PLUGINS` | Directory of locally built plugins (`package-manager-brew` or `package-manager-winget`, `tool-shell`, `tool-git`) served by the suite's local registry. |
 
-Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, or `.github/workflows/native-e2e.yml`, or manually:
+Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, `.mise.toml`, or `.github/workflows/native-e2e.yml`, or manually:
 
 ```bash
 gh workflow run native-e2e.yml --ref <branch>
@@ -237,12 +242,14 @@ artifact.
 
 ### Fedora and EL lifecycle coverage
 
-The active fixtures in `test/e2e/docker/` use `fedora:44` and
-`quay.io/centos/centos:stream9` alongside `ubuntu:24.04` and `debian:12`.
-Fedora 44 is maintained under the [Fedora release lifecycle](https://docs.fedoraproject.org/en-US/releases/lifecycle/).
+The active fixtures in `test/e2e/docker/` use `fedora:44`, `fedora:45`,
+`quay.io/centos/centos:stream9` and `quay.io/centos/centos:stream10` alongside
+`ubuntu:24.04`, `ubuntu:26.04`, `debian:12` and `debian:13`.
+Fedora is maintained under the [Fedora release lifecycle](https://docs.fedoraproject.org/en-US/releases/lifecycle/).
 [CentOS Stream 9](https://www.centos.org/stream9/) tracks the RHEL 9 family
-and is supported until May 2027. Bump these explicit major versions before
-upstream support ends; floating package updates intentionally test current
+and is supported until May 2027; CentOS Stream 10 tracks RHEL 10. Add a new
+major version when it is released, and drop an old one only as a support
+decision; floating package updates intentionally test current
 repositories. The older `docker/Dockerfile.{fedora,redhat,centos-stream}`
 fixtures are separate from this runner.
 
@@ -285,14 +292,14 @@ never enable destructive specs on the host.
 ### openSUSE lifecycle coverage
 
 `test/e2e/docker/` also holds `opensuse/tumbleweed:latest` (rolling) and
-`opensuse/leap:16.0`, the maintained Leap release under the
+`opensuse/leap:16.0` and `opensuse/leap:16.1`, the Leap 16 releases under the
 [openSUSE Leap lifecycle](https://en.opensuse.org/Lifetime). Leap 15.x is
-not a maintained target; the older `docker/Dockerfile.suse` (Leap 15.5, end of
-life) is a legacy fixture outside this runner and CI. Bump the Leap version
-before upstream support ends. Tumbleweed reports a snapshot `VERSION_ID`, so
+not a maintained target; the older `docker/Dockerfile.suse` is a legacy
+fixture outside this runner and CI. Add new Leap versions the same way.
+Tumbleweed reports a snapshot `VERSION_ID`, so
 the suite names it `opensuse-tumbleweed` without a version.
 
-Both images try the default mirrors first. If a repository refresh or package
+All openSUSE images try the default mirrors first. If a repository refresh or package
 install fails, the build retries up to three times using openSUSE's content
 server (`downloadcontent.opensuse.org`) to bypass cached mirror redirects.
 

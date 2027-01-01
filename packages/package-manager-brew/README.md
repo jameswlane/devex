@@ -120,7 +120,7 @@ See [USAGE.md](./USAGE.md) for detailed configuration rules, tap ownership seman
 
 ## Platform Support
 
-- **macOS**: 10.15+ (Apple Silicon and Intel)
+- **macOS**: 13+ (Apple Silicon and Intel)
 - **Linux**: Homebrew on Linux (`amd64` and `arm64`)
 
 ## License

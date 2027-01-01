@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -23,6 +24,24 @@ import (
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 )
 
+// addApplication plans and saves an application, as devex add does.
+func addApplication(name string, settings config.CrossPlatformSettings) error {
+	plan, err := planAddition(context.Background(), settings, name)
+	if err != nil {
+		return err
+	}
+	return saveAddition(settings, plan)
+}
+
+// applyImport plans and applies an import, as devex config import does.
+func applyImport(settings config.CrossPlatformSettings, data map[string]interface{}, merge bool) error {
+	plan, err := planConfigurationImport(context.Background(), settings, data, merge)
+	if err != nil {
+		return err
+	}
+	return applyImportPlan(context.Background(), plan, false)
+}
+
 var _ = Describe("Configuration tree operations", func() {
 	var settings config.CrossPlatformSettings
 	BeforeEach(func() {
@@ -33,7 +52,7 @@ var _ = Describe("Configuration tree operations", func() {
 		settings = config.CrossPlatformSettings{HomeDir: home}
 	})
 	remove := func(settings config.CrossPlatformSettings, args ...string) error {
-		cmd := NewRemoveCmd(mocks.NewMockRepository(), settings)
+		cmd := NewRemoveCmdWithPluginProvider(mocks.NewMockRepository(), settings, nil)
 		cmd.SetContext(context.Background())
 		cmd.SetArgs(args)
 		return cmd.Execute()
@@ -42,22 +61,23 @@ var _ = Describe("Configuration tree operations", func() {
 		init := NewInitCmd(mocks.NewMockRepository(), settings)
 		init.SetArgs([]string{"--profile", "backend", "--interactive=false"})
 		Expect(init.Execute()).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		original := filepath.Join(settings.GetConfigDir(), "applications/development/git.yaml")
 		before, err := os.ReadFile(original)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(remove(loaded, "GIT", "--no-backup", "--dry-run")).To(Succeed())
 		Expect(os.ReadFile(original)).To(Equal(before))
-		Expect(addSpecificApp("git", loaded, true)).To(MatchError(ContainSubstring("already in your configuration")))
+		_, err = planAddition(context.Background(), loaded, "git")
+		Expect(err).To(MatchError(ContainSubstring("already in your configuration")))
 		Expect(NewRemoveModel(loaded).list.Items()).To(ContainElement(WithTransform(func(item interface{}) string { return item.(RemoveAppItem).app.Name }, Equal("git"))))
 		Expect(remove(loaded, "git", "--force", "--no-backup")).To(Succeed())
 		Expect(original).NotTo(BeAnExistingFile())
-		removed, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		removed, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(removed.GetAllApps()).NotTo(ContainElement(HaveField("Name", "git")))
-		Expect(addSpecificApp("git", loaded, false)).To(Succeed())
-		reloaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		Expect(addApplication("git", loaded)).To(Succeed())
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		var foundGit *types.CrossPlatformApp
 		for i := range reloaded.GetAllApps() {
@@ -91,7 +111,7 @@ var _ = Describe("Configuration tree operations", func() {
 				{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"portable"}}},
 			},
 		}}
-		Expect(addSpecificApp("portable", settings, false)).To(Succeed())
+		Expect(addApplication("portable", settings)).To(Succeed())
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(apps).To(HaveLen(1))
@@ -110,7 +130,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(err).NotTo(HaveOccurred())
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "node-js", Category: "development", Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"replacement"}}}}}}
 
-		Expect(addSpecificApp("node-js", settings, false)).To(MatchError(And(ContainSubstring("already exists"), ContainSubstring(path), ContainSubstring("rename the existing file"))))
+		Expect(addApplication("node-js", settings)).To(MatchError(And(ContainSubstring("already exists"), ContainSubstring(path), ContainSubstring("rename the existing file"))))
 		Expect(os.ReadFile(path)).To(Equal(before))
 		apps, err := config.LoadApplicationConfigs(settings.GetConfigDir())
 		Expect(err).NotTo(HaveOccurred())
@@ -219,7 +239,7 @@ var _ = Describe("Configuration tree operations", func() {
 
 		It("stops config import", func() {
 			input := importFile(map[string]any{"configurations": map[string]any{"user": map[string]any{"applications": both}}})
-			Expect(importConfiguration(context.Background(), settings, input, true, true, true, true, false)).To(MatchError(ContainSubstring("would both be saved as applications/development/c.yaml")))
+			Expect(runConfigurationImport(context.Background(), GinkgoWriter, settings, input, true, true, true, true, false, "table")).To(MatchError(ContainSubstring("would both be saved as applications/development/c.yaml")))
 			Expect(settings.GetUserConfigDir()).NotTo(BeADirectory())
 		})
 
@@ -238,7 +258,7 @@ var _ = Describe("Configuration tree operations", func() {
 			Expect(writeYAMLConfig(both[1], filepath.Join(dir, "csharp.yaml"), "")).To(Succeed())
 			settings.ApplicationOverrides = []types.CrossPlatformApp{gcc("other")}
 
-			Expect(addSpecificApp("other", settings, false)).To(Succeed())
+			Expect(addApplication("other", settings)).To(Succeed())
 			Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(ConsistOf(HaveField("Name", "C++"), HaveField("Name", "C#"), HaveField("Name", "other")))
 		})
 
@@ -247,7 +267,7 @@ var _ = Describe("Configuration tree operations", func() {
 			main.DependsOn = []string{"C++"}
 			settings.ApplicationOverrides = []types.CrossPlatformApp{both[0], main}
 
-			Expect(addSpecificApp("C#", settings, false)).To(MatchError(ContainSubstring("would both be saved as")))
+			Expect(addApplication("C#", settings)).To(MatchError(ContainSubstring("would both be saved as")))
 			Expect(filepath.Join(settings.GetConfigDir(), "applications", "development")).NotTo(BeADirectory())
 		})
 	})
@@ -264,7 +284,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(filepath.Join(dir, "applications/development/git.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(dir, "applications.yaml")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(dir, "security.yaml")).NotTo(BeAnExistingFile(), "the command policy doesn't read it there (#1406)")
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 	})
@@ -311,7 +331,7 @@ var _ = Describe("Configuration tree operations", func() {
 		teamDir := settings.GetTeamConfigDir()
 		Expect(filepath.Join(teamDir, "applications/development/git.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(teamDir, "applications.yaml")).NotTo(BeAnExistingFile())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(initializeConfigTree(settings.GetUserConfigDir(), true)).To(Succeed())
@@ -325,7 +345,7 @@ var _ = Describe("Configuration tree operations", func() {
 		GinkgoT().Setenv("DEVEX_ENV", "prod")
 		Expect(showTeamConfigStatus(settings)).To(Succeed())
 		Expect(showEnvironmentStatus(settings)).To(Succeed())
-		loaded, err = config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err = config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		for _, dir := range []string{teamDir, source, target} {
@@ -354,7 +374,7 @@ var _ = Describe("Configuration tree operations", func() {
 		importedHome := GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), importedHome)
 		imported := config.CrossPlatformSettings{HomeDir: importedHome}
-		Expect(importConfiguration(context.Background(), imported, output, true, false, false, true, false)).To(Succeed())
+		Expect(runConfigurationImport(context.Background(), GinkgoWriter, imported, output, true, false, false, true, false, "table")).To(Succeed())
 		Expect(filepath.Join(imported.GetUserConfigDir(), "applications/development/old-tool.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(imported.GetUserConfigDir(), "environment.yaml")).NotTo(BeAnExistingFile())
 	})
@@ -377,9 +397,9 @@ var _ = Describe("Configuration tree operations", func() {
 		}
 		Expect(err).NotTo(HaveOccurred())
 		target := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir()}
-		Expect(applyImportedConfigurations(data, target, true, false)).To(Succeed())
+		Expect(applyImport(target, data, true)).To(Succeed())
 		Expect(filepath.Join(target.GetUserConfigDir(), "applications/development/git.yaml")).To(BeAnExistingFile())
-		loaded, err := config.LoadCrossPlatformSettings(target.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), target.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 	}, Entry("YAML", false), Entry("bundle", true))
@@ -399,11 +419,11 @@ var _ = Describe("Configuration tree operations", func() {
 	It("rejects import paths outside the configuration tree", func() {
 		for _, key := range []string{"../escape", "/absolute", "applications/../../escape", "unknown/file"} {
 			data := map[string]interface{}{"configurations": map[string]interface{}{"user": map[string]interface{}{key: map[string]interface{}{"name": "bad"}}}}
-			Expect(applyImportedConfigurations(data, settings, false, false)).NotTo(Succeed())
+			Expect(applyImport(settings, data, false)).NotTo(Succeed())
 		}
 	})
 	DescribeTable("matches category labels and short slugs without case sensitivity", func(filter string) {
 		apps := []AvailableApp{{Name: "editor", Category: "Development Tools"}, {Name: "db", Category: "Databases"}}
-		Expect(filterAvailableApps(apps, ListCommandOptions{Category: filter})).To(ConsistOf(apps[0]))
+		Expect(agentapi.FilterAvailableApps(apps, ListCommandOptions{Category: filter})).To(ConsistOf(apps[0]))
 	}, Entry("label", "DEVELOPMENT TOOLS"), Entry("slug", "Development-Tools"), Entry("short slug", "development"))
 })

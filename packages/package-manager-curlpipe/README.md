@@ -115,7 +115,7 @@ whatever the plugin is.
 ## 🚀 Platform Support
 
 - **Linux**: All distributions with `curl` and `bash`
-- **macOS**: 10.15+ with `curl` and `bash`
+- **macOS**: 13+ with `curl` and `bash`
 - **Windows**: Windows 10 (1803+) and Windows 11 with System32 `curl.exe` and Windows PowerShell 5.1+
 
 ## 📄 License

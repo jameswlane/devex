@@ -83,13 +83,6 @@ func NewNPMPlugin() *NPMPlugin {
 	return plugin
 }
 
-// SetLogger overrides the plugin logger (used in tests).
-func (p *NPMPlugin) SetLogger(logger sdk.Logger) {
-	if logger != nil {
-		p.logger = logger
-	}
-}
-
 func main() {
 	sdk.Serve(NewNPMPlugin())
 }

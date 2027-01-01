@@ -102,7 +102,7 @@ func savedDefinitionName(repo StatusReader, name string) (string, error) {
 		return "", fmt.Errorf("failed to read installed definition for %s: %w", name, err)
 	}
 	if err != nil || data == "" {
-		return "", nil
+		return "", nil //nolint:nilerr // only "not found" is left here: the app has no saved definition
 	}
 	var definition types.CrossPlatformApp
 	if json.Unmarshal([]byte(data), &definition) == nil && definition.Name != "" {

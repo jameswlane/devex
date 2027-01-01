@@ -247,8 +247,9 @@ var _ = Describe("oh-my-zsh install", func() {
 		for i, name := range zshDefaultNames {
 			Expect(description.Actions[i+1]).To(Equal(sdk.PlannedAction{Kind: sdk.ActionFile, Target: filepath.Join(defaultsDir(), name), Scope: sdk.ScopeUser, Detail: "bundled Zsh default, created only if absent"}))
 		}
-		var rcDetails []string
-		for _, action := range description.Actions[5:] {
+		rcActions := description.Actions[5:]
+		rcDetails := make([]string, 0, len(rcActions))
+		for _, action := range rcActions {
 			Expect(action.Target).To(Equal(zshrc))
 			Expect(action.Scope).To(Equal(sdk.ScopeUser))
 			rcDetails = append(rcDetails, action.Detail)

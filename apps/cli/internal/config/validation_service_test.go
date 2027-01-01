@@ -7,6 +7,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -36,6 +37,18 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Severity", config.SeverityWarning), HaveField("Message", ContainSubstring("devex plugin update package-manager-curlpipe")))))
 		Expect(result.Diagnostics).To(ContainElement(HaveField("Message", ContainSubstring("Unsupported scope"))))
 		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Message", ContainSubstring("Packages or download URL is required"))))
+	})
+	It("accepts a docker run command without a list of images", func() {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "cache.yaml")
+		const app = "name: cache\ndescription: Cache\ninstall:\n  - provider: docker\n    docker:\n      options:\n"
+		write(path, app+"        command: docker run -d --name=cache redis:7\n")
+		result, err := config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Errors).To(BeZero(), "%v", result.Diagnostics)
+		write(path, app+"        flags: [-d]\n")
+		result, err = config.ValidateConfig(context.Background(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(HaveField("Message", "Packages or download URL is required")))
 	})
 	It("reports unknown nested and top-level application fields with source locations", func() {
 		path := filepath.Join(settings.GetUserConfigDir(), "applications", "tools", "docker.yaml")
@@ -121,10 +134,10 @@ var _ = Describe("Shared semantic validation", func() {
 		b := "name: B\ndescription: B\ndepends_on: [A]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n"
 		write(filepath.Join(dirs[0], "applications", "a.yaml"), a)
 		write(filepath.Join(dirs[0], "applications", "b.yaml"), b)
-		_, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		_, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).To(MatchError(ContainSubstring("A -> B -> A")))
 		write(filepath.Join(dirs[4], "applications", "b.yaml"), "name: B\ndescription: B\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [b]\n")
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
 		Expect(err).NotTo(HaveOccurred())
@@ -173,21 +186,36 @@ var _ = Describe("Shared semantic validation", func() {
 	})
 
 	It("validates every runtime schema in the source config tree strictly", func() {
-		validator := config.NewConfigValidator(settings.HomeDir, true)
 		source, err := filepath.Abs(filepath.Join("..", "..", "config"))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(validator.ValidateDirectoryStructure(source)).To(Succeed(), "%v", validator.GetErrors())
-		Expect(validator.GetErrors()).To(BeEmpty())
+		result, err := config.ValidateConfigDirs(context.Background(), config.CrossPlatformSettings{HomeDir: settings.HomeDir}, []string{source}, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+	})
+
+	It("warns about an unknown platform in separate and consolidated files even in strict mode", func() {
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{Distribution: "myhost", DistributionLike: []string{"parent"}}))
+		dir := settings.GetUserConfigDir()
+		write(filepath.Join(dir, "applications", "tool.yaml"), "name: Tool\ninstall: [{provider: apt, platforms: [ubunut@22.04/amd64, myhost, parent, opensuse, suse], apt: {packages: [tool]}}]\n")
+		write(filepath.Join(dir, "terminal.yaml"), "terminal_applications:\n  utilities:\n    - name: Other\n      install: [{provider: apt, platforms: [unknown-distro], apt: {packages: [other]}}]\n")
+		result, err := config.ValidateConfig(GinkgoT().Context(), settings, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+		Expect(result.Diagnostics).To(ConsistOf(
+			And(HaveField("File", HaveSuffix("tool.yaml")), HaveField("Field", "install[0].platforms[0]"), HaveField("Message", And(ContainSubstring("Tool"), ContainSubstring("ubunut"), ContainSubstring("did you mean ubuntu?")))),
+			And(HaveField("File", HaveSuffix("terminal.yaml")), HaveField("Message", And(ContainSubstring("Other"), ContainSubstring("unknown-distro"), Not(ContainSubstring("did you mean"))))),
+		))
 	})
 
 	It("validates the shipped catalog strictly", func() {
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(settings.HomeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		result, err := config.ValidateConfig(context.Background(), loaded, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
 		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Category", config.CategoryDependencyNative)))
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Field", ContainSubstring("platforms["))))
 	})
 
 	It("accepts scope user and rejects unknown scope values", func() {

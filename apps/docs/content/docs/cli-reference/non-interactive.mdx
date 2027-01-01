@@ -47,6 +47,8 @@ devex setup --non-interactive --config ./devex.yaml
 
 Without an `applications` key, setup keeps its default selections instead of failing, including with `--config`. An `applications:` key with no value fails before installing anything (also with `--config`), while `applications: []` selects no applications from the list. With a list, setup still applies `setup.shell`, `setup.oh_my_zsh`, Git configuration, and undo tracking (see [`devex setup`](/docs/cli-reference/setup#non-interactive-setup)).
 
+Applications removed from `applications:` stay installed and are named at the end of `devex install` (without names, `--categories`, or `--template`), `devex setup --non-interactive`, and their dry runs with a `devex uninstall --app` command (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
+
 ## Enabling non-interactive mode
 
 The `non-interactive` setting uses the standard DevEx precedence order, from highest to lowest:

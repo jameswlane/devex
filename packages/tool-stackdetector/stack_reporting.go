@@ -272,20 +272,22 @@ func (p *StackDetectorPlugin) assessComplexityLevel(analysis *ProjectAnalysis) s
 	score := 0
 
 	// Technology diversity
-	if len(analysis.Technologies) > 10 {
+	switch {
+	case len(analysis.Technologies) > 10:
 		score += 3
-	} else if len(analysis.Technologies) > 5 {
+	case len(analysis.Technologies) > 5:
 		score += 2
-	} else if len(analysis.Technologies) > 2 {
+	case len(analysis.Technologies) > 2:
 		score += 1
 	}
 
 	// Project size
-	if analysis.ProjectSize.CodeFiles > 100 {
+	switch {
+	case analysis.ProjectSize.CodeFiles > 100:
 		score += 3
-	} else if analysis.ProjectSize.CodeFiles > 50 {
+	case analysis.ProjectSize.CodeFiles > 50:
 		score += 2
-	} else if analysis.ProjectSize.CodeFiles > 10 {
+	case analysis.ProjectSize.CodeFiles > 10:
 		score += 1
 	}
 
@@ -462,7 +464,7 @@ func (p *StackDetectorPlugin) formatReportText(report *StackReport) string {
 	fmt.Fprintf(&text, "🔧 Technologies (%d detected)\n", len(report.Technologies))
 	text.WriteString("--------------------------------\n")
 	for _, tech := range report.Technologies {
-		confidence := ""
+		var confidence string
 		switch {
 		case tech.Confidence >= 9:
 			confidence = "🟢 High"

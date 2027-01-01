@@ -14,11 +14,6 @@ var StarterRoles = []string{
 	"shell",
 }
 
-// ProviderRoles returns the roles provider's plugin manifest declares.
-func ProviderRoles(provider string) []string {
-	return providers.Roles(provider)
-}
-
 // ProviderHasRole reports whether provider's plugin manifest declares role.
 func ProviderHasRole(provider, role string) bool {
 	return providers.HasRole(provider, role)

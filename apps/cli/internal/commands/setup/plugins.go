@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sync/atomic"
 
-	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
@@ -13,27 +12,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/spf13/viper"
 )
-
-// initializePluginStatuses creates the initial plugin status list
-func initializePluginStatuses(plugins []string) []PluginStatus {
-	statuses := make([]PluginStatus, len(plugins))
-	for i, plugin := range plugins {
-		statuses[i] = PluginStatus{
-			Name:   plugin,
-			Status: "pending",
-			Error:  "",
-		}
-	}
-	return statuses
-}
-
-// initializeSpinner creates a new spinner for plugin installation
-func initializeSpinner() spinner.Model {
-	s := spinner.New()
-	s.Spinner = spinner.Dot
-	s.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("69"))
-	return s
-}
 
 // renderPluginStatus renders a single plugin status line with appropriate icon
 func (m *SetupModel) renderPluginStatus(status PluginStatus) string {

@@ -19,7 +19,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
-	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -370,8 +369,7 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 				)))
 				Expect(errors.Is(err, exec.ErrNotFound)).To(BeTrue())
 
-				secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
-				cmd, execErr := secExec.ExecuteCommand(context.Background(), command)
+				cmd, execErr := NewDefaultCommandExecutor().ExecuteCommand(context.Background(), command)
 				Expect(execErr).NotTo(HaveOccurred())
 				runErr := cmd.Start()
 				Expect(runErr).To(MatchError(And(
@@ -387,19 +385,14 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 	})
 
 	Describe("parseCommand and command validation", func() {
-		DescribeTable("rejects quoted obfuscation of dangerous commands in both executors",
+		DescribeTable("rejects quoted obfuscation of dangerous commands",
 			func(command string) {
 				defExec := NewDefaultCommandExecutor()
-				secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
 
 				Expect(defExec.ValidateCommand(command)).To(HaveOccurred(), "DefaultCommandExecutor.ValidateCommand: %s", command)
-				Expect(secExec.ValidateCommand(command)).To(HaveOccurred(), "SecureCommandExecutor.ValidateCommand: %s", command)
 
 				_, err := defExec.ExecuteCommand(context.Background(), command)
 				Expect(err).To(HaveOccurred(), "DefaultCommandExecutor.ExecuteCommand: %s", command)
-
-				_, err = secExec.ExecuteCommand(context.Background(), command)
-				Expect(err).To(HaveOccurred(), "SecureCommandExecutor.ExecuteCommand: %s", command)
 			},
 			Entry("partially double-quoted rm", `r"m" -rf /`),
 			Entry("single-quoted rm and args", `'rm' '-rf' '/'`),
@@ -479,32 +472,22 @@ var _ = Describe("Install command word splitting (#1524)", func() {
 			Entry("brace expansion", `echo {a,b}`),
 		)
 
-		It("handles sudo commands with quoted words in both executors", func() {
+		It("handles sudo commands with quoted words", func() {
 			if runtime.GOOS == "windows" {
 				Skip("DevEx never runs sudo on Windows; authorization_windows_test.go covers it")
 			}
-			secExec := NewSecureCommandExecutor(security.SecurityLevelModerate, nil)
-			cmd, err := secExec.ExecuteCommand(context.Background(), `"sudo" docker run app:1 "two words"`)
+			executable, args, needsShell, err := parseCommand(`"sudo" docker run app:1 "two words"`)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(cmd.Args).To(Equal([]string{"sudo", "-n", "docker", "run", "app:1", "two words"}))
+			Expect(needsShell).To(BeFalse())
+			Expect(append([]string{executable}, args...)).To(Equal([]string{"sudo", "docker", "run", "app:1", "two words"}))
 
-			cmd, err = secExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
+			defExec := NewDefaultCommandExecutor()
+			cmd, err := defExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cmd.Args[0]).To(Equal("bash"))
 			Expect(cmd.Args[1]).To(Equal("-c"))
 			Expect(cmd.Args[2]).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"))
 			Expect(strings.Count(cmd.Args[2], "export -f sudo")).To(Equal(1))
-
-			cmd, err = secExec.ExecuteCommand(context.Background(), `echo "sudo " | grep -q sudo`)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(cmd.Args).To(Equal([]string{"bash", "-c", `echo "sudo " | grep -q sudo`}))
-
-			defExec := NewDefaultCommandExecutor()
-			cmd, err = defExec.ExecuteCommand(context.Background(), `echo ready | "sudo" tee /tmp/out`)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(cmd.Args[0]).To(Equal("bash"))
-			Expect(cmd.Args[1]).To(Equal("-c"))
-			Expect(cmd.Args[2]).To(HavePrefix("sudo() { command sudo -n \"$@\"; }; export -f sudo\n"))
 
 			cmd, err = defExec.ExecuteCommand(context.Background(), `echo "sudo " | grep -q sudo`)
 			Expect(err).NotTo(HaveOccurred())

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -573,7 +574,7 @@ func printPlannedFiles(paths []string) {
 
 func finishChanges(item string, changes []sdk.Change, err error) ([]sdk.Result, error) {
 	if err != nil {
-		return []sdk.Result{{
+		return []sdk.Result{{ //nolint:nilerr // the result carries the error
 			Item:    item,
 			Status:  sdk.StatusFailed,
 			Error:   err.Error(),
@@ -873,10 +874,8 @@ func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext
 	fmt.Println("Configuring COSMIC desktop environment...")
 
 	var batch settingsBatch
-	var changes []sdk.Change
 
 	panelChanges, err := p.configureCosmicPanel()
-	changes = append(changes, panelChanges...)
 	if batch.record("panel", err) != nil {
 		fmt.Printf("Warning: Failed to configure panel: %v\n", err)
 	} else {
@@ -884,7 +883,7 @@ func (p *CosmicPlugin) handleConfigure(_ context.Context, cc *sdk.CommandContext
 	}
 
 	compChanges, err := p.configureCosmicCompositor()
-	changes = append(changes, compChanges...)
+	changes := slices.Concat(panelChanges, compChanges)
 	if batch.record("compositor", err) != nil {
 		fmt.Printf("Warning: Failed to configure compositor: %v\n", err)
 	} else {

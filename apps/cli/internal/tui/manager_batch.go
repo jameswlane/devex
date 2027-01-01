@@ -25,6 +25,9 @@ var batchIdentifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+/@:-]*$`)
 // package transactions; each is then refused by its own install. Without a
 // required plan approval nothing is batched.
 func policyBatchable(ctx context.Context, apps []types.CrossPlatformApp, homeDir string) ([]types.CrossPlatformApp, error) {
+	if len(apps) == 0 {
+		return nil, nil
+	}
 	policy, err := security.LoadOrgPolicy(homeDir)
 	if err != nil || policy == nil {
 		return apps, err
@@ -438,8 +441,8 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 			}
 		}
 	}
-	for _, name := range targets {
-		si.recordLifecycle(name, false)
+	for _, app := range runnableBatch {
+		si.recordLifecycle(app.Name, app.SelectedChannel(), false)
 	}
 
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, runnableBatch)
@@ -477,7 +480,7 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 			if wasUnfinished[res.Item] {
 				si.batch.mark(&si.batch.batchInstalled, res.Item)
 			} else {
-				si.recordLifecycle(res.Item, true)
+				si.recordLifecycle(res.Item, "", true)
 				si.batch.mark(&si.batch.preinstalled, res.Item)
 			}
 		case sdk.StatusFailed:
@@ -534,12 +537,19 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 	}
 	paths := check.paths
 	installed := check.installed
-	for _, app := range allowedApps {
+	for _, app := range allApps {
 		if !installed[app.Name] {
 			continue
 		}
 		if !si.installUnfinished(app) {
 			si.batch.mark(&si.batch.preinstalled, app.Name)
+			continue
+		}
+		// A binary left by a different channel cannot satisfy this package step.
+		si.repoMutex.Lock()
+		channel, _ := unfinishedChannel(si.repo, app.Name)
+		si.repoMutex.Unlock()
+		if channel != "" && !strings.EqualFold(channel, app.SelectedChannel()) {
 			continue
 		}
 		// plugin and script commands do more than place a program, so a present
@@ -593,7 +603,7 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		targets := make([]string, 0, len(group))
 		for _, app := range group {
 			targets = append(targets, app.Name)
-			si.recordLifecycle(app.Name, false)
+			si.recordLifecycle(app.Name, app.SelectedChannel(), false)
 		}
 		opt := group[0].SelectedOption().WithPackages(packages)
 		err = state.AuditTargetsStep(ctx, targets, "install-batch", func() error {

@@ -44,7 +44,7 @@ var _ = Describe("Validation before mutation", func() {
 
 	It("rejects an unsupported added method before creating configuration or undo state", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "broken", Install: []types.InstallOption{{Provider: "aptt", Platforms: []string{"linux"}, Config: map[string]any{"packages": []string{"broken"}}}}}}
-		Expect(addSpecificApp("broken", settings, false)).To(MatchError(ContainSubstring(`unknown provider "aptt"`)))
+		Expect(addApplication("broken", settings)).To(MatchError(ContainSubstring(`unknown provider "aptt"`)))
 		entries, err := os.ReadDir(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty())
@@ -71,7 +71,7 @@ var _ = Describe("Validation before mutation", func() {
             packages: [b]
 `
 		Expect(os.WriteFile(input, []byte(content), 0600)).To(Succeed())
-		err := importConfiguration(context.Background(), settings, input, false, true, true, false, false)
+		err := runConfigurationImport(context.Background(), GinkgoWriter, settings, input, false, true, true, false, false, "table")
 		Expect(err).To(MatchError(ContainSubstring("A -> B -> A")))
 		entries, err := os.ReadDir(settings.HomeDir)
 		Expect(err).NotTo(HaveOccurred())
@@ -106,8 +106,6 @@ var _ = Describe("Validation before mutation", func() {
 
 	It("prints every error diagnostic category in text output including unknown categories", func() {
 		categories := []config.Category{
-			config.CategoryFileMissing,
-			config.CategoryFileInvalidYAML,
 			config.CategorySchema,
 			config.CategoryInstallMethodUnknown,
 			config.CategoryDependencyCycle,

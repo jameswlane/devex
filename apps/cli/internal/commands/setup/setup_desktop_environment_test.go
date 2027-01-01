@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
-	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -21,46 +20,22 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 					DesktopEnv: desktopEnv,
 				},
 			},
-			repo:     mocks.NewMockRepository(),
 			settings: config.CrossPlatformSettings{},
 		}
 	}
 
-	t.Run("should allow all apps when no desktop environment detected", func(t *testing.T) {
-		model := createMockSetupModel("linux", "unknown")
+	for _, test := range []struct{ name, os, desktop string }{
+		{"should allow all apps when no desktop environment detected", "linux", "unknown"},
+		{"should allow all apps when desktop environment is empty", "linux", ""},
+		{"should allow all apps on non-Linux systems", "darwin", ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			model := createMockSetupModel(test.os, test.desktop)
+			app := types.CrossPlatformApp{Name: "Test App", DesktopEnvironments: []string{"gnome"}}
 
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := model.isCompatibleWithDesktopEnvironment(app)
-		assert.True(t, result, "Apps should be allowed when desktop environment is unknown")
-	})
-
-	t.Run("should allow all apps when desktop environment is empty", func(t *testing.T) {
-		model := createMockSetupModel("linux", "")
-
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := model.isCompatibleWithDesktopEnvironment(app)
-		assert.True(t, result, "Apps should be allowed when desktop environment is empty")
-	})
-
-	t.Run("should allow all apps on non-Linux systems", func(t *testing.T) {
-		model := createMockSetupModel("darwin", "")
-
-		app := types.CrossPlatformApp{
-			Name:                "Test App",
-			DesktopEnvironments: []string{"gnome"},
-		}
-
-		result := model.isCompatibleWithDesktopEnvironment(app)
-		assert.True(t, result, "Apps should be allowed on non-Linux systems regardless of DE compatibility")
-	})
+			assert.True(t, isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform))
+		})
+	}
 
 	t.Run("should use app's built-in compatibility check for Linux", func(t *testing.T) {
 		model := createMockSetupModel("linux", "gnome")
@@ -71,7 +46,7 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 			DesktopEnvironments: []string{"gnome"},
 		}
 
-		result := model.isCompatibleWithDesktopEnvironment(gnomeApp)
+		result := isCompatibleWithDesktopEnvironment(gnomeApp, model.system.detectedPlatform)
 		assert.True(t, result, "GNOME app should be compatible with GNOME desktop")
 
 		// Test app with KDE compatibility
@@ -80,7 +55,7 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 			DesktopEnvironments: []string{"kde"},
 		}
 
-		result = model.isCompatibleWithDesktopEnvironment(kdeApp)
+		result = isCompatibleWithDesktopEnvironment(kdeApp, model.system.detectedPlatform)
 		assert.False(t, result, "KDE app should not be compatible with GNOME desktop")
 	})
 
@@ -92,7 +67,7 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 			DesktopEnvironments: []string{"gnome", "kde", "xfce"},
 		}
 
-		result := model.isCompatibleWithDesktopEnvironment(app)
+		result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
 		assert.True(t, result, "App with multiple DE support should work on XFCE")
 	})
 
@@ -120,7 +95,7 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 					DesktopEnvironments: tc.appDEs,
 				}
 
-				result := model.isCompatibleWithDesktopEnvironment(app)
+				result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
 				assert.Equal(t, tc.expectedResult, result, "Desktop environment family compatibility failed for %s", tc.name)
 			})
 		}
@@ -138,7 +113,7 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 					DesktopEnvironments: []string{"all"},
 				}
 
-				result := model.isCompatibleWithDesktopEnvironment(app)
+				result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
 				assert.True(t, result, "App with 'all' compatibility should work on %s", desktopEnv)
 			})
 		}
@@ -152,9 +127,17 @@ func TestDesktopEnvironmentFiltering(t *testing.T) {
 			// No DesktopEnvironments field - should be compatible with all
 		}
 
-		result := model.isCompatibleWithDesktopEnvironment(app)
+		result := isCompatibleWithDesktopEnvironment(app, model.system.detectedPlatform)
 		assert.True(t, result, "Apps without desktop_environments field should be compatible with all environments")
 	})
+}
+
+func appNames(apps []types.CrossPlatformApp) []string {
+	names := make([]string, len(apps))
+	for i, app := range apps {
+		names[i] = app.Name
+	}
+	return names
 }
 
 func TestGetAvailableDesktopApps(t *testing.T) {
@@ -200,12 +183,10 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 				OS:         "linux",
 				DesktopEnv: "gnome",
 			}},
-			repo:     mocks.NewMockRepository(),
 			settings: settings,
 		}
 
-		// Since we can't easily override the isDesktopApp method, we test the getAvailableDesktopApps logic directly
-		availableApps := model.getAvailableDesktopApps()
+		availableApps := appNames(getAvailableDesktopApps(model.settings, model.system.detectedPlatform))
 
 		// On GNOME, we should get:
 		// - GNOME Tweaks (gnome-specific)
@@ -248,11 +229,10 @@ func TestGetAvailableDesktopApps(t *testing.T) {
 				OS:         "linux",
 				DesktopEnv: "kde",
 			}},
-			repo:     mocks.NewMockRepository(),
 			settings: settings,
 		}
 
-		availableApps := model.getAvailableDesktopApps()
+		availableApps := appNames(getAvailableDesktopApps(model.settings, model.system.detectedPlatform))
 
 		// On KDE, we should only get KDE Connect (GNOME Tweaks should be excluded)
 		assert.Contains(t, availableApps, "KDE Connect", "Should contain KDE Connect")

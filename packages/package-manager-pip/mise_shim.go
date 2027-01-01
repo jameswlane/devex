@@ -24,7 +24,7 @@ func isMiseShimDir(dir string) bool {
 }
 
 func sameDir(a, b string) bool {
-	left, err := os.Stat(a)
+	left, err := os.Stat(a) // #nosec G703 -- only compares two folders
 	if err != nil {
 		return false
 	}
@@ -111,7 +111,7 @@ func skipBrokenMiseShim(ctx context.Context, name string) error {
 	}
 	path, err := exec.LookPath(name)
 	if err != nil || !isMiseShimDir(filepath.Dir(path)) {
-		return nil
+		return nil //nolint:nilerr // a command that is not on PATH has no shim to skip
 	}
 
 	cmd := sdk.NewCommandContext(ctx, path, "--version")

@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Undoing an install's changes to the user's files", func() {
@@ -188,8 +189,8 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		install("demo", demoHook, demoFiles)
 		original := uninstallApplication
 		DeferCleanup(func() { uninstallApplication = original })
-		uninstallApplication = func(*cobra.Command, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
-			return nil
+		uninstallApplication = func(*cobra.Command, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) (sdk.Response, error) {
+			return sdk.Response{}, nil
 		}
 		originalPrepare := prepareApplicationInstallers
 		DeferCleanup(func() { prepareApplicationInstallers = originalPrepare })
@@ -215,13 +216,14 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 			return &channelTestInstaller{}
 		}))
 		if switching {
-			Expect(switchUninstallOldChannel(context.Background(), out, app.ToLegacyAppConfig(), repo)).To(Succeed())
+			Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: app, OldConfig: app.ToLegacyAppConfig()}, repo)).To(Succeed())
 		} else {
 			installers.EnableTestMode()
 			DeferCleanup(installers.DisableTestMode)
 			cmd := &cobra.Command{}
 			cmd.SetContext(context.Background())
-			Expect(uninstallApplication(cmd, app, settings, repo)).To(Succeed())
+			_, err := uninstallApplication(cmd, app, settings, repo)
+			Expect(err).To(Succeed())
 		}
 		Expect(scopes).To(Equal([]string{"user"}))
 	},
@@ -229,9 +231,27 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		Entry("inline definition", false),
 	)
 
+	It("reports not installed and clears records when inline uninstall returns StatusNotInstalled", func() {
+		app := install("pip-demo", types.InstallCommand{}, nil)
+		original := uninstallApplication
+		DeferCleanup(func() { uninstallApplication = original })
+		uninstallApplication = func(*cobra.Command, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) (sdk.Response, error) {
+			return sdk.Response{Results: []sdk.Result{{Item: "pip-demo", Status: sdk.StatusNotInstalled}}}, nil
+		}
+		cmd := &cobra.Command{}
+		cmd.SetOut(out)
+		cmd.SetContext(context.Background())
+
+		Expect(removeInlineApplication(cmd, app, settings, repo)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("pip-demo was not installed (cleared installation records)"))
+		Expect(out.String()).NotTo(ContainSubstring("removed pip-demo"))
+		_, err := repo.GetApp("pip-demo")
+		Expect(err).To(HaveOccurred())
+	})
+
 	It("removes the old channel's startup lines on a channel switch (same cause)", func() {
 		old := install("demo", demoHook, demoFiles)
-		Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+		Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: old, OldConfig: old.ToLegacyAppConfig()}, repo)).To(Succeed())
 		Expect(rc()).To(Equal(bashrc))
 		record, err := configfiles.ReadResult("demo")
 		Expect(err).NotTo(HaveOccurred())
@@ -302,7 +322,7 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		It("removes them after a channel switch, which itself takes out only the old definition's", func() {
 			install("demo", demoHook, nil)
 			old := install("demo", laterHook, nil)
-			Expect(switchUninstallOldChannel(context.Background(), out, old.ToLegacyAppConfig(), repo)).To(Succeed())
+			Expect((&channelSwitchRun{settings: settings}).switchUninstallOldChannel(context.Background(), out, channelSwitchPlan{App: old, OldConfig: old.ToLegacyAppConfig()}, repo)).To(Succeed())
 			Expect(rc()).To(And(ContainSubstring("DEMO=1"), Not(ContainSubstring("DEMO=2"))))
 			install("demo", types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=3"}}, nil)
 			Expect(uninstall("--app", "demo")).To(Succeed())

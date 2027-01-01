@@ -1,6 +1,7 @@
 package system_test
 
 import (
+	"context"
 	"io"
 	"net"
 	"runtime"
@@ -11,13 +12,14 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/system"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 var _ = Describe("RequirementsValidator", func() {
 	var validator *system.RequirementsValidator
 
 	BeforeEach(func() {
-		validator = system.NewRequirementsValidator()
+		validator = system.NewRequirementsValidatorWithProbes(utils.CommandExec.RunShellCommand, system.DiskSpaceInfo)
 	})
 
 	Describe("ValidateRequirements", func() {
@@ -27,7 +29,7 @@ var _ = Describe("RequirementsValidator", func() {
 					MinMemoryMB: 2048,
 				}
 
-				results, err := validator.ValidateRequirements("TestApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).ToNot(BeEmpty())
 
@@ -52,7 +54,7 @@ var _ = Describe("RequirementsValidator", func() {
 					MinDiskSpaceMB: 1024,
 				}
 
-				results, err := validator.ValidateRequirements("TestApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).ToNot(BeEmpty())
 
@@ -78,7 +80,7 @@ var _ = Describe("RequirementsValidator", func() {
 					DockerVersion: "20.10+",
 				}
 
-				results, err := validator.ValidateRequirements("TestApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).ToNot(BeEmpty())
 
@@ -97,59 +99,21 @@ var _ = Describe("RequirementsValidator", func() {
 				Expect(dockerFound).To(BeTrue())
 			})
 
-			It("should validate required commands", func() {
-				requirements := types.SystemRequirements{
-					RequiredCommands: []string{"curl", "wget", "unzip"},
-				}
-
-				results, err := validator.ValidateRequirements("TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Command '.+' available"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
-
-			It("should validate required services", func() {
-				requirements := types.SystemRequirements{
-					RequiredServices: []string{"docker", "ssh"},
-				}
-
-				results, err := validator.ValidateRequirements("TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(2))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Service '.+' running"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
-
-			It("should validate required ports", func() {
-				requirements := types.SystemRequirements{
-					RequiredPorts: []int{8080, 9000, 3000},
-				}
-
-				results, err := validator.ValidateRequirements("TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Port \\d+ available"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
+			DescribeTable("reports every requirement as passed or failed",
+				func(requirements types.SystemRequirements, count int, description string) {
+					results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
+					Expect(err).ToNot(HaveOccurred())
+					Expect(results).To(HaveLen(count))
+					for _, result := range results {
+						Expect(result.Requirement).To(MatchRegexp(description))
+						Expect(result.Status).To(BeElementOf(system.ValidationPassed, system.ValidationFailed))
+					}
+				},
+				Entry("should validate required commands", types.SystemRequirements{RequiredCommands: []string{"curl", "wget", "unzip"}}, 3, "Command '.+' available"),
+				Entry("should validate required services", types.SystemRequirements{RequiredServices: []string{"docker", "ssh"}}, 2, "Service '.+' running"),
+				Entry("should validate required ports", types.SystemRequirements{RequiredPorts: []int{8080, 9000, 3000}}, 3, "Port \\d+ available"),
+				Entry("should validate required environment variables", types.SystemRequirements{RequiredEnvVars: []string{"HOME", "USER", "CUSTOM_VAR"}}, 3, "Environment variable '.+' set"),
+			)
 
 			It("distinguishes a port in use from a free one", func() {
 				listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -159,13 +123,13 @@ var _ = Describe("RequirementsValidator", func() {
 				Expect(ok).To(BeTrue())
 				requirements := types.SystemRequirements{RequiredPorts: []int{address.Port}}
 
-				results, err := validator.ValidateRequirements("TestApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).To(HaveLen(1))
 				Expect(results[0].Status).To(Equal(system.ValidationFailed))
 
 				Expect(listener.Close()).To(Succeed())
-				results, err = validator.ValidateRequirements("TestApp", requirements)
+				results, err = validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results[0].Status).To(Equal(system.ValidationPassed), results[0].Message)
 			})
@@ -183,7 +147,7 @@ var _ = Describe("RequirementsValidator", func() {
 					Expect(ok).To(BeTrue())
 					requirements := types.SystemRequirements{RequiredPorts: []int{address.Port}}
 
-					results, err := validator.ValidateRequirements("TestApp", requirements)
+					results, err := validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(results[0].Status).To(Equal(system.ValidationFailed), "%s holds the port", host)
 
@@ -199,7 +163,7 @@ var _ = Describe("RequirementsValidator", func() {
 					Expect(client.Close()).To(Succeed())
 					Expect(listener.Close()).To(Succeed())
 
-					results, err = validator.ValidateRequirements("TestApp", requirements)
+					results, err = validator.ValidateRequirementsContext(context.Background(), "TestApp", requirements)
 					Expect(err).ToNot(HaveOccurred())
 					Expect(results[0].Status).To(Equal(system.ValidationPassed), results[0].Message)
 				},
@@ -222,24 +186,6 @@ var _ = Describe("RequirementsValidator", func() {
 				}),
 			)
 
-			It("should validate required environment variables", func() {
-				requirements := types.SystemRequirements{
-					RequiredEnvVars: []string{"HOME", "USER", "CUSTOM_VAR"},
-				}
-
-				results, err := validator.ValidateRequirements("TestApp", requirements)
-				Expect(err).ToNot(HaveOccurred())
-				Expect(results).To(HaveLen(3))
-
-				for _, result := range results {
-					Expect(result.Requirement).To(MatchRegexp("Environment variable '.+' set"))
-					Expect(result.Status).To(BeElementOf([]system.ValidationStatus{
-						system.ValidationPassed,
-						system.ValidationFailed,
-					}))
-				}
-			})
-
 			It("should handle complex requirements with multiple validations", func() {
 				requirements := types.SystemRequirements{
 					MinMemoryMB:      2048,
@@ -253,7 +199,7 @@ var _ = Describe("RequirementsValidator", func() {
 					RequiredEnvVars:  []string{"HOME"},
 				}
 
-				results, err := validator.ValidateRequirements("ComplexApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "ComplexApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 
 				// Should have at least 9 validation results
@@ -273,93 +219,10 @@ var _ = Describe("RequirementsValidator", func() {
 			It("should return empty results when no requirements are specified", func() {
 				requirements := types.SystemRequirements{}
 
-				results, err := validator.ValidateRequirements("EmptyApp", requirements)
+				results, err := validator.ValidateRequirementsContext(context.Background(), "EmptyApp", requirements)
 				Expect(err).ToNot(HaveOccurred())
 				Expect(results).To(BeEmpty())
 			})
-		})
-	})
-
-	Describe("HasFailures", func() {
-		It("should correctly identify when there are failures", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed},
-				{Status: system.ValidationFailed},
-				{Status: system.ValidationWarning},
-			}
-
-			hasFailures := validator.HasFailures(results)
-			Expect(hasFailures).To(BeTrue())
-		})
-
-		It("should correctly identify when there are no failures", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed},
-				{Status: system.ValidationWarning},
-				{Status: system.ValidationSkipped},
-			}
-
-			hasFailures := validator.HasFailures(results)
-			Expect(hasFailures).To(BeFalse())
-		})
-
-		It("should handle empty results", func() {
-			var results []system.ValidationResult
-
-			hasFailures := validator.HasFailures(results)
-			Expect(hasFailures).To(BeFalse())
-		})
-	})
-
-	Describe("GetFailures", func() {
-		It("should return only failed validation results", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed, Requirement: "Test1"},
-				{Status: system.ValidationFailed, Requirement: "Test2"},
-				{Status: system.ValidationWarning, Requirement: "Test3"},
-				{Status: system.ValidationFailed, Requirement: "Test4"},
-			}
-
-			failures := validator.GetFailures(results)
-			Expect(failures).To(HaveLen(2))
-			Expect(failures[0].Requirement).To(Equal("Test2"))
-			Expect(failures[1].Requirement).To(Equal("Test4"))
-		})
-
-		It("should return empty slice when no failures", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed},
-				{Status: system.ValidationWarning},
-			}
-
-			failures := validator.GetFailures(results)
-			Expect(failures).To(BeEmpty())
-		})
-	})
-
-	Describe("GetWarnings", func() {
-		It("should return only warning validation results", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed, Requirement: "Test1"},
-				{Status: system.ValidationFailed, Requirement: "Test2"},
-				{Status: system.ValidationWarning, Requirement: "Test3"},
-				{Status: system.ValidationWarning, Requirement: "Test4"},
-			}
-
-			warnings := validator.GetWarnings(results)
-			Expect(warnings).To(HaveLen(2))
-			Expect(warnings[0].Requirement).To(Equal("Test3"))
-			Expect(warnings[1].Requirement).To(Equal("Test4"))
-		})
-
-		It("should return empty slice when no warnings", func() {
-			results := []system.ValidationResult{
-				{Status: system.ValidationPassed},
-				{Status: system.ValidationFailed},
-			}
-
-			warnings := validator.GetWarnings(results)
-			Expect(warnings).To(BeEmpty())
 		})
 	})
 

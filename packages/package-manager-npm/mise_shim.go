@@ -50,7 +50,7 @@ func userHasMiseNPM(ctx context.Context, user *sdk.UserIdentity) bool {
 }
 
 func sameDir(a, b string) bool {
-	left, err := os.Stat(a)
+	left, err := os.Stat(a) // #nosec G703 -- only compares two folders
 	if err != nil {
 		return false
 	}
@@ -106,7 +106,7 @@ func probeMiseShim(ctx context.Context, path, name string, settings NPMSettings,
 func checkNodeShim(ctx context.Context, settings NPMSettings) error {
 	node, err := exec.LookPath("node")
 	if err != nil || !isMiseShimDir(filepath.Dir(node)) {
-		return nil
+		return nil //nolint:nilerr // npm may bring its own node, and reports a missing one
 	}
 	// Keep a working mise npm ahead of the system npm.
 	npm, _ := exec.LookPath("npm")

@@ -32,6 +32,9 @@ func loadCommandCatalog(cmd *cobra.Command, settings config.CrossPlatformSetting
 	if err := config.RefreshCatalog(cmd.Context(), settings); err != nil {
 		return err
 	}
+	if viper.GetBool("quiet") {
+		return nil
+	}
 	result := settings.Catalog
 	verbose := viper.GetBool("verbose")
 	fallback := result.Source == "cache (stale)" || result.Source == "bundled"

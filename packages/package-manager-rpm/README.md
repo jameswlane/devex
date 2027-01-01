@@ -46,6 +46,8 @@ Package arguments that are empty or start with `-` are rejected before any nativ
 
 Remote URLs are rejected because this low-level plugin does not download or verify artifacts. Download and verify the RPM yourself, then pass the local file, or use the dnf or zypper plugin, which can install URLs. If RPM reports `Failed dependencies`, install dependencies with dnf or zypper instead (for example, `dnf install ./file.rpm`); RPM's native diagnostic is preserved.
 
+RPM 6 can refuse unsigned packages, and Fedora 45 does so by default: `package example does not verify: no signature`. Install a signed package, and import its publisher's key first with `sudo rpmkeys --import <key>`. The plugin does not turn the check off.
+
 For `is-installed`, a native `package <name> is not installed` answer produces a per-item `not_installed` result (which `devex plugin run` exits nonzero on). Missing RPM executables, database failures, cancellation, and other native errors remain query failures rather than being treated as absence.
 
 ## 🚀 Platform Support

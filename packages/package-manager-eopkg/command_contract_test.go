@@ -72,7 +72,7 @@ var _ = Describe("EOPKG command contracts", func() {
 	})
 
 	It("has a contract for every advertised command", func() {
-		covered := []string{sdk.CommandEnsureInstalled, sdk.CommandIsInstalled}
+		covered := append(make([]string, 0, 2+len(contracts)), sdk.CommandEnsureInstalled, sdk.CommandIsInstalled)
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

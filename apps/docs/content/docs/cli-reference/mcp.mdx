@@ -39,11 +39,11 @@ args = ["mcp", "serve"]
 
 | Tool | Arguments | Returns |
 | --- | --- | --- |
-| `list_apps` | `kind` (`available` default, `installed`, `categories`), `category`, `search`, `method`, `recommended`, `limit` (default 50, at most 200) | Matching applications or categories, `total`, and `truncated` when more matched than `limit` |
+| `list_apps` | `kind` (`available` default, `installed`, `categories`), `category`, `search`, `method`, `recommended`, `limit` (default 50, at most 200) | Matching applications or categories, `total`, `truncated` when more matched than `limit`, and `warnings` for available apps skipped for unknown platforms |
 | `detect_platform` | none | OS, distribution, desktop environment, version, architecture and package managers |
 | `get_status` | `apps` (names), `category` | Applications from DevEx's installation records. The server does not probe the system, so `status` is `unknown`; use `devex status` to check installed state |
 | `validate_config` | `strict` | Validation diagnostics for configuration directories and the `applications` list in `config.yaml`, with `plugin_schemas_checked` always `false`. Never runs plugins or fixes anything; run `devex config validate` to check plugin sections |
-| `plan_install` | `apps`, `categories` (configured defaults when both are empty), `channel` | The install plan: methods, plugins, dependencies, dependency order and warnings. Nothing is executed |
+| `plan_install` | `apps`, `categories` (configured defaults when both are empty), `channel` | The install plan: methods, plugins, dependencies, dependency order and warnings (including notices for applications removed from the active configuration file's `applications:` list when both `apps` and `categories` are empty; see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)). Nothing is executed |
 
 Every tool publishes JSON input and output schemas, and returns structured results. Requests can name at most 100 applications or categories, and free-text fields are limited to 200 characters.
 
@@ -60,14 +60,14 @@ Errors are tool errors whose text starts with a stable category: `invalid_reques
 | Tool | Arguments | Returns |
 | --- | --- | --- |
 | `prepare_install` | `apps`, `categories` (at least one) | The install plan, a `plan_id`, a `digest`, `expires_at` and what is not included. Nothing is installed |
-| `install_apps` | `plan_id`, `digest` | `result` (`completed`, `partial_failure`, `failed`, `cancelled`) and an outcome for every planned application (`installed`, `skipped`, `failed`, `not_run`, `cancelled`) |
-| `prepare_uninstall` | `apps` (at least one, DevEx-tracked), `remove_config`, `remove_data` | The uninstall plan: for each application its method, the (redacted) uninstall command, `privileges`, `unknown_effects`, whether configuration and data are kept or removed, the `config_files` undone (putting the original back in place, or deleting the copy if there was none), the redacted `shell_entries` (startup lines and `PATH` directories removed with `remove_config`), the `data_paths` deleted, and a `definition` digest |
+| `install_apps` | `plan_id`, `digest` | `result` (`completed`, `partial_failure`, `failed`, `cancelled`) and an outcome for every planned application (`installed`, `skipped`, `failed`, `not_run`, `cancelled`). An already-installed DevEx application whose `config_files`, `shell_init`, or `path` entries were updated reports `installed`, or `skipped` when nothing changed |
+| `prepare_uninstall` | `apps` (at least one, DevEx-tracked), `remove_config`, `remove_data` | The uninstall plan: for each application its method, the (redacted) uninstall command, `privileges`, `unknown_effects`, whether configuration and data are kept or removed, the `config_files` undone (putting the original back in place, or deleting the copy if there was none), the redacted `shell_entries` (startup lines and `PATH` directories that are still in the startup files, removed with `remove_config` unless another installed application needs them), the `data_paths` deleted, and a `definition` digest |
 | `uninstall_apps` | `plan_id`, `digest` | The same result and outcomes (`removed`, `failed`, ...) |
 
 **The trust boundary is the plan.** Show the prepared plan to the user and get their approval before calling `install_apps` or `uninstall_apps`. A tool annotation or a client-side "yes" does not authorize anything; the server checks the confirmation itself:
 
 - A plan can be used once, expires after 10 minutes, and belongs to one operation.
-- The `digest` binds the resolved application definitions, local config and copy-hook source bytes, marker presence, effective command security and execution policy, and plugin trust. Execution uses the verified snapshot; changed local inputs are refused before copying or running post-install hooks.
+- The `digest` binds the resolved application definitions, local config and copy-hook source bytes, marker presence, effective command security and execution policy, and plugin trust, plus `already_installed` and `installed_changes` for already-installed DevEx applications (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). Execution uses the verified snapshot; changed local inputs or changed `installed_changes` are refused before copying or running post-install hooks.
 - The `digest` must match. The server recomputes it from the current execution inputs and platform and rejects the plan if anything changed since it was prepared.
 - Uninstalls bind each application's full resolved definition, its tracking record and its managed-file record. Right before removing an application, DevEx resolves it again and refuses it, without any effect, if it is no longer tracked or anything differs, then runs exactly the definition it checked.
 - Only applications DevEx tracks can be uninstalled. Software installed some other way is refused even when the catalog knows it.

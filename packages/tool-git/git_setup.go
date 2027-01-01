@@ -188,7 +188,7 @@ func (p *GitPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, ite
 				result.Status = sdk.StatusFailed
 				result.Error = err.Error()
 				result.Data, _ = json.Marshal(report)
-				return []sdk.Result{result}, nil
+				return []sdk.Result{result}, nil //nolint:nilerr // the result carries the error
 			}
 		}
 		add("defaults")

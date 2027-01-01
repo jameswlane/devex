@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -200,11 +205,7 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 
 	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
 	var toInstall []string
-	itemChanged := make([]bool, len(items))
-	for idx, item := range items {
-		if item.requirementsFile() != "" {
-			itemChanged[idx] = true
-		}
+	for _, item := range items {
 		for _, pkg := range item.effectivePackages() {
 			installed, err := p.isPackageInstalled(ctx, pkg)
 			if err != nil {
@@ -212,37 +213,28 @@ func (p *PipPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 			}
 			if !installed || upgradeMode {
 				toInstall = append(toInstall, pkg)
-				itemChanged[idx] = true
 			}
 		}
 	}
 
-	if len(toInstall) > 0 || len(targets.files) > 0 {
-		cmdArgs := pipInstallArgs(userMode, upgradeMode, toInstall, targets.files)
-		if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
-			return nil, err
-		}
-	}
-
-	if len(items) == 0 {
-		return pipResults(nil, targets.files, sdk.StatusInstalled, "installed"), nil
-	}
-	results := make([]sdk.Result, 0, len(items))
-	for idx, item := range items {
-		if !itemChanged[idx] {
+	if len(toInstall) == 0 && len(targets.files) == 0 {
+		results := make([]sdk.Result, 0, len(items))
+		for _, item := range items {
 			results = append(results, sdk.Result{
 				Item:   item.itemID(),
 				Status: sdk.StatusAlreadyInstalled,
 			})
-			continue
 		}
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: itemChanges(item, "installed"),
-		})
+		return results, nil
 	}
-	return results, nil
+
+	useSudo := needsSudo(cc, userMode, "pip")
+	cmdArgs := pipInstallArgs(userMode, upgradeMode, toInstall, targets.files)
+	before, after, err := runPipWithSnapshot(ctx, cc, useSudo, cmdArgs...)
+	if err != nil {
+		return nil, err
+	}
+	return diffPipResults("install", items, targets.files, before, after), nil
 }
 
 // handleInstall installs Python packages.
@@ -288,12 +280,13 @@ func (p *PipPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	userMode, upgradeMode := resolvePipInstallFlags(cc, items, settings)
+	useSudo := needsSudo(cc, userMode, "pip")
 	cmdArgs := pipInstallArgs(userMode, upgradeMode, targets.packages, targets.files)
-	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
+	before, after, err := runPipWithSnapshot(ctx, cc, useSudo, cmdArgs...)
+	if err != nil {
 		return nil, err
 	}
-
-	return pipResults(items, targets.files, sdk.StatusInstalled, "installed"), nil
+	return diffPipResults("install", items, targets.files, before, after), nil
 }
 
 // handleUninstall removes Python packages.
@@ -335,12 +328,13 @@ func (p *PipPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
+	useSudo := needsSudo(cc, userMode, "pip")
 	cmdArgs := appendPipTargets([]string{"uninstall", "-y"}, targets.packages, targets.files)
-	if err := execPip(ctx, cc, needsSudo(cc, userMode, "pip"), cmdArgs...); err != nil {
+	before, after, err := runPipWithSnapshot(ctx, cc, useSudo, cmdArgs...)
+	if err != nil {
 		return nil, err
 	}
-
-	return pipResults(items, targets.files, sdk.StatusRemoved, "removed"), nil
+	return diffPipResults("uninstall", items, targets.files, before, after), nil
 }
 
 // handleUpdate updates pip and Python packages.
@@ -374,6 +368,12 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 
 	userMode, _ := resolvePipInstallFlags(cc, items, settings)
 	useSudo := needsSudo(cc, userMode, "pip")
+
+	before, err := listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list installed packages before pip upgrade: %w", err)
+	}
+
 	p.logger.Printf("Updating pip...\n")
 	pipResult := sdk.Result{Item: "pip", Status: sdk.StatusUpgraded}
 	pipErr := execPip(ctx, cc, useSudo, "install", "--upgrade", "pip")
@@ -385,7 +385,8 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if settings.All {
 		p.logger.Printf("Updating all installed packages...\n")
 		results, err := p.updateAllPackages(ctx, cc, useSudo)
-		return append([]sdk.Result{pipResult}, results...), errors.Join(pipErr, err)
+		results, checkErr := checkUpgrades(ctx, useSudo, append([]sdk.Result{pipResult}, results...), before)
+		return results, errors.Join(pipErr, err, checkErr)
 	}
 
 	if !targets.empty() {
@@ -402,14 +403,60 @@ func (p *PipPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		if err := execPip(ctx, cc, useSudo, cmdArgs...); err != nil {
 			return nil, err
 		}
-		return pipResults(items, targets.files, sdk.StatusUpgraded, "upgraded"), nil
+		after, err := listInstalledPackages(ctx, useSudo)
+		if err != nil {
+			return nil, fmt.Errorf("pip upgrade ran, but installed packages could not be checked: %w", err)
+		}
+		return diffPipResults("upgrade", items, targets.files, before, after), nil
 	}
 
-	if pipErr != nil {
-		return []sdk.Result{pipResult}, pipErr
+	results, checkErr := checkUpgrades(ctx, useSudo, []sdk.Result{pipResult}, before)
+	if err := errors.Join(pipErr, checkErr); err != nil {
+		return results, err
 	}
-	p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
-	return []sdk.Result{pipResult}, nil
+	if results[0].Status == sdk.StatusAlreadyInstalled {
+		p.logger.Printf("Pip is up to date. Use --all flag to update all installed packages.\n")
+	} else {
+		p.logger.Printf("Pip updated. Use --all flag to update all installed packages.\n")
+	}
+	return results, nil
+}
+
+// checkUpgrades corrects results that claim an upgrade: pip also succeeds when
+// it changes nothing. It adds a result for each other package that changed, such
+// as a new dependency.
+func checkUpgrades(ctx context.Context, useSudo bool, results []sdk.Result, before map[string]installedPackage) ([]sdk.Result, error) {
+	if !slices.ContainsFunc(results, func(r sdk.Result) bool { return r.Status == sdk.StatusUpgraded }) {
+		return results, nil
+	}
+	after, err := listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		err = fmt.Errorf("pip upgrade ran, but installed packages could not be checked: %w", err)
+	}
+	named := make(map[string]bool, len(results))
+	for i, result := range results {
+		named[normalizePackageName(result.Item)] = true
+		if result.Status != sdk.StatusUpgraded {
+			continue
+		}
+		if err != nil {
+			results[i].Status, results[i].Error = sdk.StatusFailed, err.Error()
+			continue
+		}
+		if change, ok := packageDiffChange("upgrade", result.Item, before, after); ok {
+			results[i].Changes = []sdk.Change{change}
+		} else {
+			results[i].Status = sdk.StatusAlreadyInstalled
+		}
+	}
+	if err != nil {
+		return results, err
+	}
+	for _, change := range unexplainedPipChanges("upgrade", named, before, after) {
+		changes := []sdk.Change{change}
+		results = append(results, sdk.Result{Item: change.Name, Status: diffItemStatus("upgrade", changes), Changes: changes})
+	}
+	return results, nil
 }
 
 // handleSearch searches for Python packages.
@@ -708,6 +755,249 @@ func (p *PipPlugin) updateAllPackages(ctx context.Context, cc *sdk.CommandContex
 		p.logger.Printf("All packages are up to date\n")
 	}
 	return results, errors.Join(failures...)
+}
+
+// installedPackage is the copy of a package that Python uses. When pip removes
+// it, another copy can take its place, such as the distribution's, so the
+// location counts too.
+type installedPackage struct {
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	Location string `json:"location"`
+}
+
+// listInstalledPackages queries pip list in the same interpreter and privilege
+// scope as the mutating command, keyed by PEP 503 name. Only -v adds locations.
+func listInstalledPackages(ctx context.Context, useSudo bool) (map[string]installedPackage, error) {
+	output, err := pipOutput(ctx, useSudo, "list", "-v", "--format=json")
+	if err != nil {
+		return nil, err
+	}
+	var entries []installedPackage
+	if err := json.Unmarshal([]byte(output), &entries); err != nil {
+		return nil, fmt.Errorf("failed to parse pip list output: %w", err)
+	}
+	installed := make(map[string]installedPackage, len(entries))
+	for _, entry := range entries {
+		if key := normalizePackageName(entry.Name); key != "" {
+			installed[key] = entry
+		}
+	}
+	return installed, nil
+}
+
+// runPipWithSnapshot lists installed packages before and after execPip.
+// If the before-list fails, pip is not run. If the after-list fails, the error
+// states that pip ran but its result could not be checked.
+func runPipWithSnapshot(ctx context.Context, cc *sdk.CommandContext, useSudo bool, args ...string) (before, after map[string]installedPackage, err error) {
+	before, err = listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list installed packages before pip %s: %w", args[0], err)
+	}
+	if err := execPip(ctx, cc, useSudo, args...); err != nil {
+		return nil, nil, err
+	}
+	after, err = listInstalledPackages(ctx, useSudo)
+	if err != nil {
+		return nil, nil, fmt.Errorf("pip %s ran, but installed packages could not be checked: %w", args[0], err)
+	}
+	return before, after, nil
+}
+
+// diffPipResults builds per-item results from before/after pip list snapshots.
+// Named items use their own normalized package names. Requirements-file items
+// report the packages that the file names, and the changes that neither a file
+// nor a named item explains. A file from the settings gets its own result.
+func diffPipResults(op string, items []PipItem, files []string, before, after map[string]installedPackage) []sdk.Result {
+	items = slices.Clone(items)
+	for _, file := range files {
+		if !slices.ContainsFunc(items, func(item PipItem) bool {
+			return item.requirementsFile() != "" && filepath.Clean(item.requirementsFile()) == filepath.Clean(file)
+		}) {
+			items = append(items, PipItem{Requirements: file})
+		}
+	}
+
+	explained := make(map[string]bool)
+	for _, item := range items {
+		for _, pkg := range item.effectivePackages() {
+			explained[normalizePackageName(pkg)] = true
+		}
+	}
+	// handleUpgrade updates pip itself in a separate step.
+	separate := map[string]bool{"pip": op == "upgrade" && !explained["pip"]}
+
+	fileChanges := changesByFile(unexplainedPipChanges(op, separate, before, after), explained, files)
+	results := make([]sdk.Result, 0, len(items))
+	for _, item := range items {
+		var changes []sdk.Change
+		for _, pkg := range item.effectivePackages() {
+			if change, ok := packageDiffChange(op, pkg, before, after); ok {
+				changes = append(changes, change)
+			}
+		}
+		if file := item.requirementsFile(); file != "" {
+			changes = append(changes, fileChanges[filepath.Clean(file)]...)
+		}
+		results = append(results, sdk.Result{
+			Item:    item.itemID(),
+			Status:  diffItemStatus(op, changes),
+			Changes: changes,
+		})
+	}
+	return results
+}
+
+var (
+	// requirementName matches the package name that starts a requirements line.
+	requirementName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*`)
+	// requirementInclude matches a line that reads another requirements file.
+	requirementInclude = regexp.MustCompile(`^(?:-r|--requirement)[ \t=]*(\S+)`)
+)
+
+// readRequirements collects the names in a requirements file and the files it
+// includes. It reports whether the file asks pip for anything at all.
+func readRequirements(file string, names map[string]bool, seen map[string]bool) bool {
+	file = filepath.Clean(file)
+	if seen[file] {
+		return false
+	}
+	seen[file] = true
+	text, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
+	if err != nil {
+		// pip could read it, so it can be the source of any change.
+		return true
+	}
+	asks := false
+	for line := range strings.Lines(string(text)) {
+		line = strings.TrimSpace(line)
+		if include := requirementInclude.FindStringSubmatch(line); include != nil {
+			if !filepath.IsAbs(include[1]) {
+				include[1] = filepath.Join(filepath.Dir(file), include[1])
+			}
+			asks = readRequirements(include[1], names, seen) || asks
+			continue
+		}
+		if line != "" && !strings.HasPrefix(line, "#") {
+			asks = true
+			names[normalizePackageName(requirementName.FindString(line))] = true
+		}
+	}
+	return asks
+}
+
+// changesByFile gives each requirements file the changes of the packages it
+// names. pip does not say which file brought in any other package, such as a
+// dependency, so every file that asks for something gets those, unless an item
+// named the package.
+func changesByFile(changes []sdk.Change, explained map[string]bool, files []string) map[string][]sdk.Change {
+	named := make(map[string][]string, len(files))
+	var asking []string
+	for _, file := range files {
+		names := make(map[string]bool)
+		if readRequirements(file, names, make(map[string]bool)) {
+			asking = append(asking, file)
+		}
+		for name := range names {
+			named[name] = append(named[name], file)
+		}
+	}
+	if len(asking) == 0 {
+		asking = files
+	}
+	result := make(map[string][]sdk.Change, len(files))
+	for _, change := range changes {
+		name := normalizePackageName(change.Name)
+		owners := named[name]
+		if len(owners) == 0 && !explained[name] {
+			owners = asking
+		}
+		for _, file := range owners {
+			file = filepath.Clean(file)
+			result[file] = append(result[file], change)
+		}
+	}
+	return result
+}
+
+func packageDiffChange(op, pkg string, before, after map[string]installedPackage) (sdk.Change, bool) {
+	norm := normalizePackageName(pkg)
+	beforePkg, had := before[norm]
+	afterPkg, has := after[norm]
+	switch op {
+	case "uninstall":
+		if had && beforePkg != afterPkg {
+			return sdk.Change{Kind: "package", Action: "removed", Name: pkg}, true
+		}
+	case "install":
+		if has && beforePkg != afterPkg {
+			return sdk.Change{Kind: "package", Action: "installed", Name: pkg, Version: afterPkg.Version}, true
+		}
+	case "upgrade":
+		if !had && has {
+			return sdk.Change{Kind: "package", Action: "installed", Name: pkg, Version: afterPkg.Version}, true
+		}
+		if had && has && beforePkg.Version != afterPkg.Version {
+			return sdk.Change{Kind: "package", Action: "upgraded", Name: pkg, Version: afterPkg.Version}, true
+		}
+	}
+	return sdk.Change{}, false
+}
+
+func unexplainedPipChanges(op string, explained map[string]bool, before, after map[string]installedPackage) []sdk.Change {
+	var changes []sdk.Change
+	if op == "uninstall" {
+		for norm, pkg := range before {
+			if explained[norm] {
+				continue
+			}
+			if after[norm] != pkg {
+				changes = append(changes, sdk.Change{Kind: "package", Action: "removed", Name: pkg.Name})
+			}
+		}
+	} else {
+		for norm, afterPkg := range after {
+			if explained[norm] {
+				continue
+			}
+			beforePkg, had := before[norm]
+			if !had {
+				changes = append(changes, sdk.Change{Kind: "package", Action: "installed", Name: afterPkg.Name, Version: afterPkg.Version})
+			} else if beforePkg.Version != afterPkg.Version || (op == "install" && beforePkg != afterPkg) {
+				action := "installed"
+				if op == "upgrade" {
+					action = "upgraded"
+				}
+				changes = append(changes, sdk.Change{Kind: "package", Action: action, Name: afterPkg.Name, Version: afterPkg.Version})
+			}
+		}
+	}
+	slices.SortFunc(changes, func(a, b sdk.Change) int {
+		return cmp.Compare(normalizePackageName(a.Name), normalizePackageName(b.Name))
+	})
+	return changes
+}
+
+func diffItemStatus(op string, changes []sdk.Change) sdk.ResultStatus {
+	if len(changes) == 0 {
+		if op == "uninstall" {
+			return sdk.StatusNotInstalled
+		}
+		return sdk.StatusAlreadyInstalled
+	}
+	switch op {
+	case "uninstall":
+		return sdk.StatusRemoved
+	case "upgrade":
+		for _, c := range changes {
+			if c.Action == "upgraded" {
+				return sdk.StatusUpgraded
+			}
+		}
+		return sdk.StatusInstalled
+	default:
+		return sdk.StatusInstalled
+	}
 }
 
 // pipOutput reads pip's output with the privilege of the change it prepares.

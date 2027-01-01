@@ -79,5 +79,5 @@ func recordAddedEntries(item, before string) error {
 	if err := os.MkdirAll(filepath.Dir(record), 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(record, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return os.WriteFile(record, []byte(strings.Join(lines, "\n")+"\n"), 0o600) // #nosec G703 -- DevEx's own record file, named after the validated item
 }

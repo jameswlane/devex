@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"path/filepath"
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
@@ -36,7 +37,7 @@ var _ = Describe("Catalog opt-ins", func() {
 			GinkgoT().Setenv(key, filepath.Join(home, key))
 		}
 		GinkgoT().Setenv("DEVEX_PLUGIN_REGISTRY_URL", "http://127.0.0.1:1")
-		settings, err := config.LoadCrossPlatformSettings(home)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		settings.Catalog = &catalog.Result{}
 		root := NewRootCmd("test", mocks.NewMockRepository(), settings)

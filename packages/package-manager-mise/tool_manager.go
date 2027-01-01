@@ -853,7 +853,7 @@ func parseMiseVersion(output string) ([3]int, bool) {
 func (m *MisePlugin) checkAllSourcesMise(ctx context.Context, settings MiseSettings) error {
 	output, err := m.runMiseOutput(ctx, settings, nil, "--version")
 	if err != nil {
-		return nil
+		return nil //nolint:nilerr // the ls call that follows reports a real failure
 	}
 	version, ok := parseMiseVersion(output)
 	if !ok || slices.Compare(version[:], minAllSourcesMise[:]) >= 0 {

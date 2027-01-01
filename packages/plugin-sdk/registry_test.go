@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"runtime"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-
-	"github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Registry Client", func() {
@@ -200,49 +198,6 @@ var _ = Describe("Registry Client", func() {
 		})
 	})
 
-	Describe("GetPlugin", func() {
-		It("should get plugin information", func() {
-			plugin, err := client.GetPlugin(ctx, "test-plugin")
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugin).ToNot(BeNil())
-			Expect(plugin.Name).To(Equal("test-plugin"))
-		})
-
-		It("should handle non-existent plugins", func() {
-			plugin, err := client.GetPlugin(ctx, "nonexistent-plugin")
-			Expect(err).To(HaveOccurred())
-			Expect(plugin).To(BeNil())
-		})
-
-		It("should validate plugin names", func() {
-			testCases := []struct {
-				name        string
-				shouldError bool
-				description string
-			}{
-				{"", true, "empty name"},
-				{"valid-plugin", false, "valid name"},
-				{"plugin_with_underscore", false, "name with underscore"},
-				{"plugin-with-dash", false, "name with dash"},
-				{"plugin123", false, "name with numbers"},
-				{"Plugin", false, "name with capital letter"},
-				{"../invalid", true, "name with path traversal"},
-				{"plugin/invalid", true, "name with slash"},
-				{"plugin with spaces", true, "name with spaces"},
-			}
-
-			for _, tc := range testCases {
-				By(fmt.Sprintf("validating %s", tc.description))
-				_, err := client.GetPlugin(ctx, tc.name)
-				if tc.shouldError && tc.name != "valid-plugin" {
-					// We expect an error for invalid names, but the server might return different errors
-					// so we just check that some error occurred
-					Expect(err).To(HaveOccurred(), fmt.Sprintf("Expected error for %s", tc.description))
-				}
-			}
-		})
-	})
-
 	Describe("Simple API", func() {
 		It("should handle requests without authentication", func() {
 			// Test that the simplified API works without authentication headers
@@ -333,148 +288,4 @@ var _ = Describe("Registry Client", func() {
 		})
 	})
 
-	Describe("SearchPlugins", func() {
-		BeforeEach(func() {
-			server.Close()
-			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v1/registry":
-					w.Header().Set("Content-Type", "application/json")
-					w.WriteHeader(http.StatusOK)
-					_, _ = fmt.Fprint(w, `{
-						"base_url": "https://registry.example.com",
-						"version": "1.0",
-						"last_updated": "2023-01-01T00:00:00Z",
-						"plugins": {
-							"git-helper": {
-								"name": "git-helper",
-								"description": "Git workflow helper tool",
-								"tags": ["git", "development", "tool"]
-							},
-							"docker-manager": {
-								"name": "docker-manager",
-								"description": "Docker container management utility",
-								"tags": ["docker", "containers", "tool"]
-							},
-							"code-formatter": {
-								"name": "code-formatter",
-								"description": "Code formatting and linting tool",
-								"tags": ["formatting", "development", "utility"]
-							}
-						}
-					}`)
-				default:
-					w.WriteHeader(http.StatusNotFound)
-				}
-			}))
-
-			config := sdk.RegistryConfig{
-				BaseURL: server.URL,
-				Timeout: 30 * time.Second,
-				Logger:  NewSilentLogger(),
-			}
-			var err error
-			client, err = sdk.NewRegistryClient(config)
-			Expect(err).ToNot(HaveOccurred())
-		})
-
-		It("should search plugins by name", func() {
-			plugins, err := client.SearchPlugins(ctx, "git", nil, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(1))
-			Expect(plugins[0].Name).To(Equal("git-helper"))
-		})
-
-		It("should search plugins by description", func() {
-			plugins, err := client.SearchPlugins(ctx, "docker", nil, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(1))
-			Expect(plugins[0].Name).To(Equal("docker-manager"))
-		})
-
-		It("should search plugins by tags", func() {
-			plugins, err := client.SearchPlugins(ctx, "", []string{"development"}, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(2))
-
-			names := []string{plugins[0].Name, plugins[1].Name}
-			Expect(names).To(ContainElement("git-helper"))
-			Expect(names).To(ContainElement("code-formatter"))
-		})
-
-		It("should return empty results for no matches", func() {
-			plugins, err := client.SearchPlugins(ctx, "nonexistent", nil, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(BeEmpty())
-		})
-
-		It("should respect search limit", func() {
-			plugins, err := client.SearchPlugins(ctx, "", []string{"tool"}, 1)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(1))
-		})
-
-		It("should handle case insensitive search", func() {
-			plugins, err := client.SearchPlugins(ctx, "GIT", nil, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(1))
-			Expect(plugins[0].Name).To(Equal("git-helper"))
-		})
-
-		It("should combine query and tag filters", func() {
-			plugins, err := client.SearchPlugins(ctx, "helper", []string{"development"}, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(1))
-			Expect(plugins[0].Name).To(Equal("git-helper"))
-		})
-
-		It("should handle empty query with no tags", func() {
-			plugins, err := client.SearchPlugins(ctx, "", nil, 0)
-			Expect(err).ToNot(HaveOccurred())
-			Expect(plugins).To(HaveLen(3))
-		})
-	})
-})
-
-var _ = Describe("Secure Downloader", func() {
-	var (
-		server  *httptest.Server
-		tempDir string
-	)
-
-	BeforeEach(func() {
-		var err error
-		tempDir, err = os.MkdirTemp("", "secure-downloader-test-*")
-		Expect(err).ToNot(HaveOccurred())
-
-		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/secure-file":
-				w.Header().Set("Content-Type", "application/octet-stream")
-				w.WriteHeader(http.StatusOK)
-				_, _ = fmt.Fprint(w, "secure file content")
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-	})
-
-	AfterEach(func() {
-		if server != nil {
-			server.Close()
-		}
-		if tempDir != "" {
-			_ = os.RemoveAll(tempDir)
-		}
-	})
-
-	It("should create a registry downloader", func() {
-		registryConfig := sdk.RegistryConfig{
-			BaseURL: server.URL,
-		}
-		downloaderConfig := sdk.DownloaderConfig{}
-		downloader, err := sdk.NewRegistryDownloader(downloaderConfig, registryConfig)
-		Expect(err).ToNot(HaveOccurred())
-		Expect(downloader).ToNot(BeNil())
-	})
 })

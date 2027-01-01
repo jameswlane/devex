@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -74,6 +75,7 @@ var _ = Describe("RPM command contracts", func() {
 		Expect(info.SupportsDescribe).To(BeTrue())
 
 		covered := []string{sdk.CommandEnsureInstalled}
+		covered = slices.Grow(covered, len(contracts)+len(unsupported))
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

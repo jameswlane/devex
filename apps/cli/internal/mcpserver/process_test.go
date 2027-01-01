@@ -21,7 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
-	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -93,9 +93,9 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
 		}
-		Expect(names).To(ConsistOf(mcpserver.ReadOnlyTools))
+		Expect(names).To(ConsistOf(readOnlyTools))
 
-		for _, name := range mcpserver.ReadOnlyTools {
+		for _, name := range readOnlyTools {
 			arguments := map[string]any{}
 			if name == "plan_install" {
 				// bat is bundled for every platform, so the plan works on any host.
@@ -194,7 +194,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 		for _, tool := range tools.Tools {
 			names = append(names, tool.Name)
 		}
-		Expect(names).To(ContainElements(mcpserver.MutatingTools))
+		Expect(names).To(ContainElements(mutatingTools))
 
 		// Preparing only plans; nothing is installed.
 		// bat is bundled for every platform, so the plan works on any host.
@@ -207,7 +207,7 @@ var _ = Describe("devex mcp serve process", Ordered, Label("process"), func() {
 	// trackCurlpipe records a DevEx-tracked curlpipe application "canary"
 	// whose uninstall command is command, in the datastore under home.
 	trackCurlpipe := func(ctx SpecContext, home, command string) {
-		dirs := devexpaths.ForPlatform(runtime.GOOS, home, func(key string) string {
+		dirs := sdk.ResolvePathsFor(runtime.GOOS, home, func(key string) string {
 			if key == "HOME" {
 				return home
 			}

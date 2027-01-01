@@ -163,7 +163,7 @@ func (bm *BackupManager) createConfigBackup(ctx context.Context, backupFile stri
 	}
 	// Store symlink targets and duplicate shared inodes as regular file data.
 	args := append([]string{"czf", temporaryName, "-C", homeDir, "--dereference", "--hard-dereference"}, members...)
-	cmd := exec.CommandContext(ctx, "tar", args...)
+	cmd := exec.CommandContext(ctx, "tar", args...) // #nosec G702 -- no shell runs, and every member is a relative path from backupMembers
 	if err := cmd.Run(); err != nil {
 		return err
 	}
@@ -467,6 +467,7 @@ func walkBackup(backupFile string, visit func(*tar.Header, io.Reader) error) err
 		return err
 	}
 	defer func() { _ = spool.Close(); _ = os.Remove(spool.Name()) }()
+	//nolint:gosec // G110: the user's own backup, unpacked to disk by design
 	if _, err := io.Copy(spool, compressed); err != nil {
 		return fmt.Errorf("invalid gzip archive: %w", err)
 	}

@@ -3,33 +3,31 @@ package agentapi
 
 import (
 	"context"
+	"fmt"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-type Severity = config.Severity
-type Category = config.Category
 type Diagnostic = config.Diagnostic
 type ValidationResult = config.ValidationResult
 
 const (
-	SeverityError                = config.SeverityError
-	SeverityWarning              = config.SeverityWarning
-	SeverityInfo                 = config.SeverityInfo
-	CategoryFileMissing          = config.CategoryFileMissing
-	CategoryFileInvalidYAML      = config.CategoryFileInvalidYAML
-	CategorySchema               = config.CategorySchema
-	CategoryInstallMethodUnknown = config.CategoryInstallMethodUnknown
-	CategoryProviderUnchecked    = config.CategoryProviderUnchecked
-	CategoryDependencyCycle      = config.CategoryDependencyCycle
-	CategoryDependencyNative     = config.CategoryDependencyNative
-	CategoryPluginSchema         = config.CategoryPluginSchema
-	CategoryPluginUnvalidated    = config.CategoryPluginUnvalidated
+	SeverityError             = config.SeverityError
+	SeverityWarning           = config.SeverityWarning
+	SeverityInfo              = config.SeverityInfo
+	CategorySchema            = config.CategorySchema
+	CategoryProviderUnchecked = config.CategoryProviderUnchecked
+	CategoryDependencyNative  = config.CategoryDependencyNative
+	CategoryPluginSchema      = config.CategoryPluginSchema
+	CategoryPluginUnvalidated = config.CategoryPluginUnvalidated
 )
 
 // ValidateConfig validates loaded settings: the configuration directories, with
@@ -92,6 +90,9 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 	if err != nil {
 		return result, err
 	}
+	for _, warning := range IgnoredSections(settings) {
+		result.Add(warning)
+	}
 	for _, listErr := range listErrs {
 		if err := AddApplicationsError(ctx, &result, listErr); err != nil {
 			return result, err
@@ -135,4 +136,47 @@ func configFileName() string {
 		return file
 	}
 	return "config.yaml"
+}
+
+// IgnoredSections reports settings read only from the configuration tiers.
+// Check file keys, never environment overrides or the contents of a block.
+func IgnoredSections(settings config.CrossPlatformSettings) []Diagnostic {
+	file := viper.ConfigFileUsed()
+	if file == "" {
+		return nil
+	}
+	dir := settings.GetUserConfigDir()
+	keys := viper.AllKeys()
+	var warnings []Diagnostic
+	for _, section := range []struct{ key, file string }{
+		{"plugins", "plugins.yaml"}, {"agents", "agents.yaml"},
+		{"git", "dotfiles.yaml"}, {"ssh", "dotfiles.yaml"},
+		{"terminal", "dotfiles.yaml"}, {"global_theme", "dotfiles.yaml"},
+		{"terminal_applications", "terminal.yaml"}, {"terminal_optional_applications", "terminal-optional.yaml"},
+		{"desktop_applications", "desktop.yaml"}, {"desktop_optional_applications", "desktop-optional.yaml"},
+		{"database_applications", "databases.yaml"}, {"programming_languages", "programming-languages.yaml"},
+		{"fonts", "fonts.yaml"}, {"shell", "shell.yaml"}, {"security", "security.yaml"},
+		{"gnome", "desktop/gnome/settings/settings.yaml"}, {"kde", "desktop/kde/settings/settings.yaml"},
+		{"macos", "desktop/macos/settings/settings.yaml"}, {"windows", "desktop/windows/settings/settings.yaml"},
+	} {
+		if !viper.InConfig(section.key) {
+			// InConfig misses null values. AllKeys also includes command flags,
+			// so confirm a bare key in the file before warning.
+			if !slices.Contains(keys, section.key) {
+				continue
+			}
+			if _, present := sectionNodeFromConfigFile(section.key); !present {
+				continue
+			}
+		}
+		path := filepath.Join(dir, filepath.FromSlash(section.file))
+		if section.key == "security" {
+			path = security.UserSecurityConfigPath(settings.HomeDir)
+		}
+		warnings = append(warnings, Diagnostic{
+			Severity: SeverityWarning, Category: CategorySchema, File: file, Field: section.key,
+			Message: fmt.Sprintf("The %q section is ignored in the CLI config file. Configure it in %s", section.key, path),
+		})
+	}
+	return warnings
 }

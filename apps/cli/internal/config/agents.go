@@ -90,12 +90,6 @@ func IsSupportedAgent(name string) bool {
 	return ok
 }
 
-// CapabilitiesForAgent returns the native field support matrix for agent.
-func CapabilitiesForAgent(agent string) (AgentCapabilities, bool) {
-	caps, ok := agentCapabilities[agent]
-	return caps, ok
-}
-
 // IsForbiddenAgentPreset reports whether value attempts to enable an
 // unsandboxed or skip-all-permissions mode.
 func IsForbiddenAgentPreset(value string) bool {

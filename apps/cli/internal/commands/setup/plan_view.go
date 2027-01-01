@@ -29,6 +29,9 @@ func (m *SetupModel) confirmationKeyHelp() string {
 	if m.selections.skipDefaultApps {
 		toggle = "include"
 	}
+	if m.selections.planChecking {
+		return fmt.Sprintf("Checking installation plan... Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+	}
 	return fmt.Sprintf("Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, Enter to start installation, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
 }
 
@@ -110,14 +113,28 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 			if warning := m.selections.checkWarnings[item.app.Name]; warning != "" {
 				line += " — " + errorStyle.Render(warning)
 			}
-			if m.installation.refusal(item.app.Name) != nil {
+			if err := m.installation.refusal(item.app.Name); err != nil {
 				refused++
-				lines = append(lines, line+errorStyle.Render(" — cannot install"))
+				msg := " — cannot install"
+				// An unattended run reports the reason with its result (#1563).
+				if reason := displayText(err.Error()); reason != "" && !m.git.automated {
+					msg += ": " + reason
+				}
+				lines = append(lines, line+errorStyle.Render(msg))
 				continue
 			}
 			if m.installation.deferredApps[item.app.Name] {
 				deferred++
-				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command"))
+				reason := m.installation.deferredReasons[item.app.Name]
+				if reason == "" {
+					reason = "needs another terminal"
+				}
+				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command ("+displayText(reason)+")"))
+				continue
+			}
+			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
+				lines = append(lines, line+noteStyle.Render(" — already installed"))
+				lines = append(lines, changes...)
 				continue
 			}
 			if m.selections.alreadyInstalled[item.app.Name] {
@@ -165,15 +182,46 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
+	if m.selections.planChecking {
+		summary.WriteString(noteStyle.Render("Checking installed applications and terminal requirements..."))
+		return b.String(), summary.String()
+	}
 	fmt.Fprintf(&summary, "Total: %d apps to install", toInstall)
-	if skipped := len(plan) - toInstall - blocked - deferred - refused; skipped > 0 {
+	skipped := len(plan) - toInstall - blocked - deferred - refused
+	if skipped > 0 {
 		fmt.Fprintf(&summary, ", %d already installed", skipped)
+	}
+	if deferred > 0 {
+		fmt.Fprintf(&summary, ", %d deferred", deferred)
+	}
+	if refused > 0 {
+		fmt.Fprintf(&summary, ", %d cannot install", refused)
 	}
 	if blocked > 0 {
 		fmt.Fprintf(&summary, ", %d channel error(s)", blocked)
 		summary.WriteString("\n" + errorStyle.Render("Resolve the channel error(s) above before starting installation."))
 	}
+	if note := allUnavailableNote(len(plan), toInstall, skipped, blocked, deferred, refused); note != "" {
+		summary.WriteString("\n" + noteStyle.Render(note))
+	}
 	return b.String(), summary.String()
+}
+
+func allUnavailableNote(total, toInstall, skipped, blocked, deferred, refused int) string {
+	if total == 0 || toInstall > 0 || blocked > 0 || (deferred == 0 && refused == 0) {
+		return ""
+	}
+	if skipped > 0 {
+		return "No remaining applications can be installed in this terminal."
+	}
+	switch {
+	case deferred > 0 && refused > 0:
+		return "Every application in this plan is refused or deferred to another terminal."
+	case refused > 0:
+		return "Every application in this plan is refused and cannot be installed."
+	default:
+		return "Every application in this plan is deferred to another terminal."
+	}
 }
 
 // gitIdentityLabel is the planned Git identity, or "" without one.

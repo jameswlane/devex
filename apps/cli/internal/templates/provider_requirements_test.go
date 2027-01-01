@@ -346,6 +346,8 @@ lifecycle:
 id: my-postgres
 name: My PostgreSQL
 version: 1.0.0
+inputs:
+  tool: {type: text, default: Docker}
 lifecycle:
   install:
     - id: docker-def
@@ -353,7 +355,7 @@ lifecycle:
       if: platform("darwin")
       app:
         definition:
-          name: Docker
+          name: "{{ inputs.tool }}"
           category: Development Tools
           install_method: apt
           packages: [docker-ce]

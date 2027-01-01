@@ -175,19 +175,19 @@ func main() {
 var (
 	transportFixtureOnce sync.Once
 	transportFixtureBin  string
-	transportFixtureErr  error
+	errTransportFixture  error
 )
 
 func buildTransportFixture() (string, error) {
 	transportFixtureOnce.Do(func() {
 		dir, err := os.MkdirTemp("", "devex-sdk-transport-fixture-*")
 		if err != nil {
-			transportFixtureErr = err
+			errTransportFixture = err
 			return
 		}
 		src := filepath.Join(dir, "main.go")
 		if err := os.WriteFile(src, []byte(transportFixtureSource), 0o600); err != nil {
-			transportFixtureErr = err
+			errTransportFixture = err
 			return
 		}
 		bin := filepath.Join(dir, "fixture")
@@ -196,12 +196,12 @@ func buildTransportFixture() (string, error) {
 		}
 		cmd := exec.Command("go", "build", "-o", bin, src)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			transportFixtureErr = fmt.Errorf("build transport fixture: %w: %s", err, strings.TrimSpace(string(out)))
+			errTransportFixture = fmt.Errorf("build transport fixture: %w: %s", err, strings.TrimSpace(string(out)))
 			return
 		}
 		transportFixtureBin = bin
 	})
-	return transportFixtureBin, transportFixtureErr
+	return transportFixtureBin, errTransportFixture
 }
 
 var _ = Describe("RunBinary output redaction boundary", func() {

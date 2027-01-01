@@ -9,14 +9,24 @@ import (
 
 // specifierPattern splits what validatePackageName accepts: a name, extras and
 // one version clause.
-var specifierPattern = regexp.MustCompile(`^([^\[=!~]+)(?:\[[^\]]*\])?(?:(==|!=|~=)(.*))?$`)
+var specifierPattern = regexp.MustCompile(`^([^\[=!~<>]+)(?:\[[^\]]*\])?(?:(==|!=|~=|>=|<=|>|<)(.*))?$`)
+
+// pep503Separator matches runs of PEP 503 separator characters.
+var pep503Separator = regexp.MustCompile(`[-_.]+`)
 
 func splitSpecifier(specifier string) (name, operator, version string) {
-	m := specifierPattern.FindStringSubmatch(specifier)
+	m := specifierPattern.FindStringSubmatch(strings.TrimSpace(specifier))
 	if m == nil {
 		return specifier, "", ""
 	}
-	return m[1], m[2], m[3]
+	return strings.TrimSpace(m[1]), m[2], strings.TrimSpace(m[3])
+}
+
+// normalizePackageName returns the PEP 503 normalized name for a package or
+// requirement specifier (lowercase, runs of '-', '_', '.' collapsed to '-').
+func normalizePackageName(specifier string) string {
+	name, _, _ := splitSpecifier(specifier)
+	return pep503Separator.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-")
 }
 
 // versionPattern reads a Python version (PEP 440) in any spelling pip accepts:
@@ -32,6 +42,8 @@ type pythonVersion struct {
 	epoch   int
 	suffix  []int // orders 1.0.dev1 < 1.0a1 < 1.0rc1 < 1.0 < 1.0.post1
 	local   string
+	pre     bool // a pre-release or development release
+	post    bool
 }
 
 func parsePythonVersion(s string) (pythonVersion, bool) {
@@ -61,6 +73,8 @@ func parsePythonVersion(s string) (pythonVersion, bool) {
 		epoch:  number(m[1]),
 		suffix: []int{pre, number(m[4]), post, dev},
 		local:  strings.NewReplacer("-", ".", "_", ".").Replace(m[10]),
+		pre:    m[3] != "" || m[8] != "",
+		post:   post >= 0,
 	}
 	for _, part := range strings.Split(m[2], ".") {
 		v.release = append(v.release, number(part))
@@ -90,13 +104,24 @@ func satisfies(installed, operator, wanted string) bool {
 	if !ok || !wantOK {
 		return operator == "==" && strings.EqualFold(installed, wanted)
 	}
-	switch equal := have.compare(want) == 0 && (want.local == "" || want.local == have.local); operator {
+	cmp := have.compare(want)
+	equal := cmp == 0 && (want.local == "" || want.local == have.local)
+	sameRelease := have.epoch == want.epoch && slices.Equal(have.release, want.release)
+	switch operator {
 	case "==":
 		return equal
 	case "!=":
 		return !equal
+	case ">=":
+		return cmp >= 0
+	case "<=":
+		return cmp <= 0
+	case ">": // >1.0 leaves out 1.0.post1
+		return cmp > 0 && (!have.post || want.post || !sameRelease)
+	case "<": // <1.0 leaves out 1.0rc1
+		return cmp < 0 && (!have.pre || want.pre || !sameRelease)
 	default: // ~=2.2 means 2.2 or later within 2.*
-		if want.parts < 2 || have.epoch != want.epoch || have.compare(want) < 0 {
+		if want.parts < 2 || have.epoch != want.epoch || cmp < 0 {
 			return false
 		}
 		for i := range want.parts - 1 {

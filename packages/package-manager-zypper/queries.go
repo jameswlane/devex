@@ -89,12 +89,12 @@ func securityUpdates(ctx context.Context, packageName string) ([]string, error) 
 	output, err := cmd.Output()
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 	affected, err := anyPatchFor(ctx, tableNames(string(output)), packageName)
 	if err != nil {
 		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
-		return issues, nil
+		return issues, nil //nolint:nilerr // the issue list reports the failure
 	}
 	if affected {
 		issues = append(issues, fmt.Sprintf("Security patches available for %s", packageName))

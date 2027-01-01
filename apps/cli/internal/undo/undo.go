@@ -253,8 +253,9 @@ func (um *UndoManager) UpdateOperation(operationID string) error {
 	return um.saveHistory(history)
 }
 
-// GetUndoableOperations returns recent operations that can be undone
-func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error) {
+// selectUndoable returns recent undoable operations in newest-first order
+// without computing dynamic risks.
+func (um *UndoManager) selectUndoable(limit int) ([]*UndoOperation, error) {
 	history, err := um.getHistory()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get history: %w", err)
@@ -263,7 +264,7 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	var undoable []*UndoOperation
 	for _, op := range history.Operations {
 		if op.undoable() {
-			undoable = append(undoable, withAgeRisk(op))
+			undoable = append(undoable, op)
 		}
 	}
 
@@ -278,6 +279,21 @@ func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error
 	}
 
 	return undoable, nil
+}
+
+// GetUndoableOperations returns recent operations that can be undone
+func (um *UndoManager) GetUndoableOperations(limit int) ([]*UndoOperation, error) {
+	undoable, err := um.selectUndoable(limit)
+	if err != nil {
+		return nil, err
+	}
+
+	checker := um.newDependencyRiskChecker()
+	result := make([]*UndoOperation, len(undoable))
+	for i, op := range undoable {
+		result[i] = checker.withDynamicRisks(op)
+	}
+	return result, nil
 }
 
 // UndoOperation performs an undo of the specified operation. No other command
@@ -319,9 +335,16 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 	}
 
 	// Check for risks if not forcing
+	depRisks := um.newDependencyRiskChecker().risks(targetOp)
 	risks := withAgeRisk(targetOp).UndoRisks
+	if len(depRisks) > 0 {
+		risks = append(risks, depRisks...)
+	}
 	if !force && len(risks) > 0 {
 		return nil, fmt.Errorf("undo operation has risks (use --force to override): %s", strings.Join(risks, ", "))
+	}
+	if force && len(depRisks) > 0 {
+		result.Warnings = append(result.Warnings, depRisks...)
 	}
 
 	// Create backup before undo; undoChanges makes its own
@@ -461,28 +484,7 @@ func (um *UndoManager) Last() (*UndoOperation, error) {
 	if reason := last.blocker(); reason != "" {
 		return nil, fmt.Errorf("the last operation, %q, cannot be undone: %s\n'devex undo --list' shows the operations that can", last.Description, reason)
 	}
-	return withAgeRisk(last), nil
-}
-
-// UndoLast undoes the most recent operation
-func (um *UndoManager) UndoLast(force bool) (*UndoResult, error) {
-	last, err := um.Last()
-	if err != nil {
-		return nil, err
-	}
-	if last == nil {
-		return nil, fmt.Errorf("no operations available to undo")
-	}
-	return um.UndoOperation(last.ID, force)
-}
-
-// CanUndo checks if there are any operations that can be undone
-func (um *UndoManager) CanUndo() (bool, error) {
-	operations, err := um.GetUndoableOperations(1)
-	if err != nil {
-		return false, err
-	}
-	return len(operations) > 0, nil
+	return um.newDependencyRiskChecker().withDynamicRisks(last), nil
 }
 
 // GetOperationDetails returns detailed information about a specific operation
@@ -494,66 +496,11 @@ func (um *UndoManager) GetOperationDetails(operationID string) (*UndoOperation, 
 
 	for _, op := range history.Operations {
 		if op.ID == operationID {
-			return withAgeRisk(op), nil
+			return um.newDependencyRiskChecker().withDynamicRisks(op), nil
 		}
 	}
 
 	return nil, fmt.Errorf("operation not found: %s", operationID)
-}
-
-// CleanupOldOperations removes old operations beyond the limit
-func (um *UndoManager) CleanupOldOperations() error {
-	if _, err := os.Stat(um.historyFile); errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	oldOps, err := um.trimHistory()
-	if err != nil {
-		return err
-	}
-
-	// Clean up old backups after releasing the history lock so backup locking
-	// never nests inside it.
-	for _, op := range oldOps {
-		if op.BackupID != "" {
-			if err := um.backupManager.DeleteBackup(op.BackupID); err != nil {
-				// Log warning but don't fail the cleanup
-				fmt.Fprintf(os.Stderr, "Warning: Failed to cleanup old backup %s: %v\n", op.BackupID, err)
-			}
-		}
-	}
-
-	return nil
-}
-
-func (um *UndoManager) trimHistory() ([]*UndoOperation, error) {
-	release, err := um.lockHistory()
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-
-	history, err := um.getHistory()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get history: %w", err)
-	}
-
-	if len(history.Operations) <= MaxUndoHistory {
-		return nil, nil
-	}
-
-	// Sort by timestamp (most recent first)
-	sort.SliceStable(history.Operations, func(i, j int) bool {
-		return history.Operations[i].Timestamp.After(history.Operations[j].Timestamp)
-	})
-
-	// Keep only the most recent operations
-	oldOps := history.Operations[MaxUndoHistory:]
-	history.Operations = history.Operations[:MaxUndoHistory]
-
-	if err := um.saveHistory(history); err != nil {
-		return nil, err
-	}
-	return oldOps, nil
 }
 
 // Helper functions
@@ -746,7 +693,7 @@ func (um *UndoManager) GetUndoSummary() (*UndoSummary, error) {
 	summary.CanUndo = undoableCount > 0
 
 	// Get recent operations (last 5)
-	recentOps, _ := um.GetUndoableOperations(5)
+	recentOps, _ := um.selectUndoable(5)
 	for _, op := range recentOps {
 		summary.RecentOperations = append(summary.RecentOperations,
 			fmt.Sprintf("%s: %s", op.Operation, op.Description))

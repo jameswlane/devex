@@ -86,7 +86,7 @@ var _ = Describe("ZYPPER command contracts", func() {
 	})
 
 	It("has a contract for every advertised command", func() {
-		covered := []string{sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates, sdk.CommandPackageInfo, sdk.CommandDependents, sdk.CommandAutoremove, sdk.CommandEnsureInstalled}
+		covered := append(make([]string, 0, 6+len(contracts)), sdk.CommandRepositoryStatus, sdk.CommandSecurityUpdates, sdk.CommandPackageInfo, sdk.CommandDependents, sdk.CommandAutoremove, sdk.CommandEnsureInstalled)
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}

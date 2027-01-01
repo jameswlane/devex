@@ -268,8 +268,7 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
 - With `--rollback-on-failure`, every application must fit the current terminal.
   DevEx lists any conflicts and blocked dependents before installing anything.
   The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
-- `devex setup` still runs its other steps when apps are left for another
-  terminal.
+- In the interactive `devex setup` wizard, the Confirmation screen shows the same split before you can confirm: refused apps with their error, deferred apps that need another terminal, and the updated totals. Setup still runs its other steps when apps are left for another terminal.
 - `devex install --template` does not split its steps across terminals, but
   checks shell hooks before running the package plugin.
 

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"testing"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -75,6 +77,31 @@ var _ = Describe("List Command", func() {
 			InstallMethod: "apt",
 		})
 	})
+
+	DescribeTable("warns once for an unknown platform only when the app is skipped", func(quiet bool) {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		viper.Set("quiet", quiet)
+		viper.Set("offline", true)
+		settings.HomeDir = GinkgoT().TempDir()
+		settings.Catalog = &catalog.Result{}
+		settings.Terminal.Development[0].Install[0].Platforms = []string{"ubunut"}
+		settings.Terminal.Development[1].Install[0].Platforms = []string{"linux", "ubunut"}
+		cmd := commands.NewListCmd(mockRepo, settings)
+		var stderr bytes.Buffer
+		cmd.SetOut(buf)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"available", "--format", "json"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(json.Valid(buf.Bytes())).To(BeTrue())
+		Expect(buf.String()).NotTo(ContainSubstring("ubunut"))
+		if quiet {
+			Expect(stderr.String()).To(BeEmpty())
+			return
+		}
+		Expect(strings.Count(stderr.String(), "ubunut")).To(Equal(1))
+		Expect(stderr.String()).To(And(ContainSubstring("git"), Not(ContainSubstring("docker"))))
+	}, Entry("available", false), Entry("quiet", true))
 
 	Describe("Command Creation", func() {
 		It("should create command with correct structure", func() {
@@ -335,16 +362,16 @@ var _ = Describe("List Command", func() {
 		})
 
 		Context("error handling", func() {
-			It("should handle unknown subcommand", func() {
+			DescribeTable("rejects unknown list subcommands", func(kind string) {
 				cmd := commands.NewListCmd(mockRepo, settings)
 				cmd.SetOut(buf)
 				cmd.SetErr(buf)
-				cmd.SetArgs([]string{"unknown"})
+				cmd.SetArgs([]string{kind})
 
 				err := cmd.Execute()
 				Expect(err).To(HaveOccurred())
 				Expect(err.Error()).To(ContainSubstring("unknown subcommand"))
-			})
+			}, Entry("unknown", "unknown"), Entry("apps", "apps"))
 		})
 	})
 

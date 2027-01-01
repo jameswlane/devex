@@ -586,11 +586,12 @@ func collectFontArgs(items []GNOMEItem, settings GNOMESettings) []string {
 	var fonts []string
 	fonts = append(fonts, settings.Fonts...)
 	for _, item := range items {
-		if item.Font != "" {
+		switch {
+		case item.Font != "":
 			fonts = append(fonts, item.Font)
-		} else if len(item.Packages) > 0 {
+		case len(item.Packages) > 0:
 			fonts = append(fonts, item.Packages...)
-		} else if item.ID != "" {
+		case item.ID != "":
 			fonts = append(fonts, item.ID)
 		}
 	}

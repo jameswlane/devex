@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -383,7 +384,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	if err != nil || info.Catalog == nil || !info.Catalog.Reversible || !info.HasCommand(sdk.CommandIsInstalled) || !info.HasCommand(sdk.CommandUninstall) {
-		return manual, nil
+		return manual, nil //nolint:nilerr // without plugin info, the user gets the manual steps
 	}
 
 	var appName, scope string
@@ -397,7 +398,7 @@ func (e PluginStepExecutor) PrepareCompensation(ctx context.Context, step templa
 		return Compensation{}, ctx.Err()
 	}
 	if err != nil {
-		return manual, nil
+		return manual, nil //nolint:nilerr // when the state is unclear, the user gets the manual steps
 	}
 	if result.Status == sdk.StatusInstalled {
 		return Compensation{Kind: "noop"}, nil
@@ -463,7 +464,7 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 		return err
 	}
 	if e.Repository != nil && c.AppName != "" {
-		return e.Repository.DeleteApp(c.AppName)
+		return inventory.Untrack(e.Repository, c.AppName, nil)
 	}
 	return nil
 }

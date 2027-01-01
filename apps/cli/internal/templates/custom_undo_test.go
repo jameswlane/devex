@@ -2,6 +2,7 @@ package templates_test
 
 import (
 	"archive/zip"
+	"context"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -49,11 +50,11 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 	}
 	installLocal := func() {
 		GinkgoHelper()
-		Expect(manager.InstallTemplate(source, &templates.TemplateSource{Type: "local", Path: source})).To(Succeed())
+		Expect(manager.InstallTemplateContext(context.Background(), source, &templates.TemplateSource{Type: "local", Path: source})).To(Succeed())
 	}
 	undoLast := func() *undo.UndoResult {
 		GinkgoHelper()
-		result, err := undoer.UndoLast(true)
+		result, err := undoNewest(undoer, true)
 		Expect(err).NotTo(HaveOccurred())
 		return result
 	}
@@ -80,7 +81,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 
 	DescribeTable("removes the installed copy, leaves the source and can be undone", func(sourceFor func() *templates.TemplateSource) {
 		from := sourceFor()
-		Expect(manager.InstallTemplate("ref", from)).To(Succeed())
+		Expect(manager.InstallTemplateContext(context.Background(), "ref", from)).To(Succeed())
 		before, err := manager.GetCustomTemplate(id)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(before.Source.Type).To(Equal(from.Type))
@@ -119,6 +120,85 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		}),
 	)
 
+	It("keeps equal IDs separate through create, install, update, remove and undo", func() {
+		installLocal()
+		personal, err := manager.GetCustomTemplate(id)
+		Expect(err).NotTo(HaveOccurred())
+		ref := "acme/" + id
+		Expect(manager.CreateTemplate(&templates.CustomTemplateManifest{ID: id, Organization: "acme", Version: "0.1.0"}, source)).To(Succeed())
+		Expect(manager.ListCustomTemplates()).To(HaveLen(2))
+		writeSource("team", "acme")
+		installLocal()
+		Expect(manager.UpdateTemplate(ref, "2.0.0")).To(Succeed())
+		Expect(manager.ExportTemplate(ref, filepath.Join(base, "team.zip"))).To(Succeed())
+		Expect(manager.RemoveTemplate(ref)).To(Succeed())
+		Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		for _, version := range []string{"2.0.0", "1.0.0", "0.1.0"} {
+			undoLast()
+			Expect(manager.GetCustomTemplate(ref)).To(HaveField("Version", version))
+			Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		}
+		undoLast()
+		Expect(manager.ListCustomTemplates()).To(ConsistOf(personal))
+	})
+
+	It("resolves a team by its manifest and names ambiguous choices", func() {
+		writeSource("team", "acme")
+		installLocal()
+		old := strings.Replace(read(installed(), "registry.yaml"), "acme/"+id+":", id+":", 1)
+		Expect(os.WriteFile(installed("registry.yaml"), []byte(old), 0600)).To(Succeed())
+		Expect(manager.GetCustomTemplate(id)).To(HaveField("Organization", "acme"))
+		Expect(manager.UpdateTemplate("acme/"+id, "2.0.0")).To(Succeed())
+		undoLast()
+		Expect(manager.GetCustomTemplate(id)).To(HaveField("Version", "1.0.0"))
+		writeSource("other", "beta")
+		installLocal()
+		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("acme/" + id + ", beta/" + id)))
+		Expect(manager.ListCustomTemplates()).To(HaveLen(2))
+	})
+
+	DescribeTable("restores an older team change with a bare ID", func(update bool) {
+		installLocal()
+		personal, err := manager.GetCustomTemplate(id)
+		Expect(err).NotTo(HaveOccurred())
+		writeSource("team", "acme")
+		installLocal()
+		if update {
+			Expect(manager.UpdateTemplate("acme/"+id, "2.0.0")).To(Succeed())
+		}
+		op, err := undoer.Last()
+		Expect(err).NotTo(HaveOccurred())
+		change, err := customundo.Decode(op.Metadata[customundo.MetadataKey])
+		Expect(err).NotTo(HaveOccurred())
+		change.ID = id
+		if !update {
+			// The old install saved the personal entry under this bare ID.
+			entry, err := yaml.Marshal(personal)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(installed(change.Kept, "entry.yaml"), entry, 0600)).To(Succeed())
+			// It then listed the team's template there instead.
+			team, err := manager.GetCustomTemplate("acme/" + id)
+			Expect(err).NotTo(HaveOccurred())
+			registry, err := yaml.Marshal(map[string]any{"templates": map[string]any{id: team}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(installed("registry.yaml"), registry, 0600)).To(Succeed())
+		}
+		_, err = change.Restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(manager.GetCustomTemplate(id)).To(Equal(personal))
+		if update {
+			Expect(manager.GetCustomTemplate("acme/" + id)).To(HaveField("Version", "1.0.0"))
+		} else {
+			Expect(manager.ListCustomTemplates()).To(ConsistOf(personal))
+		}
+	}, Entry("update", true), Entry("install", false))
+
+	It("names an invalid registry entry even when its manifest has no ID", func() {
+		Expect(os.WriteFile(installed("registry.yaml"), []byte("templates:\n  broken-key: {}\n"), 0600)).To(Succeed())
+		_, err := manager.ListCustomTemplates()
+		Expect(err).To(MatchError(ContainSubstring("broken-key")))
+	})
+
 	It("removes a team template from its team folder and can undo that", func() {
 		writeSource("one", "acme")
 		installLocal()
@@ -138,6 +218,9 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 
 		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("nothing was changed")))
 		Expect(manager.UpdateTemplate(id, "2.0.0")).To(MatchError(ContainSubstring("nothing was changed")))
+		archive := filepath.Join(base, "export.zip")
+		Expect(manager.ExportTemplate(id, archive)).To(MatchError(ContainSubstring("nothing was changed")))
+		Expect(archive).NotTo(BeAnExistingFile())
 		Expect(manager.ListCustomTemplates()).To(HaveLen(1))
 		Expect(read(source, "app.yaml")).To(Equal("one"))
 		Expect(read(source, "manifest.yaml")).To(ContainSubstring("version: 1.0.0"))
@@ -156,7 +239,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		registry := strings.Replace(read(installed(), "registry.yaml"), "id: "+id, "id: other-template", 1)
 		Expect(os.WriteFile(installed("registry.yaml"), []byte(registry), 0600)).To(Succeed())
 
-		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("is not valid")))
+		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("not found")))
 		Expect(installed("user", id)).To(BeADirectory())
 		Expect(installed("user", "other-template")).To(BeADirectory())
 	})
@@ -260,7 +343,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		blocker := installed(customundo.RegistryFile + ".tmp")
 		Expect(os.Mkdir(blocker, 0700)).To(Succeed())
 
-		_, err = undoer.UndoLast(true)
+		_, err = undoNewest(undoer, true)
 		Expect(err).To(MatchError(ContainSubstring(kept)))
 
 		Expect(os.Remove(blocker)).To(Succeed())
@@ -287,7 +370,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		writeSource("two", "")
 
 		Expect(manager.RemoveTemplate(id)).To(MatchError(ContainSubstring("failed to record undo operation")))
-		Expect(manager.InstallTemplate(source, &templates.TemplateSource{Type: "local", Path: source})).To(MatchError(ContainSubstring("failed to record undo operation")))
+		Expect(manager.InstallTemplateContext(context.Background(), source, &templates.TemplateSource{Type: "local", Path: source})).To(MatchError(ContainSubstring("failed to record undo operation")))
 		Expect(read(installed("user", id), "app.yaml")).To(Equal("one"))
 		Expect(manager.ListCustomTemplates()).To(HaveLen(1))
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(HaveLen(1))
@@ -300,7 +383,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(os.WriteFile(installed("user", id, "app.yaml"), []byte("own"), 0600)).To(Succeed())
 		// The list can't be written, which is the last thing undo does.
 		Expect(os.Mkdir(installed("registry.yaml.tmp"), 0700)).To(Succeed())
-		_, err := undoer.UndoLast(true)
+		_, err := undoNewest(undoer, true)
 		Expect(err).To(HaveOccurred())
 		Expect(os.Remove(installed("registry.yaml.tmp"))).To(Succeed())
 
@@ -342,7 +425,7 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		_, err = undoer.UndoOperation(operation.ID, true)
 		Expect(err).To(MatchError(ContainSubstring("kept no copy of the template")))
-		Expect(undoer.CanUndo()).To(BeFalse())
+		Expect(undoer.GetUndoableOperations(1)).To(BeEmpty())
 		summary, err := undoer.GetUndoSummary()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(summary.UndoableOperations).To(BeZero())
@@ -364,3 +447,12 @@ var _ = Describe("Undoing custom template commands (#1589)", func() {
 		Expect(fs.Glob(os.DirFS(installed()), ".undo/*")).To(Equal(before))
 	})
 })
+
+// undoNewest undoes the newest operation, as `devex undo` does.
+func undoNewest(manager *undo.UndoManager, force bool) (*undo.UndoResult, error) {
+	last, err := manager.Last()
+	if err != nil {
+		return nil, err
+	}
+	return manager.UndoOperation(last.ID, force)
+}

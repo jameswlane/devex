@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"slices"
@@ -12,8 +13,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -37,6 +36,8 @@ const (
 )
 
 type templateLifecycleOptions struct {
+	// Out is where the plan and the result go, stdout if nil.
+	Out            io.Writer
 	Answers        []string
 	AnswerFiles    []string
 	NonInteractive bool
@@ -61,6 +62,9 @@ type templateLifecycleResult struct {
 var templatePluginExecutorResolver = resolveTemplatePluginExecutor
 
 func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templates.LifecycleAction, opts templateLifecycleOptions, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) error {
+	if opts.Out == nil {
+		opts.Out = os.Stdout
+	}
 	if idOrPath == "" {
 		return fmt.Errorf("--template is required")
 	}
@@ -91,7 +95,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	if action == templates.LifecycleStatus && len(spec.Lifecycle[templates.LifecycleStatus]) == 0 {
 		// Templates without status steps (minimal, backend, full-stack) report
 		// the successful install run and whatever resources it recorded.
-		return displayRecordedTemplateResources(templateLifecycleResult{
+		return displayRecordedTemplateResources(opts.Out, templateLifecycleResult{
 			SelectedRunID: selectedRun.ID,
 			TemplateID:    spec.ID,
 			Action:        action,
@@ -113,7 +117,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	plan, err := planTemplateLifecycle(ctx, planner, idOrPath, action, selectedRun, resources, earlier.recorded, knownResources, opts)
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {
-			return displayRecordedTemplateResources(templateLifecycleResult{
+			return displayRecordedTemplateResources(opts.Out, templateLifecycleResult{
 				SelectedRunID: selectedRun.ID,
 				TemplateID:    spec.ID,
 				Action:        action,
@@ -143,7 +147,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 			return err
 		}
 		redactedPlan := templates.RedactPlan(*spec, *plan)
-		return displayExecutionPlan(ctx, &redactedPlan, opts.Format, settings.Plugins)
+		return displayExecutionPlan(ctx, opts.Out, &redactedPlan, opts.Format, settings.Plugins)
 	}
 
 	if action == templates.LifecycleRemove {
@@ -179,7 +183,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	}
 	if err != nil {
 		if action == templates.LifecycleStatus && len(resources) > 0 {
-			return displayRecordedTemplateResources(templateLifecycleResult{
+			return displayRecordedTemplateResources(opts.Out, templateLifecycleResult{
 				SelectedRunID: selectedRun.ID,
 				TemplateID:    spec.ID,
 				Action:        action,
@@ -189,7 +193,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		return err
 	}
 
-	return displayTemplateLifecycleResult(templateLifecycleResult{
+	return displayTemplateLifecycleResult(opts.Out, templateLifecycleResult{
 		RunID:         result.RunID,
 		SelectedRunID: selectedRun.ID,
 		TemplateID:    plan.TemplateID,
@@ -839,10 +843,6 @@ func removedResourceIDsForPlan(plan templates.ExecutionPlan, recorded []state.Ma
 	return removed
 }
 
-func removedResourceIDsForSuccessfulOperations(plan templates.ExecutionPlan, operations []state.OperationRecord, resources []state.ManagedResource) map[string]bool {
-	return cleanedUpResourceIDs(plan, finishedSteps(operations, plan.Steps), resources)
-}
-
 // cleanedUpResourceIDs returns the resources that at least one step of plan
 // targets and whose targeting steps are all finished.
 func cleanedUpResourceIDs(plan templates.ExecutionPlan, finished map[string]bool, recorded []state.ManagedResource) map[string]bool {
@@ -1102,63 +1102,37 @@ func stringSliceFromAny(value any) []string {
 
 var timeNow = time.Now
 
-func displayRecordedTemplateResources(result templateLifecycleResult, format string) error {
-	switch format {
-	case "json":
-		data, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal JSON: %w", err)
-		}
-		fmt.Println(string(data))
-	case "yaml":
-		data, err := yaml.Marshal(result)
-		if err != nil {
-			return fmt.Errorf("failed to marshal YAML: %w", err)
-		}
-		fmt.Println(string(data))
-	default:
-		fmt.Printf("Recorded resources for template %s\n", result.TemplateID)
-		if result.SelectedRunID != "" {
-			fmt.Printf("Selected install run: %s\n", result.SelectedRunID)
-		}
-		if len(result.Resources) == 0 {
-			fmt.Println("The install run succeeded and recorded no resources.")
-			return nil
-		}
-		return printTemplateResourceTable(result.Resources)
+func displayRecordedTemplateResources(out io.Writer, result templateLifecycleResult, format string) error {
+	if format == "json" || format == "yaml" {
+		return printStructured(out, result, format)
 	}
-	return nil
+	fmt.Fprintf(out, "Recorded resources for template %s\n", result.TemplateID)
+	if result.SelectedRunID != "" {
+		fmt.Fprintf(out, "Selected install run: %s\n", result.SelectedRunID)
+	}
+	if len(result.Resources) == 0 {
+		fmt.Fprintln(out, "The install run succeeded and recorded no resources.")
+		return nil
+	}
+	return printTemplateResourceTable(out, result.Resources)
 }
 
-func displayTemplateLifecycleResult(result templateLifecycleResult, format string) error {
-	switch format {
-	case "json":
-		data, err := json.MarshalIndent(result, "", "  ")
-		if err != nil {
-			return fmt.Errorf("failed to marshal JSON: %w", err)
-		}
-		fmt.Println(string(data))
-	case "yaml":
-		data, err := yaml.Marshal(result)
-		if err != nil {
-			return fmt.Errorf("failed to marshal YAML: %w", err)
-		}
-		fmt.Println(string(data))
-	default:
-		fmt.Printf("Template %s run %s completed: %d/%d step(s) executed\n", result.Action, result.RunID, result.StepsExecuted, result.StepsPlanned)
-		if result.SelectedRunID != "" {
-			fmt.Printf("Selected install run: %s\n", result.SelectedRunID)
-		}
-		return printTemplateResourceTable(result.Resources)
+func displayTemplateLifecycleResult(out io.Writer, result templateLifecycleResult, format string) error {
+	if format == "json" || format == "yaml" {
+		return printStructured(out, result, format)
 	}
-	return nil
+	fmt.Fprintf(out, "Template %s run %s completed: %d/%d step(s) executed\n", result.Action, result.RunID, result.StepsExecuted, result.StepsPlanned)
+	if result.SelectedRunID != "" {
+		fmt.Fprintf(out, "Selected install run: %s\n", result.SelectedRunID)
+	}
+	return printTemplateResourceTable(out, result.Resources)
 }
 
-func printTemplateResourceTable(resources []state.ManagedResource) error {
+func printTemplateResourceTable(out io.Writer, resources []state.ManagedResource) error {
 	if len(resources) == 0 {
 		return nil
 	}
-	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
+	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(w, "STEP\tTYPE\tNAME\tEXTERNAL ID\tSTATE")
 	fmt.Fprintln(w, "----\t----\t----\t-----------\t-----")
 	for _, resource := range resources {

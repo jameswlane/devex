@@ -1,12 +1,10 @@
 package types
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
-	"os/user"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -277,39 +275,12 @@ type Repository interface {
 	Get(key string) (string, error)
 }
 
-// Installer defines installation methods
-type Installer interface {
-	Install(app *AppConfig) error
-	Uninstall(app *AppConfig) error
-	IsInstalled(app *AppConfig) (bool, error)
-}
-
-// CommandRunner defines shell command execution
-type CommandRunner interface {
-	Run(command string) error
-	RunWithOutput(command string) (string, error)
-}
-
-// ConfigLoader defines configuration loading
-type ConfigLoader interface {
-	Load() error
-	Get(key string) any
-	Set(key string, value any)
-}
-
 type Database interface {
 	Conn() *sql.DB
 	Exec(query string, args ...any) error
 	QueryRow(query string, args ...any) *sql.Row
 	Query(query string, args ...any) (*sql.Rows, error)
 	Close() error
-}
-
-type SchemaRepository interface {
-	GetVersion() (int, error)
-	SetVersion(version int) error
-	ApplyMigrations(query string) error
-	RollbackMigrations(migrationsDir string, targetVersion int) error
 }
 
 type SystemRepository interface {
@@ -337,67 +308,6 @@ type BaseInstaller interface {
 	Install(command string, repo Repository) error
 	Uninstall(command string, repo Repository) error
 	IsInstalled(command string) (bool, error)
-}
-
-type CommandExecutor interface {
-	RunCommand(ctx context.Context, name string, args ...string) (string, error)
-}
-
-type UserProvider interface {
-	Current() (*user.User, error)
-	Lookup(username string) (*user.User, error)
-}
-
-type FileSystem interface {
-	Copy(src, dst string) error
-	Exists(path string) bool
-	MkdirAll(path string) error
-	ReadFile(filename string) ([]byte, error)
-	WriteFile(filename string, data []byte) error
-}
-
-type Logger interface {
-	Debug(msg string, args ...any)
-	Info(msg string, args ...any)
-	Warn(msg string, args ...any)
-	Error(msg string, args ...any)
-}
-
-type Cache interface {
-	Get(key string) (any, bool)
-	Set(key string, value any) error
-	Delete(key string) error
-}
-
-type Validator interface {
-	Validate() error
-}
-
-// PackageManager defines package management operations
-type PackageManager interface {
-	Install(packages ...string) error
-	Uninstall(packages ...string) error
-	Update() error
-	IsInstalled(pkg string) (bool, error)
-}
-
-// SystemService defines service management operations
-type SystemService interface {
-	Start(service string) error
-	Stop(service string) error
-	Restart(service string) error
-	Enable(service string) error
-	Disable(service string) error
-	Status(service string) (bool, error)
-}
-
-// ShellConfig defines shell configuration operations
-type ShellConfig interface {
-	AddToPath(path string) error
-	AddAlias(name, command string) error
-	AddEnvironmentVariable(name, value string) error
-	LoadConfig() error
-	SaveConfig() error
 }
 
 // Cross-Platform Configuration Types
@@ -674,6 +584,23 @@ func (app *CrossPlatformApp) IsCompatibleWithDesktopEnvironment(desktopEnv strin
 
 // Validate checks if the CrossPlatformApp configuration is valid
 func (app *CrossPlatformApp) Validate() error {
+	if err := app.ValidateDefinition(); err != nil {
+		return err
+	}
+	if !app.IsSupported() {
+		return fmt.Errorf("app %s is not supported on %s", app.Name, catalogOS)
+	}
+
+	opt := app.SelectedOption()
+	if opt.Provider == "" {
+		return fmt.Errorf("provider is required for app %s on %s", app.Name, catalogOS)
+	}
+
+	return nil
+}
+
+// ValidateDefinition checks the application independently of the running host.
+func (app *CrossPlatformApp) ValidateDefinition() error {
 	if err := app.Hooks.Validate(); err != nil {
 		return err
 	}
@@ -703,15 +630,6 @@ func (app *CrossPlatformApp) Validate() error {
 	}
 	if app.Name == "" {
 		return fmt.Errorf("app name is required")
-	}
-
-	if !app.IsSupported() {
-		return fmt.Errorf("app %s is not supported on %s", app.Name, catalogOS)
-	}
-
-	opt := app.SelectedOption()
-	if opt.Provider == "" {
-		return fmt.Errorf("provider is required for app %s on %s", app.Name, catalogOS)
 	}
 
 	return nil

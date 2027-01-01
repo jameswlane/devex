@@ -1859,7 +1859,8 @@ http_headers = { Authorization = "Bearer %s" }
 					}
 					return pv
 				}
-				vals := []parityVal{
+				mEsc := nextMark()
+				return []parityVal{
 					mk("literal", "lit_MARK"),
 					mk("token_shape", "ghp_MARK1234"),
 					mk("bearer_lit", "Bearer MARK"),
@@ -1881,17 +1882,15 @@ http_headers = { Authorization = "Bearer %s" }
 					mk("at_inside", "pre@MARK"),
 					mk("quote_inside", `Bearer pre"MARK`),
 					mk("space_inside", "lit MARK tail"),
+					// Escaped token value (same escape works in both TOML basic and JSON strings).
+					{
+						name:    "escaped_token",
+						decoded: "ghp_" + mEsc + "1234",
+						tomlRaw: `"gh\u0070_` + mEsc + `1234"`,
+						jsonRaw: `"gh\u0070_` + mEsc + `1234"`,
+						marker:  mEsc,
+					},
 				}
-				// Escaped token value (same escape works in both TOML basic and JSON strings).
-				mEsc := nextMark()
-				vals = append(vals, parityVal{
-					name:    "escaped_token",
-					decoded: "ghp_" + mEsc + "1234",
-					tomlRaw: `"gh\u0070_` + mEsc + `1234"`,
-					jsonRaw: `"gh\u0070_` + mEsc + `1234"`,
-					marker:  mEsc,
-				})
-				return vals
 			}
 
 			type keySpec struct {

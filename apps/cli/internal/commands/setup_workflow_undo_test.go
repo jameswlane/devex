@@ -47,7 +47,7 @@ var _ = Describe("devex setup --setup-config", func() {
 		Expect(os.ReadFile(bashrc)).To(ContainSubstring("export DEMO=1"))
 		Expect(out.String()).To(ContainSubstring("Undo the setup changes with: devex undo setup-"))
 
-		result, err := undo.NewUndoManager(devexpaths.ForHome(home).Config).UndoLast(false)
+		result, err := undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Success).To(BeTrue())
 		Expect(os.ReadFile(bashrc)).To(BeEquivalentTo("# mine\n"))

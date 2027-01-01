@@ -2,10 +2,8 @@ package main_test
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,100 +12,6 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	main "github.com/jameswlane/devex/packages/tool-shell"
 )
-
-// Mock logger for Shell error handling tests
-type MockShellLogger struct {
-	messages []string
-	errors   []string
-	warnings []string
-	silent   bool
-}
-
-func (m *MockShellLogger) Printf(format string, args ...any) {
-	if !m.silent {
-		m.messages = append(m.messages, fmt.Sprintf(format, args...))
-	}
-}
-
-func (m *MockShellLogger) Println(msg string, args ...any) {
-	if !m.silent {
-		if len(args) > 0 {
-			m.messages = append(m.messages, fmt.Sprintf(msg, args...))
-		} else {
-			m.messages = append(m.messages, msg)
-		}
-	}
-}
-
-func (m *MockShellLogger) Success(msg string, args ...any) {
-	if !m.silent {
-		m.messages = append(m.messages, fmt.Sprintf("SUCCESS: "+msg, args...))
-	}
-}
-
-func (m *MockShellLogger) Warning(msg string, args ...any) {
-	if !m.silent {
-		m.warnings = append(m.warnings, fmt.Sprintf(msg, args...))
-	}
-}
-
-func (m *MockShellLogger) ErrorMsg(msg string, args ...any) {
-	if !m.silent {
-		m.errors = append(m.errors, fmt.Sprintf(msg, args...))
-	}
-}
-
-func (m *MockShellLogger) Info(msg string, keyvals ...any) {
-	if !m.silent {
-		m.messages = append(m.messages, "INFO: "+msg)
-	}
-}
-
-func (m *MockShellLogger) Warn(msg string, keyvals ...any) {
-	if !m.silent {
-		m.warnings = append(m.warnings, "WARN: "+msg)
-	}
-}
-
-func (m *MockShellLogger) Error(msg string, err error, keyvals ...any) {
-	if !m.silent {
-		if err != nil {
-			m.errors = append(m.errors, fmt.Sprintf("ERROR: %s - %v", msg, err))
-		} else {
-			m.errors = append(m.errors, "ERROR: "+msg)
-		}
-	}
-}
-
-func (m *MockShellLogger) Debug(msg string, keyvals ...any) {
-	if !m.silent {
-		m.messages = append(m.messages, "DEBUG: "+msg)
-	}
-}
-
-func (m *MockShellLogger) HasError(substring string) bool {
-	for _, err := range m.errors {
-		if strings.Contains(err, substring) {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *MockShellLogger) HasWarning(substring string) bool {
-	for _, warning := range m.warnings {
-		if strings.Contains(warning, substring) {
-			return true
-		}
-	}
-	return false
-}
-
-func (m *MockShellLogger) Clear() {
-	m.messages = nil
-	m.errors = nil
-	m.warnings = nil
-}
 
 func runShellCmd(plugin *main.ShellPlugin, command string, settings map[string]any) error {
 	builder := sdktest.NewRequest(command)
@@ -121,7 +25,6 @@ func runShellCmd(plugin *main.ShellPlugin, command string, settings map[string]a
 var _ = Describe("Shell Plugin Error Handling", func() {
 	var (
 		plugin        *main.ShellPlugin
-		mockLogger    *MockShellLogger
 		originalShell string
 		originalPath  string
 		tempDir       string
@@ -136,8 +39,6 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		plugin = main.NewShellPlugin()
-		mockLogger = &MockShellLogger{}
-		plugin.SetLogger(mockLogger)
 	})
 
 	AfterEach(func() {
@@ -148,7 +49,6 @@ var _ = Describe("Shell Plugin Error Handling", func() {
 		}
 		_ = os.Setenv("PATH", originalPath)
 		_ = os.RemoveAll(tempDir)
-		mockLogger.Clear()
 	})
 
 	Describe("Shell Detection Failures", func() {
@@ -505,8 +405,6 @@ var _ = Describe("Shell Plugin Stress Testing", func() {
 
 	BeforeEach(func() {
 		plugin = main.NewShellPlugin()
-		mockLogger := &MockShellLogger{silent: true}
-		plugin.SetLogger(mockLogger)
 	})
 
 	Context("handling rapid shell detection calls", func() {

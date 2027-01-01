@@ -846,7 +846,7 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			GinkgoT().Setenv("DEVEX_ENV", "dev")
 			base := config.CrossPlatformSettings{HomeDir: homeDir}
 			Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
-			loaded, err := config.LoadCrossPlatformSettings(homeDir)
+			loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 			Expect(err).NotTo(HaveOccurred())
 			shippedSettings = loaded
 		})

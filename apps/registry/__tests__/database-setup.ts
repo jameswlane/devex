@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 import { readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { PGlite } from "@electric-sql/pglite";

@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -20,9 +21,9 @@ var _ = Describe("Catalog shell action validation", func() {
 		Expect(os.WriteFile(path, []byte(data), 0600)).To(Succeed())
 		_, err := (config.FileApplicationLoader{}).LoadApplications([]string{root})
 		Expect(err).To(MatchError(ContainSubstring("use declarative shell_init or path")))
-		validator := config.NewConfigValidator(root, false)
-		Expect(validator.ValidateDirectoryStructure(root)).To(HaveOccurred())
-		Expect(validator.GetErrors()).NotTo(BeEmpty())
+		result, err := config.ValidateConfigDirs(context.Background(), config.CrossPlatformSettings{HomeDir: root}, []string{root}, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Valid).To(BeFalse())
 	})
 	It("loads the migrated zoxide and neovim actions", func() {
 		root, err := filepath.Abs("../../config")

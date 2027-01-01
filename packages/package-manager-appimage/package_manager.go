@@ -67,12 +67,6 @@ type AppimagePlugin struct {
 	logger   sdk.Logger
 }
 
-// AppImageVersion information.
-type AppImageVersion struct {
-	Type    string // Type 1 or Type 2
-	Version string // Version string if available
-}
-
 func (p *AppimagePlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[AppimageItem, AppimageSettings](info)
 	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
@@ -468,11 +462,11 @@ func (p *AppimagePlugin) removeAppImage(binaryName string) (removed bool, err er
 // removeFile removes the file at path, and reports whether there was one. A
 // folder is not an AppImage and stays.
 func (p *AppimagePlugin) removeFile(label, path string) (bool, error) {
-	info, err := os.Lstat(path)
+	info, err := os.Lstat(path) // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 	if err == nil && info.IsDir() {
 		return false, nil
 	}
-	err = os.Remove(path)
+	err = os.Remove(path) // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
@@ -650,7 +644,7 @@ func (p *AppimagePlugin) isAppImageInstalled(binaryName string) (bool, error) {
 		filepath.Join(homeDir, "Applications", binaryName),
 		filepath.Join(homeDir, ".local", "bin", binaryName),
 	} {
-		info, err := os.Stat(path)
+		info, err := os.Stat(path) // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
 		switch {
 		case err == nil:
 			if !info.IsDir() && info.Mode()&0o111 != 0 {

@@ -24,44 +24,6 @@ var _ = Describe("LogHelper", func() {
 		})
 	})
 
-	Describe("LogCapture", func() {
-		var capture *testhelper.LogCapture
-
-		BeforeEach(func() {
-			capture = testhelper.NewLogCapture()
-			testhelper.CaptureLogsTo(capture)
-		})
-
-		It("should capture log messages", func() {
-			log.Info("test message")
-
-			output := capture.GetOutput()
-			Expect(output).To(ContainSubstring("test message"))
-		})
-
-		It("should capture multiple log messages", func() {
-			log.Info("first message")
-			log.Warn("warning message")
-
-			output := capture.GetOutput()
-			Expect(output).To(ContainSubstring("first message"))
-			Expect(output).To(ContainSubstring("warning message"))
-		})
-
-		It("should clear captured output", func() {
-			log.Info("message to clear")
-			capture.Clear()
-
-			output := capture.GetOutput()
-			Expect(output).To(BeEmpty())
-
-			log.Info("new message")
-			output = capture.GetOutput()
-			Expect(output).To(ContainSubstring("new message"))
-			Expect(output).NotTo(ContainSubstring("message to clear"))
-		})
-	})
-
 	Describe("SetupTestLogging", func() {
 		BeforeEach(func() {
 			testhelper.SuppressLogs()

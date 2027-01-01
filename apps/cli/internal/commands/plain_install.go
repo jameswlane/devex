@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -104,6 +105,21 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			return err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if unchanged := tui.UnchangedInstall(ctx, repo, settings, apps, nativeApplicationInstalled); len(apps) == 0 || len(unchanged) > 0 {
+		if !matchesConfirmedUpdates(confirmedUpdates(ctx), unchanged) {
+			failures := changedInstallPlan(unchanged)
+			reportInstalledUpdates(out, failures, observe)
+			return failures[0].Err
+		}
+		reportInstalledUpdates(out, unchanged, observe)
+		fmt.Fprintf(out, "installed 0 of %d applications\n", len(apps))
+		return nil
+	}
+	allApps := apps
+	skipped := map[string]bool{}
 	run, err := state.StartApplicationRun(ctx, apps, settings)
 	if err != nil {
 		return err
@@ -111,6 +127,16 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	defer func() { result = tui.JoinRecordError(result, run.Finish(ctx, result)) }()
 	var bootstrapErr error
 	var refused int
+	for name, approved := range confirmedUpdates(ctx) {
+		if !slices.Contains(approved.Effects, dockerRepairEffect) {
+			skipped[name] = true
+		}
+	}
+	apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return skipped[app.Name] })
+	present := len(skipped)
+	var failures []string
+	switches := channelSwitchRun{settings: settings}
+	defer switches.report(out, repo)
 	if len(apps) > 0 {
 		bootstrapErr = prepareApplicationInstallers(ctx, provider)
 	}
@@ -119,6 +145,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		defer func() { result = plan.Report(out, result) }()
 		apps = plan.Ready
 		refused = len(plan.Refused)
+		present += len(plan.Present)
 		for _, failure := range plan.Refused {
 			observe(failure.Name, string(failure.Outcome), failure.Err)
 			if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
@@ -126,11 +153,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			}
 		}
 		for _, name := range plan.Present {
-			if err := run.CompleteApp(ctx, name, nil); err != nil {
-				return err
-			}
-			fmt.Fprintf(out, "skipped %s (already installed)\n", name)
-			observe(name, "skipped", nil)
+			skipped[name] = true
 		}
 	}
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
@@ -164,8 +187,22 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}()
 	if allowChannelSwitch && bootstrapErr == nil && ctx.Err() == nil && len(apps) > 0 {
-		if switchErr := prepareChannelSwitches(ctx, out, apps, repo); switchErr != nil {
-			return switchErr
+		if switchErr := switches.prepareChannelSwitches(ctx, out, apps, repo); switchErr != nil {
+			var rejected tui.PreparationErrors
+			if !errors.As(switchErr, &rejected) {
+				return switchErr
+			}
+			for _, failure := range rejected {
+				fmt.Fprintln(out, failure.Err)
+				failures = append(failures, failure.Name)
+				observe(failure.Name, string(failure.Outcome), failure.Err)
+				endAudit(failure.Name, failure.Err)
+				if err := run.CompleteApp(ctx, failure.Name, failure.Err); err != nil {
+					return err
+				}
+			}
+			refused += len(rejected)
+			apps = rejected.Ready(apps)
 		}
 	}
 	var batch tui.PackageBatch
@@ -178,9 +215,23 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 	}
 	installed := 0
-	var failures []string
+	source := inventory.ApplicationList(settings)
+	var registered []types.CrossPlatformApp
 	var mu sync.Mutex
 	printLine := func(format string, args ...any) { mu.Lock(); defer mu.Unlock(); fmt.Fprintf(out, format, args...) }
+	skip := func(appCtx context.Context, name string, finish func(error)) error {
+		_ = state.AuditStep(appCtx, "installation", false, func() error { return nil })
+		if tracked, err := repo.GetApp(name); tracked == nil && (err == nil || strings.Contains(err.Error(), "not found")) {
+			finish(nil)
+			printLine("skipped %s (already installed)\n", name)
+			observe(name, "skipped", nil)
+			return nil
+		}
+		mu.Lock()
+		skipped[name] = true
+		mu.Unlock()
+		return nil
+	}
 	scheduleErr := scheduler.Run(ctx, scheduler.Applications(apps, func(ctx context.Context, _ int, app types.CrossPlatformApp) error {
 		appCtx := state.WithAuditApplication(ctx, app.Name)
 		finishAudit := func(cause error) {
@@ -194,11 +245,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		// batch kept: installing over it would replace the user's daemon.
 		keep := !state.IsResuming(ctx) || installers.IsLinuxDockerOption(app.SelectedOption())
 		if bootstrapErr == nil && ctx.Err() == nil && keep && batch.Preinstalled[app.Name] {
-			_ = state.AuditStep(appCtx, "installation", false, func() error { return nil })
-			finishAudit(nil)
-			printLine("skipped %s (already installed)\n", app.Name)
-			observe(app.Name, "skipped", nil)
-			return nil
+			return skip(appCtx, app.Name, finishAudit)
 		}
 		if batch.BatchInstalled[app.Name] {
 			appCtx = installers.WithPackagesInstalled(appCtx, app.Name)
@@ -230,11 +277,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 					return queryErr
 				}
 				if present {
-					_ = state.AuditStep(appCtx, "installation", false, func() error { return nil })
-					finishAudit(nil)
-					printLine("skipped %s (already installed)\n", app.Name)
-					observe(app.Name, "skipped", nil)
-					return nil
+					return skip(appCtx, app.Name, finishAudit)
 				}
 			}
 		}
@@ -251,13 +294,13 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		if err == nil {
 			// Until registration finishes, a rerun must not skip this app as installed.
-			settleLifecycle := tui.StartLifecycle(repo, app.Name)
+			settleLifecycle := tui.StartLifecycle(repo, app)
 			err = installApplication(appCtx, app, settings, repo)
 			settleLifecycle(err)
 		}
 		if err == nil {
 			err = state.AuditStep(appCtx, "registration", true, func() error {
-				if regErr := inventory.RegisterInstalled(appCtx, repo, app, func(recErr error) {
+				if regErr := source.Register(appCtx, repo, app, func(recErr error) {
 					log.Warn("Could not record the installed version", "app", app.Name, "error", recErr)
 				}); regErr != nil {
 					return regErr
@@ -276,16 +319,36 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		mu.Lock()
 		installed++
+		registered = append(registered, app)
 		mu.Unlock()
 		printLine("installed %s\n", app.Name)
 		observe(app.Name, "installed", nil)
 		return nil
 	}), installConcurrency())
+	updates := applyPlainUpdates(ctx, repo, settings, tui.InstalledSubset(allApps, skipped))
+	updated := reportInstalledUpdates(out, updates, observe)
+	for _, u := range updates {
+		endAudit(u.Name, u.Err)
+		result = errors.Join(result, run.CompleteApp(ctx, u.Name, u.Err), u.Err)
+		if u.Err != nil {
+			failures = append(failures, u.Name)
+		}
+	}
+	if cleanupErr := tui.RemoveOldStartupLines(ctx, repo, settings, registered, func(line string) {
+		printLine("%s\n", line)
+	}); cleanupErr != nil {
+		log.Warn("Could not remove old startup lines", "error", cleanupErr)
+		printLine("Warning: could not remove old startup lines: %v\n", cleanupErr)
+	}
 	result = errors.Join(result, scheduleErr)
 	if ctx.Err() != nil {
 		return errors.Join(result, ctx.Err())
 	}
-	printLine("installed %d of %d applications\n", installed, len(apps)+refused)
+	suffix := ""
+	if updated > 0 {
+		suffix = fmt.Sprintf(", updated %d", updated)
+	}
+	printLine("installed %d of %d applications%s\n", installed, len(apps)+refused+present, suffix)
 	if len(failures) > 0 {
 		return errors.Join(result, fmt.Errorf("failed to install applications: %s", strings.Join(failures, ", ")))
 	}
@@ -337,4 +400,24 @@ func installConcurrency() int {
 		return 1
 	}
 	return viper.GetInt("install-concurrency")
+}
+
+func reportInstalledUpdates(out io.Writer, updates []tui.InstalledUpdate, observe installObserver) int {
+	updated := 0
+	for _, u := range updates {
+		printLines(out, u.Lines)
+		fmt.Fprintln(out, u.Status())
+		status := "skipped"
+		switch u.Outcome() {
+		case tui.OutcomeCanceled:
+			status = "cancelled" // the spelling that MCP reports
+		case tui.OutcomeFailed:
+			status = "failed"
+		case tui.OutcomeUpdated:
+			updated++
+			status = "installed"
+		}
+		observe(u.Name, status, u.Err)
+	}
+	return updated
 }

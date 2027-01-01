@@ -97,8 +97,8 @@ var _ = Describe("Windows terminal selection", func() {
 		Expect(plan.Report(&bytes.Buffer{}, nil)).To(Succeed())
 	})
 	It("keeps typographic quotes inside the PowerShell string", func() {
-		Expect(powershellQuote("a\u2019 ; Write-Output INJECTED ; \u2018b")).To(Equal("'a\u2019\u2019 ; Write-Output INJECTED ; \u2018\u2018b'"))
-		Expect(powershellQuote("\u201a'\u201b")).To(Equal("'\u201a\u201a''\u201b\u201b'"))
+		Expect(PowerShellQuote("a\u2019 ; Write-Output INJECTED ; \u2018b")).To(Equal("'a\u2019\u2019 ; Write-Output INJECTED ; \u2018\u2018b'"))
+		Expect(PowerShellQuote("\u201a'\u201b")).To(Equal("'\u201a\u201a''\u201b\u201b'"))
 	})
 	It("pins the planned channel and installs dependencies first", func() {
 		channel := func(name, id string, deps ...string) types.CrossPlatformApp {

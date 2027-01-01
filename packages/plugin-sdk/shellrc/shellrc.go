@@ -34,9 +34,6 @@ func MergeLegacy(path string, entries, known []string) (bool, error) {
 	return edit(path, entries, known, true)
 }
 
-// Remove deletes the managed block and leaves all user content intact.
-func Remove(path string) (bool, error) { return Apply(path, nil) }
-
 // RemoveEntries drops the entries equivalent to one in remove, but to none in
 // keep, from the managed block, and the block itself once it is empty. It
 // returns the dropped entries. Everything else stays as it is and where it is,

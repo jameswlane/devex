@@ -213,7 +213,7 @@ func displayRunResources(resources []state.ManagedResource, format string) error
 	case "yaml":
 		return printYAML(resources)
 	case "table":
-		return printTemplateResourceTable(resources)
+		return printTemplateResourceTable(os.Stdout, resources)
 	default:
 		return unsupportedFormat(format)
 	}

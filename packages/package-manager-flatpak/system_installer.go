@@ -21,7 +21,11 @@ func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Co
 
 	f.logger.Printf("Checking if Flatpak is installed...\n")
 
-	if f.isFlatpakInstalled() {
+	installed, err := f.isFlatpakInstalled(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if installed {
 		f.logger.Success("Flatpak is already installed")
 		return []sdk.Result{{Item: "flatpak", Status: sdk.StatusAlreadyInstalled}}, nil
 	}
@@ -54,31 +58,32 @@ func (f *FlatpakInstaller) handleEnsureInstalled(ctx context.Context, cc *sdk.Co
 
 // installFlatpakForSystem installs Flatpak based on the detected system
 func (f *FlatpakInstaller) installFlatpakForSystem(ctx context.Context, offline bool) error {
+	switch {
 	// Try apt-get first (Debian/Ubuntu)
-	if sdk.CommandExists("apt-get") {
+	case sdk.CommandExists("apt-get"):
 		f.logger.Printf("Installing Flatpak using apt-get...\n")
 		if err := f.installFlatpakDebian(ctx, offline); err != nil {
 			return err
 		}
-	} else if sdk.CommandExists("dnf") {
+	case sdk.CommandExists("dnf"):
 		// Try dnf (Fedora/RHEL)
 		f.logger.Printf("Installing Flatpak using dnf...\n")
 		if err := f.installFlatpakFedora(ctx); err != nil {
 			return err
 		}
-	} else if sdk.CommandExists("pacman") {
+	case sdk.CommandExists("pacman"):
 		// Try pacman (Arch Linux)
 		f.logger.Printf("Installing Flatpak using pacman...\n")
 		if err := f.installFlatpakArch(ctx); err != nil {
 			return err
 		}
-	} else if sdk.CommandExists("zypper") {
+	case sdk.CommandExists("zypper"):
 		// Try zypper (openSUSE)
 		f.logger.Printf("Installing Flatpak using zypper...\n")
 		if err := f.installFlatpakSUSE(ctx); err != nil {
 			return err
 		}
-	} else {
+	default:
 		return fmt.Errorf("unsupported system: no supported package manager found")
 	}
 

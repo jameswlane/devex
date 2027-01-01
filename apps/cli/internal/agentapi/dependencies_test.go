@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -167,6 +168,24 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		onPath("tmux")
 		Expect(tui.RecordLifecycle(repo, "tmux", false)).To(Succeed())
 		Expect(selectNames(repo, "amux")).To(Equal([]string{"tmux", "amux"}))
+	})
+
+	It("names a needed app skipped for an unknown platform once", func() {
+		dependency, prerequisite := apt("TypoDep", "dep"), apt("TypoHelper", "helper")
+		dependency.Install[0].Platforms = []string{"ubunut"}
+		prerequisite.Install[0].Platforms = []string{"febora"}
+		agent := apt("Agent", "agent", "TypoDep")
+		agent.Install[0].SandboxPrerequisites = []string{"TypoHelper"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, dependency, prerequisite, agent)
+		for _, names := range [][]string{{"Agent"}, {"Agent", "TypoDep", "TypoHelper"}} {
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: names})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(Equal([]string{"Agent"}))
+			Expect(slices.DeleteFunc(plan.Warnings, func(w string) bool { return !strings.HasPrefix(w, "Skipped") })).To(ConsistOf(
+				And(HavePrefix("Skipped TypoDep:"), ContainSubstring("ubunut")),
+				And(HavePrefix("Skipped TypoHelper:"), ContainSubstring("febora")),
+			))
+		}
 	})
 
 	It("keeps a sandbox prerequisite after its own dependencies", func() {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -66,7 +67,7 @@ func (d *DockerInstaller) handleRemoveEngine(ctx context.Context, cc *sdk.Comman
 	}
 
 	d.logger.Printf("Removing Docker Engine packages...\n")
-	if err := sdk.ExecCommandWithContext(ctx, true, name, append(args, installed...)...); err != nil {
+	if err := sdk.ExecCommandWithContext(ctx, true, name, slices.Concat(args, installed)...); err != nil {
 		return nil, fmt.Errorf("failed to remove Docker Engine packages: %w", err)
 	}
 	d.logger.Success("Docker packages removed; Docker data in /var/lib/docker and /var/lib/containerd was kept")

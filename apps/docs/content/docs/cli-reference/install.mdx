@@ -75,7 +75,7 @@ devex install --dry-run
 
 A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine.
 
-Applications the real run would skip are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+Already-installed applications are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. When an already-installed DevEx application on the same channel has changed `config_files`, `shell_init`, or `path` entries, those changes are listed below `Already installed: <name>` (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). When an application installed from the `applications:` list leaves that configuration file, `devex install` and `devex install --dry-run` (without names, `--categories`, or `--template`) leave it installed and print a notice with the `devex uninstall --app` command at the end (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)). For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. When an application in the plan has old recorded startup lines that its current definition no longer declares, the preview prints `Would remove from <file>: <line>` (or `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`). Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
 
 On Windows, applications whose shell hooks cannot run (incompatible package and hook scopes, mixed hook scopes, or `bash` missing from `PATH`) are printed as `<app> would fail: <reason>` instead of `Would install <app>`. Applications that another terminal has to install because of shell hooks print `<app> needs another terminal: <reason>` with the follow-up command. If a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan. If the winget plugin is missing, DevEx gives one warning for all winget applications.
 
@@ -152,6 +152,9 @@ devex install git curl --dry-run
 # Install a lifecycle template with answers
 devex install --template databases --answer databases=postgres,redis --non-interactive
 
+# Preview a lifecycle template plan as JSON
+devex install --template databases --dry-run --format json --non-interactive
+
 # Roll back reversible steps if installation fails
 devex install Docker --rollback-on-failure
 ```
@@ -186,9 +189,22 @@ Channel preferences resolve in order from highest to lowest priority:
 
 An application DevEx already installed keeps its recorded channel when you give no explicit preference (`--channel`, `DEVEX_CHANNEL`, a `channels:` entry, or a matching `stack:` entry), so a later change to the catalog default never moves it. If the recorded channel is no longer offered, `devex install` stops and asks you to uninstall it or pick a channel.
 
-Only a plain `devex install` switches an installed application to another channel: it uninstalls the recorded channel first, then installs the selected one, and `--dry-run` describes the switch without running it. The dry run also lists the startup file lines from the old channel that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. `devex setup`, MCP installs, confirmed plans (`--expect-plan`) and `--rollback-on-failure` never switch; they stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
+Only a plain `devex install` switches an installed application to another channel. Before removing the old channel, DevEx checks that the old channel can be removed and that the new channel can be installed here: a valid option, command and organization policy, system requirements, hook terminal compatibility, the provider plugin, the plugin's own dry run, `sudo` when the new channel needs it, and that any download URL named in the option exists (only HTTP `404` or `410` fails this check; `--offline` and URLs with a query string or credentials skip it). For `apt`, the dry run also checks that local package lists know the package, unless the option adds its own source or has `pre_install` hooks. Other package managers do not check that the package exists.
 
-For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel.
+If the check fails, the application stays on the old channel and the run prints `kept <app> on channel <old>: channel <new> can't be installed here: <reason>` (or `cannot switch to channel <new>: <reason>` when the old channel cannot be removed). That application counts as failed with a non-zero exit status, and the remaining applications still install. An application installed through a `script` option with an `uninstall_command` can switch channels too; without one, DevEx keeps the old installation and reports it as failed without stopping the rest of the run.
+
+In `--dry-run`, a switch that fails the check prints `Would keep <app> on channel <old>: <reason>`. A switch that passes prints `Would switch ...`, lists the old channel's startup file lines that would be removed as `Would remove from <file>: <line>`, and shows lines the new channel adds again as `add`. If the new channel's plugin is unavailable during `--dry-run`, the preview notes that the channel could not be checked.
+
+If the install fails after the old channel was removed (for example, a wrong checksum, a failing hook, or `Ctrl+C`), the run prints:
+
+```text
+<app> isn't installed now: its <old> version was removed, and installing it through <new> didn't finish.
+To bring the <old> version back: devex install <app> --channel <old>
+```
+
+`devex setup`, MCP installs, confirmed plans (`--expect-plan`), and `--rollback-on-failure` never switch channels. They stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
+
+When an application's `platforms` list contains an unknown word and no option matches this host, `devex install` skips it and reports the unknown platform with a suggestion (even with `--quiet`). The same goes for an application that another one needs through `depends_on` or `sandbox_prerequisites`. For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel. If you pass `devex upgrade` or `devex update` a listed application that cannot run on this machine (including one with an unknown platform target), the command stops with an error.
 
 ## Installation Process
 
@@ -226,7 +242,7 @@ For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the 
   <Step>
     **Post-Installation Configuration**
     
-    Runs declared `post_install` hooks and deploys configured files.
+    Runs declared `post_install` hooks and deploys configured files. For an application DevEx already installed on the same channel, applies changed `config_files`, `shell_init`, and `path` entries without reinstalling the package or running `shell` hooks, printing `updated <app> (already installed)` and `installed N of M applications, updated K` when `K > 0` (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). After all installs finish, removes old recorded `shell_init` and `PATH` lines from the DevEx block for any application installed again with different ones, including under `--rollback-on-failure` and `--expect-plan` (see [Shell startup lines](/docs/configuration/applications#shell-startup-lines)).
 
     To configure your global Git identity and apply missing `system/git.yaml` aliases and settings, run [`devex setup`](/docs/cli-reference/setup).
   </Step>

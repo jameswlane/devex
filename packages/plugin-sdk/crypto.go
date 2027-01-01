@@ -25,26 +25,17 @@ var (
 
 	// ErrSignerMismatch is returned when the signature was made by a key other than the expected signer fingerprint.
 	ErrSignerMismatch = errors.New("signature signer does not match expected fingerprint")
-
-	// ErrSignatureVerificationFailed is returned when signature verification fails.
-	ErrSignatureVerificationFailed = errors.New("signature verification failed")
 )
 
 // GPGVerifier handles GPG signature verification for plugins
 type GPGVerifier struct {
 	publicKeyRing       openpgp.EntityList
-	keyservers          []string
 	expectedFingerprint string
 }
 
 // NewGPGVerifier creates a new GPG verifier
 func NewGPGVerifier() *GPGVerifier {
-	return &GPGVerifier{
-		keyservers: []string{
-			"https://keys.openpgp.org",
-			"https://keyserver.ubuntu.com",
-		},
-	}
+	return &GPGVerifier{}
 }
 
 // SetExpectedFingerprint sets the expected fingerprint for the signer
@@ -92,30 +83,6 @@ func (v *GPGVerifier) LoadPublicKeyData(keyData []byte) error {
 	}
 
 	return nil
-}
-
-// LoadPublicKeyFromKeyserver loads a public key from a keyserver
-func (v *GPGVerifier) LoadPublicKeyFromKeyserver(keyID string) error {
-	// Validate keyID before making network requests
-	if keyID == "" {
-		return fmt.Errorf("failed to load key  from any keyserver")
-	}
-
-	// Basic validation for key ID format (should be hex)
-	if len(keyID) < 8 {
-		return fmt.Errorf("failed to load key %s from any keyserver", keyID)
-	}
-
-	for _, keyserver := range v.keyservers {
-		keyURL := fmt.Sprintf("%s/pks/lookup?op=get&search=0x%s", keyserver, keyID)
-
-		if err := v.LoadPublicKey(keyURL); err == nil {
-			return nil // Successfully loaded from this keyserver
-		}
-		// Continue to next keyserver if this one fails
-	}
-
-	return fmt.Errorf("failed to load key %s from any keyserver", keyID)
 }
 
 // VerifySignature verifies a GPG signature for a file
@@ -272,9 +239,8 @@ func (v *GPGVerifier) downloadSignature(sigURL string) ([]byte, error) {
 
 // SystemGPGVerifier uses system GPG for verification (fallback)
 type SystemGPGVerifier struct {
-	gpgPath             string
-	tempDir             string
-	expectedFingerprint string
+	gpgPath string
+	tempDir string
 }
 
 // NewSystemGPGVerifier creates a GPG verifier using system gpg command
@@ -296,11 +262,6 @@ func NewSystemGPGVerifier() (*SystemGPGVerifier, error) {
 		gpgPath: gpgPath,
 		tempDir: tempDir,
 	}, nil
-}
-
-// SetExpectedFingerprint sets the expected fingerprint for the signer
-func (v *SystemGPGVerifier) SetExpectedFingerprint(fingerprint string) {
-	v.expectedFingerprint = strings.ToUpper(strings.ReplaceAll(fingerprint, " ", ""))
 }
 
 // Close cleans up temporary keyring resources
@@ -341,11 +302,6 @@ func (v *SystemGPGVerifier) keyringCommand(ctx context.Context, args ...string) 
 	return cmd, nil
 }
 
-// ImportPublicKey imports a public key using system GPG
-func (v *SystemGPGVerifier) ImportPublicKey(keyPath string) error {
-	return v.ImportPublicKeyWithContext(context.Background(), keyPath)
-}
-
 // ImportPublicKeyWithContext imports a public key using system GPG with context
 func (v *SystemGPGVerifier) ImportPublicKeyWithContext(ctx context.Context, keyPath string) error {
 	absKeyPath, err := filepath.Abs(keyPath)
@@ -361,11 +317,6 @@ func (v *SystemGPGVerifier) ImportPublicKeyWithContext(ctx context.Context, keyP
 		return fmt.Errorf("failed to import public key: %w (output: %s)", err, string(output))
 	}
 	return nil
-}
-
-// VerifyDetachedSignature verifies a detached signature using system GPG
-func (v *SystemGPGVerifier) VerifyDetachedSignature(filePath, signaturePath string) error {
-	return v.VerifyDetachedSignatureWithContext(context.Background(), filePath, signaturePath)
 }
 
 // VerifyDetachedSignatureWithContext verifies a detached signature using system GPG with context
@@ -387,34 +338,11 @@ func (v *SystemGPGVerifier) VerifyDetachedSignatureWithContext(ctx context.Conte
 		return fmt.Errorf("signature verification failed: %w (output: %s)", err, string(output))
 	}
 
-	if v.expectedFingerprint != "" {
-		signerFP := extractValidsigFingerprint(string(output))
-		expectedFP := strings.ToUpper(strings.ReplaceAll(v.expectedFingerprint, " ", ""))
-		signerFP = strings.ToUpper(strings.ReplaceAll(signerFP, " ", ""))
-		if signerFP == "" || signerFP != expectedFP {
-			return fmt.Errorf("%w: expected %s, got %s", ErrSignerMismatch, expectedFP, signerFP)
-		}
-	}
-
 	return nil
 }
 
-func extractValidsigFingerprint(output string) string {
-	lines := strings.Split(output, "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, "[GNUPG:] VALIDSIG ") {
-			parts := strings.Fields(line)
-			if len(parts) >= 3 {
-				return parts[2]
-			}
-		}
-	}
-	return ""
-}
-
 // Enhanced verifyPluginSignature implementation
-func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error {
+func (d *Downloader) verifyPluginSignature(ctx context.Context, pluginPath, downloadURL string) error {
 	if d.publicKeyPath == "" {
 		if d.logger != nil {
 			d.logger.Warning("Plugin signature verification failed: no public key configured")
@@ -435,7 +363,7 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 		}
 
 		// Fallback to system GPG
-		return d.verifyWithSystemGPG(pluginPath, signatureURL)
+		return d.verifyWithSystemGPG(ctx, pluginPath, signatureURL)
 	}
 
 	// Verify using Go crypto
@@ -445,7 +373,7 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 		}
 
 		// Fallback to system GPG
-		return d.verifyWithSystemGPG(pluginPath, signatureURL)
+		return d.verifyWithSystemGPG(ctx, pluginPath, signatureURL)
 	}
 
 	if d.logger != nil {
@@ -455,14 +383,14 @@ func (d *Downloader) verifyPluginSignature(pluginPath, downloadURL string) error
 }
 
 // verifyWithSystemGPG falls back to system GPG for verification
-func (d *Downloader) verifyWithSystemGPG(pluginPath, signatureURL string) error {
+func (d *Downloader) verifyWithSystemGPG(ctx context.Context, pluginPath, signatureURL string) error {
 	verifier, err := NewSystemGPGVerifier()
 	if err != nil {
 		return fmt.Errorf("system GPG not available: %w", err)
 	}
 	defer func() { _ = verifier.Close() }()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	// Import public key if it's a file path

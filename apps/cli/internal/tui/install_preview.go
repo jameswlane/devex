@@ -102,7 +102,18 @@ type HookStep struct {
 
 // HookPreview lists what the install hooks of the apps in one run do.
 type HookPreview struct {
-	added, removed map[string]bool
+	added, removed      map[string]bool
+	installing, updated []types.CrossPlatformApp
+}
+
+// RemovedKeys returns a copy of the startup lines already removed earlier in
+// this preview (for example, by a channel switch).
+func (p *HookPreview) RemovedKeys() map[string]bool {
+	out := make(map[string]bool, len(p.removed))
+	for k, v := range p.removed {
+		out[k] = v
+	}
+	return out
 }
 
 // Remove records startup lines that the run takes out before the next app's
@@ -113,7 +124,9 @@ func (p *HookPreview) Remove(files []shellrc.Removed) {
 	}
 	for _, file := range files {
 		for _, entry := range file.Entries {
-			p.removed[lineKey(file.Path, entry)] = true
+			key := lineKey(file.Path, entry)
+			p.removed[key] = true
+			delete(p.added, key)
 		}
 	}
 }
@@ -124,6 +137,7 @@ func lineKey(file, entry string) string { return file + "\x00" + shellrc.EntryKe
 // a real run does it. pluginSettings holds the run's plugin settings, whose
 // secrets are redacted too.
 func (p *HookPreview) Steps(ctx context.Context, app types.CrossPlatformApp, pluginSettings map[string]map[string]any) (pre, post []HookStep, err error) {
+	p.installing = append(p.installing, app)
 	opt := app.SelectedOption()
 	return p.steps(ctx, app.ToLegacyAppConfig(), struct {
 		Option  types.InstallOption
@@ -220,6 +234,7 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 				p.added = make(map[string]bool)
 			}
 			p.added[key] = true
+			delete(p.removed, key)
 		}
 		steps = append(steps, step)
 	}
@@ -256,6 +271,8 @@ func (s HookStep) Lines() []string {
 		return []string{fmt.Sprintf("%s copy: %s -> %s", heading, printable(s.Source), printable(s.Destination))}
 	case "sleep":
 		return []string{fmt.Sprintf("%s wait: %ds", heading, s.Seconds)}
+	case shellRemoveAction:
+		return []string{fmt.Sprintf("  Would remove from %s: %s", printable(s.File), printable(s.Line))}
 	}
 	label := s.Action
 	if label == "path" {

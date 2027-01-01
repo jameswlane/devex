@@ -75,6 +75,7 @@ status and config-show contracts remain unchanged.
             "privileges": {"type": "string"},
             "unknown_effects": {"type": "boolean"},
             "already_installed": {"type": "boolean"},
+            "installed_changes": {"$ref": "#/$defs/strings"},
             "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
             "hooks": {"type": "array", "items": {"$ref": "#/$defs/hook_step"}}
           }
@@ -107,7 +108,7 @@ status and config-show contracts remain unchanged.
       "required": ["stage", "action"],
       "properties": {
         "stage": {"enum": ["pre_install", "post_install"]},
-        "action": {"enum": ["shell", "shell_init", "path", "copy", "sleep"]},
+        "action": {"enum": ["shell", "shell_init", "shell_remove", "path", "copy", "sleep"]},
         "scope": {"type": "string"},
         "elevate": {"type": "boolean"},
         "command": {"type": "string"},
@@ -203,10 +204,18 @@ are not tracked by the current loader.
 ```
 
 `devex install --dry-run --format json` adds `roots`, `policy` and `digest`.
-Each `apps` entry may also include three optional fields: `already_installed`
-(`true` when the real run would skip it, in which case `effects` is `[]` and
-`changes` and `hooks` are omitted), `changes` and `hooks` (the ordered
-`pre_install` and `post_install` hook steps, omitted when there are none).
+Each `apps` entry may also include four optional fields: `already_installed`
+(`true` when the application is already installed, in which case `effects` is
+`[]` and `changes` and `hooks` are omitted), `installed_changes` (a list of
+strings describing pending `config_files`, `shell_init`, and `path` updates for
+an already-installed DevEx application, omitted when there are none; see
+[Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)),
+`changes` and `hooks` (the ordered `pre_install` and `post_install` hook steps,
+omitted when there are none).
+When installing an application again would remove old startup lines from the
+DevEx block, `hooks` lists them as `post_install` steps with
+`"action": "shell_remove"` and redacted `file` and `line` fields (see
+[Shell startup lines](/docs/configuration/applications#shell-startup-lines)).
 `changes` is what the plugin says the install would change on this machine:
 the packages, and beside them the system packages the application needs and the
 lines added to a shell startup file. A change that an earlier entry already
@@ -218,9 +227,14 @@ application installs with a script, both stay unknown and `warnings` names the
 application. When a Linux host already has a
 Docker daemon that is not ready, the app is not `already_installed`; its
 `effects` is `["docker_daemon_setup"]` and `hooks` is omitted because the
-install sets up the existing daemon and leaves its packages alone. Plans
-returned over MCP do not include `already_installed`, `changes` or `hooks`, and
-always report unknown effects, because planning over MCP asks no plugin.
+install sets up the existing daemon and leaves its packages alone. If DevEx
+installed that Docker and its files or startup lines changed, the entry has
+`installed_changes` too.
+`plan_install` over MCP does not include `already_installed`,
+`installed_changes`, `changes` or `hooks`, and always reports unknown effects,
+because it asks no plugin. `prepare_install` over MCP includes
+`already_installed` and `installed_changes` for already-installed DevEx
+applications and binds them in `digest`, while omitting `changes` and `hooks`.
 `roots` are the selected applications whose install lifecycles (install
 steps, hooks, files) run; other planned dependencies are left to their package
 manager. `policy` is the effective execution policy. `digest` covers the
@@ -228,10 +242,14 @@ roots, the plan, the full definitions of every planned application (install
 commands, hooks, dependencies, files), the policy, the plugin registry and
 signing key, the effective command-security policy, and the content of the
 configuration-file and copy-hook sources the roots read (with which
-`requires_any` markers exist). The registry, key, security policy and file
-contents are hashed but not shown. `digest` does not cover `already_installed`
-or `changes`, which depend on the machine, or `hooks`, because it already covers
-the full application definitions.
+`requires_any` markers exist), plus `already_installed` and `installed_changes`
+for already-installed DevEx applications. The registry, key, security policy
+and file contents are hashed but not shown. `digest` does not cover `changes`,
+which depend on plugin probes, `hooks`, because it already covers the full
+application definitions, or notices in `warnings` for applications removed from
+the configuration file's `applications:` list. When no names or categories are
+given, `warnings` includes those notices in `devex install --dry-run --format json`
+and MCP `plan_install` (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
 `devex install --expect-plan <digest>` resolves the same request once,
 installs only if that resolution has the confirmed digest, and then executes
 exactly that resolution: its roots, settings, policy, registry and security
@@ -256,8 +274,10 @@ bodies and URLs are still omitted. Dependencies identify declared prerequisites.
 application dependencies are traversed before their dependents; names that match
 nothing in the catalog remain in `dependencies`, but DevEx doesn't install them.
 This is a descriptive plan: plugin internals, script effects, alternative methods
-selected at execution time, and required privileges remain unknown. Planning never
-downloads a plugin. It only asks installed plugins read-only questions: whether
+selected at execution time, and required privileges remain unknown. MCP plans never
+download a plugin. `devex install --dry-run --format json` downloads a missing
+one only into DevEx's preview cache, unless `--offline` or
+`--skip-plugin-download` is set. Planning asks plugins read-only questions: whether
 each application is installed, whether a dependency DevEx tracks is still on
 the host, and whether Docker is ready on Linux. JSON planning currently covers
 application installation, not lifecycle templates (`--template`).

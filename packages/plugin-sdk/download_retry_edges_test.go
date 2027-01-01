@@ -176,7 +176,6 @@ var _ = Describe("Download retry edge cases", func() {
 		}))
 		defer server.Close()
 		d := newDownloader(server.URL)
-		d.SetStrategy(sdk.ContinueOnError)
 		err := d.DownloadRequiredPluginsWithContext(context.Background(), []string{"package-manager-apt", "later", "unattempted"})
 		var multi *sdk.MultiError
 		Expect(errors.As(err, &multi)).To(BeTrue())

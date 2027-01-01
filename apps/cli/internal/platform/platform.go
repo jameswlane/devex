@@ -1,66 +1,12 @@
 package platform
 
 import (
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 )
-
-// OSInfo represents operating system information for installers
-type OSInfo struct {
-	Distribution string
-	Version      string
-	Codename     string
-	Architecture string
-}
-
-// OSDetector interface for OS detection (enables mocking in tests)
-type OSDetector interface {
-	DetectOS() (*OSInfo, error)
-}
-
-// DefaultOSDetector implements OSDetector using the platform detection system
-type DefaultOSDetector struct {
-	detector *PlatformDetector
-}
-
-// NewOSDetector creates a new OS detector
-func NewOSDetector() OSDetector {
-	return &DefaultOSDetector{
-		detector: NewPlatformDetector(),
-	}
-}
-
-// DetectOS detects the operating system information
-func (d *DefaultOSDetector) DetectOS() (*OSInfo, error) {
-	platform := d.detector.Detect()
-
-	return &OSInfo{
-		Distribution: platform.Distribution,
-		Version:      platform.Version,
-		Codename:     d.detectCodename(),
-		Architecture: platform.Architecture,
-	}, nil
-}
-
-// detectCodename detects the version codename (Ubuntu/Debian)
-func (d *DefaultOSDetector) detectCodename() string {
-	if runtime.GOOS != "linux" {
-		return ""
-	}
-
-	// Try to read codename from /etc/os-release
-	if data, err := d.detector.fs.ReadFile("/etc/os-release"); err == nil {
-		content := string(data)
-		for _, line := range strings.Split(content, "\n") {
-			if strings.HasPrefix(line, "VERSION_CODENAME=") {
-				return unquoteOSReleaseValue(strings.TrimPrefix(line, "VERSION_CODENAME="))
-			}
-		}
-	}
-
-	return ""
-}
 
 // RuntimeProvider interface for runtime information
 type RuntimeProvider interface {
@@ -231,23 +177,7 @@ func (pd *PlatformDetector) detectDistribution() string {
 	}
 
 	// Fallback to checking specific files
-	distributions := map[string]string{
-		"/etc/ubuntu-release":      "ubuntu",
-		"/etc/debian_version":      "debian",
-		"/etc/redhat-release":      "rhel",
-		"/etc/centos-release":      "centos",
-		"/etc/fedora-release":      "fedora",
-		"/etc/arch-release":        "arch",
-		"/etc/manjaro-release":     "manjaro",
-		"/etc/endeavouros-release": "endeavouros",
-		"/etc/arcolinux-release":   "arcolinux",
-		"/etc/garuda-release":      "garuda",
-		"/etc/SUSE-release":        "opensuse",
-		"/etc/SuSE-release":        "opensuse",
-		"/usr/lib/os-release":      "opensuse", // Modern openSUSE systems
-	}
-
-	for file, distro := range distributions {
+	for file, distro := range releaseFileIDs {
 		if _, err := pd.fs.Stat(file); err == nil {
 			return distro
 		}
@@ -307,3 +237,22 @@ func (pd *PlatformDetector) detectDistributionLike() []string {
 	}
 	return nil
 }
+
+var releaseFileIDs = map[string]string{
+	"/etc/ubuntu-release":      "ubuntu",
+	"/etc/debian_version":      "debian",
+	"/etc/redhat-release":      "rhel",
+	"/etc/centos-release":      "centos",
+	"/etc/fedora-release":      "fedora",
+	"/etc/arch-release":        "arch",
+	"/etc/manjaro-release":     "manjaro",
+	"/etc/endeavouros-release": "endeavouros",
+	"/etc/arcolinux-release":   "arcolinux",
+	"/etc/garuda-release":      "garuda",
+	"/etc/SUSE-release":        "opensuse",
+	"/etc/SuSE-release":        "opensuse",
+	"/usr/lib/os-release":      "opensuse", // Modern openSUSE systems
+}
+
+// ReleaseFileIDs lists the distribution IDs that fallback detection recognizes.
+func ReleaseFileIDs() []string { return slices.Collect(maps.Values(releaseFileIDs)) }

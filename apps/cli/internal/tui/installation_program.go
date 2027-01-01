@@ -49,7 +49,6 @@ func runInstallationProgram(ctx context.Context, cancel context.CancelFunc, mode
 			result = errors.Join(result, err)
 		default:
 		}
-		model.CleanupChannels()
 	}()
 	_, runErr := program.Run()
 	select {

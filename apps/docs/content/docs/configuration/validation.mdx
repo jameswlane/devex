@@ -42,6 +42,11 @@ state are written. Import prepares an isolated candidate configuration first.
 The `--validate=false` flag is retained for compatibility; candidate semantic
 validation always runs.
 
+An unknown word in an application's `platforms` list is always a warning, even
+with `--strict`, with a suggestion when a known platform name is close. It is
+never an error by itself, because it can name a real distribution DevEx does
+not list.
+
 Init and add use normal mode, as does ordinary loading. Warnings do not block
 these operations. Run strict validation in CI to prevent ignored fields from
 entering shared configurations. Unknown fields include their file, field path, YAML line and column.
@@ -99,6 +104,20 @@ to the config file path, and `field` set to `applications` (or the key at
 fault, such as `install[0].provider`). Unknown keys in a
 definition in the list are warnings, or errors with `--strict`, like in the
 configuration directories. The MCP tool `validate_config` checks this list too.
+
+`devex config validate` and other CLI commands also warn when the CLI config
+file (`$DEVEX_CONFIG_DIR/config.yaml` or `--config`) contains sections that
+DevEx reads only from the configuration tiers: `plugins` (`plugins.yaml`),
+`agents` (`agents.yaml`), `git`, `ssh`, `terminal`, and `global_theme`
+(`dotfiles.yaml`), `terminal_applications` (`terminal.yaml`),
+`terminal_optional_applications` (`terminal-optional.yaml`),
+`desktop_applications` (`desktop.yaml`), `desktop_optional_applications`
+(`desktop-optional.yaml`), `database_applications` (`databases.yaml`),
+`programming_languages` (`programming-languages.yaml`), `fonts` (`fonts.yaml`),
+`shell` (`shell.yaml`), `security` (`$DEVEX_CONFIG_DIR/security.yaml`), and
+`gnome`, `kde`, `macos`, and `windows` (`desktop/<name>/`).
+Each warning names the file where that section belongs (`--quiet` suppresses
+the stderr warning on non-validation commands).
 
 ## Sections plugins own
 

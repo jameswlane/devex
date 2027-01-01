@@ -215,7 +215,7 @@ It also checks the effective application set, which is the same layered set the 
 
 - `diagnostics` is always an array, empty when there are no findings. A valid result can still list warnings and infos.
 - `severity` is `error`, `warning`, or `info`.
-- `category` is one of `file_missing`, `file_invalid_yaml`, `schema`, `install_method_unknown`, `provider_unchecked`, `dependency_cycle`, `application_conflict`, `dependency_native`, `plugin_schema`, or `plugin_unvalidated`. Categories are stable: new ones may be added, existing ones won't be renamed.
+- `category` is one of `schema`, `install_method_unknown`, `provider_unchecked`, `dependency_cycle`, `application_conflict`, `dependency_native`, `plugin_schema`, or `plugin_unvalidated`. Categories are stable: new ones may be added, existing ones won't be renamed.
 - `file` is the configuration file, or the application name for application-set checks; `field` is the path inside it. Either is left out when it doesn't apply.
 
 `devex config show --format json` writes the configuration summary as JSON, using the same keys as `--format yaml`.

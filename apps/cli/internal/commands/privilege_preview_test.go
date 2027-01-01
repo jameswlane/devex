@@ -10,6 +10,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -49,7 +50,7 @@ var _ = Describe("Install privilege previews", func() {
 		Expect(os.WriteFile(filepath.Join(pluginDir, "devex-plugin-package-manager-brew"), []byte(script), 0755)).To(Succeed())
 		var out bytes.Buffer
 		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "brew"}}}}
-		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		current, err := user.Current()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out.String()).To(ContainSubstring("scope: user, intended user: " + current.Username))
@@ -58,7 +59,7 @@ var _ = Describe("Install privilege previews", func() {
 	It("shows unspecified privilege for legacy or unavailable plugins", func() {
 		var out bytes.Buffer
 		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "legacy"}}}}
-		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("scope: unspecified"))
 	})
 	It("previews configuration copies and backups without writes even with unavailable plugin metadata", func(ctx SpecContext) {
@@ -71,7 +72,7 @@ var _ = Describe("Install privilege previews", func() {
 			Provider: "unavailable", ConfigFiles: []types.ConfigFile{{Source: "$HOME/source", Destination: "~/config"}},
 		}}}}
 		var out bytes.Buffer
-		Expect(previewInstallation(ctx, apps, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(ctx, apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring("Copy "+source), ContainSubstring("Back up "+destination), ContainSubstring(".devex-bak")))
 		data, err := os.ReadFile(destination)
 		Expect(err).NotTo(HaveOccurred())
@@ -98,7 +99,7 @@ var _ = Describe("Install privilege previews", func() {
 
 		var out bytes.Buffer
 		apps := []types.CrossPlatformApp{{Name: "example", Install: []types.InstallOption{{Provider: "brew"}}}}
-		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(Succeed())
+		Expect(previewInstallationWithSettings(context.Background(), apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
 })

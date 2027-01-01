@@ -1,133 +1,12 @@
 package sdk
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 )
-
-// ValidateTimeoutConfig validates a timeout configuration
-func ValidateTimeoutConfig(config TimeoutConfig) error {
-	if config.Default < 0 {
-		return fmt.Errorf("default timeout cannot be negative")
-	}
-	if config.Install < 0 {
-		return fmt.Errorf("install timeout cannot be negative")
-	}
-	if config.Update < 0 {
-		return fmt.Errorf("update timeout cannot be negative")
-	}
-	if config.Upgrade < 0 {
-		return fmt.Errorf("upgrade timeout cannot be negative")
-	}
-	if config.Search < 0 {
-		return fmt.Errorf("search timeout cannot be negative")
-	}
-	if config.Network < 0 {
-		return fmt.Errorf("network timeout cannot be negative")
-	}
-	if config.Build < 0 {
-		return fmt.Errorf("build timeout cannot be negative")
-	}
-	if config.Shell < 0 {
-		return fmt.Errorf("shell timeout cannot be negative")
-	}
-
-	return nil
-}
-
-// ValidateTimeout validates a specific timeout duration
-func ValidateTimeout(timeout time.Duration, operationType string) error {
-	if timeout < 0 {
-		return fmt.Errorf("%s timeout cannot be negative", operationType)
-	}
-
-	// Warn if timeout is extremely short (likely a mistake)
-	if timeout > 0 && timeout < 5*time.Second {
-		// Note: We don't return an error for short timeouts, just document the concern
-		// Some operations might legitimately need very short timeouts
-		_ = timeout // Suppress unused variable warning
-	}
-
-	// Warn if timeout is extremely long (potentially a mistake)
-	if timeout > 2*time.Hour {
-		// Note: We don't return an error for long timeouts, just document the concern
-		// Some operations like large builds might legitimately need very long timeouts
-		_ = timeout // Suppress unused variable warning
-	}
-
-	return nil
-}
-
-// IsTimeoutError checks if an error is a TimeoutError
-func IsTimeoutError(err error) bool {
-	var timeoutError *TimeoutError
-	ok := errors.As(err, &timeoutError)
-	return ok
-}
-
-// GetTimeoutError extracts TimeoutError from error chain
-func GetTimeoutError(err error) *TimeoutError {
-	var timeoutErr *TimeoutError
-	if errors.As(err, &timeoutErr) {
-		return timeoutErr
-	}
-	return nil
-}
-
-// NormalizeTimeout ensures timeout is within reasonable bounds
-func NormalizeTimeout(timeout time.Duration, operationType string) time.Duration {
-	// If zero or negative, use default
-	if timeout <= 0 {
-		return DefaultTimeouts().GetTimeout(operationType)
-	}
-
-	// Set minimum timeout to prevent too-short operations that may fail spuriously
-	minTimeout := 5 * time.Second
-	if timeout < minTimeout {
-		return minTimeout
-	}
-
-	// Set maximum timeout to prevent runaway operations
-	maxTimeout := 2 * time.Hour
-	if timeout > maxTimeout {
-		return maxTimeout
-	}
-
-	return timeout
-}
-
-// TimeoutConfigFromDefaults creates a timeout config with specific overrides
-func TimeoutConfigFromDefaults(overrides map[string]time.Duration) TimeoutConfig {
-	config := DefaultTimeouts()
-
-	for operation, timeout := range overrides {
-		switch operation {
-		case "default":
-			config.Default = timeout
-		case "install":
-			config.Install = timeout
-		case "update":
-			config.Update = timeout
-		case "upgrade":
-			config.Upgrade = timeout
-		case "search":
-			config.Search = timeout
-		case "network":
-			config.Network = timeout
-		case "build":
-			config.Build = timeout
-		case "shell":
-			config.Shell = timeout
-		}
-	}
-
-	return config
-}
 
 // Environment Variable Security Validation Functions
 
@@ -449,104 +328,6 @@ func SafeGetEnvWithDefault(name, defaultValue string) (string, error) {
 	return value, nil
 }
 
-// SanitizeEnvironmentForLogging removes sensitive environment variables for logging
-func SanitizeEnvironmentForLogging(env []string) []string {
-	sanitized := make([]string, 0, len(env))
-
-	for _, envVar := range env {
-		parts := strings.SplitN(envVar, "=", 2)
-		if len(parts) != 2 {
-			continue
-		}
-
-		name := parts[0]
-		value := parts[1]
-
-		// Check if this is a sensitive variable
-		if shouldRedactEnvVar(name) {
-			sanitized = append(sanitized, name+"=[REDACTED]")
-		} else if shouldPartiallyRedactEnvVar(name) {
-			sanitized = append(sanitized, name+"="+partiallyRedactValue(value))
-		} else {
-			sanitized = append(sanitized, envVar)
-		}
-	}
-
-	return sanitized
-}
-
-// SanitizeEnvVarForLogging sanitizes a single environment variable for logging
-func SanitizeEnvVarForLogging(name, value string) string {
-	if shouldRedactEnvVar(name) {
-		return "[REDACTED]"
-	} else if shouldPartiallyRedactEnvVar(name) {
-		return partiallyRedactValue(value)
-	}
-	return value
-}
-
-// CheckEnvironmentSecurity performs a comprehensive security check of environment variables
-func CheckEnvironmentSecurity() []SecurityIssue {
-	var issues []SecurityIssue
-
-	// Check for dangerous variables
-	for name, config := range dangerousEnvVars {
-		value := os.Getenv(name)
-		if value != "" {
-			switch config.Severity {
-			case EnvVarBlocked:
-				issues = append(issues, SecurityIssue{
-					Type:        "blocked_env_var",
-					Severity:    "critical",
-					Description: fmt.Sprintf("Blocked environment variable %s is set: %s", name, config.Description),
-					Variable:    name,
-				})
-			case EnvVarDangerous:
-				issues = append(issues, SecurityIssue{
-					Type:        "dangerous_env_var",
-					Severity:    "high",
-					Description: fmt.Sprintf("Dangerous environment variable %s is set: %s", name, config.Description),
-					Variable:    name,
-				})
-			}
-		}
-	}
-
-	// Validate system variables
-	for name, config := range systemEnvVars {
-		value := os.Getenv(name)
-		if value != "" {
-			if config.ValidateFunc != nil {
-				if err := config.ValidateFunc(value); err != nil {
-					issues = append(issues, SecurityIssue{
-						Type:        "invalid_env_var",
-						Severity:    "medium",
-						Description: fmt.Sprintf("System environment variable %s has invalid value: %s", name, err.Error()),
-						Variable:    name,
-					})
-				}
-			}
-		} else if !config.AllowEmpty {
-			issues = append(issues, SecurityIssue{
-				Type:        "missing_env_var",
-				Severity:    "low",
-				Description: fmt.Sprintf("Required system environment variable %s is not set", name),
-				Variable:    name,
-			})
-		}
-	}
-
-	return issues
-}
-
-// SecurityIssue represents a security issue found during environment validation
-type SecurityIssue struct {
-	Type        string
-	Severity    string
-	Description string
-	Variable    string
-}
-
 // Helper functions for validation
 
 func validatePath(value string) error {
@@ -565,7 +346,7 @@ func validatePath(value string) error {
 		}
 		// Windows synthesizes Unix mode bits, which do not describe its ACLs.
 		if runtime.GOOS != "windows" && path != "" {
-			if info, err := os.Stat(path); err == nil {
+			if info, err := os.Stat(path); err == nil { // #nosec G703 -- only checks a path that the environment names
 				if info.Mode().Perm()&0002 != 0 {
 					return fmt.Errorf("PATH contains world-writable directory: %s", path)
 				}
@@ -591,7 +372,7 @@ func validateHomePath(value string) error {
 	}
 
 	// Check if directory exists and is accessible
-	if info, err := os.Stat(value); err != nil {
+	if info, err := os.Stat(value); err != nil { // #nosec G703 -- only checks a path that the environment names
 		return fmt.Errorf("HOME directory is not accessible: %s", value)
 	} else if !info.IsDir() {
 		return fmt.Errorf("HOME is not a directory: %s", value)
@@ -634,7 +415,7 @@ func validateShellPath(value string) error {
 	}
 
 	// Should exist and be executable
-	if info, err := os.Stat(value); err != nil {
+	if info, err := os.Stat(value); err != nil { // #nosec G703 -- only checks a path that the environment names
 		return fmt.Errorf("SHELL does not exist: %s", value)
 	} else if info.Mode()&0111 == 0 {
 		return fmt.Errorf("SHELL is not executable: %s", value)
@@ -751,46 +532,6 @@ func validateDirectoryPath(value, varName string) error {
 	}
 
 	return nil
-}
-
-func shouldRedactEnvVar(name string) bool {
-	redactPatterns := []string{
-		"PASSWORD", "PASSWD", "SECRET", "TOKEN", "KEY", "CREDENTIAL",
-		"AUTH", "API_KEY", "ACCESS_TOKEN", "PRIVATE_KEY", "CERT",
-	}
-
-	upperName := strings.ToUpper(name)
-	for _, pattern := range redactPatterns {
-		if strings.Contains(upperName, pattern) {
-			return true
-		}
-	}
-
-	return false
-}
-
-func shouldPartiallyRedactEnvVar(name string) bool {
-	partialRedactVars := []string{
-		"PATH", "HOME", "USER", "LOGNAME",
-		"DOCKER_HOST", "PIP_INDEX_URL",
-	}
-
-	for _, varName := range partialRedactVars {
-		if name == varName {
-			return true
-		}
-	}
-
-	return false
-}
-
-func partiallyRedactValue(value string) string {
-	if len(value) <= 8 {
-		return "[REDACTED]"
-	}
-
-	// Show first and last 2 characters with middle redacted
-	return value[:2] + "..." + value[len(value)-2:]
 }
 
 // Package manager specific validation functions

@@ -88,11 +88,14 @@ var (
 	changeUninstallRe   = regexp.MustCompile(`^Would uninstall (\S+) via (\S+): .+$`)
 	changeRemoveFileRe  = regexp.MustCompile(`^Would remove configuration: (\S+)$`)
 	changeKeepFileRe    = regexp.MustCompile(`^Would keep configuration: (\S+): changed since DevEx copied it$`)
+	changeKeepCopyRe    = regexp.MustCompile(`^Keep (\S+): changed since DevEx copied it$`)
+	changeDroppedRe     = regexp.MustCompile(`(?m)^(\S+) is no longer in (\S+)\. It stays installed\. To uninstall it: devex uninstall --app (\S+)$`)
 	changeOriginalRe    = regexp.MustCompile(`^The original is still at (\S+)$`)
 	changeRestoreFileRe = regexp.MustCompile(`^Would restore configuration: (\S+) from (\S+)$`)
 	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
 	changeUpgradeRe     = regexp.MustCompile(`^Plugin invocation: devex-plugin-package-manager-\S+ "upgrade"((?: "[^"]+")+)$`)
 	changeRefusedRe     = regexp.MustCompile(`(?m)(\S+): manager "pacman" does not support safe upgrade through this CLI$`)
+	changeBringBackRe   = regexp.MustCompile(`(?m)^To bring the (\S+) version back: devex (install change-move --channel (\S+))$`)
 	changeUndoIDRe      = regexp.MustCompile(`(?m)^Undo the setup changes with: devex undo (setup-\S+)$`)
 )
 
@@ -215,6 +218,10 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			}
 		} else if m := changeOriginalRe.FindStringSubmatch(line); m != nil {
 			Expect(m[1]).To(BeARegularFile())
+		} else if m := changeKeepCopyRe.FindStringSubmatch(line); m != nil {
+			Expect(s.Files).To(HaveKey(changeFileKey(home, m[1])), "the dry run keeps a file that isn't there")
+		} else if m := changeDroppedRe.FindStringSubmatch(line); m != nil {
+			Expect(s.Apps).To(HaveKey(m[1]), "the dry run says %s stays installed, devex status doesn't know it", m[1])
 		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
 			Fail(fmt.Sprintf("the dry run has a line that this test doesn't know: %q\n%s", line, dryRun))
 		}
@@ -280,9 +287,15 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(os.Chmod(edited(app), 0640)).To(Succeed())
 					userContents = append(userContents, content)
 				}
-				useVersion := func(version string) {
+				// useVersion writes a version's configuration, with each pair of
+				// changes replaced.
+				useVersion := func(version string, changes ...string) {
 					GinkgoHelper()
 					data := readBelow(fixturePath("roundtrip-change"), filepath.Join(version, "config.yaml"))
+					for i := 0; i < len(changes); i += 2 {
+						Expect(string(data)).To(ContainSubstring(changes[i]))
+						data = []byte(strings.ReplaceAll(string(data), changes[i], changes[i+1]))
+					}
 					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
 					Expect(os.MkdirAll(filepath.Dir(config), 0750)).To(Succeed())
 					Expect(os.WriteFile(config, data, 0600)).To(Succeed())
@@ -393,6 +406,17 @@ var _ = Describe("Changed configuration round trip", func() {
 					for _, content := range userContents {
 						Expect(have).To(ContainElement(content), "the user's content is neither in place nor in a backup")
 					}
+				}
+				// assertDropped checks that the output names change-drop, and no
+				// other application, as gone from the configuration.
+				assertDropped := func(output string) {
+					GinkgoHelper()
+					config := filepath.Join(sandbox.paths(home, nil).Config, "config.yaml")
+					var named [][]string
+					for _, m := range changeDroppedRe.FindAllStringSubmatch(output, -1) {
+						named = append(named, m[1:])
+					}
+					Expect(named).To(Equal([][]string{{"change-drop", config, "change-drop"}}), "%s", output)
 				}
 				assertOwnership := func() {
 					GinkgoHelper()
@@ -609,19 +633,85 @@ var _ = Describe("Changed configuration round trip", func() {
 					})
 				}
 
-				It("4. changes the machine to version 2 as its dry run says", func() {
-					combined, _, after := followPlan("v2", command, "--non-interactive")
+				if command == "install" {
+					It("3a. keeps the installed channel when the new one can't be installed", func() {
+						useVersion("v2", "destination: /usr/local/bin", "destination: ~/.local/bin")
+						before := current.clone()
+						packages, files := installedPackages(home), snapshotHomeOutsideDevex(home)
+						reason := fmt.Sprintf("change-move on channel %s: channel curlpipe can't be installed here: ", nativeMethod())
 
-					// change-stay's new files and lines, change-drop's removal and
-					// change-pin's old lines have no documented result, so only the
-					// comparison with the dry run and with devex status covers them.
+						stdout, stderr, _ := preview("install", "change-move", "--non-interactive")
+						Expect(stdout + stderr).To(ContainSubstring("Would keep " + reason))
+						Expect(stdout + stderr).NotTo(MatchRegexp(`Would (switch|install) change-move`))
+
+						stdout, stderr, err := run("install", "change-move", "--non-interactive")
+						Expect(err).To(HaveOccurred(), "%s%s", stdout, stderr)
+						Expect(stdout + stderr).To(ContainSubstring("kept " + reason))
+						Expect(installedPackages(home)).To(Equal(packages))
+						Expect(changedFiles(files, snapshotHomeOutsideDevex(home))).To(BeEmpty())
+						Expect(readState()).To(Equal(before))
+						assertOwnership()
+					})
+
+					It("3b. names the command that brings the old channel back when the new install fails", func() {
+						sum := regexp.MustCompile(`sha256: (\w{64})`).FindSubmatch(readBelow(fixturePath("roundtrip-change"), "v1/config.yaml"))
+						useVersion("v1", string(sum[1]), strings.Repeat("b", 64), "applications:\n", "channels: {change-move: curlpipe}\napplications:\n")
+						before := current.clone()
+
+						stdout, stderr, err := run("install", "change-move", "--non-interactive")
+						Expect(err).To(HaveOccurred(), "%s%s", stdout, stderr)
+						Expect(stdout + stderr).To(ContainSubstring(fmt.Sprintf("change-move isn't installed now: its %s version was removed, and installing it through curlpipe didn't finish.", nativeMethod())))
+						lost := readState()
+						Expect(lost.Apps).NotTo(HaveKey("change-move"))
+						Expect(lost.Packages).NotTo(ContainElement("git-lfs"))
+						Expect(lost.Release).To(BeEmpty())
+						assertUserContents(lost)
+
+						back := changeBringBackRe.FindStringSubmatch(stdout + stderr)
+						Expect(back).NotTo(BeNil(), "the run must name the command:\n%s%s", stdout, stderr)
+						Expect([]string{back[1], back[3]}).To(Equal([]string{nativeMethod(), nativeMethod()}))
+						succeed(append(strings.Fields(back[2]), "--non-interactive")...)
+						after := readState()
+						Expect(after.Apps).To(Equal(before.Apps))
+						Expect(after.Packages).To(Equal(before.Packages))
+						Expect(after.Release).To(BeEmpty())
+						Expect(after.ShellLines).To(Equal(before.ShellLines))
+						assertUserContents(after)
+						assertOwnership()
+						useVersion("v2")
+					})
+				}
+
+				It("4. changes the machine to version 2 as its dry run says", func() {
+					plan, _, _ := preview(command, "--non-interactive")
+					assertDropped(plan)
+					combined, before, after := followPlan("v2", command, "--non-interactive")
+
+					// change-drop left the configuration, so it stays as it was.
+					assertDropped(combined)
+					Expect(after.Apps).To(HaveKeyWithValue("change-drop", nativeMethod()))
+					Expect(after.Packages).To(ContainElement("dos2unix"))
+					for _, file := range []string{"drop/settings.conf", "drop/edited.conf", "drop/edited.conf.devex-bak"} {
+						Expect(after.Files[file]).To(Equal(before.Files[file]), file)
+					}
+					Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_DROP=v1", "PATH .local/share/change/drop-v1"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-add", nativeMethod()))
 					Expect(after.Packages).To(ContainElement("time"))
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
 					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
 					Expect(after.Release).To(Equal(changeReleaseVersion))
-					Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_MOVE=v1"))
-					Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/move-v1"))
+					// change-stay stays installed, so only its files and lines change.
+					Expect(after.Apps).To(HaveKeyWithValue("change-stay", nativeMethod()))
+					Expect(after.Packages).To(ContainElement("tree"))
+					Expect(after.Files).To(HaveKeyWithValue("stay/settings.conf", []string{changeFixture("v2", "stay/settings.conf")}))
+					Expect(after.Files).To(HaveKeyWithValue("stay/edited.conf", []string{"stay edited by the user\n"}))
+					Expect(after.Files).To(HaveKeyWithValue("stay/edited.conf.devex-bak", []string{"stay original\n"}))
+					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
+					Expect(combined).To(ContainSubstring("updated change-stay (already installed)"))
+					for _, app := range []string{"stay", "move", "pin"} {
+						Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_" + strings.ToUpper(app) + "=v1"))
+						Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/" + app + "-v1"))
+					}
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
 					Expect(after.Mise).To(BeTrue(), "mise must be in ~/.local/bin")
 					Expect(after.Shfmt).To(Equal(changePins["v2"]))
@@ -631,6 +721,8 @@ var _ = Describe("Changed configuration round trip", func() {
 								Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v2", key)}))
 							}
 						}
+					}
+					for _, app := range []string{"stay", "move", "pin", "add"} {
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v2", "PATH .local/share/change/"+app+"-v2"))
 					}
 					for _, app := range []string{"move", "pin"} {
@@ -658,6 +750,8 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
 					}
 					Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
+					assertDropped(combined)
+					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
 					Expect(readState()).To(Equal(before))
 					assertOwnership()
 				})

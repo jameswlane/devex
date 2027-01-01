@@ -3,11 +3,9 @@
 package cache
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -60,6 +58,35 @@ const (
 	CacheTypeTemplate     CacheType = "template"
 	CacheTypePackage      CacheType = "package"
 )
+
+// ValidCacheTypes lists the supported cache entry types in display order.
+var ValidCacheTypes = []CacheType{
+	CacheTypeDownload,
+	CacheTypeInstallation,
+	CacheTypeMetadata,
+	CacheTypePerformance,
+	CacheTypeTemplate,
+	CacheTypePackage,
+}
+
+// ValidCacheTypeNames returns the supported cache type names in display order.
+func ValidCacheTypeNames() []string {
+	names := make([]string, len(ValidCacheTypes))
+	for i, t := range ValidCacheTypes {
+		names[i] = string(t)
+	}
+	return names
+}
+
+// ParseCacheType validates raw against ValidCacheTypes.
+func ParseCacheType(raw string) (CacheType, error) {
+	for _, t := range ValidCacheTypes {
+		if string(t) == raw {
+			return t, nil
+		}
+	}
+	return "", fmt.Errorf("invalid cache type %q: valid types are %s", raw, strings.Join(ValidCacheTypeNames(), ", "))
+}
 
 // CacheIndex maintains an index of all cached items for fast lookup
 type CacheIndex struct {
@@ -118,123 +145,42 @@ func NewCacheManager(settings config.CrossPlatformSettings) (*CacheManager, erro
 	}, nil
 }
 
-// GetCacheEntry retrieves a cache entry by key
-func (cm *CacheManager) GetCacheEntry(key string) (*CacheEntry, error) {
-	index, err := cm.loadIndex()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load cache index: %w", err)
-	}
-
-	entry, exists := index.Entries[key]
-	if !exists {
-		files, err := cm.unindexedEntries()
-		if err != nil {
-			return nil, err
-		}
-		for _, file := range files {
-			if file.Key == key {
-				return file, nil
-			}
-		}
-		return nil, nil
-	}
-
-	// Check if entry has expired
-	if entry.TTL > 0 && time.Since(entry.CreatedAt) > entry.TTL {
-		// Entry has expired, remove it
-		if err := cm.RemoveCacheEntry(key); err != nil {
-			return nil, fmt.Errorf("failed to remove expired cache entry: %w", err)
-		}
-		return nil, nil
-	}
-
-	// Update last used timestamp
-	entry.LastUsed = time.Now()
-	entry.UsageCount++
-
-	if err := cm.updateCacheEntry(key, entry); err != nil {
-		return nil, fmt.Errorf("failed to update cache entry usage: %w", err)
-	}
-
-	return entry, nil
-}
-
-// SetCacheEntry stores a cache entry
-func (cm *CacheManager) SetCacheEntry(key string, cacheType CacheType, sourcePath string, metadata map[string]string, ttl time.Duration) (*CacheEntry, error) {
-	// Generate cache path based on type and key
-	cachePath, err := cm.generateCachePath(cacheType, key)
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate cache path: %w", err)
-	}
-
-	// Copy file to cache location
-	if err := cm.copyToCache(sourcePath, cachePath); err != nil {
-		return nil, fmt.Errorf("failed to copy file to cache: %w", err)
-	}
-
-	// Calculate file info
-	fileInfo, err := os.Stat(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get cached file info: %w", err)
-	}
-
-	// Calculate checksum
-	checksum, err := cm.calculateChecksum(cachePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to calculate checksum: %w", err)
-	}
-
-	// Create cache entry
-	entry := &CacheEntry{
-		Key:        key,
-		Type:       cacheType,
-		Path:       cachePath,
-		Size:       fileInfo.Size(),
-		Checksum:   checksum,
-		CreatedAt:  time.Now(),
-		LastUsed:   time.Now(),
-		UsageCount: 1,
-		Metadata:   metadata,
-		TTL:        ttl,
-		Compressed: false,
-		Verified:   true,
-	}
-
-	// Store in index
-	if err := cm.updateCacheEntry(key, entry); err != nil {
-		return nil, fmt.Errorf("failed to update cache index: %w", err)
-	}
-
-	return entry, nil
-}
-
-// RemoveCacheEntry removes a cache entry and its associated files
+// RemoveCacheEntry removes a cache entry and its associated files.
 func (cm *CacheManager) RemoveCacheEntry(key string) error {
+	_, err := cm.DeleteCacheEntry(key)
+	return err
+}
+
+// DeleteCacheEntry removes a cache entry (including expired entries) and its
+// associated files without recording a use, reporting whether anything existed.
+func (cm *CacheManager) DeleteCacheEntry(key string) (bool, error) {
 	index, err := cm.loadIndex()
 	if err != nil {
-		return fmt.Errorf("failed to load cache index: %w", err)
+		return false, fmt.Errorf("failed to load cache index: %w", err)
 	}
 
 	entry, exists := index.Entries[key]
 	if !exists {
 		files, err := cm.unindexedEntries()
 		if err != nil {
-			return err
+			return false, err
 		}
+		removed := false
 		for _, file := range files {
 			if file.Key != key {
 				continue
 			}
 			if err := removeCachedFile(file.Path); err != nil {
-				return err
+				return false, err
 			}
+			removed = true
 		}
-		return nil
+		return removed, nil
 	}
 
 	// Remove the cached file
 	if err := removeCachedFile(entry.Path); err != nil {
-		return err
+		return false, err
 	}
 
 	// Remove from index
@@ -249,7 +195,10 @@ func (cm *CacheManager) RemoveCacheEntry(key string) error {
 	}
 	index.TotalSize = totalSize
 
-	return cm.saveIndex(index)
+	if err := cm.saveIndex(index); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func removeCachedFile(path string) error {
@@ -357,6 +306,11 @@ func sameFile(a, b string) bool {
 
 // ListCacheEntries returns all cache entries, optionally filtered by type
 func (cm *CacheManager) ListCacheEntries(cacheType *CacheType) ([]*CacheEntry, error) {
+	if cacheType != nil {
+		if _, err := ParseCacheType(string(*cacheType)); err != nil {
+			return nil, err
+		}
+	}
 	all, _, err := cm.allEntries()
 	if err != nil {
 		return nil, err
@@ -787,84 +741,4 @@ func (cm *CacheManager) saveIndex(index *CacheIndex) error {
 	}
 
 	return os.WriteFile(cm.indexFile, data, 0600)
-}
-
-func (cm *CacheManager) updateCacheEntry(key string, entry *CacheEntry) error {
-	index, err := cm.loadIndex()
-	if err != nil {
-		return err
-	}
-
-	index.Entries[key] = entry
-	index.TotalCount = len(index.Entries)
-
-	// Recalculate total size
-	var totalSize int64
-	for _, e := range index.Entries {
-		totalSize += e.Size
-	}
-	index.TotalSize = totalSize
-
-	return cm.saveIndex(index)
-}
-
-func (cm *CacheManager) generateCachePath(cacheType CacheType, key string) (string, error) {
-	// Sanitize key for filesystem
-	sanitizedKey := strings.ReplaceAll(key, "/", "_")
-	sanitizedKey = strings.ReplaceAll(sanitizedKey, ":", "_")
-
-	var dir string
-	switch cacheType {
-	case CacheTypeDownload:
-		dir = cm.downloadDir
-	case CacheTypeInstallation:
-		dir = cm.installDir
-	case CacheTypeMetadata:
-		dir = cm.metadataDir
-	case CacheTypeTemplate:
-		dir = cm.metadataDir
-	case CacheTypePackage:
-		dir = cm.downloadDir
-	default:
-		dir = cm.metadataDir
-	}
-
-	return filepath.Join(dir, sanitizedKey), nil
-}
-
-func (cm *CacheManager) copyToCache(sourcePath, cachePath string) error {
-	sourceFile, err := os.Open(sourcePath)
-	if err != nil {
-		return err
-	}
-	defer sourceFile.Close()
-
-	// Ensure cache directory exists
-	if err := homeowner.MkdirAll(filepath.Dir(cachePath), 0750); err != nil {
-		return err
-	}
-
-	cacheFile, err := os.Create(cachePath)
-	if err != nil {
-		return err
-	}
-	defer cacheFile.Close()
-
-	_, err = io.Copy(cacheFile, sourceFile)
-	return err
-}
-
-func (cm *CacheManager) calculateChecksum(filePath string) (string, error) {
-	file, err := os.Open(filePath)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
-
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-
-	return fmt.Sprintf("%x", hash.Sum(nil)), nil
 }

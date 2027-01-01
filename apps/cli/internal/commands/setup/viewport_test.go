@@ -119,7 +119,7 @@ var _ = Describe("Setup viewport wrapping and scrolling (#1300)", func() {
 		base := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(base.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 	})
 

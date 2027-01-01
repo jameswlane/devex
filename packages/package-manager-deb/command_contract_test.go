@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	main "github.com/jameswlane/devex/packages/package-manager-deb"
@@ -285,8 +286,9 @@ var _ = Describe("DEB command contracts", func() {
 	}
 
 	It("has a handler contract for every advertised command", func() {
-		var names, covered []string
-		for _, c := range plugin.Info().Commands {
+		commands := plugin.Info().Commands
+		names, covered := make([]string, 0, len(commands)), make([]string, 0, len(contracts))
+		for _, c := range commands {
 			names = append(names, c.Name)
 		}
 		for _, c := range contracts {
@@ -517,7 +519,7 @@ var _ = Describe("DEB command contracts", func() {
 				_, err := sdktest.RunProvider(context.Background(), plugin, debReq(sdk.CommandInstall, nil, file))
 				Expect(err).NotTo(HaveOccurred())
 
-				var queries []sdktest.Call
+				queries := slices.Grow([]sdktest.Call(nil), len(queried))
 				for _, name := range queried {
 					queries = append(queries, sdktest.Call{Args: []string{"-W", "-f=${Status}\t${Architecture}\t${Version}\t${Multi-Arch}\n", name + ":*"}})
 				}

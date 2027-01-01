@@ -51,7 +51,7 @@
 	"keywords": [],
 	"author": "James W Lane",
 	"license": "Apache-2.0",
-	"packageManager": "pnpm@10.18.2",
+	"packageManager": "pnpm@12.31.0",
 	"devDependencies": {
 		"@auto-it/conventional-commits": "^11.3.6",
 		"@auto-it/core": "^11.3.6",
@@ -61,20 +61,8 @@
 		"@octokit/rest": "^22.0.1",
 		"auto": "^11.3.6",
 		"commitlint": "^21.3.0",
-		"glob": "^15.0.14",
+		"glob": "^15.0.15",
 		"js-yaml": "^5.6.1",
 		"turbo": "2.11.17"
-	},
-	"pnpm": {
-		"overrides": {
-			"@babel/core@>=7.0.0 <7.29.6": "^7.29.6",
-			"browserslist@>=4.0.0 <4.28.7": "^4.28.7",
-			"compression@<1.8.2": "1.8.2",
-			"diff@>=8.0.0 <8.0.3": "^8.0.3",
-			"mdast-util-to-hast@>=13.0.0 <13.2.1": "^13.2.1",
-			"picomatch@>=4.0.0 <4.0.4": "^4.0.4",
-			"ws@>=8.0.0 <8.21.0": "^8.21.0",
-			"zod@>=4.0.0 <4.6.6": "^4.6.6"
-		}
 	}
 }

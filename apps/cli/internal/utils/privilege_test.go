@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"runtime"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -28,23 +27,12 @@ var _ = Describe("User operation execution", func() {
 		if os.Geteuid() == 0 {
 			Skip("requires a non-root runner; SDK contracts simulate elevated identity")
 		}
-		output, err := utils.ExecAsUserWithContext(context.Background(), "printf", "%s", "hello world; $(false)")
+		output, err := utils.ExecOperationWithContext(context.Background(), sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "printf", "%s", "hello world; $(false)")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(output).To(Equal("hello world; $(false)"))
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		_, err = utils.ExecAsUserWithContext(ctx, "printf", "%s", "unused")
+		_, err = utils.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeUser}, "printf", "%s", "unused")
 		Expect(err).To(MatchError(context.Canceled))
-	})
-	It("retains the legacy shell-text form for hooks", func() {
-		if runtime.GOOS == "windows" {
-			Skip("POSIX bash hook execution requires Unix")
-		}
-		if os.Geteuid() == 0 {
-			Skip("requires a non-root runner")
-		}
-		output, err := utils.ExecAsUserWithContext(context.Background(), "printf '%s' hook")
-		Expect(err).NotTo(HaveOccurred())
-		Expect(strings.TrimSpace(output)).To(Equal("hook"))
 	})
 })

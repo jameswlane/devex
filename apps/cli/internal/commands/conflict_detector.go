@@ -6,7 +6,6 @@ import (
 	"io"
 	"strings"
 
-	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -15,11 +14,10 @@ import (
 type ConflictType string
 
 const (
-	ConflictTypeDependency      ConflictType = "dependency"
-	ConflictTypeFileConflict    ConflictType = "file_conflict"
-	ConflictTypeServiceConflict ConflictType = "service_conflict"
-	ConflictTypeSystemPackage   ConflictType = "system_package"
-	ConflictTypeActiveService   ConflictType = "active_service"
+	ConflictTypeDependency    ConflictType = "dependency"
+	ConflictTypeFileConflict  ConflictType = "file_conflict"
+	ConflictTypeSystemPackage ConflictType = "system_package"
+	ConflictTypeActiveService ConflictType = "active_service"
 )
 
 // UninstallConflict represents a conflict that prevents uninstallation
@@ -249,56 +247,6 @@ func (cd *ConflictDetector) isSharedFile(filePath string) bool {
 	}
 
 	return false
-}
-
-// ResolveConflicts provides automatic resolution for some conflicts
-func (cd *ConflictDetector) ResolveConflicts(conflicts []UninstallConflict, options UninstallOptions) ([]UninstallConflict, error) {
-	var remainingConflicts []UninstallConflict
-
-	for _, conflict := range conflicts {
-		resolved := false
-
-		switch conflict.Type {
-		case ConflictTypeActiveService:
-			if options.StopServices {
-				log.Info("Auto-resolving service conflict", "service", conflict.Description)
-				resolved = true
-			}
-		case ConflictTypeDependency:
-			if options.Cascade && conflict.Severity != "critical" {
-				log.Info("Auto-resolving dependency conflict with cascade", "conflict", conflict.Description)
-				resolved = true
-			}
-		case ConflictTypeFileConflict:
-			if options.KeepConfig {
-				log.Info("Auto-resolving file conflict by keeping config", "conflict", conflict.Description)
-				resolved = true
-			}
-		case ConflictTypeSystemPackage:
-			if options.Force {
-				log.Warn("Force-resolving system package conflict", "package", conflict.AppName)
-				resolved = true
-			}
-		}
-
-		if !resolved {
-			remainingConflicts = append(remainingConflicts, conflict)
-		}
-	}
-
-	return remainingConflicts, nil
-}
-
-// UninstallOptions represents the options for uninstall operation
-type UninstallOptions struct {
-	Force         bool
-	KeepConfig    bool
-	KeepData      bool
-	RemoveOrphans bool
-	Cascade       bool
-	Backup        bool
-	StopServices  bool
-	CleanupSystem bool
 }
 
 // ConflictSummary provides a summary of conflicts

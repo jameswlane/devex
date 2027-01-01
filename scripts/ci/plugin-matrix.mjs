@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the script opens paths it builds itself */
 // Selects the plugin modules CI tests. A changed plugin is always selected; a
 // shared SDK change also selects every recorder adopter, discovered from test
 // imports so new contract suites join the matrix without editing the workflow.
@@ -25,7 +26,9 @@ function isPlugin(root, name) {
 	const dir = path.join(root, "packages", name);
 	return (
 		!NON_PLUGIN_DIRS.has(name) &&
+		// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 		(fs.existsSync(path.join(dir, "main.go")) ||
+			// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 			fs.existsSync(path.join(dir, "package.json")))
 	);
 }
@@ -37,6 +40,7 @@ function isPlugin(root, name) {
  * @returns {boolean}
  */
 function importsSdktest(dir) {
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
 		if (entry.name.startsWith(".") || SKIPPED_DIRS.has(entry.name)) continue;
 		const target = path.join(dir, entry.name);
@@ -46,6 +50,7 @@ function importsSdktest(dir) {
 			entry.isFile() &&
 			entry.name.endsWith("_test.go") &&
 			/"github\.com\/jameswlane\/devex\/packages\/plugin-sdk\/sdktest["/]/.test(
+				// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 				fs.readFileSync(target, "utf8"),
 			)
 		) {
@@ -62,6 +67,7 @@ function importsSdktest(dir) {
  */
 export function recorderAdopters(root) {
 	const packages = path.join(root, "packages");
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 	return fs
 		.readdirSync(packages, { withFileTypes: true })
 		.filter((entry) => entry.isDirectory() && isPlugin(root, entry.name))
@@ -96,7 +102,9 @@ export function selectPlugins({ root, changedFiles, sdkChanged }) {
  */
 export function supportsPlatform(root, name, platform) {
 	const file = path.join(root, "packages", name, "metadata.yaml");
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 	if (!fs.existsSync(file)) return false;
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 	const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
 	const start = lines.findIndex((line) => /^platforms:/.test(line));
 	if (start === -1) return false;
@@ -134,6 +142,7 @@ function main() {
 		"..",
 		"..",
 	);
+	// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 	const changedFiles = fs
 		.readFileSync(0, "utf8")
 		.split("\n")

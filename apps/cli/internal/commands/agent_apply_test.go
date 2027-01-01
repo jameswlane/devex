@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapply"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/localmodels"
@@ -145,10 +146,10 @@ var _ = Describe("Agent apply and diff commands", func() {
 			Expect(item.ID).To(Equal(item.Name))
 		}
 
-		var spec resolvedAgentPluginSpec
+		var spec agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &spec)).To(Succeed())
 		Expect(spec.Agents).To(HaveLen(2))
-		Expect(spec.Agents[0]).To(Equal(resolvedAgentSpec{
+		Expect(spec.Agents[0]).To(Equal(agentapply.ResolvedAgentSpec{
 			Name:            "claude",
 			Preset:          "strict",
 			Instructions:    "Prefer small diffs.",
@@ -156,7 +157,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 			AllowedCommands: []string{"git status", "go test ./...", "gh pr view"},
 			DeniedCommands:  []string{"git push --force", "rm -rf /"},
 		}))
-		Expect(spec.Agents[1]).To(Equal(resolvedAgentSpec{
+		Expect(spec.Agents[1]).To(Equal(agentapply.ResolvedAgentSpec{
 			Name:            "codex",
 			Preset:          "balanced",
 			Instructions:    "Prefer small diffs.",
@@ -216,7 +217,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		cmdEnv.SetArgs([]string{"diff"})
 		Expect(cmdEnv.Execute()).To(Succeed())
 
-		var specEnv resolvedAgentPluginSpec
+		var specEnv agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &specEnv)).To(Succeed())
 		Expect(specEnv.Agents).To(HaveLen(1))
 		Expect(specEnv.Agents[0].Name).To(Equal("codex"))
@@ -231,7 +232,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		cmdFlag.SetArgs([]string{"diff", "--agents", "claude", "--preset", "balanced"})
 		Expect(cmdFlag.Execute()).To(Succeed())
 
-		var specFlag resolvedAgentPluginSpec
+		var specFlag agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake2.specBytes, &specFlag)).To(Succeed())
 		Expect(specFlag.Agents).To(HaveLen(1))
 		Expect(specFlag.Agents[0].Name).To(Equal("claude"))
@@ -255,7 +256,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		root.SetArgs([]string{"agent", "diff"})
 
 		Expect(root.Execute()).To(Succeed())
-		var spec resolvedAgentPluginSpec
+		var spec agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &spec)).To(Succeed())
 		Expect(spec.Agents).To(HaveLen(1))
 		Expect(spec.Agents[0].Name).To(Equal("codex"))
@@ -329,14 +330,14 @@ var _ = Describe("Agent apply and diff commands", func() {
 		cmd.SetArgs([]string{"apply"})
 		Expect(cmd.Execute()).To(Succeed())
 
-		var spec resolvedAgentPluginSpec
+		var spec agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake.specBytes, &spec)).To(Succeed())
 		Expect(spec.Agents).To(HaveLen(2))
 		// claude gets github, filesystem, and devex
 		Expect(spec.Agents[0].MCPServers).To(HaveLen(3))
 		Expect(spec.Agents[0].MCPServers[0].Name).To(Equal("github"))
 		Expect(spec.Agents[0].MCPServers[1].Name).To(Equal("filesystem"))
-		Expect(spec.Agents[0].MCPServers[2]).To(Equal(resolvedMCPServerSpec{
+		Expect(spec.Agents[0].MCPServers[2]).To(Equal(agentapply.ResolvedMCPServerSpec{
 			Name:      "devex",
 			Transport: config.MCPTransportStdio,
 			Command:   "devex",
@@ -354,7 +355,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		cmd2.SetArgs([]string{"diff"})
 		Expect(cmd2.Execute()).To(Succeed())
 
-		var spec2 resolvedAgentPluginSpec
+		var spec2 agentapply.ResolvedPluginSpec
 		Expect(json.Unmarshal(fake2.specBytes, &spec2)).To(Succeed())
 		Expect(spec2.Agents[0].MCPServers[2].Command).To(Equal(fakeBin))
 	})
@@ -455,7 +456,7 @@ var _ = Describe("Agent apply and diff commands", func() {
 		Expect(os.MkdirAll(filepath.Dir(agentsYAML), 0o750)).To(Succeed())
 		Expect(os.WriteFile(agentsYAML, []byte("agents:\n  local_models:\n    - qwen2.5-coder:7b\n    - llama3.2\n"), 0o600)).To(Succeed())
 
-		loaded, loadErr := config.LoadCrossPlatformSettings(home)
+		loaded, loadErr := config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(loadErr).NotTo(HaveOccurred())
 		loaded.HomeDir = home
 		Expect(loaded.Agents.LocalModels).To(Equal([]string{"qwen2.5-coder:7b", "llama3.2"}))

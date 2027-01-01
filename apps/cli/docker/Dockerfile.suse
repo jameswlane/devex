@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on openSUSE
 # Stage 1: Base system setup
-FROM opensuse/leap:15.5 AS base
+FROM opensuse/leap:16.1 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"
@@ -27,7 +27,7 @@ RUN zypper refresh && zypper install -y \
 FROM base AS devex-ready
 
 # Create non-root user with passwordless sudo (more secure)
-RUN useradd -m -s /bin/bash -G users,wheel testuser \
+RUN useradd -m -s /bin/bash -G users testuser \
     && echo 'testuser ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers \
     && chmod 0440 /etc/sudoers
 

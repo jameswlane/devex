@@ -36,6 +36,31 @@ var _ = Describe("Init command configuration layout", func() {
 		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", "")
 	})
 
+	// exportAndImport exports loaded, imports it into an empty home, and
+	// returns the export with that home's settings before and after loading.
+	exportAndImport := func(loaded config.CrossPlatformSettings) (string, config.CrossPlatformSettings, config.CrossPlatformSettings) {
+		GinkgoHelper()
+		var exported bytes.Buffer
+		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
+		exportCmd.SetOut(&exported)
+		exportCmd.SetArgs([]string{"--export"})
+		Expect(exportCmd.Execute()).To(Succeed())
+
+		secondHome := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), secondHome)
+		exportPath := filepath.Join(secondHome, "exported.yaml")
+		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
+
+		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
+		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
+		importCmd.SetArgs([]string{"--import", exportPath})
+		Expect(importCmd.Execute()).To(Succeed())
+
+		reloaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), secondHome)
+		Expect(err).NotTo(HaveOccurred())
+		return exported.String(), destSettings, reloaded
+	}
+
 	It("writes the shipped tree and loads it immediately", func() {
 		settings := config.CrossPlatformSettings{HomeDir: homeDir}
 		cmd := commands.NewInitCmd(mocks.NewMockRepository(), settings)
@@ -48,7 +73,7 @@ var _ = Describe("Init command configuration layout", func() {
 		Expect(filepath.Join(configDir, "applications.yaml")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(configDir, "environment.yaml")).NotTo(BeAnExistingFile())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "PostgreSQL")))
@@ -192,12 +217,12 @@ system:
 		configDir := settings.GetConfigDir()
 		Expect(filepath.Join(configDir, "applications", "development", "imported-tool.yaml")).To(BeAnExistingFile())
 		Expect(filepath.Join(configDir, "applications.yaml")).NotTo(BeAnExistingFile())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.GetAllApps()).To(ContainElement(HaveField("Name", "imported-tool")))
 		Expect(loaded.Dotfiles.Git).To(HaveLen(1))
 		Expect(loaded.Dotfiles.Git[0].Aliases).To(HaveKeyWithValue("st", "status"))
-		validate := commands.NewConfigCmd(mocks.NewMockRepository(), loaded)
+		validate := commands.NewConfigCmdWithPluginProvider(mocks.NewMockRepository(), loaded, nil)
 		validate.SetArgs([]string{"validate"})
 		Expect(validate.Execute()).To(Succeed())
 	})
@@ -259,28 +284,11 @@ system:
 		Expect(modifiedGnome).NotTo(Equal(string(gnomeData)))
 		Expect(os.WriteFile(gnomePath, []byte(modifiedGnome), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.Dotfiles.GlobalTheme).To(Equal("Gruvbox"))
 
-		var exported bytes.Buffer
-		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
-		exportCmd.SetOut(&exported)
-		exportCmd.SetArgs([]string{"--export"})
-		Expect(exportCmd.Execute()).To(Succeed())
-
-		secondHome := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), secondHome)
-		exportPath := filepath.Join(secondHome, "exported.yaml")
-		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
-
-		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
-		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
-		importCmd.SetArgs([]string{"--import", exportPath})
-		Expect(importCmd.Execute()).To(Succeed())
-
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
-		Expect(err).NotTo(HaveOccurred())
+		_, destSettings, reloaded := exportAndImport(loaded)
 
 		loadedApps := make(map[string]types.CrossPlatformApp, len(loaded.GetAllApps()))
 		for _, app := range loaded.GetAllApps() {
@@ -349,24 +357,9 @@ system:
 		Expect(os.RemoveAll(filepath.Join(configDir, "desktop", "gnome"))).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(configDir, "system", "git.yaml"), []byte("[]\n"), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
-		var exported bytes.Buffer
-		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
-		exportCmd.SetOut(&exported)
-		exportCmd.SetArgs([]string{"--export"})
-		Expect(exportCmd.Execute()).To(Succeed())
-
-		secondHome := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), secondHome)
-		exportPath := filepath.Join(secondHome, "exported.yaml")
-		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
-		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: secondHome})
-		importCmd.SetArgs([]string{"--import", exportPath})
-		Expect(importCmd.Execute()).To(Succeed())
-
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
-		Expect(err).NotTo(HaveOccurred())
+		_, _, reloaded := exportAndImport(loaded)
 		Expect(reloaded.Fonts).To(BeEmpty())
 		Expect(reloaded.Dotfiles.Git).To(BeEmpty())
 		Expect(reloaded.DesktopEnvironments.GNOME.Settings).To(BeEmpty())
@@ -422,7 +415,7 @@ system:
 		importCmd.SetArgs([]string{"--import", importPath})
 		Expect(importCmd.Execute()).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(loaded.DesktopEnvironments.GNOME.Themes).To(ConsistOf(HaveField("Name", "Wrapped")))
 	})
@@ -447,27 +440,10 @@ install:
 `
 		Expect(os.WriteFile(overridePath, []byte(overrideYAML), 0600)).To(Succeed())
 
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
-		var exported bytes.Buffer
-		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
-		exportCmd.SetOut(&exported)
-		exportCmd.SetArgs([]string{"--export"})
-		Expect(exportCmd.Execute()).To(Succeed())
-
-		secondHome := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), secondHome)
-		exportPath := filepath.Join(secondHome, "exported.yaml")
-		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
-
-		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
-		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
-		importCmd.SetArgs([]string{"--import", exportPath})
-		Expect(importCmd.Execute()).To(Succeed())
-
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
-		Expect(err).NotTo(HaveOccurred())
+		_, _, reloaded := exportAndImport(loaded)
 
 		var found *types.CrossPlatformApp
 		for _, app := range reloaded.GetAllApps() {
@@ -487,28 +463,11 @@ install:
 	})
 
 	It("exports from an uninitialized home and imports to yield the shipped apps", func() {
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
-		var exported bytes.Buffer
-		exportCmd := commands.NewInitCmd(mocks.NewMockRepository(), loaded)
-		exportCmd.SetOut(&exported)
-		exportCmd.SetArgs([]string{"--export"})
-		Expect(exportCmd.Execute()).To(Succeed())
-		Expect(strings.TrimSpace(exported.String())).To(Equal("{}"))
-
-		secondHome := GinkgoT().TempDir()
-		testhelper.SetProfileEnv(GinkgoT(), secondHome)
-		exportPath := filepath.Join(secondHome, "exported.yaml")
-		Expect(os.WriteFile(exportPath, exported.Bytes(), 0600)).To(Succeed())
-
-		destSettings := config.CrossPlatformSettings{HomeDir: secondHome}
-		importCmd := commands.NewInitCmd(mocks.NewMockRepository(), destSettings)
-		importCmd.SetArgs([]string{"--import", exportPath})
-		Expect(importCmd.Execute()).To(Succeed())
-
-		reloaded, err := config.LoadCrossPlatformSettings(secondHome)
-		Expect(err).NotTo(HaveOccurred())
+		exported, _, reloaded := exportAndImport(loaded)
+		Expect(strings.TrimSpace(exported)).To(Equal("{}"))
 		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(reloaded.GetAllApps()).To(ContainElement(HaveField("Name", "PostgreSQL")))
 	})

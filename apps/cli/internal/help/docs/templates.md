@@ -11,6 +11,9 @@ The older configuration-template workflow is managed through `devex template cus
 - Creating or installing a template whose ID already exists in that folder replaces the whole folder instead of adding files to it.
 - `devex template custom remove <id>` deletes the copy DevEx installed, whatever source it came from (Git, HTTP, a local folder, or `devex template custom create`).
 - The source folder or repository a template was installed from is never touched. If `registry.yaml` names any other folder for the template, `remove` and `update` refuse and change nothing.
+- A personal template and an organization's template can share the same ID. Use `<organization>/<id>` to select an organization's template in `info`, `update`, `remove`, and `export`. A bare `<id>` selects the personal template if one exists, otherwise the sole organization template with that ID; if multiple organizations use that ID and no personal template has it, DevEx exits with an ambiguity error listing each `<organization>/<id>`.
+- `devex template custom list --output json` and `--output yaml` include a `reference` field (`<id>` for personal templates, `<organization>/<id>` for organization templates); default and table output show the same reference.
+- Without `--output`, `devex template custom export <organization>/<id>` writes `<organization>_<id>-v<version>.zip` (personal templates write `<id>-v<version>.zip`). It doesn't replace an existing file. Name the file with `--output` to do that.
 - `devex undo` reverses `create`, `install`, `update`, and `remove` without changing your configuration or other templates. For `create`, `install`, and `remove`, it puts the template's folder and `registry.yaml` entry back, keeps any files that were in the folder just before the undo, and prints their location. For `update`, it puts `manifest.yaml` and the `registry.yaml` entry back in place, keeps the `manifest.yaml` from just before the undo, and prints its location. Commands recorded by an older DevEx version kept no copy, so `devex undo` leaves them out and says why if given their operation ID.
 
 ## Supported Commands
@@ -29,8 +32,9 @@ devex template validate ./templates/databases.yaml
 devex template plan ./templates/databases.yaml --action install --answer databases=postgres,redis --non-interactive
 devex template plan databases --action remove --format yaml
 
-# Execute lifecycle actions
+# Execute lifecycle actions (or preview the install plan as JSON)
 devex install --template databases --answer databases=postgres,redis --non-interactive
+devex install --template databases --dry-run --format json --non-interactive
 devex status --template databases --run latest --format json
 devex maintain --template databases --run latest --dry-run
 devex remove --template databases --run latest --force
@@ -87,7 +91,7 @@ DevEx rejects keys it doesn't know and names the key. In a `devex.template/v1` t
 
 An `applications` entry without an `install` list uses the catalog's definition of that app. It can only set `name`, `description`, `category`, and `default`. To set anything else, such as `hooks` or `depends_on`, give the entry an `install` list.
 
-An inline application's `options.command` is split with the same shell quoting and escape rules as an application install command; unquoted backslashes act as escapes, so quote Windows paths. `devex template validate` (for flat and directory templates) and template planning reject an unclosed quote or disallowed shell syntax and name the application.
+An inline application's `options.command` is split with the same shell quoting and escape rules as an application install command; unquoted backslashes act as escapes, so quote Windows paths. `devex template validate` (for flat and directory templates) and template planning reject an unclosed quote or disallowed shell syntax and name the application. An unknown word in an application's `platforms` produces a warning with a suggestion in `devex template validate` (and `diagnostics` in JSON/YAML output) without failing validation; `devex template plan` and `devex install --template` list applications left out for an unknown platform.
 
 If one of your own templates doesn't load, installing it, validating it or running `devex template info` on it by ID shows the error. DevEx doesn't use a built-in template with the same ID instead.
 
@@ -175,7 +179,11 @@ Interpolation supports:
 - `{{ system.os }}`
 - `{{ system.arch }}`
 
-Placeholders are also filled in inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`.
+Placeholders are filled in inside every string of `app.definition` and inside lists in a resource's `metadata`, including lists inside nested maps such as `removal.args`. Inside an install command (or a provider or uninstall command string), an answer stays one word, even when it contains spaces.
+
+Shell text accepts only `system.*` placeholders: install hooks, `shell_updates`, a `script` application's install command, packages and inline `args`, and the uninstall command of a `script` or `curlpipe` application. The shell could run an answer as code. Use a `shell` step and pass the answer in `args`.
+
+DevEx expands only `inputs.*`, `system.*`, and `resource.*` placeholders, so other tools' braces such as `{{.State.Status}}` stay as written. Validation and planning reject unknown `inputs.*` and unknown `system.*` references in every `devex.template/v1` step, both in `if:` conditions and in `{{ ... }}` placeholders.
 
 Use `if: has_resource("step-id")` for `maintain`, `status`, and `remove` steps that operate on resources from a previous install.
 

@@ -262,11 +262,7 @@ var validDebconfTypes = map[string]bool{
 	"seen":        true,
 }
 
-// ValidateDebconfLine validates a debconf-set-selections preseed line (exported for testing).
-func ValidateDebconfLine(line string) error {
-	return validateDebconfLine(line)
-}
-
+// validateDebconfLine validates a debconf-set-selections preseed line.
 func validateDebconfLine(line string) error {
 	if strings.TrimSpace(line) == "" {
 		return fmt.Errorf("debconf preseed line cannot be empty")
@@ -433,11 +429,7 @@ var allowedAPTGetOptions = map[string]aptOptionKind{
 	"DPkg::Lock::Timeout":           aptOptionUint,
 }
 
-// ValidateGetOptions validates and normalizes apt-get `-o Key=Value` options (exported for testing).
-func ValidateGetOptions(opts []string) ([]string, error) {
-	return validateGetOptions(opts)
-}
-
+// validateGetOptions validates and normalizes apt-get `-o Key=Value` options.
 func validateGetOptions(opts []string) ([]string, error) {
 	if len(opts) == 0 {
 		return nil, nil

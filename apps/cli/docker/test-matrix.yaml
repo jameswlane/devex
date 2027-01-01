@@ -9,7 +9,7 @@ meta:
 distributions:
   debian:
     name: "Debian"
-    versions: ["12"]
+    versions: ["13"]
     package_manager: "apt"
     family: "debian"
     dockerfile: "Dockerfile.debian"
@@ -17,7 +17,7 @@ distributions:
     ci_enabled: true
   ubuntu:
     name: "Ubuntu"
-    versions: ["22.04", "20.04"]
+    versions: ["26.04"]
     package_manager: "apt"
     family: "debian"
     dockerfile: "Dockerfile.ubuntu"
@@ -41,7 +41,7 @@ distributions:
     ci_enabled: false
   fedora:
     name: "Fedora"
-    versions: ["39", "38"]
+    versions: ["45"]
     package_manager: "dnf"
     family: "redhat"
     dockerfile: "Dockerfile.fedora"
@@ -49,7 +49,7 @@ distributions:
     ci_enabled: true
   redhat:
     name: "Red Hat Enterprise Linux"
-    versions: ["9.3"]
+    versions: ["10.3"]
     package_manager: "dnf"
     family: "redhat"
     dockerfile: "Dockerfile.redhat"
@@ -57,7 +57,7 @@ distributions:
     ci_enabled: true
   centos-stream:
     name: "CentOS Stream"
-    versions: ["9"]
+    versions: ["10"]
     package_manager: "dnf"
     family: "redhat"
     dockerfile: "Dockerfile.centos-stream"
@@ -65,17 +65,16 @@ distributions:
     ci_enabled: false
   suse:
     name: "openSUSE Leap"
-    versions: ["15.5"]
+    versions: ["16.1"]
     package_manager: "zypper"
     family: "suse"
     dockerfile: "Dockerfile.suse"
     priority: 2
-    # Leap 15.5 is end of life. Maintained openSUSE CI coverage lives in
-    # test/e2e/docker/Dockerfile.opensuse-{tumbleweed,leap-16.0}.
+    # openSUSE CI coverage lives in test/e2e/docker/Dockerfile.opensuse-{tumbleweed,leap-16.0}.
     ci_enabled: false
   alpine:
     name: "Alpine Linux"
-    versions: ["3.19", "3.18"]
+    versions: ["3.25"]
     package_manager: "apk"
     family: "alpine"
     dockerfile: "Dockerfile.alpine"

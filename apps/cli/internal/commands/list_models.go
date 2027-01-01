@@ -4,8 +4,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
-
-	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // Table drawing constants
@@ -35,7 +33,6 @@ const (
 	MaxDescriptionWidth     = 80
 	MaxCategoryWidth        = 25
 	MaxMethodWidth          = 20
-	MaxStatusWidth          = 15
 	MaxPlatformWidth        = 30
 )
 
@@ -154,8 +151,3 @@ type InstalledApp = agentapi.InstalledApp
 type AvailableApp = agentapi.AvailableApp
 type CategoryInfo = agentapi.CategoryInfo
 type ListCommandOptions = agentapi.ListCommandOptions
-
-func getCategoryDescription(category string) string { return agentapi.GetCategoryDescription(category) }
-func getSupportedPlatforms(app types.CrossPlatformApp) []string {
-	return agentapi.GetSupportedPlatforms(app)
-}

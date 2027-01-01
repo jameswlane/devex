@@ -30,17 +30,19 @@ type packageManagerCase struct {
 	verifyRemoved   func(home string)
 }
 
+var rpmDistros = []string{"fedora-44", "fedora-45", "centos-9", "centos-10"}
+
 var packageManagerCases = []packageManagerCase{
 	{
 		method:          "apt",
-		distros:         []string{"ubuntu-24.04", "debian-12"},
+		distros:         []string{"ubuntu-24.04", "ubuntu-26.04", "debian-12", "debian-13"},
 		fixture:         "apt-jq.yaml",
 		pkg:             "jq",
 		verifyInstalled: dpkgInstalled("jq", "jq", "--version"),
 		verifyRemoved:   dpkgRemoved("jq", "jq"),
 	},
-	{method: "dnf", distros: []string{"fedora-44", "centos-9"}, fixture: "dnf-jq.yaml", pkg: "jq", verifyInstalled: rpmInstalled("jq"), verifyRemoved: rpmRemoved("jq")},
-	{method: "zypper", distros: []string{"opensuse-tumbleweed", "opensuse-leap-16.0"}, fixture: "zypper-jq.yaml", pkg: "jq", verifyInstalled: rpmInstalled("jq"), verifyRemoved: rpmRemoved("jq")},
+	{method: "dnf", distros: rpmDistros, fixture: "dnf-jq.yaml", pkg: "jq", verifyInstalled: rpmInstalled("jq"), verifyRemoved: rpmRemoved("jq")},
+	{method: "zypper", distros: []string{"opensuse-tumbleweed", "opensuse-leap-16.0", "opensuse-leap-16.1"}, fixture: "zypper-jq.yaml", pkg: "jq", verifyInstalled: rpmInstalled("jq"), verifyRemoved: rpmRemoved("jq")},
 	// Arch is rolling, so its distro key is the bare ID (see currentDistro).
 	{method: "pacman", distros: []string{"arch"}, fixture: "pacman-jq.yaml", pkg: "jq", verifyInstalled: pacmanInstalled("jq"), verifyRemoved: pacmanRemoved("jq")},
 }
@@ -161,6 +163,24 @@ var _ = Describe("Package manager install lifecycle", func() {
 	}
 })
 
+// trustSignedBuilds makes rpmbuild sign its packages and rpm trust them. RPM 6
+// refuses unsigned packages on Fedora 45, and ships the helper that sets this up.
+// Only the images that need it install the signer, sq.
+func trustSignedBuilds(home string) {
+	GinkgoHelper()
+	const helper = "rpm-setup-autosign"
+	if _, err := exec.LookPath("sq"); err != nil {
+		return
+	}
+	output, err := sandbox.run(home, helper, time.Minute, map[string]string{"USER": "tester"}, "--prog", "sq")
+	Expect(err).NotTo(HaveOccurred(), "creating the signing key failed:\n%s", output)
+	keys, err := filepath.Glob(filepath.Join(home, ".config", "rpm", "*.asc"))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(keys).To(HaveLen(1), "%s must export its public key:\n%s", helper, output)
+	output, err = sandbox.run(home, "sudo", time.Minute, nil, "rpmkeys", "--import", keys[0])
+	Expect(err).NotTo(HaveOccurred(), "trusting the signing key failed:\n%s", output)
+}
+
 var _ = Describe("RPM local package lifecycle", Ordered, Label("destructive", "pm:rpm"), func() {
 	const packageName = "devex-rpm-roundtrip"
 	var home, packageFile string
@@ -169,8 +189,8 @@ var _ = Describe("RPM local package lifecycle", Ordered, Label("destructive", "p
 		if os.Getenv("DEVEX_E2E_DESTRUCTIVE") != "1" {
 			Skip("requires DEVEX_E2E_DESTRUCTIVE=1 in a disposable sandbox")
 		}
-		if distro := currentDistro(); !contains([]string{"fedora-44", "centos-9"}, distro) {
-			Skip(fmt.Sprintf("RPM local package lifecycle runs on fedora-44 and centos-9, not %s", distro))
+		if distro := currentDistro(); !contains(rpmDistros, distro) {
+			Skip(fmt.Sprintf("RPM local package lifecycle runs on %s, not %s", strings.Join(rpmDistros, ", "), distro))
 		}
 		home = sandbox.isolatedHome()
 
@@ -192,6 +212,7 @@ Tiny noarch package for the isolated RPM plugin lifecycle.
 `, packageName)
 		specFile := filepath.Join(topdir, "SPECS", packageName+".spec")
 		Expect(os.WriteFile(specFile, []byte(spec), 0o600)).To(Succeed())
+		trustSignedBuilds(home)
 		output, err := sandbox.run(home, "rpmbuild", time.Minute, nil, "-bb", "--define", "_topdir "+topdir, specFile)
 		Expect(err).NotTo(HaveOccurred(), "rpmbuild failed:\n%s", output)
 		packageFile = filepath.Join(topdir, "RPMS", "noarch", packageName+"-1.0-1.noarch.rpm")

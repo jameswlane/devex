@@ -7,15 +7,12 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
-
-func init() {
-	Register(NewListCmd)
-}
 
 // NewListCmd creates the list command with comprehensive subcommand support
 func NewListCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
@@ -79,6 +76,7 @@ func runListCommandWithError(cmd *cobra.Command, args []string, repo types.Repos
 		case "installed":
 			return outputInstalledJSON(result.Installed, cmd.OutOrStdout())
 		case "available":
+			printPlatformWarnings(cmd, result.Warnings)
 			return outputAvailableJSON(result.Available, cmd.OutOrStdout())
 		case "categories":
 			return outputCategoriesJSON(result.Categories, cmd.OutOrStdout())
@@ -105,12 +103,13 @@ func executeListCommand(cmd *cobra.Command, args []string, repo types.Repository
 	}
 
 	subcommand := args[0]
-	validArgs := []string{"installed", "available", "categories"}
+	validArgs := cmd.ValidArgs
 
 	switch subcommand {
 	case "installed":
 		return showInstalledApps(repo, settings, options, writer)
 	case "available":
+		printPlatformWarnings(cmd, agentapi.SkippedPlatformWarnings(settings.GetAllApps()))
 		return showAvailableApps(repo, settings, options, writer)
 	case "categories":
 		return showCategories(settings, options, writer)
@@ -202,5 +201,14 @@ func showCategories(settings config.CrossPlatformSettings, options ListCommandOp
 		return outputCategoriesTable(categories, options, writer)
 	default:
 		return fmt.Errorf("unsupported format '%s': supported formats are table, json, yaml", options.Format)
+	}
+}
+
+func printPlatformWarnings(cmd *cobra.Command, warnings []string) {
+	if viper.GetBool("quiet") {
+		return
+	}
+	for _, warning := range warnings {
+		cmd.PrintErrf("Warning: %s\n", warning)
 	}
 }

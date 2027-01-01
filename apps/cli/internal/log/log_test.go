@@ -37,21 +37,6 @@ var _ = Describe("SetLevel", func() {
 	})
 })
 
-var _ = Describe("WithContext", func() {
-	It("adds contextual metadata to log messages", func() {
-		buffer := &bytes.Buffer{}
-		log.InitDefaultLogger(buffer)
-
-		log.WithContext(map[string]any{
-			"request_id": "12345",
-		})
-
-		log.Info("Log with context")
-		Expect(buffer.String()).To(ContainSubstring("request_id=12345"))
-		Expect(buffer.String()).To(ContainSubstring("Log with context"))
-	})
-})
-
 var _ = Describe("Test Mode", func() {
 	It("should suppress output in test mode", func() {
 		log.InitTestLogger()
@@ -59,20 +44,16 @@ var _ = Describe("Test Mode", func() {
 		// These should not produce any output
 		log.Print("This should be silent")
 		log.Printf("This should also be silent: %s", "test")
-		log.Success("Success message")
 		log.Warning("Warning message")
-		log.ErrorMsg("Error message")
 	})
 
 	It("should detect test mode correctly", func() {
 		log.InitTestLogger()
 		Expect(log.IsTestMode()).To(BeTrue())
-		Expect(log.IsSilentMode()).To(BeTrue())
 
 		buffer := &bytes.Buffer{}
 		log.InitDefaultLogger(buffer)
 		Expect(log.IsTestMode()).To(BeFalse())
-		Expect(log.IsSilentMode()).To(BeFalse())
 	})
 })
 
@@ -186,36 +167,37 @@ var _ = Describe("Runtime output policy", func() {
 		Expect(err).NotTo(HaveOccurred())
 		return string(data)
 	}
-	It("suppresses routine output in quiet mode but preserves actionable errors on stderr", func() {
-		log.InitDefaultLogger(&bytes.Buffer{})
+	It("suppresses routine output in quiet mode but still logs errors", func() {
+		logged := &bytes.Buffer{}
+		log.InitDefaultLogger(logged)
 		log.Configure("debug", true)
 		var stderr string
 		stdout := capture(&os.Stdout, func() {
 			stderr = capture(&os.Stderr, func() {
 				log.Print("routine progress")
-				log.Success("done")
 				log.Warning("routine warning")
-				log.ErrorMsg("repair configuration")
+				log.Error("repair configuration", nil)
 			})
 		})
 		Expect(stdout).To(BeEmpty())
-		Expect(stderr).To(ContainSubstring("repair configuration"))
-		Expect(stderr).NotTo(ContainSubstring("routine"))
+		Expect(stderr).To(BeEmpty())
+		Expect(logged.String()).To(ContainSubstring("repair configuration"))
 	})
 
-	It("keeps error diagnostics off stdout and filters warning helpers at error level", func() {
-		log.InitDefaultLogger(&bytes.Buffer{})
+	It("logs errors and filters warnings at error level", func() {
+		logged := &bytes.Buffer{}
+		log.InitDefaultLogger(logged)
 		log.Configure("error", false)
 		var stderr string
 		stdout := capture(&os.Stdout, func() {
 			stderr = capture(&os.Stderr, func() {
 				log.Warning("suppressed-warning")
-				log.ErrorMsg("actionable-error")
+				log.Error("actionable-error", nil)
 			})
 		})
 		Expect(stdout).To(BeEmpty())
-		Expect(stderr).To(ContainSubstring("actionable-error"))
-		Expect(stderr).NotTo(ContainSubstring("suppressed-warning"))
+		Expect(stderr).To(BeEmpty())
+		Expect(logged.String()).To(ContainSubstring("actionable-error"))
 	})
 	It("mirrors resolved debug logs to stderr and stops mirroring when quiet is enabled", func() {
 		Expect(log.InitFileLogger(false)).To(Succeed())

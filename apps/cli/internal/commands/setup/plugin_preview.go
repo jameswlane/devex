@@ -4,14 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
@@ -87,56 +91,93 @@ var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBoo
 
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
+	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.ohMyZshStep())
+	skip := skippedApps(m.selections.alreadyInstalled, m.installation.deferredApps, m.installation.refused)
+	m.selections.installedChanges = computeInstalledChanges(shellrc.WithShell(ctx, m.getSelectedShell()), m.repo, m.settings, plan, m.selections.alreadyInstalled, skip)
+}
+
+// skippedApps returns the planned applications that this run doesn't install.
+func skippedApps(installed, deferred map[string]bool, refused []tui.AppResult) map[string]bool {
+	skip := maps.Clone(deferred)
+	if skip == nil {
+		skip = map[string]bool{}
+	}
+	for name, ok := range installed {
+		skip[name] = skip[name] || ok
+	}
+	for _, failure := range refused {
+		skip[failure.Name] = true
+	}
+	return skip
+}
+
+// computeInstalledChanges describes what the run changes for installed
+// applications, given the ones in plan that it installs.
+func computeInstalledChanges(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, plan []planItem, installed, skip map[string]bool) map[string][]string {
+	var hooks tui.HookPreview
+	for _, item := range plan {
+		if item.channelErr == nil && !skip[item.app.Name] {
+			_, _, _ = hooks.Steps(ctx, item.app, settings.Plugins)
+		}
+	}
+	return tui.PreviewInstalledChanges(ctx, repo, settings, planApps(plan), installed, &hooks)
+}
+
+func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {
 	previews := map[string]pluginPreview{}
 	for _, item := range plan {
-		if item.pluginStep == nil || item.channelErr != nil || m.selections.alreadyInstalled[item.app.Name] {
+		if item.pluginStep == nil || item.channelErr != nil || skip[item.app.Name] {
 			continue
 		}
 		key := item.pluginStep.key()
 		if _, done := previews[key]; done {
 			continue
 		}
-		previews[key] = m.previewPluginStep(ctx, *item.pluginStep)
+		previews[key] = previewPluginStepWith(ctx, plugins, homeDir, *item.pluginStep)
 	}
-	if step := m.ohMyZshStep(); step != nil {
-		previews[step.key()] = m.previewPluginStep(ctx, *step)
+	if ohMyZsh != nil {
+		previews[ohMyZsh.key()] = previewPluginStepWith(ctx, plugins, homeDir, *ohMyZsh)
 	}
-	m.selections.pluginPreviews = previews
+	return previews
 }
 
 // previewPluginStep installs or updates the step's plugin, then describes the
 // step.
 func (m *SetupModel) previewPluginStep(ctx context.Context, step pluginStep) pluginPreview {
+	return previewPluginStepWith(ctx, m.pluginBootstrap, m.settings.HomeDir, step)
+}
+
+func previewPluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, step pluginStep) pluginPreview {
 	if !viper.GetBool("dry-run") {
 		// A dry run changes nothing, not even the plugin directory; the
 		// preview then says the plugin is not installed yet.
-		if preview, failed := m.ensurePreviewPlugin(ctx, step); failed {
-			preview.display = m.displayCommand(ctx, step)
+		if preview, failed := ensurePreviewPluginWith(ctx, plugins, step); failed {
+			preview.display = displayCommandWith(ctx, plugins, step)
 			return preview
 		}
 	}
-	preview := m.describePluginStep(ctx, step)
-	preview.display = m.displayCommand(ctx, step)
+	preview := describePluginStepWith(ctx, plugins, homeDir, step)
+	preview.display = displayCommandWith(ctx, plugins, step)
 	return preview
 }
 
-// displayCommand reads the step's plugin schema here, where a plugin can be
+// displayCommandWith reads the step's plugin schema here, where a plugin can be
 // asked, so the plan is drawn without a secret in it and without running
 // anything during a redraw.
-func (m *SetupModel) displayCommand(ctx context.Context, step pluginStep) string {
+func displayCommandWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, step pluginStep) string {
 	// Reading the schema runs the plugin, which the plan must not wait on.
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
 	defer cancel()
-	return pluginschema.NewChecker(m.pluginBootstrap.Schemas()).RedactKnownSecrets(ctx, step.commandLine())
+	return pluginschema.NewChecker(plugins.Schemas()).RedactKnownSecrets(ctx, step.commandLine())
 }
 
-// ensurePreviewPlugin installs or updates a step's plugin. When that fails,
+// ensurePreviewPluginWith installs or updates a step's plugin. When that fails,
 // it returns the preview to show instead: describing an older plugin could
 // show changes from a version the install will refuse to run.
-func (m *SetupModel) ensurePreviewPlugin(ctx context.Context, step pluginStep) (pluginPreview, bool) {
+func ensurePreviewPluginWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, step pluginStep) (pluginPreview, bool) {
 	ctx, cancel := context.WithTimeout(ctx, pluginInstallTimeout)
 	defer cancel()
-	err := ensurePreviewPlugin(ctx, m.pluginBootstrap, step)
+	err := ensurePreviewPlugin(ctx, plugins, step)
 	if err == nil || errors.Is(err, errPluginsNotReady) {
 		return pluginPreview{}, false
 	}
@@ -144,12 +185,12 @@ func (m *SetupModel) ensurePreviewPlugin(ctx context.Context, step pluginStep) (
 	return previewFailure("the plugin could not be installed or updated", err), true
 }
 
-func (m *SetupModel) describePluginStep(ctx context.Context, step pluginStep) pluginPreview {
+func describePluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, step pluginStep) pluginPreview {
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
 	defer cancel()
-	description, err := describePluginStep(ctx, m.pluginBootstrap, step)
+	description, err := describePluginStep(ctx, plugins, step)
 	if err == nil {
-		err = checkPreviewPolicy(m.settings.HomeDir, description)
+		err = checkPreviewPolicy(homeDir, description)
 	}
 	switch {
 	case err == nil:

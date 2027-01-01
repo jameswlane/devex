@@ -1,6 +1,6 @@
 # Multi-stage Dockerfile for DevEx CLI testing on Fedora
 # Stage 1: Base system setup
-FROM fedora:39 AS base
+FROM fedora:45 AS base
 
 # Metadata
 LABEL maintainer="DevEx Team"

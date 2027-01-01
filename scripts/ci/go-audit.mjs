@@ -1,12 +1,13 @@
 // Audits every Go module for likely bugs (golangci-lint with .golangci.audit.yml)
-// and dead code (deadcode). It reports findings and never fails because of them;
-// it fails when a tool can't run, so an empty report is never a broken one.
+// and dead code (deadcode). It fails on a finding that go-audit-baseline.txt
+// doesn't list, and when a tool can't run.
 //
 // All modules are loaded together through a temporary go.work, once per
 // operating system. Code counts as dead only if no system uses it.
 //
-// Usage: mise run audit:go
-// Writes summary.md and findings.txt to .go-audit.
+// Usage: mise run audit:go [--update-baseline]
+// Writes summary.md and findings.txt to .go-audit. --update-baseline accepts
+// every current finding and drops the ones that are gone.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
+const BASELINE = "scripts/ci/go-audit-baseline.txt";
 const MODULE_PREFIX = "github.com/jameswlane/devex";
 const SEVERITIES = ["high", "medium", "low"];
 // The e2e specs need Unix system calls.
@@ -36,7 +38,7 @@ const SKIPPED_PATHS =
 	/(^|\/)testdata\/|^apps\/cli\/internal\/mocks\/|^apps\/cli\/internal\/backup\/remote\/xid\//;
 // Code written for tests is expected to have only tests as callers.
 const TEST_SUPPORT =
-	/_test\.go$|^apps\/cli\/internal\/testhelper\/|^packages\/plugin-sdk\/(sdktest\/|security_testing\.go$)/;
+	/_test\.go$|^apps\/cli\/internal\/(testhelper|security\/policytest)\/|^packages\/plugin-sdk\/(sdktest|settingsfile\/settingsfiletest)\//;
 
 export const FOLDERS = [
 	["A", "`apps/cli/internal/commands`", /^apps\/cli\/internal\/commands\//],
@@ -107,11 +109,41 @@ export function mergeFindings(reports) {
 		);
 }
 
-function keyOf({ file, line, linter, text }) {
+function keyOf({ file, line, column, linter, text }) {
 	if (DEAD_FUNCTION.includes(linter) && text.startsWith("func ")) {
 		return `${file}:${line}:dead function`;
 	}
-	return `${file}:${line}:${linter}:${text}`;
+	return `${file}:${line}:${column}:${linter}:${text}`;
+}
+
+/**
+ * Returns the baseline line of a finding. It has no line numbers, so code can
+ * move within its file.
+ * @param {object} finding
+ * @returns {string}
+ */
+export function baselineEntry({ file, linter, text }) {
+	return `${file}: ${linter}: ${text.replaceAll(/ \(lines? [^)]*\)/g, "")}`;
+}
+
+/**
+ * Compares findings with the baseline. A line covers one finding, so a second
+ * finding with the same text needs a second line.
+ * @param {object[]} findings
+ * @param {string[]} baseline
+ * @returns {{added: object[], gone: string[]}} Findings without a line, and lines without a finding.
+ */
+export function compareWithBaseline(findings, baseline) {
+	const left = new Map();
+	for (const entry of baseline) left.set(entry, (left.get(entry) ?? 0) + 1);
+	const added = findings.filter((finding) => {
+		const entry = baselineEntry(finding);
+		const count = left.get(entry) ?? 0;
+		if (count > 0) left.set(entry, count - 1);
+		return count === 0;
+	});
+	const gone = [...left].flatMap(([entry, count]) => Array(count).fill(entry));
+	return { added, gone };
 }
 
 /**
@@ -163,6 +195,10 @@ export function renderSummary(findings) {
 	return `${lines.join("\n")}\n`;
 }
 
+function describe({ file, line, severity, linter, text }) {
+	return `${file}:${line}: ${severity}: ${linter}: ${text}`;
+}
+
 async function audit(root) {
 	process.chdir(root);
 	const modules = fs
@@ -191,6 +227,7 @@ async function audit(root) {
 				...process.env,
 				GOWORK: path.resolve(".go-audit/go.work"),
 				GOOS: goos,
+				GOARCH: "amd64", // as in CI, so every machine gets the same findings
 				CGO_ENABLED: "0",
 			};
 			const tool = async (name, args) =>
@@ -240,6 +277,7 @@ async function audit(root) {
 			const findings = issues.map(({ FromLinter, Text, Severity, Pos }) => ({
 				file: relative(Pos.Filename),
 				line: Pos.Line,
+				column: Pos.Column,
 				linter: FromLinter,
 				severity: Severity,
 				text: Text.replaceAll(/\s+/g, " "),
@@ -298,18 +336,12 @@ async function audit(root) {
 			console.error(`${goos}: ${findings.length} findings`);
 		}
 		const findings = mergeFindings(reports);
-		const summary = renderSummary(findings);
-		fs.writeFileSync(".go-audit/summary.md", summary);
+		fs.writeFileSync(".go-audit/summary.md", renderSummary(findings));
 		fs.writeFileSync(
 			".go-audit/findings.txt",
-			findings
-				.map(
-					({ file, line, severity, linter, text }) =>
-						`${file}:${line}: ${severity}: ${linter}: ${text}\n`,
-				)
-				.join(""),
+			findings.map((finding) => `${describe(finding)}\n`).join(""),
 		);
-		return summary;
+		return findings;
 	} finally {
 		fs.rmSync(".go-audit/go.work", { force: true });
 		fs.rmSync(".go-audit/go.work.sum", { force: true });
@@ -321,5 +353,38 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		path.dirname(fileURLToPath(import.meta.url)),
 		"../..",
 	);
-	console.log(await audit(root));
+	const findings = await audit(root);
+	console.log(fs.readFileSync(".go-audit/summary.md", "utf8"));
+	if (process.argv.includes("--update-baseline")) {
+		const entries = findings
+			.map(baselineEntry)
+			.sort((a, b) => a.localeCompare(b, "en"));
+		fs.writeFileSync(BASELINE, entries.map((entry) => `${entry}\n`).join(""));
+		console.log(`${BASELINE} now lists ${entries.length} findings.`);
+	} else {
+		const baseline = fs.readFileSync(BASELINE, "utf8").split("\n");
+		const { added, gone } = compareWithBaseline(
+			findings,
+			baseline.filter(Boolean),
+		);
+		if (gone.length > 0) {
+			console.log(
+				`${gone.length} baseline findings are gone. Remove them with: mise run audit:go --update-baseline`,
+			);
+			console.log(`${gone.join("\n")}\n`);
+		}
+		if (added.length > 0) {
+			const list = added.map(describe).join("\n");
+			const heading = `${added.length} findings are not in ${BASELINE}`;
+			fs.appendFileSync(
+				".go-audit/summary.md",
+				`\n${heading}:\n\n\`\`\`text\n${list}\n\`\`\`\n`,
+			);
+			console.error(`${heading}:\n${list}`);
+			console.error(
+				"Fix them. If one is right as it is, say why in a comment on that line (//nolint:gosec // reason). deadcode has no such comment; use --update-baseline.",
+			);
+			process.exitCode = 1;
+		}
+	}
 }

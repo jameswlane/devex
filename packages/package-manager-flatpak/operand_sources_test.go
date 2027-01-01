@@ -17,7 +17,7 @@ var _ = Describe("Schema of the sources an operand names (#1256)", func() {
 		var doc sdk.ConfigSchema
 		Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
 		Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationCommandSources, Equal(map[string]any{
-			"add-flathub": []any{NewFlatpakPlugin().GetFlathubURL()},
+			"add-flathub": []any{flathubRepoFile},
 		})))
 	})
 

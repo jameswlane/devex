@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -33,7 +34,7 @@ var _ = Describe("The scope a dry run shows for winget (#957)", func() {
 		}
 		var out bytes.Buffer
 		apps := []types.CrossPlatformApp{app("Chrome", "--scope=machine"), app("Editor", "--scope", "user"), app("Shell"), app("Installed", "--scope=user")}
-		Expect(previewInstallation(context.Background(), apps, nil, &out)).To(MatchError(tui.ErrPendingInstalls))
+		Expect(previewInstallationWithSettings(context.Background(), apps, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(MatchError(tui.ErrPendingInstalls))
 		text := out.String()
 		Expect(text).To(MatchRegexp(`Would install Chrome.*\(scope: machine, needs an elevated terminal; its plugin can't describe its work\)`))
 		Expect(text).To(MatchRegexp(`Would install Editor.*\(scope: user, intended user: .*elevation required: false; its plugin can't describe its work\)`))
@@ -50,7 +51,7 @@ var _ = Describe("The scope a dry run shows for winget (#957)", func() {
 			return tui.TerminalPlan{Other: []string{"Editor"}}
 		}
 		var out bytes.Buffer
-		Expect(previewInstallation(context.Background(), []types.CrossPlatformApp{app("Editor", "--scope=user")}, nil, &out)).To(MatchError(tui.ErrPendingInstalls))
+		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app("Editor", "--scope=user")}, nil, config.CrossPlatformSettings{}, nil, &out, nil)).To(MatchError(tui.ErrPendingInstalls))
 		Expect(out.String()).To(MatchRegexp(`Would install Editor.*\(scope: user, needs a regular terminal; its plugin can't describe its work\)`))
 	})
 })

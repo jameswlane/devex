@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -51,7 +52,7 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 	// Flatten a copy so every selection path uses the same merged lookup, without
 	// mutating the caller's settings slices.
 	merged := config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: known}}
-	resolved, err := ResolveAppsByName(merged, requested)
+	resolved, _, err := resolveAppsByName(merged, requested, readApplicationsList)
 	if err != nil {
 		return nil, settings, true, err
 	}
@@ -122,7 +123,16 @@ func listedEntries() ([]listedEntry, bool, []error) {
 			recordErr(ConfigError(fmt.Errorf("invalid application definition: %w", stripSyntheticPosition(err, fromFile))))
 			continue
 		}
-		if err := app.Validate(); err != nil {
+		validate := app.Validate
+		if !app.IsSupported() && len(config.PlatformWarnings(app)) > 0 {
+			validate = func() error {
+				if slices.ContainsFunc(app.Install, func(opt types.InstallOption) bool { return strings.TrimSpace(opt.Provider) == "" }) {
+					return errors.New("every install option needs a provider")
+				}
+				return app.ValidateDefinition()
+			}
+		}
+		if err := validate(); err != nil {
 			category := "invalid_config"
 			if app.Name != "" && !app.IsSupported() {
 				category = "unsupported_platform"
@@ -173,7 +183,7 @@ const maxYAMLPositionDepth = 64
 // real Line and Column positions onto viperNode when the entire applications
 // list matches in shape and decoded values.
 func copyPositionsFromConfigFile(viperNode *yaml.Node) bool {
-	fileNode, ok := applicationsNodeFromConfigFile()
+	fileNode, ok := sectionNodeFromConfigFile("applications")
 	if !ok {
 		return false
 	}
@@ -188,7 +198,7 @@ func copyPositionsFromConfigFile(viperNode *yaml.Node) bool {
 	return true
 }
 
-func applicationsNodeFromConfigFile() (*yaml.Node, bool) {
+func sectionNodeFromConfigFile(key string) (*yaml.Node, bool) {
 	file := viper.ConfigFileUsed()
 	if file == "" {
 		return nil, false
@@ -214,16 +224,16 @@ func applicationsNodeFromConfigFile() (*yaml.Node, bool) {
 	if err != nil {
 		return nil, false
 	}
-	var appsNode *yaml.Node
+	var section *yaml.Node
 	for i := 0; i+1 < len(entries); i += 2 {
-		if strings.EqualFold(entries[i].Value, "applications") {
-			if appsNode != nil {
+		if strings.EqualFold(entries[i].Value, key) {
+			if section != nil {
 				return nil, false
 			}
-			appsNode = derefYAMLNode(entries[i+1])
+			section = derefYAMLNode(entries[i+1])
 		}
 	}
-	return appsNode, appsNode != nil
+	return section, section != nil
 }
 
 func collectMatchingPositions(viperNode, fileNode *yaml.Node, plan *[]nodePosition, depth int) bool {

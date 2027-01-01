@@ -108,7 +108,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 			recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", prop}, sdktest.Response{Stdout: live})
 			recorder.Script("xfconf-query", []string{"-c", "xfwm4", "-p", prop, "-v"}, sdktest.Response{Stdout: live})
 		}
-		output := sdktest.CaptureStdout(GinkgoT(), func() { Expect(plugin.handleBackup(dir)).To(Succeed()) })
+		output := sdktest.CaptureStdout(GinkgoT(), func() { Expect(backupTo(plugin, dir)).To(Succeed()) })
 		Expect(output).To(ContainSubstring("Warning: Skipping xfwm4/names: native xfconf XML does not match the current value"))
 		content := readBackup(dir)
 		Expect(content).NotTo(ContainSubstring("old"))
@@ -160,7 +160,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 		for _, args := range [][]string{{"-c", "xfwm4", "-p", "/names"}, {"-c", "xfwm4", "-p", "/names", "-v"}} {
 			recorder.Script("xfconf-query", args, sdktest.Response{Stdout: "Value is an array with 0 items:\n\n"})
 		}
-		Expect(plugin.handleBackup(dir)).To(Succeed())
+		Expect(backupTo(plugin, dir)).To(Succeed())
 		backup, err := parseXFCEBackup([]byte(readBackup(dir)))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(backup.Channels[0].Properties[0].Type).To(Equal("array"))
@@ -169,7 +169,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		recorder.Reset()
 		sdktest.ProvideStdin(GinkgoT(), "y\n")
-		Expect(plugin.handleRestore(files[0])).To(Succeed())
+		Expect(restoreFrom(plugin, files[0])).To(Succeed())
 		Expect(recorder.Calls("xfconf-query")).To(BeEmpty())
 		Expect(recorder.Calls("gdbus")).To(Equal([]sdktest.Call{{Args: []string{"call", "--session", "--dest", "org.xfce.Xfconf", "--object-path", "/org/xfce/Xfconf", "--method", "org.xfce.Xfconf.SetProperty", "xfwm4", "/names", "<@av []>"}}}))
 	})
@@ -216,7 +216,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 			}
 			path := filepath.Join(dir, "xfce-settings-"+time.Now().Format("2006-01-02")+".xml")
 			Expect(os.WriteFile(path, []byte("keep this"), 0600)).To(Succeed())
-			Expect(plugin.handleBackup(dir)).To(MatchError(ContainSubstring("no properties could be captured")))
+			Expect(backupTo(plugin, dir)).To(MatchError(ContainSubstring("no properties could be captured")))
 			data, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(Equal("keep this"))
@@ -253,7 +253,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 		// Six queries at 200ms each exceed one 600ms budget; each alone fits.
 		calls := fakeXFCE("xfconf-query", "/bin/sleep 0.2\ncase \"$*\" in\n'-l') printf 'Channels:\\n  xfwm4\\n';;\n'-c xfwm4 -l') printf '/a\\n/b\\n';;\n*' -v') printf '[string] v\\n';;\n*) printf 'v\\n';;\nesac\n")
 		start := time.Now()
-		Expect(plugin.handleBackup(dir)).To(Succeed())
+		Expect(backupTo(plugin, dir)).To(Succeed())
 		Expect(time.Since(start)).To(BeNumerically(">", 600*time.Millisecond))
 		Expect(strings.Count(commandLog(calls), "\n")).To(Equal(6))
 		Expect(readBackup(dir)).To(And(ContainSubstring(`name="/a" type="string" value="v"`), ContainSubstring(`name="/b" type="string" value="v"`)))
@@ -263,7 +263,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 		calls := fakeXFCE("xfconf-query", backupScript)
 		start := time.Now()
 		var err error
-		output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.handleBackup(dir) })
+		output := sdktest.CaptureStdout(GinkgoT(), func() { err = backupTo(plugin, dir) })
 		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue(), "%v", err)
 		Expect(err).To(MatchError(ContainSubstring("backup interrupted reading xfwm4/blocked")))
 		Expect(time.Since(start)).To(BeNumerically("<", 3*time.Second))
@@ -277,7 +277,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 	It("aborts the backup when listing a channel exceeds its timeout", func() {
 		commandTimeout(200 * time.Millisecond)
 		calls := fakeXFCE("xfconf-query", "case \"$*\" in\n'-l') printf 'Channels:\\n  xfwm4\\n  xsettings\\n';;\n*) exec /bin/sleep 10;;\nesac\n")
-		err := plugin.handleBackup(dir)
+		err := backupTo(plugin, dir)
 		Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue(), "%v", err)
 		Expect(err).To(MatchError(ContainSubstring("backup interrupted listing channel xfwm4")))
 		Expect(commandLog(calls)).NotTo(ContainSubstring("xsettings"))
@@ -311,7 +311,7 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 			Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 			sdktest.ProvideStdin(GinkgoT(), "y\n")
 			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() { err = plugin.handleRestore(path) })
+			output := sdktest.CaptureStdout(GinkgoT(), func() { err = restoreFrom(plugin, path) })
 			Expect(errors.Is(err, context.DeadlineExceeded)).To(BeTrue(), "%v", err)
 			Expect(output).NotTo(ContainSubstring("Failed to restore"))
 			Expect(commandLog(calls)).To(Equal(expected))
@@ -354,3 +354,13 @@ var _ = Describe("XFCE backup and restore regressions", func() {
 		Expect(recorder.Calls("xfconf-query")).To(BeEmpty())
 	})
 })
+
+func backupTo(plugin *XFCEPlugin, dir string) error {
+	_, err := plugin.handleBackupContext(context.Background(), dir)
+	return err
+}
+
+func restoreFrom(plugin *XFCEPlugin, backupFile string) error {
+	_, err := plugin.handleRestoreContext(context.Background(), backupFile)
+	return err
+}

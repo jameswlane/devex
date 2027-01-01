@@ -20,7 +20,7 @@ import (
 
 var templateResolverTestMu sync.Mutex
 
-func TestResolveAppsByNameAndCategory(t *testing.T) {
+func TestResolveAppsByName(t *testing.T) {
 	// The fixtures model Linux catalog entries.
 	defer types.PinCatalogOSForTesting("linux")()
 	settings := config.CrossPlatformSettings{
@@ -68,19 +68,6 @@ func TestResolveAppsByNameAndCategory(t *testing.T) {
 	}
 	if len(byName) != 2 || byName[0].Name != "Docker" || byName[1].Name != "Git" {
 		t.Fatalf("resolveAppsByName() = %#v, want Docker and Git only", byName)
-	}
-
-	byCategory, err := resolveAppsByCategory(settings, []string{"databases"})
-	if err != nil {
-		t.Fatalf("resolveAppsByCategory() error = %v", err)
-	}
-	if len(byCategory) != 1 || byCategory[0].Name != "PostgreSQL" {
-		t.Fatalf("resolveAppsByCategory() = %#v, want PostgreSQL only", byCategory)
-	}
-
-	_, err = resolveAppsByCategory(settings, []string{"development", "typo"})
-	if err == nil {
-		t.Fatal("resolveAppsByCategory() error = nil, want unknown category error")
 	}
 }
 

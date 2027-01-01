@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the script opens paths it builds itself */
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,11 +13,8 @@ export function resolveGoTask(
 	{ env = process.env, platform = process.platform, arch = process.arch } = {},
 ) {
 	if (command === "vulncheck") {
-		// Pin the scanner, but always fetch the current vulnerability database.
-		return {
-			command: "go",
-			args: ["run", "golang.org/x/vuln/cmd/govulncheck@v1.9.0", "./..."],
-		};
+		// mise installs the scanner; every run fetches the current vulnerability database.
+		return { command: "govulncheck", args: ["./..."] };
 	}
 	if (command === "dev-build") {
 		const [output, pkg = "."] = args;
@@ -72,6 +70,7 @@ export function isDirectExecution(
 	const current = fileURLToPath(moduleUrl);
 	if (entry === current) return true;
 	try {
+		// nosemgrep: javascript_pathtraversal_rule-non-literal-fs-filename -- the path comes from this repository
 		return fs.realpathSync(entry) === fs.realpathSync(current);
 	} catch {
 		return false;

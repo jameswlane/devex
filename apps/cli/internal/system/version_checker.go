@@ -13,11 +13,6 @@ import (
 // VersionChecker provides methods to check installed versions of various tools
 type VersionChecker struct{ run func(string) (string, error) }
 
-// NewVersionChecker creates a new version checker
-func NewVersionChecker() *VersionChecker {
-	return &VersionChecker{}
-}
-
 // CheckDockerVersion checks if Docker meets the minimum version requirement
 func (vc *VersionChecker) CheckDockerVersion(requiredVersion string) (bool, string, error) {
 	log.Debug("Checking Docker version", "required", requiredVersion)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"sync"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // AppOutcome is what happened to one planned app during installation.
@@ -11,6 +13,7 @@ type AppOutcome string
 
 const (
 	OutcomeInstalled AppOutcome = "installed"
+	OutcomeUpdated   AppOutcome = "updated"
 	OutcomeSkipped   AppOutcome = "already installed"
 	OutcomeFailed    AppOutcome = "failed"
 	OutcomeCanceled  AppOutcome = "canceled"
@@ -96,4 +99,33 @@ func unstartedOutcome(ctx context.Context, err error) AppOutcome {
 		return OutcomeCanceled
 	}
 	return OutcomeNotRun
+}
+
+// PreparationErrors excludes only the named apps from an installation.
+// Their installed versions still satisfy other apps' dependencies.
+type PreparationErrors []AppResult
+
+func (failures PreparationErrors) Error() string {
+	errs := make([]error, 0, len(failures))
+	for _, failure := range failures {
+		errs = append(errs, failure.Err)
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err.Error()
+	}
+	return "installation preparation failed"
+}
+
+func (failures PreparationErrors) Ready(apps []types.CrossPlatformApp) []types.CrossPlatformApp {
+	refused := map[string]bool{}
+	for _, failure := range failures {
+		refused[failure.Name] = true
+	}
+	var ready []types.CrossPlatformApp
+	for _, app := range apps {
+		if !refused[app.Name] {
+			ready = append(ready, app)
+		}
+	}
+	return ready
 }

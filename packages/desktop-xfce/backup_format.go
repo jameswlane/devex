@@ -421,14 +421,14 @@ func readNativeXFCEProperty(channel, name string) (xfceProperty, error) {
 			Name       string           `xml:"name,attr"`
 			Properties []nativeProperty `xml:"property"`
 		}
-		data, err := os.ReadFile(filepath.Join(dir, "xfce4", "xfconf", "xfce-perchannel-xml", channel+".xml"))
+		data, err := os.ReadFile(filepath.Join(dir, "xfce4", "xfconf", "xfce-perchannel-xml", channel+".xml")) // #nosec G703 -- reads the desktop's own channel files from the XDG configuration folders
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return xfceProperty{}, err
 		}
-		if err := xml.Unmarshal(data, &native); err != nil {
+		if err := xml.Unmarshal(data, &native); err != nil { // #nosec G709 -- reads the desktop's own channel files from the XDG configuration folders
 			return xfceProperty{}, err
 		}
 		if native.Name != channel {

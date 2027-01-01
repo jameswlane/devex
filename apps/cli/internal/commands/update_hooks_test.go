@@ -86,6 +86,13 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		Expect(inventory.RegisterInstalled(context.Background(), repo, app, nil)).To(Succeed())
 	}
 
+	It("preserves the configuration source through hook upgrades", func() {
+		install(hookDriven(binary, "1.0"))
+		catalog = hookDriven(binary, "2.0")
+		Expect(repo.Set(inventory.ConfigKey(catalog.Name), "team.yaml")).To(Succeed())
+		Expect(run()).To(Succeed())
+		Expect(inventory.ReadConfig(repo, catalog.Name)).To(Equal("team.yaml"))
+	})
 	It("reruns the catalog's hooks when the installed version differs from the pin (#729, #911)", func() {
 		install(hookDriven(binary, "1.0"))
 		catalog = hookDriven(binary, "2.0")

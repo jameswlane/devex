@@ -1,10 +1,10 @@
 package config_test
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -42,202 +42,39 @@ var _ = Describe("Config Override Functionality", func() {
 		Expect(err).ToNot(HaveOccurred())
 	})
 
+	// loadWithMinimalDefaults adds a minimal version of every default file that
+	// the spec didn't write, then loads the settings.
+	loadWithMinimalDefaults := func() config.CrossPlatformSettings {
+		GinkgoHelper()
+		for filename, content := range map[string]string{
+			"terminal.yaml":              "terminal_applications: {}",
+			"terminal-optional.yaml":     "terminal_optional_applications: {}",
+			"desktop.yaml":               "desktop_applications: {}",
+			"desktop-optional.yaml":      "desktop_optional_applications: {}",
+			"databases.yaml":             "database_applications: {}",
+			"programming-languages.yaml": "programming_languages: []",
+			"fonts.yaml":                 "fonts: []",
+			"shell.yaml":                 "shell: []",
+			"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
+			"gnome.yaml":                 "# GNOME config",
+			"kde.yaml":                   "# KDE config",
+			"macos.yaml":                 "# macOS config",
+			"windows.yaml":               "# Windows config",
+		} {
+			path := filepath.Join(defaultConfigDir, filename)
+			if _, err := os.Stat(path); err == nil {
+				continue
+			}
+			Expect(os.WriteFile(path, []byte(content), 0644)).To(Succeed())
+		}
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), tempHomeDir)
+		Expect(err).ToNot(HaveOccurred())
+		return settings
+	}
+
 	AfterEach(func() {
 		// Clean up temporary directories
 		os.RemoveAll(tempHomeDir)
-	})
-
-	Context("LoadConfigs Override Functionality", func() {
-		It("loads default config when no override exists", func() {
-			// Create only default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify default value is loaded
-			Expect(viper.GetString("test_setting")).To(Equal("default_value"))
-		})
-
-		It("overrides default config with user config", func() {
-			// Create default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override config
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			overrideConfig := `test_setting: "override_value"`
-
-			err = os.WriteFile(overrideConfigPath, []byte(overrideConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify override value is used
-			Expect(viper.GetString("test_setting")).To(Equal("override_value"))
-		})
-
-		It("merges configurations correctly", func() {
-			// Create default config with multiple settings
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `default_setting: "default_value"
-shared_setting: "default_shared"
-`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override config that only overrides some settings
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			overrideConfig := `shared_setting: "override_shared"
-override_only: "override_only_value"
-`
-
-			err = os.WriteFile(overrideConfigPath, []byte(overrideConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify default values remain for non-overridden settings
-			Expect(viper.GetString("default_setting")).To(Equal("default_value"))
-
-			// Verify override values are used for overridden settings
-			Expect(viper.GetString("shared_setting")).To(Equal("override_shared"))
-			Expect(viper.GetString("override_only")).To(Equal("override_only_value"))
-		})
-
-		It("handles missing default config gracefully", func() {
-			// Create only override config (no default)
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			overrideConfig := `test_setting: "override_value"`
-
-			err := os.WriteFile(overrideConfigPath, []byte(overrideConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify override value is loaded
-			Expect(viper.GetString("test_setting")).To(Equal("override_value"))
-		})
-
-		It("handles missing override config gracefully", func() {
-			// Create only default config (no override)
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs (override doesn't exist)
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify default value is loaded
-			Expect(viper.GetString("test_setting")).To(Equal("default_value"))
-		})
-
-		It("loads multiple config files with overrides", func() {
-			// Create default configs
-			appConfigPath := filepath.Join(defaultConfigDir, "applications.yaml")
-			appConfig := `
-applications:
-  development:
-    - name: "default-app"
-      category: "Development"
-`
-			err := os.WriteFile(appConfigPath, []byte(appConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			envConfigPath := filepath.Join(defaultConfigDir, "environment.yaml")
-			envConfig := `
-environment:
-  programming_languages:
-    - name: "default-lang"
-      category: "Language"
-`
-			err = os.WriteFile(envConfigPath, []byte(envConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override for only one file
-			overrideAppConfigPath := filepath.Join(overrideConfigDir, "applications.yaml")
-			overrideAppConfig := `
-applications:
-  development:
-    - name: "override-app"
-      category: "Development"
-`
-			err = os.WriteFile(overrideAppConfigPath, []byte(overrideAppConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"applications.yaml", "environment.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify applications config is overridden
-			apps := viper.Get("applications.development")
-			Expect(apps).ToNot(BeNil())
-
-			// Verify environment config uses default (no override)
-			langs := viper.Get("environment.programming_languages")
-			Expect(langs).ToNot(BeNil())
-		})
-
-		It("uses correct directory structure for overrides", func() {
-			// Verify the override path is <config>/config/ not <config>/
-
-			// Create default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override config in the WRONG location (should not be used)
-			wrongOverrideDir := devexpaths.ForHome(tempHomeDir).Config
-			err = os.MkdirAll(wrongOverrideDir, 0755)
-			Expect(err).ToNot(HaveOccurred())
-
-			wrongOverridePath := filepath.Join(wrongOverrideDir, "test.yaml")
-			wrongOverrideConfig := `test_setting: "wrong_override"`
-
-			err = os.WriteFile(wrongOverridePath, []byte(wrongOverrideConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override config in the CORRECT location
-			correctOverridePath := filepath.Join(overrideConfigDir, "test.yaml")
-			correctOverrideConfig := `test_setting: "correct_override"`
-
-			err = os.WriteFile(correctOverridePath, []byte(correctOverrideConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Verify the correct override is used (from <config>/config/)
-			Expect(viper.GetString("test_setting")).To(Equal("correct_override"))
-		})
 	})
 
 	Context("LoadCrossPlatformSettings Override Functionality", func() {
@@ -272,30 +109,7 @@ terminal_applications:
 			err = os.WriteFile(overrideAppPath, []byte(overrideAppConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal-optional.yaml":     "terminal_optional_applications: {}",
-				"desktop.yaml":               "desktop_applications: {}",
-				"desktop-optional.yaml":      "desktop_optional_applications: {}",
-				"databases.yaml":             "database_applications: {}",
-				"programming-languages.yaml": "programming_languages: []",
-				"fonts.yaml":                 "fonts: []",
-				"shell.yaml":                 "shell: []",
-				"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":                 "# GNOME config",
-				"kde.yaml":                   "# KDE config",
-				"macos.yaml":                 "# macOS config",
-				"windows.yaml":               "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load settings
-			settings, err := config.LoadCrossPlatformSettings(tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify override was applied to terminal development apps
 			terminalDevApps := settings.Terminal.Development
@@ -355,29 +169,7 @@ terminal_applications:
 			err = os.WriteFile(overrideFontsPath, []byte(overrideFontsConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal.yaml":          "terminal_applications: {}",
-				"terminal-optional.yaml": "terminal_optional_applications: {}",
-				"desktop.yaml":           "desktop_applications: {}",
-				"desktop-optional.yaml":  "desktop_optional_applications: {}",
-				"databases.yaml":         "database_applications: {}",
-				"shell.yaml":             "shell: []",
-				"dotfiles.yaml":          "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":             "# GNOME config",
-				"kde.yaml":               "# KDE config",
-				"macos.yaml":             "# macOS config",
-				"windows.yaml":           "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load settings
-			settings, err := config.LoadCrossPlatformSettings(tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify programming languages use default (no override)
 			langs := settings.ProgrammingLanguages
@@ -388,86 +180,6 @@ terminal_applications:
 			fonts := settings.Fonts
 			Expect(len(fonts)).To(Equal(1))
 			Expect(fonts[0].Name).To(Equal("Fira Code"))
-		})
-	})
-
-	Context("Error Handling", func() {
-		It("handles invalid YAML in default config", func() {
-			// Create invalid default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			invalidConfig := `invalid: yaml: content: [unclosed`
-
-			err := os.WriteFile(defaultConfigPath, []byte(invalidConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create valid override config
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			validConfig := `test_setting: "override_value"`
-
-			err = os.WriteFile(overrideConfigPath, []byte(validConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs - should skip invalid default and use override
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Should still load the valid override
-			Expect(viper.GetString("test_setting")).To(Equal("override_value"))
-		})
-
-		It("handles invalid YAML in override config", func() {
-			// Create valid default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			validConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(validConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create invalid override config
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			invalidConfig := `invalid: yaml: content: [unclosed`
-
-			err = os.WriteFile(overrideConfigPath, []byte(invalidConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs - should skip invalid override and use default
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Should fall back to default when override is invalid
-			Expect(viper.GetString("test_setting")).To(Equal("default_value"))
-		})
-
-		It("handles permission errors gracefully", func() {
-			if runtime.GOOS == "windows" {
-				Skip("POSIX 0000 file mode does not prevent owner reads on Windows")
-			}
-			// Create default config
-			defaultConfigPath := filepath.Join(defaultConfigDir, "test.yaml")
-			defaultConfig := `test_setting: "default_value"`
-
-			err := os.WriteFile(defaultConfigPath, []byte(defaultConfig), 0644)
-			Expect(err).ToNot(HaveOccurred())
-
-			// Create override config with restricted permissions
-			overrideConfigPath := filepath.Join(overrideConfigDir, "test.yaml")
-			overrideConfig := `test_setting: "override_value"`
-
-			err = os.WriteFile(overrideConfigPath, []byte(overrideConfig), 0000) // No permissions
-			Expect(err).ToNot(HaveOccurred())
-
-			// Load configs - should handle permission error gracefully
-			viper, err := config.LoadConfigs(tempHomeDir, []string{"test.yaml"})
-			Expect(err).ToNot(HaveOccurred())
-			Expect(viper).ToNot(BeNil())
-
-			// Should fall back to default when override is unreadable
-			Expect(viper.GetString("test_setting")).To(Equal("default_value"))
-
-			// Clean up - restore permissions for deletion
-			os.Chmod(overrideConfigPath, 0644)
 		})
 	})
 
@@ -544,30 +256,7 @@ terminal_applications:
 			err = os.WriteFile(overrideTerminalPath, []byte(overrideTerminalConfig), 0644)
 			Expect(err).ToNot(HaveOccurred())
 
-			// Create minimal other required config files for hybrid structure
-			configFiles := map[string]string{
-				"terminal-optional.yaml":     "terminal_optional_applications: {}",
-				"desktop.yaml":               "desktop_applications: {}",
-				"desktop-optional.yaml":      "desktop_optional_applications: {}",
-				"databases.yaml":             "database_applications: {}",
-				"programming-languages.yaml": "programming_languages: []",
-				"fonts.yaml":                 "fonts: []",
-				"shell.yaml":                 "shell: []",
-				"dotfiles.yaml":              "git: []\nssh: {}\nterminal: {}",
-				"gnome.yaml":                 "# GNOME config",
-				"kde.yaml":                   "# KDE config",
-				"macos.yaml":                 "# macOS config",
-				"windows.yaml":               "# Windows config",
-			}
-			for filename, content := range configFiles {
-				path := filepath.Join(defaultConfigDir, filename)
-				err = os.WriteFile(path, []byte(content), 0644)
-				Expect(err).ToNot(HaveOccurred())
-			}
-
-			// Load cross-platform settings
-			settings, err := config.LoadCrossPlatformSettings(tempHomeDir)
-			Expect(err).ToNot(HaveOccurred())
+			settings := loadWithMinimalDefaults()
 
 			// Verify the configuration was properly loaded with new hybrid structure
 			allApps := settings.GetAllApps()

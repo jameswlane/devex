@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -348,10 +349,10 @@ func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) er
 	return ErrPendingInstalls
 }
 
-// powershellQuote returns value as a PowerShell string literal. PowerShell also
+// PowerShellQuote returns value as a PowerShell string literal. PowerShell also
 // ends a single-quoted string at the typographic quotes U+2018 to U+201B, and
 // reads each doubled quote as itself.
-func powershellQuote(value string) string {
+func PowerShellQuote(value string) string {
 	var b strings.Builder
 	b.WriteByte('\'')
 	for _, r := range value {
@@ -372,7 +373,7 @@ func terminalCommands(names []string, pinned map[string]string) []string {
 		if abs, err := filepath.Abs(cfg); err == nil {
 			cfg = abs
 		}
-		base = append(base, "--config", powershellQuote(cfg))
+		base = append(base, "--config", PowerShellQuote(cfg))
 	}
 	var flags []string
 	for _, flag := range []string{"offline", "skip-plugin-download", "non-interactive", "no-cache"} {
@@ -385,14 +386,28 @@ func terminalCommands(names []string, pinned map[string]string) []string {
 		channel := pinned[names[start]]
 		args := slices.Clone(base)
 		if channel != "" {
-			args = append(args, "--channel", powershellQuote(channel))
+			args = append(args, "--channel", PowerShellQuote(channel))
 		}
 		args = append(append(args, flags...), "--")
 		for start < len(names) && pinned[names[start]] == channel {
-			args = append(args, powershellQuote(names[start]))
+			args = append(args, PowerShellQuote(names[start]))
 			start++
 		}
 		commands = append(commands, strings.Join(args, " "))
 	}
 	return commands
+}
+
+var simpleInstallArg = regexp.MustCompile(`^[a-zA-Z0-9_./+:@-]+$`)
+
+// InstallArg quotes one application or channel argument for the user's shell.
+func InstallArg(value string) string {
+	endOfParameters := value == "--" && types.CatalogOS() == "windows"
+	if !endOfParameters && simpleInstallArg.MatchString(value) && !strings.HasPrefix(value, "@") {
+		return value
+	}
+	if types.CatalogOS() == "windows" {
+		return PowerShellQuote(value)
+	}
+	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }

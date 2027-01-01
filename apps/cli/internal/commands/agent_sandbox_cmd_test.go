@@ -59,7 +59,7 @@ var _ = Describe("Agent sandbox command", func() {
 	}
 
 	It("prints a readable table report, exits 0 when restricted, and saves the JSON report", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
@@ -74,13 +74,13 @@ var _ = Describe("Agent sandbox command", func() {
 			ContainSubstring("kernel.apparmor_restrict_unprivileged_userns=0"),
 		))
 
-		recorded, err := agentsandbox.LoadLastReport()
+		recorded, err := lastSandboxReport()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorded.Status).To(Equal(agentsandbox.StatusRestricted))
 		Expect(recorded.UsernsRestricted).To(BeTrue())
 		Expect(recorded.BwrapWorks).To(BeFalse())
 
-		reportPath := agentsandbox.ReportPathForHome(home)
+		reportPath := sandboxReportPath()
 		info, err := os.Stat(reportPath)
 		Expect(err).NotTo(HaveOccurred())
 		if runtime.GOOS != "windows" {
@@ -89,7 +89,7 @@ var _ = Describe("Agent sandbox command", func() {
 	})
 
 	It("prints JSON output matching the recorded report", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
@@ -104,13 +104,13 @@ var _ = Describe("Agent sandbox command", func() {
 		Expect(printed.BwrapPath).To(Equal("/usr/bin/bwrap"))
 		Expect(printed.SocatPath).To(Equal("/usr/bin/socat"))
 
-		recorded, err := agentsandbox.LoadLastReport()
+		recorded, err := lastSandboxReport()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorded).To(Equal(printed))
 	})
 
 	It("returns an error for an invalid --format value without writing state", func() {
-		cmd := NewAgentCmdWithSandboxProbe(restrictedProbe())
+		cmd := NewAgentCmdWithDeps(config.CrossPlatformSettings{}, nil, restrictedProbe(), nil)
 		var stdout, stderr bytes.Buffer
 		cmd.SetOut(&stdout)
 		cmd.SetErr(&stderr)
@@ -118,7 +118,7 @@ var _ = Describe("Agent sandbox command", func() {
 
 		err := cmd.Execute()
 		Expect(err).To(MatchError(ContainSubstring(`unsupported format "yaml"`)))
-		_, statErr := os.Stat(agentsandbox.ReportPathForHome(home))
+		_, statErr := os.Stat(sandboxReportPath())
 		Expect(os.IsNotExist(statErr)).To(BeTrue())
 	})
 
@@ -175,7 +175,7 @@ var _ = Describe("Agent sandbox command", func() {
 			ContainSubstring("apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict"),
 		))
 
-		recorded, loadErr := agentsandbox.LoadLastReport()
+		recorded, loadErr := lastSandboxReport()
 		Expect(loadErr).NotTo(HaveOccurred())
 		Expect(recorded.Status).To(Equal(agentsandbox.StatusRestricted))
 	})
@@ -237,8 +237,24 @@ var _ = Describe("Agent sandbox command", func() {
 		Expect(probeCalls).To(Equal(1))
 		Expect(errOut.String()).To(BeEmpty())
 
-		recorded, loadErr := agentsandbox.LoadLastReport()
+		recorded, loadErr := lastSandboxReport()
 		Expect(loadErr).NotTo(HaveOccurred())
 		Expect(recorded.Status).To(Equal(agentsandbox.StatusOK))
 	})
 })
+
+func sandboxReportPath() string {
+	GinkgoHelper()
+	path, err := agentsandbox.ReportPath()
+	Expect(err).NotTo(HaveOccurred())
+	return path
+}
+
+func lastSandboxReport() (agentsandbox.Report, error) {
+	var report agentsandbox.Report
+	data, err := os.ReadFile(sandboxReportPath())
+	if err != nil {
+		return report, err
+	}
+	return report, json.Unmarshal(data, &report)
+}

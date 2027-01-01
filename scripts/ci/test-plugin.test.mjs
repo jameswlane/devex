@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Tests for the per-plugin CI job script. Run: pnpm ci:test
 // The script runs against fixture modules with fake go and golangci-lint
 // executables that record their argv, so no Go toolchain work happens.
@@ -236,7 +237,7 @@ exit 0
 		assert.equal(passed.status, 0, passed.stdout + passed.stderr);
 		assert.match(
 			passed.calls.at(-1),
-			/^docker run --rm .* python:3\.13-slim \/suite\/package-manager-pip\.test .*-ginkgo\.fail-on-empty$/,
+			/^docker run --rm .* python:3\.15-slim \/suite\/package-manager-pip\.test .*-ginkgo\.fail-on-empty$/,
 		);
 
 		const failed = run("package-manager-pip", { FAKE_DOCKER_run_EXIT: "1" });

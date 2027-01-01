@@ -2,10 +2,12 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -66,7 +68,7 @@ var _ = Describe("Setup AI agents precedence through root command", func() {
 
 		settings = config.CrossPlatformSettings{HomeDir: homeDir}
 		Expect(config.WriteDefaultConfig(settings.GetConfigDir())).To(Succeed())
-		loaded, err := config.LoadCrossPlatformSettings(homeDir)
+		loaded, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		settings = loaded
 	})
@@ -82,6 +84,13 @@ var _ = Describe("Setup AI agents precedence through root command", func() {
 		return stdout + buf.String(), err
 	}
 
+	It("explains a default app skipped for an unknown platform once", func() {
+		settings.ApplicationOverrides = []types.CrossPlatformApp{{Name: "typo-app", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"ubunut"}}}}}
+		out, err := runRootSetup()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.Count(out, "ubunut")).To(Equal(1), out)
+		Expect(out).To(ContainSubstring("typo-app"))
+	})
 	It("selects no AI coding agents when nothing is configured", func() {
 		out, err := runRootSetup()
 		Expect(err).NotTo(HaveOccurred())

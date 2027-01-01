@@ -2,9 +2,13 @@ package setup
 
 import (
 	"context"
+	"time"
 
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // planGroup says why an app is in the install plan.
@@ -184,20 +188,143 @@ var installedAppsCheck = tui.InstalledApps
 // preparePackageBatch shares the TUI's batched package transactions; tests replace it.
 var preparePackageBatch = tui.PreparePackageBatch
 
+// splitsByTerminal reports whether this setup session splits installations
+// between elevated and regular terminals (Windows only).
+func (m *SetupModel) splitsByTerminal() bool {
+	if !splitsByTerminal {
+		return false
+	}
+	if m.system.detectedPlatform.OS != "" {
+		return m.system.detectedPlatform.OS == "windows"
+	}
+	return types.CatalogOS() == "windows"
+}
+
+func (m *SetupModel) clampConfirmationCursor() {
+	if m.step != StepConfirmation {
+		return
+	}
+	maxCursor := len(m.getDefaultApps()) - 1
+	switch {
+	case m.selections.skipDefaultApps || maxCursor < 0:
+		m.cursor = 0
+	case m.cursor > maxCursor:
+		m.cursor = maxCursor
+	case m.cursor < 0:
+		m.cursor = 0
+	}
+}
+
+func deferredReasons(plan tui.TerminalPlan) map[string]string {
+	if len(plan.Other) == 0 && len(plan.Blocked) == 0 {
+		return nil
+	}
+	reasons := make(map[string]string, len(plan.Other)+len(plan.Blocked))
+	for _, name := range plan.Other {
+		reasons[name] = "needs another terminal"
+	}
+	for _, name := range plan.Blocked {
+		reasons[name] = "dependency needs another terminal"
+	}
+	return reasons
+}
+
+// cancelConfirmationRefresh invalidates any in-flight Confirmation plan check
+// and clears preview-only terminal split state.
+func (m *SetupModel) cancelConfirmationRefresh() {
+	if m.selections.planCancel != nil {
+		m.selections.planCancel()
+		m.selections.planCancel = nil
+	}
+	m.selections.planGeneration++
+	m.selections.planChecking = false
+	m.installation.refused = nil
+	m.installation.deferredApps = nil
+	m.installation.deferredReasons = nil
+}
+
+const confirmationCheckTimeout = 5 * time.Minute
+
+// refreshConfirmation prepares the Confirmation screen. On Linux and macOS it
+// keeps the existing synchronous check; on Windows it checks installed apps
+// and terminal requirements asynchronously so the UI stays responsive.
+func (m *SetupModel) refreshConfirmation() tea.Cmd {
+	if !m.splitsByTerminal() {
+		m.refreshInstalledApps()
+		return nil
+	}
+	m.clampConfirmationCursor()
+	m.cancelConfirmationRefresh()
+	gen := m.selections.planGeneration
+	m.selections.planChecking = true
+	m.selections.alreadyInstalled = nil
+	m.selections.checkWarnings = nil
+	m.selections.pluginPreviews = nil
+	m.selections.installedChanges = nil
+
+	ctx := m.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// A check that never answers must not keep Enter disabled. When the time is
+	// up, the screen shows the applications that could not be checked.
+	ctx, cancel := context.WithTimeout(ctx, confirmationCheckTimeout)
+	m.selections.planCancel = cancel
+	plan := m.installPlan()
+	repo := m.repo
+	plugins := m.pluginBootstrap
+	settings := m.settings
+	shell := m.getSelectedShell()
+	ohMyZsh := m.ohMyZshStep()
+
+	return func() tea.Msg {
+		defer cancel()
+		checkable := make([]types.CrossPlatformApp, 0, len(plan))
+		for _, item := range plan {
+			if item.channelErr == nil {
+				checkable = append(checkable, item.app)
+			}
+		}
+		warnings := make(map[string]string)
+		checkCtx := tui.WithCheckWarnings(ctx, warnings)
+		alreadyInstalled := tui.SkippableInstalledApps(repo, checkable, installedAppsCheck(checkCtx, checkable))
+
+		var terminal tui.TerminalPlan
+		if pending := pendingApps(checkable, alreadyInstalled); len(pending) > 0 {
+			var manager *sdk.ExecutableManager
+			if plugins != nil {
+				manager = plugins.GetManager()
+			}
+			terminal = planTerminalInstalls(checkCtx, pending, repo, manager, true)
+		}
+		if len(terminal.Present) > 0 {
+			if alreadyInstalled == nil {
+				alreadyInstalled = make(map[string]bool, len(terminal.Present))
+			}
+			for _, name := range terminal.Present {
+				alreadyInstalled[name] = true
+			}
+		}
+
+		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
+		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
+		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
+
+		return ConfirmationPlanMsg{
+			generation:       gen,
+			alreadyInstalled: alreadyInstalled,
+			checkWarnings:    warnings,
+			pluginPreviews:   previews,
+			installedChanges: changes,
+			terminalPlan:     terminal,
+		}
+	}
+}
+
 // refreshInstalledApps records which planned apps are already installed so the
 // Confirmation screen can show them as skipped, matching what the installer does.
 func (m *SetupModel) refreshInstalledApps() {
-	if m.step == StepConfirmation {
-		maxCursor := len(m.getDefaultApps()) - 1
-		switch {
-		case m.selections.skipDefaultApps || maxCursor < 0:
-			m.cursor = 0
-		case m.cursor > maxCursor:
-			m.cursor = maxCursor
-		case m.cursor < 0:
-			m.cursor = 0
-		}
-	}
+	m.clampConfirmationCursor()
 
 	ctx := m.ctx
 	if ctx == nil {

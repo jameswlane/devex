@@ -183,7 +183,7 @@ var _ = Describe("XFCE command contracts", func() {
 		xset("xfwm4", "/general/zoom_desktop", "true", "bool"),
 	}
 	wallpaperCalls := func(path string) []sdktest.Call {
-		calls := []sdktest.Call{}
+		calls := make([]sdktest.Call, 0, 4)
 		for _, monitor := range []string{"monitor0", "monitorVGA-1", "monitorHDMI-1", "monitorDP-1"} {
 			calls = append(calls, xset("xfce4-desktop", "/backdrop/screen0/"+monitor+"/workspace0/last-image", path, "string"))
 		}

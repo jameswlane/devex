@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ install:
       packages: [git-custom]
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		apps := settings.GetAllApps()
 		Expect(apps).To(HaveLen(2))
@@ -89,15 +90,15 @@ install:
 		var output bytes.Buffer
 		log.InitDefaultLogger(&output)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.GetAllApps()).To(ContainElement(HaveField("Name", "git")))
 		Expect(settings.GetAllApps()).To(ContainElement(HaveField("Name", "Go")))
 		Expect(settings.Fonts).To(ContainElement(HaveField("Name", "Fira Code")))
 		Expect(settings.DesktopEnvironments.GNOME.Themes).NotTo(BeEmpty())
-		validator := config.NewConfigValidator(homeDir, true)
-		Expect(validator.ValidateDirectoryStructure(configDir)).To(Succeed())
-		Expect(validator.GetWarnings()).To(BeEmpty())
+		result, err := config.ValidateConfigDirs(context.Background(), config.CrossPlatformSettings{HomeDir: homeDir}, []string{configDir}, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(BeEmpty())
 		Expect(output.String()).NotTo(ContainSubstring("WARN"))
 	})
 
@@ -136,7 +137,7 @@ terminal_applications:
             packages: [git]
 `, name))
 			}
-			settings, err := config.LoadCrossPlatformSettings(homeDir)
+			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(settings.GetAllApps()).To(ConsistOf(SatisfyAll(HaveField("Name", "git"), HaveField("Description", name))))
 		}
@@ -144,7 +145,7 @@ terminal_applications:
 
 	It("loads old init preferences without treating the shell name as an application", func() {
 		writeConfigFile(filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "environment.yaml"), "shell: zsh\neditor: vim\nlanguages: [go]\n")
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Shell).To(BeEmpty())
 	})
@@ -158,7 +159,7 @@ install:
     apt:
       packages: [zsh]
 `)
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.GetAllApps()).To(ContainElement(SatisfyAll(
 			HaveField("Name", "zsh"),
@@ -169,7 +170,7 @@ install:
 	It("reports malformed nested application YAML with its path", func() {
 		path := filepath.Join(devexpaths.ForHome(homeDir).Defaults(), "applications/development/broken.yaml")
 		writeConfigFile(path, "name: [broken")
-		_, err := config.LoadCrossPlatformSettings(homeDir)
+		_, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).To(ContainSubstring(path))
 	})
@@ -202,7 +203,7 @@ terminal_applications:
 		var output bytes.Buffer
 		log.InitDefaultLogger(&output)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.GetAllApps()).To(ConsistOf(
 			HaveField("Name", "git"),
@@ -241,7 +242,7 @@ terminal_applications:
             options:
               uninstall_command: docker.io
 `)
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		var docker *types.CrossPlatformApp
@@ -278,7 +279,7 @@ base: &base
               packages: [htop]
 <<: *base
 `)
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Terminal.Development).To(HaveLen(1))
 		Expect(settings.Terminal.Development[0].Name).To(Equal("htop"))
@@ -304,7 +305,7 @@ terminal_applications:
 		writeConfigFile(filepath.Join(userDir, "desktop.yaml"), `
 terminal_applications: {}
 `)
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Terminal.Development).To(HaveLen(1))
 		Expect(settings.Terminal.Development[0].Name).To(Equal("htop"))
@@ -334,7 +335,7 @@ plugins:
     cask: true
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		// The lower tier's disable survives, and inside the one plugin both
 		// tiers configure, the higher tier adds to what the lower one set.
@@ -358,7 +359,7 @@ plugins:
       Experimental: true
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
 			"settings": map[string]any{
@@ -386,7 +387,7 @@ plugins:
       &k 1: *k
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
 			"settings": map[string]any{
@@ -422,7 +423,7 @@ plugins:
       - {options: {3: three, keep: null}}
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{
 			"enabled":       false,
@@ -451,7 +452,7 @@ second: &second
 <<: [*first, *second]
 `)
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{"jobs": 1}))
 	})
@@ -470,7 +471,7 @@ plugins:
 `)
 
 		for range 5 {
-			settings, err := config.LoadCrossPlatformSettings(homeDir)
+			settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(settings.Plugins).To(HaveKeyWithValue("package-manager-mise", map[string]any{"jobs": 2}))
 		}
@@ -485,7 +486,7 @@ plugins:
   package-manager-mise: true
 `)
 
-		_, err := config.LoadCrossPlatformSettings(homeDir)
+		_, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).To(MatchError(ContainSubstring("plugins.package-manager-mise must be a mapping")))
 	})
 })
@@ -497,7 +498,7 @@ var _ = Describe("Shipped APT catalog debconf preseeds", func() {
 		GinkgoT().Setenv("DEVEX_ENV", "test")
 		Expect(config.WriteDefaultConfig(devexpaths.ForHome(homeDir).Defaults())).To(Succeed())
 
-		settings, err := config.LoadCrossPlatformSettings(homeDir)
+		settings, err := config.LoadCrossPlatformSettingsContext(context.Background(), homeDir)
 		Expect(err).NotTo(HaveOccurred())
 
 		foundVSCode := false

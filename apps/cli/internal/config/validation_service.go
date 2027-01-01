@@ -32,8 +32,6 @@ const (
 type Category string
 
 const (
-	CategoryFileMissing          Category = "file_missing"
-	CategoryFileInvalidYAML      Category = "file_invalid_yaml"
 	CategorySchema               Category = "schema"
 	CategoryInstallMethodUnknown Category = "install_method_unknown"
 	// CategoryProviderUnchecked is a provider name the CLI could not check,

@@ -10,6 +10,8 @@ exclude:
   - "pnpm-lock.yaml"
   - "**/.pnpm/**"
   - "apps/cli/internal/skillpacks/testdata/**"
+  # Codacy needs the "---" at the start, which yamlfmt removes.
+  - ".codacy.yaml"
 formatter:
   continue_on_error: true
   line_ending: lf

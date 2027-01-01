@@ -33,11 +33,6 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// NewStatusCmd creates a new status command
-func NewStatusCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
-	return NewStatusCmdWithPluginProvider(repo, settings, nil)
-}
-
 func NewStatusCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		apps           []string
@@ -88,6 +83,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if templateID != "" {
 				return executeTemplateLifecycle(cmd.Context(), templateID, templates.LifecycleStatus, templateLifecycleOptions{
+					Out:            cmd.OutOrStdout(),
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,

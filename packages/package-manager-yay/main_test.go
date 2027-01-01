@@ -135,7 +135,7 @@ var _ = Describe("Native yay operations", func() {
 	)
 
 	It("covers every advertised command in the native argv contracts", func() {
-		covered := []string{sdk.CommandEnsureInstalled}
+		covered := append(make([]string, 0, 1+len(nativeContracts)), sdk.CommandEnsureInstalled)
 		for _, contract := range nativeContracts {
 			covered = append(covered, contract.command)
 		}

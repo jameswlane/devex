@@ -114,7 +114,7 @@ func useSessionOfInvokingUser() error {
 	}
 	dir := filepath.Join("/run/user", user.UID)
 	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		return nil
+		return nil //nolint:nilerr // no session folder means no session to use
 	}
 	return os.Setenv("XDG_RUNTIME_DIR", dir)
 }

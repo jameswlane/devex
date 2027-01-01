@@ -38,11 +38,11 @@ var _ = Describe("Backup index", func() {
 		Expect(os.MkdirAll(filepath.Join(base, "config"), 0o750)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(base, "config", "config.yaml"), []byte("git: {}\n"), 0o600)).To(Succeed())
 		manager = backup.NewBackupManager(base)
-		older = make([]string, 2)
-		for i := range older {
+		older = make([]string, 0, 2)
+		for range 2 {
 			id, err := create()
 			Expect(err).NotTo(HaveOccurred())
-			older[i] = id
+			older = append(older, id)
 		}
 	})
 

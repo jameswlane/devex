@@ -2,6 +2,7 @@ package commands_test
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path"
@@ -90,7 +91,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		defaults := config.CrossPlatformSettings{HomeDir: home}
 		Expect(config.WriteDefaultConfig(defaults.GetConfigDir())).To(Succeed())
 		var err error
-		settings, err = config.LoadCrossPlatformSettings(home)
+		settings, err = config.LoadCrossPlatformSettingsContext(context.Background(), home)
 		Expect(err).NotTo(HaveOccurred())
 		// Parsing sets flags that viper reads; bind it to unset ones again.
 		DeferCleanup(func() { commands.NewRootCmd("test", nil, config.CrossPlatformSettings{}) })
@@ -178,7 +179,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting(info.OS))
 		DeferCleanup(types.PinCatalogPlatformForTesting(info))
 		resolved := 0
-		for _, line := range strings.Split(commands.NewInstallCmd(nil, config.CrossPlatformSettings{}).Example, "\n") {
+		for _, line := range strings.Split(commands.NewInstallCmdWithPluginProvider(nil, config.CrossPlatformSettings{}, nil).Example, "\n") {
 			for _, invocation := range docsInvocations(line) {
 				apps, categories := invocation.catalogNames()
 				resolved += len(apps) + len(categories)
@@ -187,7 +188,7 @@ var _ = Describe("Names in command examples (#1408)", func() {
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
 				if len(categories) > 0 {
-					_, err := agentapi.ResolveAppsByCategory(settings, categories)
+					_, _, err := agentapi.SelectRequestedApplications(context.Background(), settings, agentapi.PlanRequest{Categories: categories})
 					Expect(err).NotTo(HaveOccurred(), invocation.String())
 				}
 			}

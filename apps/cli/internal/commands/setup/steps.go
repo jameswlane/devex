@@ -109,7 +109,7 @@ func (m *SetupModel) nextStep() (*SetupModel, tea.Cmd) {
 		return m, nil
 	}
 	if m.step == StepConfirmation {
-		m.refreshInstalledApps()
+		return m, m.refreshConfirmation()
 	}
 	return m, nil
 }
@@ -174,6 +174,7 @@ func (m *SetupModel) prevStep() (*SetupModel, tea.Cmd) {
 		m.step = StepTheme
 	case StepConfirmation:
 		m.step = StepGitConfig
+		m.cancelConfirmationRefresh()
 	case StepInstalling:
 		// During installation, don't allow going back
 		return m, nil

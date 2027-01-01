@@ -39,9 +39,7 @@ var releaseArchiveHosts = []string{"github.com"}
 
 // Seams for tests.
 var (
-	runArchiveCommand = func(ctx context.Context, name string, args ...string) (string, error) {
-		return sdk.ExecCommandOutputWithContext(ctx, name, args...)
-	}
+	runArchiveCommand = sdk.ExecCommandOutputWithContext
 	runInstallCommand = func(ctx context.Context, userScope bool, name string, args ...string) error {
 		scope := sdk.ScopeSystem
 		if userScope {

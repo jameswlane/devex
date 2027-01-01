@@ -20,10 +20,8 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
-	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
-	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -787,16 +785,6 @@ func (bm *BackupManager) partPlace(part Part) (string, error) {
 	return dir, err
 }
 
-func (bm *BackupManager) AutoBackup(settings config.CrossPlatformSettings) (*BackupMetadata, error) {
-	return bm.CreateBackup(BackupOptions{
-		Description: "Automatic backup before configuration change",
-		Type:        "auto",
-		Tags:        []string{"auto"},
-		MaxBackups:  MaxBackups,
-		Compress:    true,
-	})
-}
-
 func (bm *BackupManager) ensureBackupsDir() error {
 	return homeowner.MkdirAll(bm.backupsDir, 0750)
 }
@@ -1265,41 +1253,6 @@ type BackupComparison struct {
 	RemovedFiles  []string
 	ModifiedFiles []string
 	NotCompared   []string // folders or files that only one of the backups holds
-}
-
-func (bm *BackupManager) ExportBackup(backupID string, outputPath string, format string) error {
-	backup, err := bm.GetBackup(backupID)
-	if err != nil {
-		return err
-	}
-
-	switch format {
-	case "json":
-		data, err := json.MarshalIndent(backup, "", "  ")
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(outputPath, data, 0600)
-	case "yaml":
-		data, err := yaml.Marshal(backup)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(outputPath, data, 0600)
-	default:
-		return fmt.Errorf("unsupported format: %s", format)
-	}
-}
-
-func BackupBeforeOperation(baseDir string, operation string) (*BackupMetadata, error) {
-	manager := NewBackupManager(baseDir)
-	return manager.CreateBackup(BackupOptions{
-		Description: fmt.Sprintf("Auto-backup before %s", operation),
-		Type:        "auto",
-		Tags:        []string{"auto", operation},
-		Compress:    true,
-		MaxBackups:  MaxBackups,
-	})
 }
 
 // ValidateID accepts a backup ID that names one entry of the backups folder on

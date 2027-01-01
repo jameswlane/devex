@@ -20,6 +20,7 @@ import (
 
 // Template represents a development environment template
 type Template struct {
+	appFindings  `yaml:"-" json:"-"`
 	Metadata     TemplateMetadata    `yaml:"metadata"`
 	Applications []types.AppConfig   `yaml:"applications"`
 	Environment  EnvironmentTemplate `yaml:"environment"`
@@ -49,10 +50,12 @@ func (t *Template) UnmarshalYAML(value *yaml.Node) error {
 	if err := value.Decode(&raw); err != nil {
 		return err
 	}
-	apps, err := decodeTemplateApplicationNodes(raw.Applications)
+	var diagnostics appFindings
+	apps, err := decodeTemplateApplicationNodes(raw.Applications, &diagnostics)
 	if err != nil {
 		return err
 	}
+	t.appFindings = diagnostics
 	t.Metadata = raw.Metadata
 	t.Applications = apps
 	t.Environment = raw.Environment
@@ -176,49 +179,6 @@ func compareTemplates(a, b Template) int {
 		cmp.Compare(a.Metadata.Version, b.Metadata.Version),
 		cmp.Compare(a.Metadata.Description, b.Metadata.Description),
 	)
-}
-
-// ListTemplatesSources returns templates with their source information
-func (tm *TemplateManager) ListTemplatesSources() (map[string]string, error) {
-	sources := make(map[string]string)
-
-	// Load built-in templates first
-	builtinTemplates, err := tm.loadTemplatesFromFS(tm.builtinTemplates)
-	if err == nil {
-		for _, template := range builtinTemplates {
-			sources[template.Metadata.Name] = "built-in"
-		}
-	}
-
-	// Load user templates and mark overrides
-	userTemplates, err := tm.loadTemplatesFromDir(tm.userTemplatesDir)
-	if err == nil {
-		for _, template := range userTemplates {
-			if _, exists := sources[template.Metadata.Name]; exists {
-				sources[template.Metadata.Name] = "user (overriding built-in)"
-			} else {
-				sources[template.Metadata.Name] = "user"
-			}
-		}
-	}
-
-	return sources, nil
-}
-
-// GetTemplate retrieves a specific template by name
-func (tm *TemplateManager) GetTemplate(name string) (*Template, error) {
-	templates, err := tm.GetAvailableTemplates()
-	if err != nil {
-		return nil, err
-	}
-
-	for _, template := range templates {
-		if template.Metadata.Name == name {
-			return &template, nil
-		}
-	}
-
-	return nil, fmt.Errorf("template '%s' not found", name)
 }
 
 // ValidateTemplate validates a template structure
@@ -347,7 +307,8 @@ func (tm *TemplateManager) loadLegacyTemplateFromDirectory(fsys fs.FS, dir strin
 		return Template{}, fmt.Errorf("failed to parse manifest: %w", err)
 	}
 
-	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"))
+	var diagnostics appFindings
+	apps, err := loadDirectoryTemplateApplications(fsys, path.Join(dir, "applications.yaml"), &diagnostics)
 	if err != nil {
 		return Template{}, err
 	}
@@ -366,6 +327,7 @@ func (tm *TemplateManager) loadLegacyTemplateFromDirectory(fsys fs.FS, dir strin
 			Additive:    true,
 		},
 		Applications: apps,
+		appFindings:  diagnostics,
 		Environment: EnvironmentTemplate{
 			Shell:  "zsh",
 			Editor: "vim",

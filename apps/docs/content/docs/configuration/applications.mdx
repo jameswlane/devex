@@ -80,7 +80,7 @@ A `mise` section lists `tools`, each with a `tool`, an optional `version` and an
 
 An application can declare shared top-level fields — `depends_on`, `conflicts`, `hooks` (`pre_install` / `post_install`), `verify` (`binary`), `system_requirements`, `config_files`, `themes`, and `sandbox_prerequisites` — and individual install options can declare `id`, `official`, `scope`, `self_updating`, or option-level overrides of those shared fields (where `depends_on` unions with the top-level list, and other overrides replace the top-level value for that option). `conflicts` entries name other applications or their single package, and `devex config validate` reports a conflict only when some host could install both applications. Follow a shipped application with the same provider when adding these fields.
 
-`devex install` and `devex setup` count an application as already installed when its `verify.binary` is found or when its provider lists it. For `winget`, DevEx checks the `packages` ID at the option's resolved scope first; only if that is not listed does it check each `installed_ids` entry at any scope, because another installer chose that copy's scope. Homebrew and other providers whose plugin accepts whole catalog entries use the plugin's own check. On Windows, a `mise` installed by winget is also found in winget's own folders even if the terminal opened before that install. `devex install --dry-run` uses the same check (asking only plugins already on the machine without downloading any) and prints `Already installed: <name>` for applications the real run would skip; an application whose earlier install did not finish stays in the plan.
+`devex install` and `devex setup` count an application as already installed when its `verify.binary` is found or when its provider lists it. For `winget`, DevEx checks the `packages` ID at the option's resolved scope first; only if that is not listed does it check each `installed_ids` entry at any scope, because another installer chose that copy's scope. Homebrew and other providers whose plugin accepts whole catalog entries use the plugin's own check. On Windows, a `mise` installed by winget is also found in winget's own folders even if the terminal opened before that install. `devex install --dry-run` uses the same check (asking only plugins already on the machine without downloading any) and prints `Already installed: <name>` for installed applications, followed by any pending file or startup-line updates (see [Updating already-installed applications](#updating-already-installed-applications)); an application whose earlier install did not finish stays in the plan.
 
 An install option's `scope` accepts `user` on any provider. Providers that declare system-scope support (such as `winget`) also accept `scope: system`; other providers reject `scope: system`. On `winget`, `scope: system` is treated as `machine`, an explicit `--scope` in `winget.options.flags` takes precedence over the option's `scope`, and install, installed checks, upgrade, and uninstall all use the resolved scope.
 
@@ -125,6 +125,7 @@ DevEx ships **official by default, community by choice**:
 - An option's channel name defaults to its `provider` (for example `apt`, `curlpipe`, `mise`, `brew`). Set `id:` explicitly when two options for the same platform share a `provider` (such as Neovim's `apt` and `apt-ppa` on Ubuntu, or `dnf` and `dnf-nightly` on Fedora).
 - Option channel IDs must be unique unless every pair of their `platforms` specs targets a different OS family, or — for options with the same `provider` — a different explicit architecture or a different Linux distribution with the same `official` value (such as `[ubuntu]` and `[debian]`, where selection prefers the exact distribution over `ID_LIKE` parents so each host resolves one option). Pairing a distribution with `linux`, splitting one distribution by version (`ubuntu@<24` and `ubuntu@>=24`), mixing distributions with different `official` values, or reusing an ID across different providers on the same OS family requires distinct `id` values. `official` is reserved to select the vendor-official option.
 - The first matching option for a platform cannot set `official: false` when a later matching option has `official: true`.
+- An unknown word in `platforms` produces a warning with a suggestion when a known OS or distribution name is close. It is not an error, because the word can name a real distribution DevEx does not list. `devex config validate` and `devex template validate` check every option. `devex install`, `devex setup`, and `devex list available` warn only when no option matches this host, so the application is left out.
 
 ```yaml
 install:
@@ -356,7 +357,7 @@ install:
         command: docker run -d --name=redis --restart=unless-stopped -p 127.0.0.1:6379:6379 redis:7 redis-server --appendonly yes
 ```
 
-In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. Quoting and escapes work like in a shell in both modes, and an unclosed quote is an error before anything runs. Non-interactive installs refuse shell syntax such as `$VAR`, globs, `~`, or operators in `options.command` — move those to `hooks.pre_install` or `hooks.post_install`. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`. Organization policy `sources` rules check the image that is run, not the words after it.
+In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words after the image are the container's command and are passed to that single container in both interactive and non-interactive installs. Quoting and escapes work like in a shell in both modes, and an unclosed quote is an error before anything runs. Non-interactive installs refuse shell syntax such as `$VAR`, globs, `~`, or operators in `options.command` — move those to `hooks.pre_install` or `hooks.post_install`. A non-interactive install refuses a multi-word `options.command` that does not start with `docker run`, as well as unsupported `docker run` options. For status and removal, `devex status` and `devex uninstall` skip unknown `docker run` options so they still find the image and `--name`. Organization policy `sources` rules check the image that is run, not the words after it.
 
 ### Plugin steps
 
@@ -391,7 +392,7 @@ install:
 
 Every `curlpipe` install option must declare explicit `platforms` and cannot mix `windows` with POSIX platforms (`linux`, `macos`, or Linux distributions). On Windows, `curlpipe` runs downloaded scripts and `uninstall_command` through Windows PowerShell; on Linux and macOS it uses `bash` and `sh`.
 
-A `provider: script` option runs `script.options.command` in DevEx's own shell, under the same command policy as install hooks. `devex uninstall`, and `devex remove` for an app defined inline in a config file, run its `script.options.uninstall_command` the same way; without one, DevEx reports that the app must be removed manually.
+A `provider: script` option runs `script.options.command` in DevEx's own shell, under the same command policy as install hooks. `devex uninstall`, and `devex remove` for an app defined inline in a config file, run its `script.options.uninstall_command` the same way; without one, DevEx reports that the app must be removed manually. Switching an installed `script` application to another channel with `devex install` also requires `uninstall_command`; without one, DevEx keeps the old channel (see [Install Channels](/cli-reference/install#install-channels)).
 
 The `Optional Apps` category includes `Tailscale` (`https://tailscale.com/install.sh` on Linux, `brew --cask tailscale-app` on macOS, and machine-scope `winget Tailscale.Tailscale` on Windows). DevEx installs Tailscale without signing in.
 
@@ -445,11 +446,23 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `
 - **Pre-install refusal:** DevEx checks the package scope together with every `pre_install` and `post_install` `shell` hook before installing. If an application mixes user and system scopes across its package and `shell` hooks (or across its `shell` hooks), no Windows terminal can finish it, so DevEx refuses it before installing the package (`<app> would fail: <reason>` in `--dry-run`, `failed <app>: <reason>` and exit code `1` in a real run). In a normal install, pending dependents fail with `dependency <app> cannot be installed`. Independent applications still install and already-installed applications are skipped. With `--rollback-on-failure`, a conflict stops the whole batch. Configure matching scopes on the package and shell hooks, or remove the shell hook.
 - **Elevated `copy` hooks:** When running from an elevated terminal on Windows, a `copy` hook writes directly without invoking `cp` and can write only inside the current user's home directory. Relative destinations resolve from the working directory before the home directory check. Paths outside that directory fail with `an elevated Windows copy must stay in the current user's home`.
 
-Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user. DevEx records the `shell_init` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. On uninstall, unless `--keep-config` is set, DevEx removes all of those recorded entries from the DevEx block in the user's bash, zsh, and fish startup files, including ones from an earlier version of the application's definition that the current definition no longer has, except entries another installed application declares. It does not remove a line that was already in the block before the install and is no longer in the current definition. `devex uninstall --backup` saves these recorded lines too, and `devex rollback --restore-config` puts them back. Lines outside the block and lines the user edited stay, and switching an application to another install channel removes the old channel's startup lines before the new channel adds its own.
+### Shell startup lines
+
+Use `shell_init` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
+
+DevEx records the `shell_init` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
+
+Old lines are removed at the end of the run, after all installs finish. An application whose install failed keeps its old lines. If removing old lines fails, the install still counts and prints `Warning: could not remove old startup lines: <reason>`.
+
+DevEx removes only lines it recorded as added by that application, and only inside the DevEx block. Lines outside the block, lines you edited, and lines that were already in the block before the install stay. A removed line that is back in the block, because you added it again or `devex undo` restored it, stays until you uninstall the application. A line that another installed application also declares stays and belongs to that application from then on. When another installed application's definition cannot be found, DevEx removes nothing and prints `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`.
+
+A run prints `Remove from <file>: <line>`. A dry run prints `Would remove from <file>: <line>`, and `--dry-run --format json` lists each removal in the application's `hooks` array with `"action": "shell_remove"`. Sensitive values in printed lines are redacted.
+
+Switching an application to another install channel removes the old channel's startup lines before the new channel adds its own. On uninstall, unless `--keep-config` is set, DevEx removes the application's recorded entries from the DevEx block under the same ownership and unavailable-definition rules. `devex uninstall --backup` saves these recorded lines too, and `devex rollback --restore-config` puts them back.
 
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 
-`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order—including target startup files for `shell_init` and `path` entries and `would fail: <reason>` for steps that cannot run—with URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) redacted.
+`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
 
 ## Overrides
 
@@ -492,7 +505,7 @@ An existing destination with identical content is left unchanged. Otherwise, it 
 
 A failed mapping produces a warning with the application name, source, destination, and cause. Installation continues with the remaining mappings and post-install hooks, and the warning is saved in the configuration-stage result. TUI batch results also include these warnings. This policy does not undo a successfully installed package. If the result record cannot be opened, configuration copies are skipped with a warning.
 
-`devex install --dry-run` prints the planned copy, parent-directory creation, and timestamped backup operations alongside pre-install and post-install hook steps, and marks already-installed applications as `Already installed: <name>`, without writing files or changing the result record. It reports invalid mappings, but cannot predict every permission error that may occur when the actual installation writes files.
+`devex install --dry-run` prints the planned copy, parent-directory creation, and timestamped backup operations alongside pre-install and post-install hook steps, and marks already-installed applications as `Already installed: <name>` (listing any pending file or startup-line updates below it; see [Updating already-installed applications](#updating-already-installed-applications)), without writing files or changing the result record. It reports invalid mappings, but cannot predict every permission error that may occur when the actual installation writes files.
 
 ### Neovim and LazyVim layout
 
@@ -500,13 +513,61 @@ DevEx installs Neovim but does not create `~/.config/nvim` or install a plugin m
 
 For an existing plain Neovim configuration (`init.lua` or `init.vim`), DevEx may add only the transparency snippet. For a lazy.nvim/LazyVim configuration, detected by `lua/config/lazy.lua` or `lazy-lock.json`, DevEx also applies `lazyvim.json` and the selected theme's lazy.nvim plugin spec under `lua/plugins/`. Theme specs require LazyVim; they are not standalone Neovim color configurations. Fresh setups without any of these marker files receive no Neovim configuration files. Existing different content is backed up before replacement, and repeated identical setup is a no-op.
 
+## Updating already-installed applications
+
+`devex install` and `devex setup` apply changed `config_files`, `shell_init`, and `path` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
+
+This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. Other already-installed applications are skipped.
+
+### Configuration files on update
+
+- **Unchanged DevEx copy:** DevEx replaces its own copy (`Update <path> (replacing DevEx's earlier copy)`) and keeps the `.devex-bak` backup of the original file from the first install.
+- **Edited or deleted copy:** When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it` on every run until the destination matches the new source (or the source matches what DevEx originally copied). When the configured source did not change, DevEx leaves the destination alone without printing a message.
+- **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves an existing file alone and prints `Keep <path>: not copied by DevEx`. When no file is there, DevEx copies it, for example after a file from `requires_any` appears.
+- **New destination:** A destination added to `config_files` is copied as during an install, backing up any existing file with different content first.
+- **Removed mapping:** When a mapping leaves `config_files`, its copied file stays on disk until uninstall.
+- **Same destination twice in one application:** The mappings apply in order, so the last one wins. The backup of the original file stays the first one.
+- **Same destination in two applications:** Avoid this. DevEx treats the other application's copy like any other file: it backs it up or leaves it as it is, and uninstall can put that copy back instead of your original. The original stays in its `.devex-bak` file.
+- **Interrupted run:** If DevEx is stopped while it replaces a copy, the next run completes the record, so uninstall can still restore the original.
+
+### Shell startup lines on update
+
+New `shell_init` and `path` entries are added to the DevEx block, and dropped entries are removed under the ownership and unavailable-definition rules in [Shell startup lines](#shell-startup-lines). An entry that was already in the saved definition is not added again if you deleted it from the startup file.
+
+### Output, dry runs, rollback, and policy
+
+- **Output:** An updated application prints `updated <app> (already installed)`. Plain installs end with `installed N of M applications, updated K` when `K > 0`, and `devex setup` lists updated applications under **Updated** in its summary. An application with nothing to change prints `skipped <app> (already installed)`. When every selected application is already installed and has no changes, DevEx writes no run journal or audit record. A canceled run prints `canceled <app>` for installed applications that it didn't get to.
+- **Dry run and confirmed plans:** In `--dry-run` (and on the `devex setup` Confirmation screen), planned file and startup-line changes are listed below `Already installed: <app>` (showing `Back up <path>` for a new destination that would back up an existing file). In `--dry-run --format json` and MCP `prepare_install`, `installed_changes` (a list of strings) appears next to `already_installed: true`. The plan `digest` covers these fields, so `--expect-plan` and MCP `install_apps` refuse to run if they changed.
+- **Rollback runs:** `--rollback-on-failure` installs every application again, which applies its file and startup-line changes as part of the reinstall.
+- **Organization policy:** An [organization policy](/docs/guides/security#organization-installation-policies) that denies an application fails the update when the application has changes to apply, but still skips an already-installed application that has no changes.
+
+## Applications removed from configuration
+
+Taking an application out of the `applications:` list in a configuration file leaves it installed. `devex install` (when run without application names, `--categories`, or `--template`) and `devex setup --non-interactive` (including `--dry-run`) name each such application at the end of the run and of the dry run, on every run until you uninstall it or list it again:
+
+```text
+<app> is no longer in <config file>. It stays installed. To uninstall it: devex uninstall --app <app>
+```
+
+Application names with spaces or special characters are quoted for your shell.
+
+These rules decide which applications are named:
+
+- **Recorded configuration file:** Only applications that DevEx installed while that configuration file listed them are named. An entry counts for the application that it installs, also when it uses the short name (`claude-code`) or the install command (`gh`). `devex upgrade` keeps the recorded file, and `devex rollback` restores it after `devex uninstall --backup`. Applications that were not listed when DevEx installed them (by name, by `--categories`, by `--template`, from the catalog defaults, or as a dependency), or that were installed outside DevEx, are not named. An application installed by an older version of DevEx that did not record the configuration file is not named until it is installed again.
+- **Different `--config` file:** Running with another `--config` file does not name applications installed from the first file. A symlink to the same file counts as the same file.
+- **Platform or desktop filters:** An application that is still listed in `applications:` but filtered out on the current machine (such as another OS or desktop environment) is still listed, so it is not named.
+- **Active dependencies:** An application that a listed application still needs, directly or through another application, is not named. This counts the install option that is installed or that DevEx would use on this machine, and the tool of its provider, such as `mise`. Dependencies of other options don't count. An application that `stack.vcs-host` needs is not named either.
+
+These notices never change the exit code. In `devex install --dry-run --format json` and MCP `plan_install` (with no names or categories), the same lines appear in `warnings`. The plan `digest` does not cover them.
+
 ## Consent rules for app and plugin authors
 
 Every effect must belong to an explicit user choice or a visible default that
 can be disabled. Confirmation and `--dry-run` must show packages, dependencies,
 package-list updates, shell-file edits, and desktop settings before execution.
 Build the preview and execution from the same plan; do not hide extra tools in
-post-install hooks. Already-installed applications must be skipped and reported.
+post-install hooks. Already-installed applications must not be reinstalled;
+report skips and any file or startup-line updates.
 
 Post-install hooks must stay within the selected application's scope. Use
 `post_install` declarative `shell_init` and `path` actions for shell integration,

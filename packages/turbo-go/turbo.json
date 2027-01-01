@@ -111,6 +111,7 @@
 			"dependsOn": [],
 			"inputs": [
 				"$TURBO_DEFAULT$",
+				"$TURBO_ROOT$/.golangci.yml",
 				"$TURBO_ROOT$/.mise.toml",
 				"$TURBO_ROOT$/scripts/turbo/go-task.mjs",
 				"$TURBO_ROOT$/scripts/turbo/run.mjs",

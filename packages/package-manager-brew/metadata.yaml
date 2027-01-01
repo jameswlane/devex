@@ -15,7 +15,7 @@ platforms:
     architectures:
       - amd64
       - arm64 # M1/M2 Macs
-    min_version: "10.15" # macOS Catalina
+    min_version: "13" # macOS Ventura, the oldest that Go 1.27 supports
   linux:
     distros:
       - debian

@@ -9,8 +9,8 @@ import (
 
 // Windows launch errors are numeric here so the policy can be tested on any host.
 const (
-	windowsElevationRequired syscall.Errno = 740
-	windowsElevationCanceled syscall.Errno = 1223
+	errWindowsElevationRequired syscall.Errno = 740
+	errWindowsElevationCanceled syscall.Errno = 1223
 )
 
 // windowsPrivilegeAdapter deliberately returns a precise required result instead
@@ -50,7 +50,7 @@ func (a windowsPrivilegeAdapter) Run(ctx context.Context, plan ExecutionPlan, st
 		}
 	case ScopeSystem:
 		if !elevated || plan.Elevate || plan.SwitchUser {
-			return authorizationRequired("Windows administrator operation requires elevation; run only this system operation from a terminal opened with Run as administrator and approve UAC; unattended execution requires an administrator-provisioned elevated process", windowsElevationRequired)
+			return authorizationRequired("Windows administrator operation requires elevation; run only this system operation from a terminal opened with Run as administrator and approve UAC; unattended execution requires an administrator-provisioned elevated process", errWindowsElevationRequired)
 		}
 	default:
 		return authorizationRequired("Windows operation requires explicit user or system scope", nil)
@@ -73,11 +73,11 @@ func (a windowsPrivilegeAdapter) Run(ctx context.Context, plan ExecutionPlan, st
 	if errors.As(err, &exit) {
 		return err
 	}
-	if errors.Is(err, windowsElevationRequired) {
+	if errors.Is(err, errWindowsElevationRequired) {
 		return authorizationRequired("Windows refused to start the command because it requires elevation; verify the operation scope and run system operations from a terminal opened with Run as administrator", err)
 	}
-	if errors.Is(err, windowsElevationCanceled) {
-		return NewAuthorizationDeniedError("Windows canceled authorization before the command started; approve UAC to run the requested system operation", int(windowsElevationCanceled), err)
+	if errors.Is(err, errWindowsElevationCanceled) {
+		return NewAuthorizationDeniedError("Windows canceled authorization before the command started; approve UAC to run the requested system operation", int(errWindowsElevationCanceled), err)
 	}
 	return err
 }

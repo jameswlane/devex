@@ -1,3 +1,4 @@
+/* eslint-disable security/detect-non-literal-fs-filename -- for Codacy: the tests open paths they build themselves */
 // Guards that every plugin manifest declares the same license as its
 // package.json. The registry copies the manifest's license (#965).
 // Run: pnpm ci:test

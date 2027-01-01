@@ -384,7 +384,8 @@ func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemIt
 			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
-			if apply && selected[config.ID] {
+			switch {
+			case apply && selected[config.ID]:
 				if err := config.Apply(); err != nil {
 					return results, fmt.Errorf("apply %s: %w", config.Name, err)
 				}
@@ -394,9 +395,9 @@ func (p *SystemSetupPlugin) configureMacOS(ctx context.Context, items []SystemIt
 					Status:  sdk.StatusInstalled,
 					Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
 				})
-			} else if selected[config.ID] {
+			case selected[config.ID]:
 				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
-			} else {
+			default:
 				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusSkipped})
 			}
 		}
@@ -1036,8 +1037,13 @@ func (p *SystemSetupPlugin) backupWindowsConfigs(ctx context.Context, backupPath
 		// reg query exits non-zero for a missing key. If reg cannot start at
 		// all, the export below fails and is reported.
 		var exitErr *exec.ExitError
-		if output, err := sdk.RunCommand("reg", "query", key); errors.As(err, &exitErr) {
-			fmt.Printf("Skipping registry key %s: %s\n", key, strings.TrimSpace(output))
+		output, err := sdk.NewCommandContext(ctx, "reg", "query", key).CombinedOutput()
+		if ctx.Err() != nil {
+			// A stopped query also exits non-zero, but the key can exist.
+			return append(failed, fmt.Sprintf("%s: %v", key, ctx.Err()))
+		}
+		if errors.As(err, &exitErr) {
+			fmt.Printf("Skipping registry key %s: %s\n", key, strings.TrimSpace(string(output)))
 			continue
 		}
 		name := strings.ReplaceAll(key, "\\", "_") + ".reg"

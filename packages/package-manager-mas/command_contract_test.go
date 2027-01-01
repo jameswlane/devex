@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -79,6 +80,7 @@ var _ = Describe("Mac App Store command contracts", func() {
 
 	It("has a contract for every advertised command", func() {
 		covered := []string{sdk.CommandEnsureInstalled}
+		covered = slices.Grow(covered, len(contracts)+len(unsupported))
 		for _, contract := range contracts {
 			covered = append(covered, contract.command)
 		}
