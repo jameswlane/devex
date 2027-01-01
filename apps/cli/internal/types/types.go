@@ -173,7 +173,9 @@ type CopyCommand struct {
 
 // GnomeExtension defines a GNOME extension and its schema files.
 type GnomeExtension struct {
-	ID          string       `mapstructure:"id" yaml:"id"`
+	ID string `mapstructure:"id" yaml:"id"`
+	// Name is what people call the extension, such as Caffeine.
+	Name        string       `mapstructure:"name" yaml:"name,omitempty"`
 	SchemaFiles []SchemaFile `mapstructure:"schema_files" yaml:"schema_files"`
 }
 
