@@ -334,6 +334,33 @@ var _ = Describe("Docker readiness", func() {
 		_, err = runProbe(context.Background(), "sh")
 		Expect(err).To(MatchError(ContainSubstring("not a Docker Desktop check")))
 	})
+	It("finds the data that the Windows uninstaller deletes, also after it moved", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		local, roaming, moved := GinkgoT().TempDir(), GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "docker")
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		GinkgoT().Setenv("APPDATA", roaming)
+		GinkgoT().Setenv("ProgramData", "")
+		Expect(Data()).To(BeEmpty())
+		store := filepath.Join(roaming, "Docker", "settings-store.json")
+		Expect(os.MkdirAll(filepath.Dir(store), 0o700)).To(Succeed())
+		settings, err := json.Marshal(map[string]any{"CustomWslDistroDir": moved})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(store, settings, 0o600)).To(Succeed())
+		Expect(Data()).To(BeEmpty(), "the folder isn't there")
+		Expect(os.Mkdir(moved, 0o700)).To(Succeed())
+		Expect(Data()).To(Equal(moved))
+
+		By("not taking a place it can't read for an empty one")
+		Expect(os.WriteFile(store, []byte("{"), 0o600)).To(Succeed())
+		Expect(Data()).To(ContainSubstring("can't read Docker Desktop's settings"))
+		if runtime.GOOS != "windows" {
+			Expect(os.Remove(store)).To(Succeed())
+			Expect(os.MkdirAll(filepath.Join(local, "Docker", "wsl"), 0o700)).To(Succeed())
+			Expect(os.Chmod(filepath.Join(local, "Docker"), 0)).To(Succeed())
+			DeferCleanup(os.Chmod, filepath.Join(local, "Docker"), os.FileMode(0o700))
+			Expect(Data()).To(ContainSubstring("vm-data"))
+		}
+	})
 	It("returns the cancellation instead of a failed check", func() {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

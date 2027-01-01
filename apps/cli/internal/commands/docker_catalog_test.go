@@ -688,6 +688,7 @@ var _ = Describe("Docker application catalog", func() {
 		local := GinkgoT().TempDir()
 		GinkgoT().Setenv("LOCALAPPDATA", local)
 		GinkgoT().Setenv("ProgramData", "")
+		GinkgoT().Setenv("APPDATA", "")
 		if folder != "" {
 			Expect(os.MkdirAll(filepath.Join(local, "Docker", folder), 0o700)).To(Succeed())
 		}
