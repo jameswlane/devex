@@ -18,7 +18,8 @@ const (
 	flathubName     = "flathub"
 	flathubRepoFile = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 	// flathubRepository is the Url in Flathub's .flatpakrepo file.
-	flathubRepository = "https://dl.flathub.org/repo/"
+	flathubRepository = flathubHost + "repo/"
+	flathubHost       = "https://dl.flathub.org/"
 )
 
 // remote is a remote as `flatpak remote-list` shows it.

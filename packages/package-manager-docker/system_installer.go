@@ -513,9 +513,12 @@ func aptHasCandidate(ctx context.Context, pkg string) bool {
 
 func rpmFileOwner(ctx context.Context, path string) (string, error) {
 	for _, candidate := range usrmergePaths(path) {
-		out, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-qf", "--queryformat", "%{NAME}\n", candidate)
+		cmd := sdk.NewCommandContext(ctx, "rpm", "-qf", "--queryformat", "%{NAME}\n", candidate)
+		// rpm translates the reason that is looked for below.
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+		out, err := cmd.Output()
 		if err == nil {
-			name, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+			name, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 			return name, nil
 		}
 		var exitErr *exec.ExitError

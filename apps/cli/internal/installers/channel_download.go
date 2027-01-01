@@ -13,8 +13,9 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Probe only downloads named in the selected option. An unavailable server
-// doesn't rule out a cached file. Only an explicit missing file stops a switch.
+// Probe only the files named in the selected option: the download and the files
+// it is checked with. An unavailable server doesn't rule out a cached file. Only
+// an explicit missing file stops a switch.
 func checkChannelDownloads(ctx context.Context, config map[string]any, downloads []sdk.PlannedDownload) error {
 	if len(downloads) == 0 {
 		return ctx.Err()
@@ -23,20 +24,41 @@ func checkChannelDownloads(ctx context.Context, config map[string]any, downloads
 	if err != nil {
 		return err
 	}
-	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	type source struct{ kind, url string }
+	var files []source
 	noCache := viper.GetBool("no-cache")
 	for _, download := range downloads {
-		quoted, _ := json.Marshal(download.URL)
-		if !bytes.Contains(raw, quoted) {
-			continue
-		}
 		if !noCache && sdk.ArtifactAvailableOffline(ctx, download.Verification) {
 			continue
 		}
-		status := downloadStatus(probe, download.URL)
-		if status == http.StatusNotFound || status == http.StatusGone {
-			return fmt.Errorf("download unavailable (HTTP %d %s)", status, http.StatusText(status))
+		for _, file := range []source{
+			{"download", download.URL},
+			{"checksum file", download.Verification.ChecksumURL},
+			{"signature", download.Verification.SignatureURL},
+		} {
+			quoted, _ := json.Marshal(file.url)
+			if file.url != "" && bytes.Contains(raw, quoted) {
+				files = append(files, file)
+			}
+		}
+	}
+	// All at once, so that a slow server doesn't use up the time of the others.
+	probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	missing := make(chan error, len(files))
+	for _, file := range files {
+		go func() {
+			status := downloadStatus(probe, file.url)
+			if status == http.StatusNotFound || status == http.StatusGone {
+				missing <- fmt.Errorf("%s unavailable (HTTP %d %s)", file.kind, status, http.StatusText(status))
+				return
+			}
+			missing <- nil
+		}()
+	}
+	for range files {
+		if err := <-missing; err != nil {
+			return err
 		}
 	}
 	return ctx.Err()

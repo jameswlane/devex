@@ -394,7 +394,7 @@ func (m *DynamicSetupModel) CompletionReport() string {
 	if !m.executor.IsComplete() {
 		return ""
 	}
-	return m.render()
+	return m.render() + renderGnomeExtensionsLeft(m.actionExecutor.settings.DesktopEnvironments.GNOME.Extensions, m.actionExecutor.platform)
 }
 
 // executeAction runs an action with the wizard terminal released, so nothing it

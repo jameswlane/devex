@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
@@ -110,6 +112,60 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		recorder.results = append(recorder.results, sdk.Result{Item: "other", Status: sdk.StatusFailed, Error: "no connection"})
 		Expect(run()).To(MatchError(ContainSubstring("no connection")))
 		Expect(checksum()).To(Equal("sha256:newest"), "upgraded before another app in the run failed")
+	})
+
+	DescribeTable("records the version a package manager upgraded to, so inventory reports no difference", func(provider string, config map[string]any, results []sdk.Result, recorded, drift string) {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		catalog = types.CrossPlatformApp{Name: "Editor", Category: "Tools", Default: true, Install: []types.InstallOption{{Provider: provider, Platforms: all, Config: config}}}
+		installed := "1.0"
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			var item sdk.PackagesItem
+			Expect(json.Unmarshal(req.Items[0], &item)).To(Succeed())
+			return sdk.Response{Results: []sdk.Result{{Item: item.ID, Status: sdk.StatusInstalled, Version: installed}}}, nil
+		}))
+		install(catalog)
+
+		installed = "2.0"
+		recorder.results = results
+		if err := run(); drift == "" {
+			Expect(err).NotTo(HaveOccurred(), diagnostics.String())
+		}
+		receipt, _ := inventory.ReadReceipt(repo, catalog.Name)
+		Expect(receipt.Version).To(Equal(recorded))
+		result, err := inventory.Build(context.Background(), repo, inventory.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		if drift == "" {
+			Expect(result.Drift).To(BeEmpty())
+		} else {
+			Expect(result.Drift).To(HaveExactElements(HaveField("Detail", ContainSubstring(drift))))
+		}
+	},
+		Entry("apt", "apt", map[string]any{"packages": []string{"editor"}}, []sdk.Result{{Item: "editor", Status: sdk.StatusUpgraded}}, "2.0", ""),
+		Entry("apt with a repository", "apt", map[string]any{"packages": []string{"editor"}, "ppa": "ppa:editor/stable"}, []sdk.Result{{Item: "Editor", Status: sdk.StatusUpgraded}}, "2.0", ""),
+		Entry("snap", "snap", map[string]any{"packages": []string{"editor"}}, []sdk.Result{{Item: "editor", Status: sdk.StatusUpgraded}}, "2.0", ""),
+		Entry("several packages, one of them already current", "apt", map[string]any{"packages": []string{"editor", "editor-data"}}, []sdk.Result{{Item: "editor", Status: sdk.StatusAlreadyInstalled}, {Item: "editor-data", Status: sdk.StatusUpgraded}}, "2.0, 2.0", ""),
+		Entry("a failed upgrade, whose record stays", "apt", map[string]any{"packages": []string{"editor"}}, []sdk.Result{{Item: "editor", Status: sdk.StatusFailed, Error: "no connection"}}, "1.0", "version 1.0 was installed by DevEx"),
+	)
+
+	It("records no version rather than the old one when the new one can't be read", func() {
+		GinkgoT().Setenv("HOME", GinkgoT().TempDir())
+		catalog = types.CrossPlatformApp{Name: "Editor", Category: "Tools", Default: true, Install: []types.InstallOption{{Provider: "apt", Platforms: all, Config: map[string]any{"packages": []string{"editor"}}}}}
+		installed := "1.0"
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(context.Context, string, sdk.Request) (sdk.Response, error) {
+			if installed == "" {
+				return sdk.Response{}, errors.New("the package database is locked")
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: "editor", Status: sdk.StatusInstalled, Version: installed}}}, nil
+		}))
+		install(catalog)
+
+		installed = ""
+		recorder.results = []sdk.Result{{Item: "editor", Status: sdk.StatusUpgraded}}
+		Expect(run()).To(Succeed())
+		installed = "2.0"
+		result, err := inventory.Build(context.Background(), repo, inventory.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Drift).To(BeEmpty(), "the upgrade isn't a difference")
 	})
 
 	It("preserves the configuration source through hook upgrades", func() {
