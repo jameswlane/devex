@@ -7,7 +7,12 @@ import (
 	"strings"
 )
 
+// RequiredDependencies are the tools that installing applications can run.
+// DevEx itself runs only Git; vendor install scripts run unzip.
 var RequiredDependencies = requiredDependencies(runtime.GOOS)
+
+// GitDependency is the tool that commands working with a repository run.
+var GitDependency = []Dependency{{Name: "git", Command: "git"}}
 
 func requiredDependencies(goos string) []Dependency {
 	if goos == "windows" {
@@ -29,15 +34,15 @@ var installCommands = []struct{ binary, install string }{
 	{"brew", "brew install"},
 }
 
-// RequiredDependenciesHint tells the user how to install the required dependencies,
-// naming the first package manager found on PATH.
-func RequiredDependenciesHint() string {
-	return requiredDependenciesHint(runtime.GOOS, exec.LookPath)
+// DependenciesHint tells the user how to install dependencies, naming the first
+// package manager found on PATH.
+func DependenciesHint(dependencies []Dependency) string {
+	return dependenciesHint(runtime.GOOS, dependencies, exec.LookPath)
 }
 
-func requiredDependenciesHint(goos string, lookPath func(string) (string, error)) string {
-	names := make([]string, 0, len(requiredDependencies(goos)))
-	for _, dep := range requiredDependencies(goos) {
+func dependenciesHint(goos string, dependencies []Dependency, lookPath func(string) (string, error)) string {
+	names := make([]string, 0, len(dependencies))
+	for _, dep := range dependencies {
 		names = append(names, dep.Name)
 	}
 	list := strings.Join(names, " ")
