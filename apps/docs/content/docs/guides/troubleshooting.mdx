@@ -515,18 +515,21 @@ devex install --config /path/to/config.yaml --dry-run
   </Tab>
   
   <Tab value="Windows Defender">
+    Check what Microsoft Defender detected before restoring any quarantined files:
+
     ```powershell
-    # Add DevEx to exclusions
-    Add-MpPreference -ExclusionPath "$env:USERPROFILE\.local\share\devex"
-    
-    # Check Windows Defender status
+    # Check recent Microsoft Defender detections
     Get-MpThreatDetection
-    
-    # Restore quarantined files
-    Restore-MpThreat
-    
-    # Disable real-time protection temporarily
-    Set-MpPreference -DisableRealtimeMonitoring $true
+    ```
+
+    If real-time scanning slows down builds in a development folder with code you trust, use the opt-in `defender` command after adding a `defender:` section to `%APPDATA%\DevEx\config\system\windows\config.yaml`. Defender stops scanning excluded folders and everything in them, and no longer finds malware there.
+
+    ```powershell
+    # Preview the planned exclusions
+    devex plugin run system-setup defender
+
+    # Apply the exclusions (requires a terminal opened with Run as administrator)
+    devex plugin run system-setup defender --apply
     ```
   </Tab>
 </Tabs>

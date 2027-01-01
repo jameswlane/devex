@@ -485,11 +485,69 @@ terminal:
 - Supports Windows 10 1809 or later and Windows 11 with a Windows Terminal
   version that uses the current settings format.
 
+## 🛡️ Windows Defender exclusions
+
+`devex plugin run system-setup defender` excludes folders from Microsoft
+Defender scans using the `defender:` section of `system/windows/config.yaml`.
+Defender stops scanning an excluded folder and everything in it, and no longer
+finds malware there. List only folders with code you trust.
+
+Nothing is excluded by default. DevEx reads only your own
+`%APPDATA%\DevEx\config\system\windows\config.yaml` or the file given with
+`--config=FILE`. A `defender:` section in the shipped defaults is ignored, so
+no template or catalog entry can add an exclusion.
+
+```yaml
+defender:
+  exclude:
+    - C:\Code
+    - ~\source
+```
+
+- Paths must be full paths on a local drive or start with `~\` for your home
+  folder.
+- DevEx refuses whole drives, your home folder, other users' home folders, the
+  shared `Public` folder, any folder that contains them, system folders
+  (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`, and their
+  environment equivalents), downloads and temp folders (including moved
+  downloads, `TEMP`/`TMP`, and any path with a `downloads`, `temp`, or `tmp`
+  segment), wildcards, environment or PowerShell variables, network and
+  relative paths, files, and links or junctions that lead to a different path.
+- One refused entry, unknown key, empty entry, or duplicate entry refuses the
+  whole configuration before anything changes.
+- A folder that does not exist fails on its own while the remaining folders are
+  still added. Create the folder first and run the command again.
+- Preview without `--apply` and the dry-run switches work the same as for
+  `features`.
+- `--apply` and `--restore` require a terminal opened with **Run as
+  administrator**. Without administrator rights, nothing changes; DevEx does
+  not open a UAC prompt.
+- A normal terminal cannot see existing Defender exclusions, so it cannot tell
+  whether a listed folder is already excluded.
+- Exclusions that were already present before DevEx ran are not recorded and
+  are never removed.
+- Each `--apply` that adds exclusions writes
+  `%LOCALAPPDATA%\DevEx\backups\system\defender-<time>.json`. Remove only the
+  exclusions from that run with
+  `devex plugin run system-setup defender --restore=<file>` in an administrator
+  terminal.
+- Removing a folder from the configuration does not remove its exclusion.
+  Instead, DevEx warns about folders it excluded earlier and prints the
+  `Remove-MpPreference -ExclusionPath` command to run in an administrator
+  terminal.
+- An organization policy (such as `DisableLocalAdminMerge`) or Tamper
+  Protection can block local exclusions; DevEx reports the failure and never
+  marks a blocked exclusion as applied.
+- For manual recovery, open **Windows Security > Virus & threat protection >
+  Manage settings > Exclusions**.
+- Supports Windows 10 1809 or later and Windows 11 with Microsoft Defender as
+  the active antivirus.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS
 - **macOS**: System preferences and Homebrew integration
-- **Windows**: Optional features, capabilities, services, and Windows Terminal settings (Windows 10 1809+ and Windows 11)
+- **Windows**: Optional features, capabilities, services, Windows Terminal settings, and Microsoft Defender exclusions (Windows 10 1809+ and Windows 11)
 - **Container**: Docker and Podman environment setup
 
 ## 📄 License
