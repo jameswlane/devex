@@ -133,6 +133,9 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 		}
 		before, err := os.Stat(path)
 		Expect(err).NotTo(HaveOccurred())
+		// Windows reads the identity of a file when it is first compared, which
+		// must happen before the file is replaced.
+		Expect(os.SameFile(before, before)).To(BeTrue())
 		path = filepath.Join(home, "link.yaml")
 		Expect(testhelper.Symlink(filename, path)).To(Succeed())
 		Expect(save()).To(Succeed())
