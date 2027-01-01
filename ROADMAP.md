@@ -162,7 +162,7 @@ install:
 - [x] **Windows SDK** - Versioned Windows SDK selection and availability checks ([#137](https://github.com/jameswlane/devex/issues/137))
 - [x] **Docker Desktop** - Containerization ([#138](https://github.com/jameswlane/devex/issues/138))
 - [ ] **Git for Windows** - Version control ([#139](https://github.com/jameswlane/devex/issues/139))
-- [ ] **Windows Defender Exclusions** - Development folders ([#140](https://github.com/jameswlane/devex/issues/140))
+- [x] **Windows Defender Exclusions** - Opt-in Microsoft Defender folder exclusions via `devex plugin run system-setup defender`, with path safety checks, preview, and `--restore` ([#140](https://github.com/jameswlane/devex/issues/140))
 
 ### Implementation Requirements
 ```yaml

@@ -56,3 +56,15 @@ features: null
 #       brightCyan: "#61D6D6"
 #       brightWhite: "#F2F2F2"
 terminal: null
+# Folders that Microsoft Defender stops scanning, applied with
+# `devex plugin run system-setup defender --apply` in a terminal opened with Run as
+# administrator (preview without --apply). Defender no longer finds malware in an excluded
+# folder, so list only folders with code you trust. Nothing is excluded unless you set this
+# section in your own copy of this file; DevEx ignores it here. Drives, home, system,
+# downloads and temp folders and wildcards are refused. ~ is your home folder.
+#
+# defender:
+#   exclude:
+#     - C:\Code
+#     - ~\source
+defender: null
