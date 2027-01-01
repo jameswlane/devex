@@ -872,6 +872,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if err != nil && app.SelectedOption().IsVisualStudio() {
+			return fmt.Errorf("preview %s: %w", app.Name, err)
+		}
 		if err == nil {
 			planned[i].Changes = changes.actions
 			planned[i].ChecksumFiles = changes.checksumFiles
@@ -985,7 +988,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
 		opt := app.SelectedOption()
-		if opt.Provider == "winget" && types.HasStructuredProviderFields(opt.Config) {
+		if opt.IsVisualStudio() {
 			return false
 		}
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
@@ -1092,7 +1095,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	for _, app := range tui.InstalledSubset(allApps, installed) {
 		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
-		if opt := app.SelectedOption(); opt.Provider == "winget" && types.HasStructuredProviderFields(opt.Config) {
+		if opt := app.SelectedOption(); opt.IsVisualStudio() {
 			details, _ := describer.describe(ctx, app)
 			printLines(out, details.sideLines)
 		}

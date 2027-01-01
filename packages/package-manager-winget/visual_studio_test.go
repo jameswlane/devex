@@ -51,20 +51,19 @@ var _ = Describe("Visual Studio validation", func() {
 			Expect(err).To(MatchError(ContainSubstring("invalid Visual Studio ID")))
 		})
 	}
-	It("accepts only a scope selector in structured catalog flags", func() {
-		for _, flags := range [][]string{{"--scope=machine"}, {"--scope", "system"}, {"--override", "--add bad"}, {"--scope=machine", "--force"}} {
-			req := sdktest.NewRequest(sdk.CommandInstall).Scope("system").Item(map[string]any{
-				"packages": []string{buildTools}, "visual_studio": map[string]any{"components": []string{"android"}}, "options": map[string]any{"flags": flags},
-			}).Build()
-			_, err := sdktest.DescribeProvider(context.Background(), plugin, req)
-			if flags[0] == "--scope" || len(flags) == 1 {
-				Expect(err).NotTo(HaveOccurred())
-			} else {
-				Expect(err).To(MatchError(ContainSubstring("only a --scope flag")))
-			}
-		}
-	})
+	DescribeTable("refuses options that bypass the install option", func(key string, value any) {
+		req := sdktest.NewRequest(sdk.CommandInstall).Scope("system").Item(map[string]any{"packages": []string{buildTools}, "visual_studio": map[string]any{"components": []string{"android"}}, "options": map[string]any{key: value}}).Build()
+		_, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(And(ContainSubstring("options."+key), ContainSubstring("scope: system"))))
+	}, Entry("empty flags", "flags", []string{}), Entry("scope flags", "flags", []string{"--scope=machine"}), Entry("custom uninstaller", "uninstall_command", "anything"), Entry("native scope", "scope", "machine"))
 
+	It("does not take administrator scope from global winget settings", func() {
+		req := studioRequest(sdk.CommandInstall)
+		req.Options.Scope = ""
+		req.Settings = []byte("{\"scope\":\"machine\"}")
+		_, err := plugin.ExecuteRequest(context.Background(), req, nil)
+		Expect(err).To(MatchError(ContainSubstring("scope: system")))
+	})
 	It("requires one or more IDs", func() {
 		req := sdktest.NewRequest(sdk.CommandIsInstalled).Item(map[string]any{"packages": []string{buildTools}, "visual_studio": map[string]any{}}).Build()
 		_, err := plugin.ExecuteRequest(context.Background(), req, nil)

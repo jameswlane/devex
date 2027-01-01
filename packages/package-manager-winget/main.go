@@ -216,7 +216,10 @@ func (p *WingetPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 	if len(toInstall) == 0 {
 		return alreadyInstalled, nil
 	}
-	installedResults, err := p.handleChange(ctx, cc, sdk.CommandInstall, toInstall, settings)
+	// The item that supplied the batch scope may already be installed.
+	resolved := *cc
+	resolved.Options.Scope = req.scope
+	installedResults, err := p.handleChange(ctx, &resolved, sdk.CommandInstall, toInstall, settings)
 	return append(alreadyInstalled, installedResults...), err
 }
 
@@ -262,7 +265,7 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return results, nil
 	}
-	if !p.IsAvailable() && !hasStudio(items) {
+	if !p.IsAvailable() && (command == sdk.CommandUpgrade || !hasStudio(items)) {
 		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
 	if sdk.IsUnattended(ctx) && req.scope == "" {

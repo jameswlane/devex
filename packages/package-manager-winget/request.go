@@ -74,32 +74,27 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			return req, err
 		}
 	}
-	if settings.Scope != "" {
+	// A global default cannot opt a Visual Studio install into administrator access.
+	hasVisualStudio := hasStudio(items)
+	if settings.Scope != "" && !hasVisualStudio {
 		if err := applyScope(settings.Scope); err != nil {
 			return req, err
 		}
 	}
 
 	seen := make(map[string]bool)
-	hasVisualStudio := false
 	for _, item := range items {
 		if item.Scope != "" {
+			if item.VisualStudio != nil {
+				return req, fmt.Errorf("visual_studio requires scope: system on the install option, outside winget")
+			}
 			if err := applyScope(item.Scope); err != nil {
 				return req, err
 			}
 		}
 		for k, v := range item.Options {
-			// Structured catalog items retain options.flags. Accept the same
-			// scope selector as the package-only path, never installer flags.
-			if k == "flags" && item.VisualStudio != nil {
-				scope, err := studioFlagScope(v)
-				if err != nil {
-					return req, err
-				}
-				if err := applyScope(scope); err != nil {
-					return req, err
-				}
-				continue
+			if item.VisualStudio != nil {
+				return req, fmt.Errorf("visual_studio does not accept options.%s: use scope: system on the install option and let Visual Studio Installer remove the whole product", k)
 			}
 			if k != "scope" {
 				return req, fmt.Errorf("unsupported option %q: only --scope=user or --scope=machine is accepted", k)
@@ -117,7 +112,6 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			if err := item.VisualStudio.validate(pkgs); err != nil {
 				return req, err
 			}
-			hasVisualStudio = true
 		}
 		if len(pkgs) == 0 {
 			return req, fmt.Errorf("invalid winget package identifier %q: use the exact Id column from winget search, such as Git.Git or 9NBLGGH4NNS1", item.ID)
@@ -137,21 +131,6 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 		return req, err
 	}
 	return req, nil
-}
-
-func studioFlagScope(value any) (string, error) {
-	flags, ok := value.([]any)
-	if ok && len(flags) == 1 {
-		if flag, ok := flags[0].(string); ok && strings.HasPrefix(flag, "--scope=") {
-			return strings.TrimPrefix(flag, "--scope="), nil
-		}
-	}
-	if ok && len(flags) == 2 && flags[0] == "--scope" {
-		if scope, ok := flags[1].(string); ok {
-			return scope, nil
-		}
-	}
-	return "", fmt.Errorf("visual_studio accepts only a --scope flag")
 }
 
 func (r request) scopeArgs() []string {

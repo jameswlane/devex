@@ -127,7 +127,7 @@ func computeInstalledChanges(ctx context.Context, repo types.Repository, setting
 func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {
 	previews := map[string]pluginPreview{}
 	for _, item := range plan {
-		if item.channelErr == nil && structuredWinget(item.app) && plugins != nil {
+		if item.channelErr == nil && item.app.SelectedOption().IsVisualStudio() && plugins != nil {
 			previews[wingetPreviewKey(item.app)] = previewWinget(ctx, plugins, item.app)
 			continue
 		}
@@ -146,18 +146,9 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 	return previews
 }
 
-func structuredWinget(app types.CrossPlatformApp) bool {
-	opt := app.SelectedOption()
-	return opt.Provider == "winget" && types.HasStructuredProviderFields(opt.Config)
-}
-
 func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + app.Name }
 
-type wingetDescriber interface {
-	DescribePlugin(context.Context, string, sdk.Request) (sdk.Description, error)
-}
-
-func previewWinget(ctx context.Context, plugins wingetDescriber, app types.CrossPlatformApp) pluginPreview {
+func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app types.CrossPlatformApp) pluginPreview {
 	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
 	defer cancel()
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
@@ -165,7 +156,7 @@ func previewWinget(ctx context.Context, plugins wingetDescriber, app types.Cross
 		return previewFailure("invalid winget item", err)
 	}
 	req.Options.Scope = app.SelectedOption().Scope
-	desc, err := plugins.DescribePlugin(ctx, "package-manager-winget", req)
+	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
 	if err != nil {
 		return previewFailure("winget preview unavailable", err)
 	}

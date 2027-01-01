@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"gopkg.in/yaml.v3"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -46,18 +51,33 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 		}
 	}
 
-	It("retains Visual Studio requirements when a flag selects the copy", func() {
-		DeferCleanup(types.PinCatalogOSForTesting("windows"))
-		cfg := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, map[string]any{"flags": []string{"--scope=machine"}})
+	It("refuses to trust a Visual Studio shell reported by a package-only plugin", func() {
+		cfg := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, nil)
 		cfg["visual_studio"] = map[string]any{"components": []string{"android"}}
-		DeferCleanup(SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
-			Expect(req.Options.Scope).To(Equal("machine"))
-			Expect(req.Items[0]).To(MatchJSON(`{"id":"IDE","packages":["Microsoft.VisualStudio.Community"],"options":{"scope":"machine"},"visual_studio":{"components":["android"]}}`))
-			return sdk.Response{Results: []sdk.Result{{Item: "IDE", Status: sdk.StatusNotInstalled}}}, nil
-		}))
-		installed, known := InstalledOnHost(context.Background(), types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{{Provider: "winget", Config: cfg}}})
-		Expect(known).To(BeTrue())
-		Expect(installed).To(BeFalse())
+		raw, err := BuildProviderItem("IDE", cfg)
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		req.Items = append(req.Items, raw)
+		for _, compatible := range []bool{false, true} {
+			plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), compatible)
+			installed, known := installedOnHostWithExecutor(context.Background(), plugins, "IDE", "winget", cfg, req)
+			Expect(known).To(Equal(compatible))
+			Expect(installed).To(Equal(compatible))
+		}
+	})
+	It("validates Build Essential against the real Visual Studio item schema", func() {
+		data, err := fs.ReadFile(os.DirFS("../../config/applications/development"), "build-essential.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		var app types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		Expect(app.SelectedOption().IsVisualStudio()).To(BeTrue())
+		ctx := context.Background()
+		path := buildPluginBinary(ctx, "../../../../packages/package-manager-winget", "winget-plugin")
+		exec := newRealPluginSchemaExecutor(GinkgoT().TempDir(), wingetPluginName, path)
+		req, err := BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(CheckVisualStudio(ctx, exec, req, true)).To(Succeed())
 	})
 
 	DescribeTable("queries the selected scope (#1619)", func(provider, scope, flag, want string) {

@@ -62,18 +62,32 @@ type installedPluginQueryExecutor interface {
 
 // InstalledOnHost asks the provider plugin for app.SelectedOption() whether
 // app is currently installed on the host. It queries only an already installed
-// plugin that advertises is-installed and never downloads, updates, or
-// schema-checks plugins.
+// plugin that advertises is-installed. Visual Studio also needs a compatible schema.
 func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed, known bool) {
 	opt := app.SelectedOption()
 	provider := strings.TrimSpace(opt.Provider)
 	if provider == "" || config.IsBuiltinInstallMethod(provider) || len(opt.Config) == 0 {
 		return false, false
 	}
-	req, err := InstalledItemRequest(app.Name, opt)
+	req := sdk.NewRequest(sdk.CommandIsInstalled)
+	// Native scope flags select the copy. Keep the app ID for ResultFor.
+	if !opt.IsVisualStudio() && len(opt.Flags()) > 0 && providers.Policy(provider).ScopeOption != "" {
+		packages, err := opt.ResolvePackages()
+		if err != nil {
+			return false, false
+		}
+		options, _, scope := sdk.ParseFlagArgs(packageSelectors(provider, packages.Options))
+		req.Options.Scope = scope
+		opt.Config = types.ProviderConfig(packages.Packages, options)
+	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = opt.Scope
+	}
+	raw, err := BuildProviderItem(app.Name, opt.Config)
 	if err != nil {
 		return false, false
 	}
+	req.Items = append(req.Items, raw)
 	queryCtx, cancel := context.WithTimeout(ctx, systemAccessDescribeTimeout)
 	defer cancel()
 
@@ -96,34 +110,6 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 	return installedOnHostWithExecutor(queryCtx, exec, app.Name, provider, opt.Config, req)
 }
 
-// InstalledItemRequest preserves provider fields while translating native
-// scope flags. The caller chooses the ID it will look up in the response.
-func InstalledItemRequest(id string, opt types.InstallOption) (sdk.Request, error) {
-	req := sdk.NewRequest(sdk.CommandIsInstalled)
-	if len(opt.Flags()) > 0 && providers.Policy(opt.Provider).ScopeOption != "" {
-		packages, err := opt.ResolvePackages()
-		if err != nil {
-			return req, err
-		}
-		options, _, scope := sdk.ParseFlagArgs(packageSelectors(opt.Provider, packages.Options))
-		req.Options.Scope = scope
-		if types.HasStructuredProviderFields(opt.Config) {
-			opt = opt.WithPackages(packages.Packages)
-			opt.Config["options"] = options
-		} else {
-			opt.Config = types.ProviderConfig(packages.Packages, options)
-		}
-	}
-	if req.Options.Scope == "" {
-		req.Options.Scope = opt.Scope
-	}
-	raw, err := BuildProviderItem(id, opt.Config)
-	if err == nil {
-		req.Items = append(req.Items, raw)
-	}
-	return req, err
-}
-
 func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryExecutor, appName, provider string, providerConfig map[string]any, req sdk.Request) (installed, known bool) {
 	pluginName := providers.PluginPrefix + provider
 	meta, ok := exec.InstalledPlugins(ctx)[pluginName]
@@ -134,6 +120,11 @@ func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryE
 		return false, false
 	}
 	return queryInstalledStatus(ctx, appName, pluginName, func() (sdk.Response, error) {
+		if (types.InstallOption{Provider: provider, Config: providerConfig}).IsVisualStudio() {
+			if err := CheckVisualStudio(ctx, exec, req, false); err != nil {
+				return sdk.Response{}, err
+			}
+		}
 		return runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
 	})
 }

@@ -88,10 +88,16 @@ func studioCall(dir string) error {
 	switch filepath.Base(os.Args[0]) {
 	case "vswhere.exe":
 		if _, err := root.Stat("changed"); err == nil {
+			if os.Getenv("DEVEX_FAKE_AFTER_FAILURE") == "1" {
+				return fmt.Errorf("simulated vswhere failure")
+			}
 			fmt.Print(os.Getenv("DEVEX_FAKE_AFTER"))
 			os.Exit(0)
 		}
 	case "winget", "winget.exe", "setup.exe":
+		if len(os.Args) > 1 && os.Args[1] == "list" {
+			return nil
+		}
 		if _, err := root.Stat("vswhere.exe"); os.IsNotExist(err) {
 			if err := root.Link("setup.exe", "vswhere.exe"); err != nil {
 				return err

@@ -214,6 +214,10 @@ Choose one package. Use `Microsoft.VisualStudio.2022.<Edition>` for version
 17 or `Microsoft.VisualStudio.<Edition>` for version 18 or later. The editions
 are `BuildTools`, `Community`, `Professional` and `Enterprise`.
 
+Set `scope: system` on the install option. With `visual_studio`, omit
+`winget.options.flags` and `winget.options.uninstall_command`. DevEx chooses
+the installer switches and removes the product through Visual Studio Installer.
+
 Supply at least one ID and omit unused lists. Workload IDs start with
 `Microsoft.VisualStudio.Workload.`. Component IDs can be a single word, such
 as `android`. Use up to 128 ASCII letters, digits and dots per ID, with no

@@ -650,6 +650,10 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 // maintenancePackages keeps the declared scope and omits install-only
 // options. A kind selection cannot be expressed by a package name alone.
 func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
+	// Package upgrades omit the provider section, so the plugin cannot enforce this itself.
+	if opt.IsVisualStudio() && opt.Scope != "system" {
+		return nil, "", errors.New("to upgrade Visual Studio, set scope: system on the install option and run DevEx from a terminal opened with Run as administrator")
+	}
 	request, err := opt.ResolvePackages()
 	if err != nil {
 		return nil, "", err

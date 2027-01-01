@@ -20,6 +20,7 @@ type studioPlan struct {
 	name    string
 	args    []string
 	restart bool
+	removal bool
 }
 
 func (i WingetItem) planStudio(ctx context.Context, command string) (studioPlan, error) {
@@ -46,9 +47,6 @@ func (i WingetItem) planStudio(ctx context.Context, command string) (studioPlan,
 		additions = append(additions, "--add", id)
 	}
 	if in := state.current; in != nil {
-		if in.Path == "" {
-			return studioPlan{}, fmt.Errorf("vswhere did not return installationPath for %s", in.ID)
-		}
 		plan.name = state.installer
 		plan.args = []string{"modify", "--installPath", in.Path}
 		if in.Channel != "" {
@@ -74,16 +72,16 @@ func (s studioState) removalPlan(name string) (studioPlan, error) {
 		return studioPlan{}, fmt.Errorf("cannot choose which %s instance to uninstall: %s", name, strings.Join(paths, ", "))
 	}
 	if s.current == nil {
-		return studioPlan{}, fmt.Errorf("%s is not installed (vswhere found no matching instance)", name)
+		return studioPlan{removal: true}, nil
 	}
-	if s.current.Path == "" {
-		return studioPlan{}, fmt.Errorf("vswhere did not return installationPath for %s", s.current.ID)
-	}
-	return studioPlan{name: s.installer, args: []string{"uninstall", "--installPath", s.current.Path, "--quiet", "--norestart"}}, nil
+	return studioPlan{removal: true, name: s.installer, args: []string{"uninstall", "--installPath", s.current.Path, "--quiet", "--norestart"}}, nil
 }
 
 func (plan studioPlan) detail() string {
 	if plan.name == "" {
+		if plan.removal {
+			return "Not installed. Nothing to remove."
+		}
 		if plan.restart {
 			return "Already satisfied. Restart Windows to finish the changes."
 		}
@@ -100,6 +98,9 @@ func (plan studioPlan) detail() string {
 
 func (plan studioPlan) notes(item WingetItem) []string {
 	notes := []string{"System scope requires Run as administrator. A restart may be needed."}
+	if plan.removal {
+		return append(notes, "Uninstall removes the whole Visual Studio product, including components and workloads DevEx did not add.", plan.detail())
+	}
 	for _, id := range item.VisualStudio.Workloads {
 		notes = append(notes, "Workload: "+id)
 	}
@@ -115,6 +116,9 @@ func (plan studioPlan) preview(item WingetItem) sdk.Result {
 	fmt.Println(strings.Join(notes, "\n"))
 	if plan.name == "" {
 		result.Status = sdk.StatusAlreadyInstalled
+		if plan.removal {
+			result.Status = sdk.StatusNotInstalled
+		}
 		return result
 	}
 	result.Changes = []sdk.Change{{Kind: "package", Action: plan.args[0], Name: item.effectivePackages()[0], Detail: map[string]any{"scope": "system", "notes": notes}}}
@@ -144,6 +148,9 @@ func describeStudio(ctx context.Context, desc sdk.Description, req request, item
 
 func (p *WingetPlugin) runStudio(ctx context.Context, plan studioPlan, id string) (bool, error) {
 	if plan.name == "winget" {
+		if !p.IsAvailable() {
+			return false, fmt.Errorf("%s", errMissingWinget)
+		}
 		err := p.run(ctx, sdk.ScopeSystem, plan.args...)
 		if err == nil || wingetRestart(err) {
 			return err != nil, nil
@@ -168,6 +175,9 @@ func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, comman
 		return result, err
 	}
 	if plan.name == "" {
+		if plan.removal {
+			result.Status = sdk.StatusNotInstalled
+		}
 		if plan.restart {
 			restartNotice(result.Item)
 		}

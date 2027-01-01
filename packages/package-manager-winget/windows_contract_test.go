@@ -386,7 +386,9 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				Expect(uint32(sdk.ExitStatus(err))).To(Equal(hr))
 			},
 			Entry("unknown identifier on install", sdk.CommandInstall, install, uint32(0x8A150014), "no winget package has the identifier Git.Git"),
-			Entry("must restart first", sdk.CommandInstall, install, uint32(0x8A15010A), "nothing was installed for Git.Git. Restart Windows first"),
+			Entry("must restart first", sdk.CommandInstall, install, uint32(0x8A15010A), "winget install Git.Git made no changes. Restart Windows first"),
+			Entry("restart before uninstall", sdk.CommandUninstall, remove, uint32(0x8A15010A), "winget uninstall Git.Git made no changes"),
+			Entry("policy blocks upgrade", sdk.CommandUpgrade, upgrade, uint32(0x8A15010F), "winget upgrade Git.Git is blocked"),
 			Entry("package in use", sdk.CommandInstall, install, uint32(0x8A150101), "in use"),
 			Entry("file in use", sdk.CommandInstall, install, uint32(0x8A150103), "in use"),
 			Entry("installation in progress", sdk.CommandInstall, install, uint32(0x8A150102), "another installation"),
@@ -570,6 +572,8 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			req := studioRequest(sdk.CommandUninstall)
 			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Notes).To(ContainElement(ContainSubstring("whole Visual Studio product")))
+			Expect(desc.Notes).NotTo(ContainElement(ContainSubstring(component)))
 			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Build Tools" --quiet --norestart`))
 			req.Options.DryRun = true
 			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
@@ -585,9 +589,106 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		})
 		It("reports an absent product on uninstall", func() {
 			before(empty, 0)
+			resp, err := run(sdk.CommandUninstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+			req := studioRequest(sdk.CommandUninstall)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.AlreadySatisfied).To(BeTrue())
+			Expect(desc.Actions).To(BeEmpty())
+			req.Options.DryRun = true
+			resp, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+			Expect(calls()).To(Equal([][]string{query, query, query}))
+		})
+		It("reports a failed verification after setup uninstall", func() {
+			before(inventory(shell), 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER_FAILURE", "1")
 			_, err := run(sdk.CommandUninstall)
-			Expect(err).To(MatchError(ContainSubstring("not installed")))
+			Expect(err).To(MatchError(ContainSubstring("vswhere.exe failed")))
+			Expect(calls()).To(Equal([][]string{query, remove, query}))
+		})
+		DescribeTable("validates vswhere fields before launching setup", func(field, value string) {
+			var data map[string]any
+			Expect(json.Unmarshal([]byte(shell), &data)).To(Succeed())
+			data[field] = value
+			raw, err := json.Marshal([]any{data})
+			Expect(err).NotTo(HaveOccurred())
+			before(string(raw), 0)
+			_, err = run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring(field)))
 			Expect(calls()).To(Equal([][]string{query}))
+		}, Entry("empty path", "installationPath", ""), Entry("relative", "installationPath", "VS"), Entry("quote", "installationPath", "C:\\VS\"Dir"), Entry("control", "installationPath", "C:\\VS\nDir"), Entry("switch", "channelId", "-quiet"), Entry("space", "channelId", "VS unstable"), Entry("no id", "instanceId", ""), Entry("no version", "installationVersion", ""))
+		DescribeTable("checks IDs after winget reports already installed", func(after string, success bool) {
+			before(empty, 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", after)
+			script(install, 0x8A150061, "", "")
+			_, err := run(sdk.CommandInstall)
+			if success {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring(component)))
+			}
+			Expect(calls()).To(Equal([][]string{query, install, query}))
+		}, Entry("still missing", inventory(some), false), Entry("available", inventory(complete), true))
+		DescribeTable("only needs winget to bootstrap", func(command, start, after string, args []string) {
+			before(start, 0)
+			GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", after)
+			_, err := run(command)
+			if args == nil {
+				Expect(err).To(MatchError(ContainSubstring("winget is not installed")))
+				Expect(calls()).To(Equal([][]string{query}))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls()).To(Equal([][]string{query, args, query}))
+		}, Entry("absent", sdk.CommandInstall, empty, empty, []string(nil)), Entry("modify", sdk.CommandInstall, inventory(shell), inventory(complete), all), Entry("remove", sdk.CommandUninstall, inventory(shell), empty, remove))
+		mixed := func(command string) sdk.Request {
+			req := studioRequest(command)
+			req.Options.Scope = ""
+			raw, err := sdk.MarshalItem(main.WingetItem{PackagesItem: sdk.PackagesItem{ID: "Git.Git"}, Scope: "machine"})
+			Expect(err).NotTo(HaveOccurred())
+			req.Items = append(req.Items, raw)
+			return req
+		}
+		gitQuery := winArgv([]string{"list", "--id", "Git.Git", "--exact", "--scope", "machine"}, winAgree)
+		DescribeTable("keeps scope and results for mixed requests", func(command string, git []string) {
+			before(inventory(shell), 0)
+			if command == sdk.CommandUninstall {
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER", empty)
+			}
+			resp, err := sdktest.RunProvider(context.Background(), plugin, mixed(command))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			switch command {
+			case sdk.CommandEnsureInstalled:
+				Expect(calls()).To(Equal([][]string{git, query, all, query}))
+			case sdk.CommandIsInstalled:
+				Expect(calls()).To(Equal([][]string{query, git}))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+				Expect(resp.Results[1].Status).To(Equal(sdk.StatusInstalled))
+			case sdk.CommandUninstall:
+				Expect(calls()).To(Equal([][]string{query, remove, query, git}))
+			default:
+				Expect(calls()).To(Equal([][]string{query, all, query, git}))
+			}
+		}, Entry("install", sdk.CommandInstall, winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"})), Entry("ensure", sdk.CommandEnsureInstalled, gitQuery), Entry("check", sdk.CommandIsInstalled, gitQuery), Entry("remove", sdk.CommandUninstall, winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval, []string{"--scope", "machine"})))
+		It("describes and dry runs a mixed batch without changes", func() {
+			before(inventory(shell), 0)
+			req := mixed(sdk.CommandInstall)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions).To(HaveLen(2))
+			Expect(desc.Actions[0].Detail).To(ContainSubstring("setup.exe modify"))
+			Expect(desc.Actions[1].Detail).To(ContainSubstring("Git.Git"))
+			req.Options.DryRun = true
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveLen(2))
+			Expect(calls()).To(Equal([][]string{query, query}))
 		})
 		It("reports a cancelled uninstall without pretending the instance is gone", func() {
 			before(inventory(complete), 0)

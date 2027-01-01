@@ -31,6 +31,26 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+var _ = Describe("Visual Studio install preview", func() {
+	It("rejects a plugin whose schema only knows packages", func() {
+		ctx := context.Background()
+		home := GinkgoT().TempDir()
+		dir := filepath.Join(home, "plugins")
+		Expect(testhelper.BuildOldWinget(ctx, dir)).To(Succeed())
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", home)
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.2022.BuildTools"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		d := newInstallDescriber(false, nil)
+		d.prepare(ctx, []types.CrossPlatformApp{app})
+		changes, err := d.describe(ctx, app)
+		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
+		Expect(changes.actions).To(BeEmpty())
+		Expect(changes.sideLines).To(ContainElement(ContainSubstring("devex plugin update package-manager-winget")))
+	})
+})
+
 const installChangesConfig = `applications:
   - name: py
     description: Needs a system library

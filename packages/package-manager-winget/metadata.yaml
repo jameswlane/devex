@@ -51,5 +51,4 @@ catalog:
   choices: {"--scope": ["user", "machine", "system"]}
   scope_option: "--scope"
   maintenance: ["update", "upgrade"]
-  upgrade_item: true
   setup_platforms: ["windows"]

@@ -264,9 +264,9 @@ func (target removalTarget) preview() string {
 
 // An installed winget plugin can preview the actual quiet uninstaller.
 // Only the plugin knows how to select an instance or detect ambiguity.
-func (target removalTarget) previewRemoval(ctx context.Context, describe func(context.Context, string, sdk.Request) (sdk.Description, error)) (string, error) {
+func (target removalTarget) previewRemoval(ctx context.Context, plugins installers.WingetDescriber) (string, error) {
 	app := target.app
-	if !target.structured || app.InstallMethod != "winget" {
+	if !target.visualStudio() {
 		return target.preview(), nil
 	}
 	raw, err := installers.BuildProviderItem(app.Name, app.ProviderConfig)
@@ -278,9 +278,18 @@ func (target removalTarget) previewRemoval(ctx context.Context, describe func(co
 	req.Options.Scope = app.InstallScope
 	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
 	defer cancel()
-	desc, err := describe(ctx, "package-manager-winget", req)
+	if plugins == nil {
+		plugins, err = bootstrap.NewPluginBootstrap(true)
+		if err != nil {
+			return "", err
+		}
+	}
+	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
 	if err != nil {
 		return "", err
+	}
+	if desc.AlreadySatisfied && len(desc.Actions) == 0 {
+		return "product already absent", nil
 	}
 	if len(desc.Actions) != 1 || desc.Actions[0].Detail == "" {
 		return "", errors.New("winget did not describe the removal command")
@@ -295,12 +304,18 @@ func (target removalTarget) previewRemoval(ctx context.Context, describe func(co
 	return strings.Join(lines, "\n  "), nil
 }
 
-func describeRemoval(ctx context.Context, name string, req sdk.Request) (sdk.Description, error) {
-	plugins, err := bootstrap.NewPluginBootstrap(true)
-	if err != nil {
-		return sdk.Description{}, err
+func (target removalTarget) visualStudio() bool {
+	return (types.InstallOption{Provider: target.app.InstallMethod, Config: target.app.ProviderConfig}).IsVisualStudio()
+}
+
+// A partial instance fails the workload probe but the product can still be removed.
+func (target removalTarget) removed(installed bool, resp sdk.Response) bool {
+	if target.visualStudio() {
+		if result, ok := resp.ResultFor(target.app.Name); ok && result.Status == sdk.StatusRemoved {
+			return true
+		}
 	}
-	return plugins.DescribePlugin(ctx, name, req)
+	return installed && !uninstallResponseAllAbsent(resp)
 }
 
 // Keep the full structured item for source cleanup. A provider may report
@@ -614,7 +629,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				failures = append(failures, err)
 				continue
 			}
-			command, previewErr := target.previewRemoval(ctx, describeRemoval)
+			command, previewErr := target.previewRemoval(ctx, nil)
 			if previewErr != nil {
 				fmt.Fprintf(out, "Would not remove %s: %v\n", app.Name, previewErr)
 				failures = append(failures, previewErr)
@@ -780,9 +795,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			continue
 		}
-		if uninstallResponseAllAbsent(uninstallResp) {
-			installed = false
-		}
+		installed = target.removed(installed, uninstallResp)
 		if !installed && keepConfig && keepData {
 			if uninstallResponseRemovedNonPackage(uninstallResp) {
 				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))

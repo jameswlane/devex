@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -26,8 +27,16 @@ const (
 // packageQuery asks a provider that takes package names, such as winget,
 // whether opt's packages are installed at the scope opt installs them at.
 func packageQuery(opt types.InstallOption) (sdk.Request, error) {
-	if pkgs := opt.Packages(); len(pkgs) > 0 && types.HasStructuredProviderFields(opt.Config) {
-		return installers.InstalledItemRequest(pkgs[0], opt)
+	if pkgs := opt.Packages(); len(pkgs) > 0 && opt.IsVisualStudio() {
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		// The schema gate may update a stale plugin only during a live install.
+		req.Options.DryRun = viper.GetBool("dry-run")
+		req.Options.Scope = opt.Scope
+		raw, err := installers.BuildProviderItem(pkgs[0], opt.Config)
+		if err == nil {
+			req.Items = append(req.Items, raw)
+		}
+		return req, err
 	}
 	req, err := installers.PackageInstallRequest(opt.Provider, "", opt.Packages(), opt.Flags())
 	if err != nil {
@@ -56,7 +65,7 @@ func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response,
 	if confirmedPackages(opt.Packages(), resp.Results) {
 		return true, nil
 	}
-	if types.HasStructuredProviderFields(opt.Config) {
+	if opt.IsVisualStudio() {
 		// A copy listed by package ID alone cannot confirm provider requirements.
 		return false, nil
 	}
@@ -195,6 +204,9 @@ func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.Plugin
 // a mise that winget installed after this terminal started, whose folder is not
 // on PATH here yet.
 func BinaryPresent(opt types.InstallOption) bool {
+	if opt.IsVisualStudio() {
+		return false
+	}
 	return presence.BinaryInstalled(opt) || (opt.InstalledBinary() == "mise" && wingetMisePresent())
 }
 

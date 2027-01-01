@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -43,6 +44,8 @@ var products = func() map[string]product {
 	}
 	return table
 }()
+
+var studioChannel = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 var studioID = regexp.MustCompile(`^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$`)
 
@@ -170,6 +173,12 @@ func (s studioState) selectInstance(data []byte) (studioState, error) {
 		in := &instances[index]
 		if in.ID == "" || in.Version == "" {
 			return s, errors.New("invalid vswhere JSON: missing instanceId or installationVersion")
+		}
+		if !filepath.IsAbs(in.Path) || strings.ContainsAny(in.Path, "\"'") || strings.IndexFunc(in.Path, unicode.IsControl) >= 0 {
+			return s, fmt.Errorf("invalid vswhere installationPath for %s", in.ID)
+		}
+		if in.Channel != "" && !studioChannel.MatchString(in.Channel) {
+			return s, fmt.Errorf("invalid vswhere channelId for %s", in.ID)
 		}
 		missing := in.missing(ids)
 		satisfied := len(missing) == 0 && (in.Complete || in.Restart)

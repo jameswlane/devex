@@ -118,13 +118,13 @@ func explain(command, id, scope string, err error) error {
 	}
 	switch code {
 	case hrRestartFirst:
-		return fmt.Errorf("nothing was installed for %s. Restart Windows first and retry: %w", id, err)
+		return fmt.Errorf("winget %s %s made no changes. Restart Windows first and retry: %w", nativeVerb[command], id, err)
 	case hrPackageInUse, hrFileInUse:
 		return fmt.Errorf("%s or one of its files is in use. Close the application and retry: %w", id, err)
 	case hrInstallInProgress:
 		return fmt.Errorf("another installation is running. Wait for it to finish and retry %s: %w", id, err)
 	case hrBlockedByPolicy:
-		return fmt.Errorf("installation of %s is blocked by policy: %w", id, err)
+		return fmt.Errorf("winget %s %s is blocked by policy: %w", nativeVerb[command], id, err)
 	case hrElevationCancelled:
 		return sdk.NewAuthorizationDeniedError(fmt.Sprintf(
 			"Windows elevation was declined for %s; approve the UAC prompt, or run devex from a terminal opened with Run as administrator and use --scope=machine", id),

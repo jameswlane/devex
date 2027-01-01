@@ -140,6 +140,9 @@ func (p *PreviewPlugins) Metadata(name, minVersion string) (sdk.PluginMetadata, 
 	return source.metadata, source.err
 }
 
+// Source returns the exact installed or cached plugin source selected for a preview.
+func (p *PreviewPlugins) Source(name string) *PluginBootstrap { return p.sources[name].plugins }
+
 // Describe asks a plugin that Prepare found what req would change here.
 func (p *PreviewPlugins) Describe(ctx context.Context, name string, req sdk.Request) (sdk.Description, error) {
 	if _, err := p.Metadata(name, ""); err != nil {

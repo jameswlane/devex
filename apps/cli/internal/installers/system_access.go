@@ -43,6 +43,11 @@ func needsSystemAccess(ctx context.Context, plugins pluginSystemAccessDescriber,
 
 	describeCtx, cancel := context.WithTimeout(ctx, systemAccessDescribeTimeout)
 	defer cancel()
+	if app.SelectedOption().IsVisualStudio() {
+		if err := CheckVisualStudio(describeCtx, plugins, req, false); err != nil {
+			return false, err
+		}
+	}
 	desc, err := plugins.DescribePlugin(describeCtx, pluginName, req)
 	if err != nil {
 		if errors.Is(err, sdk.ErrDescribeUnsupported) {

@@ -10,6 +10,11 @@ import (
 )
 
 var _ = Describe("Catalog v2 InstallOption", func() {
+	DescribeTable("rejects Visual Studio installer overrides", func(option string) {
+		var opt types.InstallOption
+		data := "provider: winget\nscope: system\nwinget:\n  packages: [Microsoft.VisualStudio.Community]\n  visual_studio: {components: [android]}\n  options: {" + option + "}"
+		Expect(yaml.Unmarshal([]byte(data), &opt)).To(MatchError(And(ContainSubstring("visual_studio"), ContainSubstring("scope: system"))))
+	}, Entry("empty flags", "flags: []"), Entry("machine flags", "flags: [--scope=machine]"), Entry("custom uninstall", "uninstall_command: custom"))
 	Describe("selection specificity", func() {
 		It("ranks exact distro > nearest ID_LIKE parent > OS-only/empty, breaking ties by list order", func() {
 			app := types.CrossPlatformApp{

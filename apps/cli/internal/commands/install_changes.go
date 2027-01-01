@@ -100,8 +100,16 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
 	defer cancel()
-	description, err := d.plugins.Describe(ctx, plugin, req)
+	var description sdk.Description
+	if app.SelectedOption().IsVisualStudio() {
+		description, err = installers.DescribeVisualStudio(ctx, d.plugins.Source(plugin), req)
+	} else {
+		description, err = d.plugins.Describe(ctx, plugin, req)
+	}
 	if err != nil {
+		if app.SelectedOption().IsVisualStudio() {
+			changes.sideLines = []string{terminalText(err.Error())}
+		}
 		log.Debug("A plugin did not describe its install", "app", app.Name, "plugin", plugin, "error", err)
 		return changes, err
 	}
@@ -112,7 +120,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		Option  types.InstallOption
 		Plugins map[string]map[string]any
 	}{app.SelectedOption(), d.settings})
-	if plugin == "package-manager-winget" {
+	if app.SelectedOption().IsVisualStudio() {
 		for _, note := range description.Notes {
 			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
 		}

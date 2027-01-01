@@ -199,6 +199,13 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 			return fmt.Errorf("decode provider section %q: %w", provider, err)
 		}
 		opt.Config = cfg
+		if opt.IsVisualStudio() {
+			for _, key := range []string{"flags", "uninstall_command"} {
+				if _, ok := opt.optionsMap()[key]; ok {
+					return fmt.Errorf("visual_studio does not accept options.%s: use scope: system on the install option and let Visual Studio Installer remove the whole product", key)
+				}
+			}
+		}
 	}
 	return nil
 }
@@ -695,6 +702,12 @@ func (opt InstallOption) UsesStructuredItem(hasItemSchema func(string) bool) boo
 		return false
 	}
 	return policy.Structured || HasStructuredProviderFields(opt.Config) || (hasItemSchema != nil && hasItemSchema(opt.Provider))
+}
+
+// IsVisualStudio identifies winget entries that need an inventory check for every ID.
+func (opt InstallOption) IsVisualStudio() bool {
+	_, ok := opt.Config["visual_studio"]
+	return opt.Provider == "winget" && ok
 }
 
 // HasStructuredProviderFields reports whether a provider section carries any

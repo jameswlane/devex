@@ -131,7 +131,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 					reason = "needs another terminal"
 				}
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command ("+displayText(reason)+")"))
-				if structuredWinget(item.app) {
+				if item.app.SelectedOption().IsVisualStudio() {
 					lines = append(lines, m.wingetDetails(item.app)...)
 				}
 				continue
@@ -150,7 +150,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				}
 			}
 			lines = append(lines, line)
-			if structuredWinget(item.app) && m.selections.alreadyInstalled[item.app.Name] {
+			if item.app.SelectedOption().IsVisualStudio() && m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
@@ -296,6 +296,9 @@ func (m *SetupModel) wingetDetails(app types.CrossPlatformApp) []string {
 	if preview.description != nil && len(preview.description.Notes) > 0 {
 		return renderPluginNotes(preview.description.Notes)
 	}
+	if preview.reason != "" {
+		return []string{"      " + displayText(preview.reason)}
+	}
 	return []string{"      winget (not previewed): " + providerSection(app.SelectedOption().Config)}
 }
 
@@ -311,7 +314,7 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	pkgs := opt.Packages()
 	flags := opt.Flags()
 	switch {
-	case structuredWinget(item.app):
+	case item.app.SelectedOption().IsVisualStudio():
 		lines = append(lines, m.wingetDetails(item.app)...)
 	case providers.Policy(opt.Provider).Verb != "" && opt.InstallCommand() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
