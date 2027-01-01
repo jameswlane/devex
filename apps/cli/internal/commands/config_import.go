@@ -216,6 +216,7 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 
 // existingMachinePath puts a file for a machine into the folder that the user
 // has for it, which can be written in other letter case than the imported one.
+// A folder that is a link is an error: the import would write outside userDir.
 func existingMachinePath(userDir, file string) (string, error) {
 	folder, rest, ok := config.SplitMachinePath(filepath.ToSlash(file))
 	if !ok {
@@ -228,6 +229,12 @@ func existingMachinePath(userDir, file string) (string, error) {
 	if !slices.Contains(existing, folder) {
 		if i := slices.IndexFunc(existing, func(name string) bool { return strings.EqualFold(name, folder) }); i >= 0 {
 			folder = existing[i]
+		}
+	}
+	for _, path := range []string{config.MachinesDirectory, filepath.Join(config.MachinesDirectory, folder)} {
+		path = filepath.Join(userDir, path)
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("import target is a symlink: %s", path)
 		}
 	}
 	return filepath.Join(config.MachinesDirectory, folder, filepath.FromSlash(rest)), nil

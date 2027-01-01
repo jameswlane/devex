@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -2116,7 +2117,7 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 		tierConfigs := make(map[string]interface{})
 
 		listFiles := config.ConfigurationFiles
-		if tier.key == config.TierUser {
+		if tier.key == config.TierUser && !slices.Contains(exclude, config.MachinesDirectory) {
 			// With the folder of every machine, each under its own name.
 			listFiles = config.UserConfigurationFiles
 		}
@@ -2128,7 +2129,7 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 			if !includeConfiguration(configFile, include, exclude) {
 				continue
 			}
-			data, err := os.ReadFile(filepath.Join(tier.path, configFile))
+			data, err := fs.ReadFile(os.DirFS(tier.path), filepath.ToSlash(configFile))
 			if err != nil {
 				return fmt.Errorf("export %s configuration: %w", tier.key, err)
 			}
@@ -2439,7 +2440,14 @@ func validateImportData(data map[string]interface{}) error {
 			return fmt.Errorf("invalid tier: %s", tier)
 		}
 		entries, _ := value.(map[string]interface{})
-		for key := range entries {
+		machines := map[string]string{}
+		for _, key := range importKeys(entries) {
+			if folder, _, ok := config.SplitMachinePath(key); ok {
+				if first, seen := machines[strings.ToLower(folder)]; seen && first != folder {
+					return fmt.Errorf("%s and %s are folders for the same machine: keep one", first, folder)
+				}
+				machines[strings.ToLower(folder)] = folder
+			}
 			if tier != config.TierUser && (key == config.MachinesDirectory || strings.HasPrefix(key, config.MachinesDirectory+"/")) {
 				return fmt.Errorf("%s: only the user tier has a folder for a machine, not %s", key, tier)
 			}

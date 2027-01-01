@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -217,6 +218,41 @@ var _ = Describe("The folder for a machine in the user configuration", func() {
 			}}}, true)).To(Succeed())
 			Expect(config.MachineFolders(userDir)).To(ConsistOf(strings.ToUpper(machine), "other-machine"))
 			Expect(filepath.Join(userDir, "machines", strings.ToUpper(machine), "applications", "drivers", "second.yaml")).To(BeAnExistingFile())
+		})
+
+		DescribeTable("doesn't follow a link to a folder", func(link string) {
+			if runtime.GOOS == "windows" {
+				Skip("links need a privilege on Windows")
+			}
+			link = filepath.Join(userDir, strings.ReplaceAll(link, "THIS", machine))
+			target := filepath.Join(GinkgoT().TempDir(), "dotfiles")
+			Expect(os.Rename(link, target)).To(Succeed())
+			Expect(os.Symlink(target, link)).To(Succeed())
+
+			err := applyImport(settings, map[string]any{"configurations": map[string]any{"user": map[string]any{
+				"machines/" + machine + "/applications/drivers/second": second(),
+			}}}, true)
+			Expect(err).To(MatchError(ContainSubstring("import target is a symlink: " + link)))
+			Expect(walkRegularFiles(target, func(file string) { Expect(file).NotTo(ContainSubstring("second")) })).To(Succeed())
+
+			path := filepath.Join(GinkgoT().TempDir(), "export.yaml")
+			_, err = run("export", "--output", path)
+			Expect(err).To(MatchError(ContainSubstring("is a symbolic link")))
+			_, err = run("export", "--output", path, "--exclude", "machines")
+			Expect(err).NotTo(HaveOccurred())
+		},
+			Entry("for this machine", "machines/THIS"),
+			Entry("for all machines", "machines"),
+		)
+
+		It("refuses two folders for the same machine", func() {
+			before := files()
+			err := applyImport(settings, map[string]any{"configurations": map[string]any{"user": map[string]any{
+				"machines/Laptop/applications/drivers/second": second(),
+				"machines/laptop/applications/drivers/third":  second(),
+			}}}, true)
+			Expect(err).To(MatchError(ContainSubstring("Laptop and laptop are folders for the same machine")))
+			Expect(files()).To(Equal(before))
 		})
 
 		It("accepts the legacy files that a folder can hold", func() {
