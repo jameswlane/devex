@@ -147,7 +147,9 @@ var _ = Describe("The folder for a machine in the user configuration", func() {
 		write(userDir, otherDriver, app("displaylink", "for another machine")+"unknown: 1\n")
 		output, err := run("validate", "--strict", "--format", "json")
 		Expect(err).To(HaveOccurred())
-		Expect(output).To(ContainSubstring(filepath.ToSlash(filepath.Join("other-machine", "applications"))))
+		var result config.ValidationResult
+		Expect(json.Unmarshal([]byte(output), &result)).To(Succeed())
+		Expect(result.Diagnostics).To(ContainElement(HaveField("File", HavePrefix(filepath.Join(userDir, "machines", "other-machine", "applications")))))
 	})
 
 	Describe("export and import", func() {
