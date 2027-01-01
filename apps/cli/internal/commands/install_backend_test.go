@@ -112,6 +112,7 @@ var _ = Describe("Docker backend question (#1740)", func() {
 			ContainSubstring("n. Don't install Docker"),
 			ContainSubstring("Enter 1, 2 or n."),
 			ContainSubstring("Would install Windows Hypervisor Platform"),
+			ContainSubstring("makes Docker Desktop open each time you sign in"),
 			ContainSubstring("Save backends: {Docker: docker-vmm} to "),
 		))
 		Expect(strings.Count(out.String(), question)).To(Equal(2))
@@ -212,6 +213,7 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		configure("backends: {Docker: docker-vmm}\n")
 		viper.Set("dry-run", true)
 		Expect(run("", "Docker", "--format", "json")).To(Succeed())
-		Expect(out.String()).To(And(ContainSubstring(`"backend":"docker-vmm"`), ContainSubstring(`"dependencies":["Windows Hypervisor Platform"]`)))
+		Expect(out.String()).To(And(ContainSubstring(`"backend":"docker-vmm"`), ContainSubstring(`"dependencies":["Windows Hypervisor Platform"]`),
+			ContainSubstring(`"notes":["Docker's installer makes Docker Desktop open each time you sign in`)))
 	})
 })
