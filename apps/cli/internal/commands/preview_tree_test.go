@@ -32,7 +32,10 @@ var _ = Describe("Previewing changes to a folder", func() {
 
 	BeforeEach(func() {
 		dir = filepath.Join(GinkgoT().TempDir(), "config")
-		GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
+		temp := GinkgoT().TempDir()
+		for _, name := range []string{"TMPDIR", "TMP", "TEMP"} { // Windows uses TMP
+			GinkgoT().Setenv(name, temp)
+		}
 		out.Reset()
 		write("same.yaml", "same")
 		write("edit.yaml", "old")
