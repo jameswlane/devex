@@ -88,6 +88,29 @@ var _ = Describe("Channel download checks", func() {
 		Expect(checkChannelDownloads(ctx, config, downloads)).To(MatchError(context.Canceled))
 	}, Entry("gone", 410, 410, true), Entry("not found", 404, 404, true), Entry("HEAD answered with not found", 404, 206, false), Entry("HEAD forbidden", 403, 206, false), Entry("no HEAD", 405, 404, true), Entry("HEAD not implemented", 501, 410, true), Entry("temporary server failure", 503, 0, false))
 
+	DescribeTable("checks the files that verify the download", func(missing, message string) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == missing {
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		DeferCleanup(server.Close)
+		verification := sdk.ArtifactVerification{ChecksumURL: server.URL + "/SHA256SUMS", SignatureURL: server.URL + "/tool.sig"}
+		config := map[string]any{"url": server.URL + "/tool", "verification": map[string]any{
+			"checksum_url": verification.ChecksumURL, "signature_url": verification.SignatureURL,
+		}}
+		err := checkChannelDownloads(context.Background(), config, []sdk.PlannedDownload{{URL: server.URL + "/tool", Verification: verification}})
+		if message == "" {
+			Expect(err).NotTo(HaveOccurred())
+			return
+		}
+		Expect(err).To(MatchError(ContainSubstring(message)))
+	},
+		Entry("all there", "", ""),
+		Entry("checksum file", "/SHA256SUMS", "checksum file unavailable (HTTP 404 Not Found)"),
+		Entry("signature", "/tool.sig", "signature unavailable (HTTP 404 Not Found)"),
+	)
+
 	It("doesn't judge a URL that needs its credentials or query", func() {
 		server := httptest.NewServer(http.NotFoundHandler())
 		DeferCleanup(server.Close)
