@@ -3,6 +3,7 @@ module github.com/jameswlane/devex/packages/package-manager-curlpipe
 go 1.27.5
 
 require (
+	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1
 	github.com/onsi/ginkgo/v2 v2.41.1
 	github.com/onsi/gomega v1.47.7
@@ -12,7 +13,6 @@ require (
 
 require (
 	github.com/Masterminds/semver/v3 v3.5.0 // indirect
-	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-task/slim-sprig/v3 v3.0.0 // indirect

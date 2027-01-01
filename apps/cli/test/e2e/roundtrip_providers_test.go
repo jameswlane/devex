@@ -243,17 +243,20 @@ func (r *providerRun) install() {
 	// The shared parser accepts single-channel defaults.
 	apps, copies, backups, hooks, other := parseDryRun(strings.ReplaceAll(plan, "(official, default)", "(default)"))
 	Expect(append(copies, backups...)).To(BeEmpty(), "%s", plan)
-	var library, activation bool
+	var library, activation, signature bool
 	for _, line := range other {
 		switch {
 		case nativeMethod() == "apt" && !library && runtimeAction.MatchString(line):
 			library = true
 		case !activation && activationAction.MatchString(line):
 			activation = true
+		case !signature && changeCheckRe.MatchString(line):
+			signature = true
 		default:
 			Fail("unexpected dry-run action: " + line)
 		}
 	}
+	Expect(signature).To(BeTrue(), "the dry run must name the signature of mise's installer:\n%s", plan)
 	Expect(hooks).To(Equal([]string{"Post-install PATH: add " + rgDir + " to " + r.home + "/.bashrc"}))
 
 	By("matching the plan to the real install and checking provider files")

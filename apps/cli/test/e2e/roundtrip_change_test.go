@@ -92,6 +92,7 @@ var (
 	changeInstallRe     = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: .+\) \(scope: .+\)$`)
 	changeConfigureRe   = regexp.MustCompile(`^Would configure (\S+) via channel config \(channels: config \(default\)\) \(installs no package\)$`)
 	changeActivationRe  = regexp.MustCompile(`^Would append mise activation to (\S+)$`)
+	changeCheckRe       = regexp.MustCompile(`^Would check https://mise\.run against signature https://github\.com/jdx/mise/releases/latest/download/install\.sh\.sig from key [0-9A-F]{40}$`)
 	changeInstalledRe   = regexp.MustCompile(`^Already installed: (\S+)$`)
 	changeSwitchRe      = regexp.MustCompile(`^Would switch (\S+) from channel (\S+) to (\S+) \(would uninstall (\S+) channel first, then install via (\S+)\)$`)
 	changeUpdateRe      = regexp.MustCompile(`^Update (\S+) \(replacing DevEx's earlier copy\)$`)
@@ -194,6 +195,9 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 				removePackage(app)
 				next.Packages = append(next.Packages, changePackages[app])
 			}
+		} else if changeCheckRe.MatchString(line) {
+			Expect(s.Mise).To(BeFalse(), "the dry run checks mise's installer although mise is there")
+			Expect(strings.Count(dryRun, line)).To(Equal(1), "the dry run repeats a line")
 		} else if m := changeConfigureRe.FindStringSubmatch(line); m != nil {
 			next.Apps[m[1]] = "config"
 		} else if m := changeInstalledRe.FindStringSubmatch(line); m != nil {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path"
@@ -20,6 +21,10 @@ const pluginName = "package-manager-curlpipe"
 // targetOS defaults to runtime.GOOS; tests override it via SetTargetOS.
 var targetOS = runtime.GOOS
 
+// lockScriptForRead holds a read-only share lock on a downloaded script on
+// Windows; tests may replace it to verify lock-failure handling.
+var lockScriptForRead = lockScriptFile
+
 var installEnvNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // CurlpipeItem is the provider section of a curlpipe catalog install option.
@@ -27,6 +32,7 @@ type CurlpipeItem struct {
 	sdk.DownloadItemBase
 	URL             string                   `json:"url,omitempty" devex:"source=url,description=URL of the install script or release archive"`
 	Verification    sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
+	Latest          bool                     `json:"latest,omitempty" devex:"description=The URL always serves the vendor's newest release, so upgrade gets it again instead of treating signature_url as a pin"`
 	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=Executable the install provides; is-installed and upgrade look for it"`
 	Destination     string                   `json:"destination,omitempty" devex:"description=Absolute directory a release archive is installed into"`
 	ExtractPath     string                   `json:"extract_path,omitempty" devex:"description=Directory inside a release archive that holds what is installed"`
@@ -120,6 +126,7 @@ type resolvedCurlpipe struct {
 	userScope       bool
 	dryRun          bool
 	verification    sdk.ArtifactVerification
+	latest          bool
 	installedBinary string
 	destination     string
 	extractPath     string
@@ -159,9 +166,13 @@ func resolveInstallEnv(id string, env map[string]string) ([]string, error) {
 }
 
 // fixed reports whether the vendor or the catalog says which file the URL
-// serves, so an upgrade can tell whether that changed.
+// serves, so an upgrade can tell whether that changed. The signature of an item
+// that sets latest proves who made the newest file, not which release it is.
 func (r resolvedCurlpipe) fixed() bool {
-	return r.verification.ChecksumURL != "" || sdk.PinOf(r.url, r.verification).IsPinned()
+	if r.verification.ChecksumURL != "" {
+		return true
+	}
+	return !r.latest && sdk.PinOf(r.url, r.verification).IsPinned()
 }
 
 // installed reports whether the item is present: its installed_binary when it
@@ -191,6 +202,7 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 		userScope:       cc != nil && cc.Options.Scope == "user",
 		dryRun:          (cc != nil && cc.Options.DryRun) || settings.DryRun,
 		verification:    item.Verification,
+		latest:          item.Latest,
 		installedBinary: item.InstalledBinary,
 		destination:     item.Destination,
 		extractPath:     item.ExtractPath,
@@ -216,6 +228,9 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 		return res, err
 	}
 	res.verification = verification
+	if res.latest && res.verification.SHA256 != "" {
+		return res, fmt.Errorf("item %s sets both latest and verification.sha256; a fixed checksum can't match every new release, so remove one of them", res.id)
+	}
 	installEnv, err := resolveInstallEnv(res.id, item.InstallEnv)
 	if err != nil {
 		return res, err
@@ -317,6 +332,15 @@ func (p *CurlpipePlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandConte
 				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusAlreadyInstalled})
 				continue
 			}
+		} else if r.archive() {
+			installed, err := r.installed()
+			if err != nil {
+				return results, err
+			}
+			if !installed {
+				results = append(results, sdk.Result{Item: r.id, Status: sdk.StatusNotInstalled})
+				continue
+			}
 		}
 		result, err := p.installOne(ctx, cc, r)
 		if result.Status == sdk.StatusInstalled {
@@ -356,9 +380,23 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed}, err
 	}
 	if r.dryRun {
+		// DevEx asks for a dry run before it removes the version another channel
+		// installed, so this must refuse what the install would refuse.
+		fetch := sdk.FetchOptionsFrom(cc)
+		if fetch.Offline && (fetch.NoCache || !sdk.ArtifactAvailableOffline(ctx, r.verification)) {
+			err := fmt.Errorf("%s can't be installed offline: it needs a cached download that only verification.sha256 checks", r.id)
+			return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err
+		}
 		p.logger.Printf("[DRY RUN] Would install %s from: %s%s\n", r.id, r.url, r.envSuffix())
 		if r.verification.ChecksumURL != "" {
 			p.logger.Printf("[DRY RUN] Would check it against checksum file: %s\n", sdk.ShownURL(r.verification.ChecksumURL))
+		}
+		if r.verification.SignatureURL != "" {
+			if r.verification.Fingerprint != "" {
+				p.logger.Printf("[DRY RUN] Would verify signature from: %s (fingerprint %s)\n", sdk.ShownURL(r.verification.SignatureURL), r.verification.Fingerprint)
+			} else {
+				p.logger.Printf("[DRY RUN] Would verify signature from: %s\n", sdk.ShownURL(r.verification.SignatureURL))
+			}
 		}
 		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
 	}
@@ -449,19 +487,53 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	tempPath := tempFile.Name()
 	_ = tempFile.Close()
-	defer func() { _ = os.Remove(tempPath) }()
+	var scriptLock io.Closer
+	defer func() {
+		if scriptLock != nil {
+			_ = scriptLock.Close()
+		}
+		_ = os.Remove(tempPath)
+	}()
 
-	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+	// Only a SHA256 can be checked again once a cached copy is locked, so a
+	// script with another check is always downloaded, locked and then checked.
+	options := sdk.FetchOptionsFrom(cc)
+	if targetOS == "windows" && !options.Offline && (r.verification.SignatureURL != "" || r.verification.ChecksumURL != "") {
+		options.NoCache = true
+	}
+	downloaded := false
+	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, options, func(ctx context.Context, source, destination string) error {
 		if !p.IsAvailable() {
 			return fmt.Errorf("curl is not available on this system")
 		}
 		if err := downloadArtifact(ctx, source, destination); err != nil {
 			return fmt.Errorf("failed to download script from '%s': %w", source, err)
 		}
+		lock, err := lockScriptForRead(destination)
+		if err != nil {
+			return fmt.Errorf("failed to lock script before verification: %w", err)
+		}
+		scriptLock = lock
+		downloaded = true
 		return nil
 	})
 	if err != nil {
 		return verified, err
+	}
+	if !downloaded {
+		lock, err := lockScriptForRead(tempPath)
+		if err != nil {
+			return verified, fmt.Errorf("failed to lock cached script before verification: %w", err)
+		}
+		scriptLock = lock
+		if scriptLock != nil {
+			if _, err := sdk.VerifyArtifact(ctx, tempPath, sdk.ArtifactVerification{
+				Policy: "required",
+				SHA256: r.verification.SHA256,
+			}); err != nil {
+				return verified, fmt.Errorf("cached script verification failed after locking: %w", err)
+			}
+		}
 	}
 	fmt.Fprintf(os.Stderr, "Download verification: checksum=%t signature=%t (false means skipped)\n", verified.ChecksumVerified, verified.SignatureVerified)
 

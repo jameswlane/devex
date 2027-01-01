@@ -327,7 +327,10 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
 On Windows, `package-manager-curlpipe` runs vendor PowerShell install scripts.
 It downloads the script with Windows' built-in `curl.exe`, applies the same
 trusted-domain allowlist and checksum or signature verification used on Linux
-and macOS, saves the file with a `.ps1` extension, and runs:
+and macOS, saves the file with a `.ps1` extension, holds a read-only share lock
+(`FILE_SHARE_READ`) on that file from before verification until `powershell.exe`
+exits so another process cannot overwrite, delete, or rename it in between, and
+runs:
 
 ```powershell
 powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File <script>
@@ -366,7 +369,7 @@ Common workstation apps with native Windows options:
 
 | Application | Default channel | Scope | Notes |
 | --- | --- | --- | --- |
-| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; older installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` (`jdx.mise`, available via `--channel winget`) in winget's own folders even if the terminal opened before that install. |
+| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Verifies the PowerShell script against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig` using mise's built-in OpenPGP release key (`24853EC9F655CE80B48E6C3A8B81C9D17413A06D`) before running it. The verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases and installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. For up to an hour after a mise release, `mise.run` can still serve the previous script, which the new signature doesn't match. The script then doesn't run: try again later, or install with `--channel winget` (`jdx.mise`). `devex upgrade` re-runs the verified script to pick up new releases. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; earlier installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` in winget's own folders even if the terminal opened before that install. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
 | Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). Also sets `installed_ids: [Google.Chrome.EXE]` so a copy installed by Google's own installer counts as installed without being upgraded or removed by DevEx. |

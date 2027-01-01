@@ -78,6 +78,7 @@ status and config-show contracts remain unchanged.
             "installed_changes": {"$ref": "#/$defs/strings"},
             "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
             "checksum_files": {"$ref": "#/$defs/strings"},
+            "signatures": {"$ref": "#/$defs/strings"},
             "hooks": {"type": "array", "items": {"$ref": "#/$defs/hook_step"}}
           }
         }},
@@ -207,15 +208,16 @@ are not tracked by the current loader.
 ```
 
 `devex install --dry-run --format json` adds `roots`, `policy` and `digest`.
-Each `apps` entry may also include five optional fields: `already_installed`
+Each `apps` entry may also include six optional fields: `already_installed`
 (`true` when the application is already installed, in which case `effects` is
-`[]` and `changes`, `checksum_files` and `hooks` are omitted), `installed_changes` (a list of
+`[]` and `changes`, `checksum_files`, `signatures` and `hooks` are omitted), `installed_changes` (a list of
 strings describing pending `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` updates for
 an already-installed DevEx application, omitted when there are none; see
 [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)),
 `changes`, `checksum_files` (the addresses of the checksum files the downloads
 are checked against, without user name, query or fragment, omitted when there are
-none) and `hooks` (the ordered `pre_install` and `post_install` hook steps,
+none), `signatures` (the addresses of the signatures the downloads are checked
+against, shown the same way) and `hooks` (the ordered `pre_install` and `post_install` hook steps,
 omitted when there are none).
 When installing an application again would remove old startup lines from the
 DevEx block, `hooks` lists them as `post_install` steps with
@@ -236,10 +238,10 @@ install sets up the existing daemon and leaves its packages alone. If DevEx
 installed that Docker and its files or startup lines changed, the entry has
 `installed_changes` too.
 `plan_install` over MCP does not include `already_installed`,
-`installed_changes`, `changes`, `checksum_files` or `hooks`, and always reports unknown effects,
+`installed_changes`, `changes`, `checksum_files`, `signatures` or `hooks`, and always reports unknown effects,
 because it asks no plugin. `prepare_install` over MCP includes
 `already_installed` and `installed_changes` for already-installed DevEx
-applications and binds them in `digest`, while omitting `changes`, `checksum_files` and `hooks`.
+applications and binds them in `digest`, while omitting `changes`, `checksum_files`, `signatures` and `hooks`.
 `roots` are the selected applications whose install lifecycles (install
 steps, hooks, files) run; other planned dependencies are left to their package
 manager. `policy` is the effective execution policy. `digest` covers the
@@ -249,8 +251,8 @@ signing key, the effective command-security policy, and the content of the
 configuration-file and copy-hook sources the roots read (with which
 `requires_any` markers exist), plus `already_installed` and `installed_changes`
 for already-installed DevEx applications. The registry, key, security policy
-and file contents are hashed but not shown. `digest` does not cover `changes`
-and `checksum_files`, which depend on plugin probes, `hooks`, because it already covers the full
+and file contents are hashed but not shown. `digest` does not cover `changes`,
+`checksum_files` and `signatures`, which depend on plugin probes, `hooks`, because it already covers the full
 application definitions, or notices in `warnings` for applications removed from
 the configuration file's `applications:` list. When no names or categories are
 given, `warnings` includes those notices in `devex install --dry-run --format json`
