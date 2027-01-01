@@ -213,24 +213,30 @@ function Workspace() {
 		setReady(true);
 	}, []);
 
-	function update(next: Setup[], position = index) {
+	function update(next: Setup[], position = index, replaceAll = false) {
 		setSetups(next);
 		select(position);
-		if (warning) return;
+		if (warning && !replaceAll) return false;
 		try {
-			if (localStorage.getItem(storageKey) !== lastSave.current) {
+			if (
+				!replaceAll &&
+				localStorage.getItem(storageKey) !== lastSave.current
+			) {
 				warn(
 					"Another tab or an unreadable backup has different data. Back up your edits before reloading.",
 				);
-				return;
+				return false;
 			}
 			const data = snapshot(next);
 			localStorage.setItem(storageKey, data);
 			lastSave.current = data;
+			warn("");
+			return true;
 		} catch {
 			warn(
 				"Could not save to this browser. Back up your edits before leaving.",
 			);
+			return false;
 		}
 	}
 	function edit(changes: Partial<Setup>) {
@@ -591,14 +597,19 @@ function Workspace() {
 					<div className="confirm">
 						<p>
 							Replace all {setups.length} setups with {backup.length} from this
-							backup? Your current changes will be lost.
+							backup? This overwrites all setups saved in this browser,
+							including changes from other tabs.
 						</p>
 						<button
 							type="button"
 							onClick={() => {
-								update(backup, 0);
+								const saved = update(backup, 0, true);
 								search("");
-								notify("Backup loaded.");
+								notify(
+									saved
+										? "Backup restored and saved."
+										: "Backup loaded in memory only.",
+								);
 								close();
 							}}
 						>

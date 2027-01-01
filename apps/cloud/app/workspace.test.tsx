@@ -67,6 +67,8 @@ it("exports only the selected installs with the correct target platform", () => 
 it.each([
 	"{",
 	snapshot([]),
+	snapshot([{ ...examples[0], name: " Laptop " }]),
+	snapshot([{ ...examples[0], tags: ["work", "work"] }]),
 	snapshot([examples[0], examples[0]]),
 	JSON.stringify({ version: 2, setups: examples }),
 	JSON.stringify({
@@ -153,13 +155,22 @@ it("preserves a newer snapshot from another tab and keeps local edits available"
 	expect(localStorage.getItem(storageKey)).toBe(newer);
 	expect(screen.queryByRole("button", { name: "Remove tmux" })).toBeNull();
 });
-it("keeps unreadable local data intact", async () => {
+it("only replaces unreadable local data on a confirmed restore", async () => {
 	const user = userEvent.setup();
 	localStorage.setItem(storageKey, "invalid");
 	render(<Page />);
 	await user.click(button("Remove git"));
 	expect(screen.getByRole("alert").textContent).toMatch(/unavailable/);
 	expect(localStorage.getItem(storageKey)).toBe("invalid");
+	const backup = snapshot([examples[2]]);
+	fireEvent.change(screen.getByLabelText("Backup file"), {
+		target: { files: [{ text: async () => backup }] },
+	});
+	await user.click(
+		await screen.findByRole("button", { name: "Replace all setups" }),
+	);
+	expect(localStorage.getItem(storageKey)).toBe(backup);
+	expect(screen.queryByRole("alert")).toBeNull();
 });
 it("keeps the editor and theme switcher usable when storage is blocked", async () => {
 	const user = userEvent.setup();
@@ -171,5 +182,14 @@ it("keeps the editor and theme switcher usable when storage is blocked", async (
 	expect(document.documentElement.dataset.theme).toBe("dark");
 	await user.click(button("Remove git"));
 	expect(screen.getByRole("alert").textContent).toMatch(/Could not save/);
+	expect(localStorage.getItem(storageKey)).toBeNull();
+	const backup = snapshot([examples[2]]);
+	fireEvent.change(screen.getByLabelText("Backup file"), {
+		target: { files: [{ text: async () => backup }] },
+	});
+	await user.click(
+		await screen.findByRole("button", { name: "Replace all setups" }),
+	);
+	expect(screen.getByText("Backup loaded in memory only.")).toBeTruthy();
 	expect(localStorage.getItem(storageKey)).toBeNull();
 });

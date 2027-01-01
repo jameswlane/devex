@@ -83,11 +83,13 @@ function validSetup(value: unknown): value is Setup {
 	return (
 		Object.keys(value).length === 4 &&
 		typeof name === "string" &&
-		name.trim().length > 0 &&
+		name.length > 0 &&
+		name === name.trim() &&
 		name.length <= 60 &&
 		(platform === "ubuntu" || platform === "debian") &&
 		Array.isArray(tags) &&
 		tags.length <= 6 &&
+		new Set(tags).size === tags.length &&
 		tags.every((t) => typeof t === "string" && /^[\w-]{1,20}$/.test(t)) &&
 		Array.isArray(apps) &&
 		apps.length <= catalog.length &&

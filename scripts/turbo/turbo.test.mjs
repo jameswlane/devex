@@ -710,10 +710,13 @@ test("shared configuration changes route to relevant existing CI jobs", () => {
 	for (const event of ["push", "pull_request"])
 		assert.equal(workflow.on[event].paths, undefined, event);
 	for (const [file, jobs] of [
-		...common.map((file) => [file, ["cli", "sdk", "web", "registry", "docs"]]),
+		...common.map((file) => [
+			file,
+			["cli", "sdk", "web", "registry", "docs", "cloud"],
+		]),
 		["packages/turbo-go/turbo.json", ["cli", "sdk"]],
 		["packages/Taskfile.plugin.yml", ["cli", "sdk"]],
-		["packages/turbo-next/turbo.json", ["web", "registry", "docs"]],
+		["packages/turbo-next/turbo.json", ["web", "registry", "docs", "cloud"]],
 	]) {
 		for (const job of jobs)
 			assert.ok(matches(filters[job], file), `${file} must select ${job}`);
