@@ -117,6 +117,7 @@ DevEx selects package managers through plugins based on your platform and channe
 ### Windows
 - **winget** - Windows Package Manager
 - **chocolatey** (Chocolatey) - Alternative to winget; install Chocolatey CLI 2 or later yourself first
+- **scoop** (Scoop) - Installs for the current user from a normal terminal; install Scoop yourself first
 
 ### Cross-platform
 - **mise** - Language runtime manager

@@ -481,7 +481,13 @@ marked as `url` and checked too.
 Some downloads are built into a plugin and happen only in some cases: the mise
 installer when mise is missing on Linux and macOS (`https://mise.run`), Docker's own
 repository on Fedora and RHEL when Docker Engine is missing
-(`https://download.docker.com/`), GNOME extensions without a local `archive`
+(`https://download.docker.com/`), Scoop buckets added on `install` or
+`ensure-installed`, the already-present bucket a Scoop package comes from, and
+every present `http(s)` Scoop bucket on `update` and `upgrade` (explicit
+`plugins.package-manager-scoop.buckets[].url` values are checked through
+`x-devex-source: url`; a manifest's dependencies and download addresses,
+non-`http(s)` bucket remotes, and Scoop's own repository refreshed by
+`scoop update` are not covered), GNOME extensions without a local `archive`
 (`https://extensions.gnome.org/`) and Oh My Zsh
 (`https://github.com/ohmyzsh/ohmyzsh.git`). On Windows, the `mise` catalog entry
 downloads `https://mise.run/powershell` through `curlpipe` and verifies it
