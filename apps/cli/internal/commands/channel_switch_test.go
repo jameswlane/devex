@@ -407,6 +407,15 @@ esac
 			OldConfig: types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "winget"}}
 		Expect(plan.check(context.Background(), settings, true, nil)).To(MatchError(And(
 			ContainSubstring("set 'docker: winget' under channels"), ContainSubstring("--remove-docker-data"))))
+
+		By("looking again right before it is removed")
+		original := authorizeApplicationInstall
+		DeferCleanup(func() { authorizeApplicationInstall = original })
+		authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
+		run := channelSwitchRun{settings: settings}
+		err := run.removeAuthorizedChannels(context.Background(), &out, repo, []channelSwitchPlan{plan}, nil)
+		Expect(err).To(MatchError(ContainSubstring("kept Docker on channel winget")))
+		Expect(run.removed).To(BeEmpty())
 	})
 
 	It("redacts secrets from plugin settings and the recorded uninstall definition", func() {

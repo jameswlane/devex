@@ -350,6 +350,12 @@ var _ = Describe("Docker readiness", func() {
 		Expect(os.Mkdir(moved, 0o700)).To(Succeed())
 		Expect(Data()).To(Equal(moved))
 
+		By("reading the file that Docker Desktop before 4.35 has")
+		older := filepath.Join(filepath.Dir(store), "settings.json")
+		Expect(os.Rename(store, older)).To(Succeed())
+		Expect(Data()).To(Equal(moved))
+		Expect(os.Rename(older, store)).To(Succeed())
+
 		By("not taking a place it can't read for an empty one")
 		Expect(os.WriteFile(store, []byte("{"), 0o600)).To(Succeed())
 		Expect(Data()).To(ContainSubstring("can't read Docker Desktop's settings"))
