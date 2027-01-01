@@ -45,13 +45,10 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 	gone := missingDirs(a.Dirs, files, home)
 	// Asking PowerShell takes a moment, so only do it for lines it may hold.
 	current, old, profileErr := a.startupProfiles(ctx, home, gone)
-	if profileErr != nil {
-		report("", "", false, profileErr)
-	}
 	files = append(files, current...)
 	a.inspectLines(SelectedShell(ctx), files, report)
 	if profileErr != nil {
-		return nil // The directories may be in a profile.
+		return profileErr // The directories may be in a profile.
 	}
 	for _, dir := range missingDirs(gone, append(current, old...), home) {
 		for _, path := range selectedFiles(SelectedShell(ctx), home, current) {

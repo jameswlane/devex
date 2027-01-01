@@ -713,6 +713,10 @@ var _ = Describe("Config apply", func() {
 			}
 			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
 			Expect(strings.Count(out.String(), "PATH ~/tools/editor")).To(Equal(len(editions)))
+			queryErr = io.ErrUnexpectedEOF
+			DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) { return nil, queryErr }))
+			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring(unknown), ContainSubstring(queryErr.Error()), Not(ContainSubstring("PATH ~/tools/editor"))))
 		})
 		It("changes nothing and fails when a profile is blocked", func() {
 			editions[1].Blocked = "the Restricted execution policy blocks profiles"
