@@ -34,13 +34,13 @@ var _ = Describe("Windows itself", func() {
 
 	// A function wins over the command that has the same name.
 	const stub = `function Get-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, $FeatureName)
-	$state = @{ Ready = 'Enabled'; Waits = 'EnablePending' }[$FeatureName]
-	if (-not $state) { $state = 'Disabled' }
+	$state = @{ Ready = 'Enabled'; Waits = 'EnablePending' }[$FeatureName];
+	if (-not $state) { $state = 'Disabled' };
 	[pscustomobject]@{ State = $state }
 }
 function Enable-WindowsOptionalFeature { [CmdletBinding()] param([switch]$Online, [switch]$NoRestart, $FeatureName)
-	if (-not $Online -or -not $NoRestart) { throw 'this would ask for a restart' }
-	if ($FeatureName -eq 'Broken') { throw (New-Object Runtime.InteropServices.COMException 'The source files could not be found.', 0x800F081F) }
+	if (-not $Online -or -not $NoRestart) { throw 'this would ask for a restart' };
+	if ($FeatureName -eq 'Broken') { throw (New-Object Runtime.InteropServices.COMException 'The source files could not be found.', 0x800F081F) };
 	[Console]::Out.WriteLine($FeatureName);
 	[pscustomobject]@{ RestartNeeded = ($FeatureName -eq 'Restart') }
 }
