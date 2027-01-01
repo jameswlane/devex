@@ -3,3 +3,19 @@ platforms:
 themes: null
 settings: null
 taskbar: null
+# Windows optional features and capabilities, applied with
+# `devex plugin run system-setup features --apply` in a terminal opened with Run as
+# administrator (preview without --apply). Nothing changes unless you set this section in
+# %APPDATA%\DevEx\config\system\windows\config.yaml. true turns an item on and false turns
+# it off; anything not listed is left alone. services start now and with Windows. DevEx
+# never restarts Windows: it reports when a change needs a restart. Each apply records
+# what it changed for --restore.
+#
+# features:
+#   optional:
+#     VirtualMachinePlatform: true
+#   capabilities:
+#     OpenSSH.Server: true
+#   services:
+#     - sshd
+features: null
