@@ -66,7 +66,15 @@ func SaveStack(homeDir string, stack Stack) error {
 	return editConfig(UserConfigPath(homeDir), func(root *yaml.Node) error {
 		setStack(root, stack)
 		return nil
-	})
+	}, replaceConfig)
+}
+
+// ActiveConfigPath is the config file that the next run reads.
+func ActiveConfigPath(homeDir string) string {
+	if path := viper.ConfigFileUsed(); path != "" {
+		return path
+	}
+	return UserConfigPath(homeDir)
 }
 
 // ChoicesPath returns the file to save `channels:` and `stack:` choices in, and
@@ -74,10 +82,7 @@ func SaveStack(homeDir string, stack Stack) error {
 // writes only YAML, so for another format it is the user config.yaml, which a
 // run with that file doesn't read.
 func ChoicesPath(homeDir string) (path string, readNext bool) {
-	path = viper.ConfigFileUsed()
-	if path == "" {
-		return UserConfigPath(homeDir), true
-	}
+	path = ActiveConfigPath(homeDir)
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".yaml", ".yml":
 		return path, true
@@ -87,8 +92,8 @@ func ChoicesPath(homeDir string) (path string, readNext bool) {
 
 // SaveChoices writes stack, unless it is nil, and the selected channel of each
 // app to the config file at path, in one step.
-func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformApp) error {
-	if stack == nil && len(apps) == 0 {
+func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformApp, update ChoiceUpdate) error {
+	if stack == nil && len(apps) == 0 && len(update.Conflicts) == 0 {
 		return nil
 	}
 	if stack != nil {
@@ -102,6 +107,9 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 	}
 	defer release()
 	return editConfig(path, func(root *yaml.Node) error {
+		if err := update.addConflicts(root); err != nil {
+			return err
+		}
 		if stack != nil {
 			setStack(root, *stack)
 		}
@@ -109,7 +117,7 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 			return nil
 		}
 		return setChannels(root, path, apps)
-	})
+	}, update.commit(homeDir, path))
 }
 
 func setStack(root *yaml.Node, stack Stack) {
@@ -252,7 +260,7 @@ func copyNode(node *yaml.Node) *yaml.Node {
 // editConfig changes the config file at path, which it replaces in one step. It
 // doesn't take the configuration lock: init already holds it while it saves the
 // stack of a profile.
-func editConfig(path string, edit func(*yaml.Node) error) error {
+func editConfig(path string, edit func(*yaml.Node) error, commit func(string, []byte) error) error {
 	target, err := configTarget(path)
 	if err != nil {
 		return err
@@ -268,7 +276,7 @@ func editConfig(path string, edit func(*yaml.Node) error) error {
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
 	}
-	return replaceConfig(target, out)
+	return commit(target, out)
 }
 
 func encodeConfig(doc *yaml.Node) ([]byte, error) {

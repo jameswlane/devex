@@ -160,7 +160,9 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
     
     Review the confirmation summary (selected tools, channels, prerequisites, and Git settings) and confirm to start installation. On Windows, and on macOS when Docker or a container app is in the plan, the Confirmation screen checks installed applications, Docker Desktop prerequisites, and terminal requirements before you can confirm. The check stops after five minutes, and going back stops it at once. It lists refused applications with their error, deferred applications that need another terminal or wait for Docker, and says when every planned application is refused or deferred.
 
-    On the Confirmation screen, `↑`/`↓` also reaches dependencies under **Required by your selections** that are not already installed and offer more than one available channel. Press `c` on a highlighted default tool or dependency to switch its channel; setup recalculates the plan. Any switched dependency still in the plan is listed under **Also** with the config file that will be updated (the `--config` file in use, or `$DEVEX_CONFIG_DIR/config.yaml`). Setup saves those choices under `channels:` when installation starts and reports `Dependency channels saved to <path>` in the completion summary. Quitting, going back, or running `--dry-run` saves nothing.
+    On the Confirmation screen, `↑`/`↓` also reaches dependencies under **Required by your selections** that are not already installed and offer more than one available channel, and any rows under **Conflicts**. Press `c` on a highlighted default tool or dependency to switch its channel, or press `Space` or `c` on a conflict row to cycle through its options; setup recalculates the plan after each change and shows what each option changes. You must resolve every application conflict before you can start installation (`Enter` stays blocked until each one has a choice). File conflicts start with the last copy selected and are saved only if you change the choice.
+
+    Any changed stack, switched dependency channel, or conflict choice still in the plan is previewed with the config file that will be updated (`--config` when it is YAML, or `$DEVEX_CONFIG_DIR/config.yaml`). When installation starts, setup validates the result, backs up the config file (`devex undo` for `config.yaml`, or `<file>.bak-...` beside `--config`), saves `stack:`, `channels:`, and `conflict_choices:` together in one step, and reports `Backup: ...`, `Conflict choices saved to <path>`, `Stack saved to <path>`, and `Dependency channels saved to <path>` in the completion summary. Quitting, going back, or running `--dry-run` saves nothing. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
   </Step>
 </Steps>
 
@@ -290,7 +292,7 @@ and stops before installing if the shell is unsupported. It also applies
 `setup.oh_my_zsh` when enabled, the Git identity from `setup.git` (or
 `system/git.yaml`), and the aliases and settings in `system/git.yaml`. It does
 not apply DevEx's general `tool-shell` defaults (history settings, aliases). A
-failed app does not stop the Git step. Applications removed from the
+failed app does not stop the Git step. Automated setup (and custom `setup.yaml` installs) applies saved `conflict_choices:`, stops on unresolved application conflicts with the YAML to add, and warns while keeping the last copy for file conflicts (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Applications removed from the
 `applications:` list stay installed and are named at the end of
 `devex setup --non-interactive` and `devex setup --dry-run` (see
 [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).

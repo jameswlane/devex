@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 )
 
@@ -87,13 +88,18 @@ func validateImportCandidate(ctx context.Context, settings config.CrossPlatformS
 	if machine.Dir != "" {
 		own = append(own, machine.Dir)
 	}
-	if err := validateCandidateDirs(ctx, settings, own); err != nil {
+	candidate, err := validateCandidateDirs(ctx, settings, own)
+	if err != nil {
+		return err
+	}
+	// Only for this machine: another one has its own config.yaml and platform.
+	if err := agentapi.CheckConfiguredSelection(ctx, candidate); err != nil {
 		return err
 	}
 	// The import has files for these machines, so they must work there.
 	for _, folder := range machine.Others {
 		other := append(slices.Clone(dirs), filepath.Join(stagedUser, config.MachinesDirectory, folder))
-		if err := validateCandidateDirs(ctx, settings, other); err != nil {
+		if _, err := validateCandidateDirs(ctx, settings, other); err != nil {
 			return fmt.Errorf("machine %s: %w", folder, err)
 		}
 	}
@@ -122,17 +128,17 @@ func stageMachineFolders(ctx context.Context, settings config.CrossPlatformSetti
 	return nil
 }
 
-func validateCandidateDirs(ctx context.Context, settings config.CrossPlatformSettings, dirs []string) error {
+func validateCandidateDirs(ctx context.Context, settings config.CrossPlatformSettings, dirs []string) (config.CrossPlatformSettings, error) {
 	candidate, err := config.LoadConfigDirs(ctx, settings.HomeDir, dirs, config.FileApplicationLoader{})
 	if err != nil {
-		return err
+		return candidate, err
 	}
 	result, err := config.ValidateConfigDirs(ctx, candidate, dirs, false)
 	if err != nil {
-		return err
+		return candidate, err
 	}
 	if !result.Valid {
-		return fmt.Errorf("invalid imported configuration: %v", result.Diagnostics)
+		return candidate, fmt.Errorf("invalid imported configuration: %v", result.Diagnostics)
 	}
-	return nil
+	return candidate, nil
 }

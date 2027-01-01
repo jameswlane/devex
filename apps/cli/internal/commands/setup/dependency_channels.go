@@ -24,6 +24,9 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 			rows = append(rows, item)
 		}
 	}
+	for i, row := range m.selections.conflicts.rows {
+		rows = append(rows, planItem{group: planConflict, conflictIndex: i, app: types.CrossPlatformApp{Name: row.conflict.Title()}})
+	}
 	return rows
 }
 
@@ -79,6 +82,9 @@ func (m *SetupModel) refreshAt(row planItem) tea.Cmd {
 
 func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 	row := m.confirmationRow(m.installPlan())
+	if row.group == planConflict {
+		return m.cycleConflict(row)
+	}
 	if row.app.Name == "" {
 		return nil
 	}

@@ -83,6 +83,78 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 			settings:   config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{base, selected, dependency, app(extra)}},
 		}
 	})
+
+	Context("Confirmation conflicts (#179)", func() {
+		BeforeEach(func() {
+			model.settings.ApplicationOverrides[0].Conflicts = []string{agent}
+			key(tea.KeyDown)
+			key(tea.KeyDown)
+		})
+		It("blocks Enter, cycles both ways and saves only on installation", func() {
+			Expect(model.View().Content).To(SatisfyAll(ContainSubstring("Conflicts"), ContainSubstring("leave out "+agent), ContainSubstring("Cannot start")))
+			key(tea.KeyEnter)
+			Expect(model.step).To(Equal(StepConfirmation))
+			key(tea.KeySpace)
+			Expect(model.buildAppList()).To(ConsistOf(HaveField("Name", defaultApp)))
+			key('c')
+			Expect(model.buildAppList()).To(ConsistOf(HaveField("Name", agent), HaveField("Name", dep)))
+			Expect(path).NotTo(BeAnExistingFile())
+			model.installSelectedApps()
+			Expect(savedAtStart).To(ContainSubstring("leave_out: " + defaultApp))
+		})
+		It("saves a stack, dependency channel and resolution together", func() {
+			key('c')
+			key('c')
+			key(tea.KeyUp)
+			key('c')
+			model.selections.stackChanged = true
+			model.selections.stack.Default = []string{"official"}
+			model.installSelectedApps()
+			Expect(savedAtStart).To(SatisfyAll(ContainSubstring("stack:"), ContainSubstring(dep+": snap"), ContainSubstring("leave_out: "+defaultApp)))
+		})
+		It("drops a tentative choice on quit without writing", func() {
+			key('c')
+			key('q')
+			Expect(path).NotTo(BeAnExistingFile())
+			Expect(started).To(BeEmpty())
+		})
+		It("does not persist the file default unless changed", func() {
+			base := &model.settings.ApplicationOverrides[0]
+			base.Conflicts = nil
+			base.ConfigFiles = []types.ConfigFile{{Source: "one", Destination: "~/.sharedrc"}}
+			model.system.aiAgentApps[0].ConfigFiles = []types.ConfigFile{{Source: "two", Destination: "~/.sharedrc"}}
+			Expect(model.saveChoices(model.installPlan())).To(Succeed())
+			Expect(path).NotTo(BeAnExistingFile())
+			key('c')
+			model.installSelectedApps()
+			Expect(savedAtStart).To(ContainSubstring("keep: " + defaultApp))
+			Expect(started[len(started)-1].SelectedOption().ConfigFiles).To(BeEmpty())
+		})
+		It("saves the selected theme before the installer applies it, and plans with it", func() {
+			for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM"} {
+				GinkgoT().Setenv(name, "")
+			}
+			base := &model.settings.ApplicationOverrides[0]
+			base.Conflicts = nil
+			base.ConfigFiles = []types.ConfigFile{{Source: "one", Destination: "~/.sharedrc"}}
+			model.system.aiAgentApps[0].Themes = []types.Theme{{Name: "Day"}, {Name: "Night", Files: []types.ConfigFile{{Source: "two", Destination: "~/.sharedrc"}}}}
+			model.system.themes = []string{"Day", "Night"}
+			model.installPlan()
+			Expect(model.selections.conflicts.rows).To(BeEmpty())
+			model.selections.selectedTheme = 1
+			model.installPlan()
+			Expect(model.selections.conflicts.rows).To(HaveLen(1))
+			theme := ""
+			start := runAppInstallation
+			runAppInstallation = func(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, initialize func() error, prepare func([]types.CrossPlatformApp) error) error {
+				theme, _ = repo.Get("global_theme")
+				return start(ctx, apps, repo, settings, out, initialize, prepare)
+			}
+			model.installSelectedApps()
+			Expect(theme).To(Equal("Night"))
+		})
+	})
+
 	It("moves past defaults, ignores Space and follows a dependency across replans", func() {
 		key(tea.KeyDown)
 		Expect(model.cursor).To(Equal(1))

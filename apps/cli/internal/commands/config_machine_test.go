@@ -282,6 +282,27 @@ var _ = Describe("The folder for a machine in the user configuration", func() {
 			Entry("an invalid file for another machine", "user", "machines/laptop/applications/x/y", map[string]any{"description": "d"}, "machine laptop"),
 		)
 
+		It("checks what an install selects only for this machine", func() {
+			configFile := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+			write(filepath.Dir(configFile), "config.yaml", "applications: [gpu]\n")
+			viper.SetConfigFile(configFile)
+			Expect(viper.ReadInConfig()).To(Succeed())
+			write(userDir, "machines/"+machine+"/applications/drivers/gpu.yaml", app("gpu", "only here"))
+			pair := second()
+			pair["default"], pair["conflicts"] = true, []any{"driver"}
+			importTo := func(folder string) error {
+				return applyImport(settings, map[string]any{"configurations": map[string]any{"user": map[string]any{
+					"machines/" + folder + "/applications/tools/second": pair,
+				}}}, true)
+			}
+			Expect(importTo("laptop")).To(Succeed())
+
+			viper.Reset()
+			before := files()
+			Expect(importTo(machine)).To(MatchError(ContainSubstring("conflict")))
+			Expect(files()).To(Equal(before))
+		})
+
 		It("doesn't stop at a broken folder that the import doesn't touch", func() {
 			write(userDir, otherDriver, "name: [\n")
 			Expect(applyImport(settings, map[string]any{"configurations": map[string]any{"user": map[string]any{

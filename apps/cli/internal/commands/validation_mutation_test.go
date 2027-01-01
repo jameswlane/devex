@@ -87,7 +87,33 @@ var _ = Describe("Validation before mutation", func() {
 		Expect(result.Diagnostics).To(ContainElement(And(HaveField("File", path), HaveField("Category", config.CategoryInstallMethodUnknown))))
 	})
 
-	It("prints application conflicts in table output with file and field", func() {
+	It("validates a chosen pair and accepts the saved choice (#179)", func(ctx SpecContext) {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		path := filepath.Join(settings.HomeDir, "config.yaml")
+		viper.SetConfigFile(path)
+		const apps = `applications:
+  - name: first
+    conflicts: [second]
+    description: Test application
+    category: Utilities
+    install: [{provider: config, config_files: [{source: ~/first, destination: ~/.config/first}]}]
+  - name: second
+    description: Test application
+    category: Utilities
+    install: [{provider: config, config_files: [{source: ~/second, destination: ~/.config/second}]}]
+`
+		check := func(extra string) error {
+			Expect(os.WriteFile(path, []byte(apps+extra), 0o600)).To(Succeed())
+			Expect(viper.ReadInConfig()).To(Succeed())
+			var out bytes.Buffer
+			return validateConfigurationFiles(ctx, &out, settings, false, "json")
+		}
+		Expect(check("")).To(MatchError(ContainSubstring("validation failed")))
+		Expect(check("conflict_choices: [{keep: first, leave_out: second}]")).To(Succeed())
+		Expect(check("conflict_choices: [{keep: first}]")).To(HaveOccurred())
+	})
+	It("warns about coexisting definitions with file and field", func() {
 		appA := filepath.Join(settings.GetConfigDir(), "applications", "app-a.yaml")
 		appB := filepath.Join(settings.GetConfigDir(), "applications", "app-b.yaml")
 		Expect(os.MkdirAll(filepath.Dir(appA), 0750)).To(Succeed())
@@ -97,8 +123,9 @@ var _ = Describe("Validation before mutation", func() {
 		var out bytes.Buffer
 		err := validateConfigurationFiles(context.Background(), &out, settings, false, "table")
 
-		Expect(err).To(MatchError(ContainSubstring("validation failed")))
+		Expect(err).NotTo(HaveOccurred())
 		output := out.String()
+		Expect(output).To(ContainSubstring("Warning:"))
 		Expect(output).To(ContainSubstring(`application "app-a" conflicts with "app-b"`))
 		Expect(output).To(ContainSubstring(appA + ".conflicts[0]"))
 		Expect(output).NotTo(ContainSubstring("✅ No unknown install methods"))

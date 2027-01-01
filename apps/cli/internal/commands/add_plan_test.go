@@ -11,12 +11,15 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
@@ -30,6 +33,7 @@ var _ = Describe("Add dependency planning", func() {
 		}
 	}
 	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		home := GinkgoT().TempDir()
@@ -53,6 +57,67 @@ var _ = Describe("Add dependency planning", func() {
 		cmd.SetArgs(args)
 		return cmd.Execute()
 	}
+
+	It("cancels, then backs up the new definition and choice together (#179)", func() {
+		const editor = "text-editor"
+		old := installHasTerminal
+		DeferCleanup(func() { installHasTerminal = old })
+		installHasTerminal = func(*cobra.Command) bool { return true }
+		for _, key := range []string{"TERM", "CI", "GITHUB_ACTIONS", "GITLAB_CI"} {
+			GinkgoT().Setenv(key, "")
+		}
+		original := app("previous")
+		original.Conflicts = []string{editor}
+		file, err := applicationConfigPath(settings.GetConfigDir(), "applications", original.Category, original.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writeNewApplicationConfig(original, file)).To(Succeed())
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app(editor)}
+		path := channels.UserConfigPath(settings.HomeDir)
+		run := func(input string) error {
+			cmd := NewAddCmd(mocks.NewMockRepository(), settings)
+			cmd.SetIn(strings.NewReader(input))
+			cmd.SetArgs([]string{editor})
+			cmd.SetOut(&output)
+			cmd.SetErr(&diagnostics)
+			return cmd.Execute()
+		}
+		Expect(run("q\n")).To(MatchError(ContainSubstring("configuration unchanged")))
+		Expect(run("2\nn\n")).To(MatchError(ContainSubstring("configuration unchanged")))
+		Expect(path).NotTo(BeAnExistingFile())
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(1))
+		Expect(run("2\ny\n")).To(Succeed())
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(2))
+		Expect(path).To(BeAnExistingFile())
+		manager := undo.NewUndoManager(filepath.Dir(path))
+		op, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(op.Changes).To(HaveLen(2))
+		_, err = manager.UndoOperation(op.ID, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(path).NotTo(BeAnExistingFile())
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(1))
+	})
+
+	It("adds an application that has no part in a conflict or channel problem that was there before (#179)", func() {
+		first, second := app("first"), app("second")
+		first.Conflicts = []string{"second"}
+		for _, definition := range []types.CrossPlatformApp{first, second} {
+			file, err := applicationConfigPath(settings.GetConfigDir(), "applications", definition.Category, definition.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(writeNewApplicationConfig(definition, file)).To(Succeed())
+		}
+		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor"), app("reader")}
+		Expect(execute("editor", "--yes")).To(Succeed())
+		viper.Set("channels", map[string]string{"first": "nowhere"})
+		Expect(execute("reader", "--yes")).To(Succeed())
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(4))
+
+		rival := app("rival")
+		rival.Conflicts = []string{"editor"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, rival)
+		Expect(execute("rival", "--yes")).To(MatchError(SatisfyAll(ContainSubstring("conflicts with"), ContainSubstring("nowhere"))))
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(4))
+	})
 	It("requests the shared catalog before add command execution", func() {
 		Expect(requiresCatalog(NewAddCmd(mocks.NewMockRepository(), settings))).To(BeTrue())
 	})
@@ -122,7 +187,7 @@ var _ = Describe("Add dependency planning", func() {
 	It("rejects incompatible choices with an actionable resolution", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor", "other"), app("other")}
 		settings.ApplicationOverrides[1].Conflicts = []string{"editor"}
-		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("remove one application")))
+		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("leave_out")))
 		unchanged()
 	})
 	It("previews dependency additions in JSON without persisting dry runs", func() {
@@ -173,7 +238,7 @@ var _ = Describe("Add dependency planning", func() {
 		before, err := os.ReadFile(path)
 		Expect(err).NotTo(HaveOccurred())
 		settings.ApplicationOverrides = []types.CrossPlatformApp{app("editor")}
-		Expect(execute("editor", "--yes")).To(MatchError(ContainSubstring("conflicts")))
+		Expect(execute("editor", "--yes")).To(MatchError(SatisfyAll(ContainSubstring("conflicts"), ContainSubstring(path), ContainSubstring("leave_out"), Not(ContainSubstring("devex-add-validation-")))))
 		Expect(os.ReadFile(path)).To(Equal(before))
 	})
 	It("honors context cancellation without creating state", func() {

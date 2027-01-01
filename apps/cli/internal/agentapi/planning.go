@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -89,8 +90,10 @@ type PlanRequest struct {
 	Names      []string
 	Categories []string
 	Channel    string
-	// AppChannels overrides channels: for dependencies and sandbox prerequisites.
+	// AppChannels overrides channels: while evaluating answers to prompts.
 	AppChannels         map[string]string
+	Choices             []channels.ConflictChoice
+	Candidate           *channels.Candidate
 	RecordedChannel     func(types.CrossPlatformApp) string
 	Repo                types.Repository
 	RefuseChannelSwitch bool
@@ -129,6 +132,19 @@ func availablePlanChannels(app types.CrossPlatformApp) []PlanChannel {
 
 func planChannelPreferences(r PlanRequest) channels.Preferences {
 	prefs := channels.PreferencesFromViper()
+	if r.Candidate != nil {
+		// --channel and DEVEX_CHANNEL still apply to the saved file.
+		runChannel := prefs.Channel
+		prefs = r.Candidate.Preferences
+		prefs.Channel = runChannel
+	}
+	prefs.AppChannels = maps.Clone(prefs.AppChannels)
+	if len(r.AppChannels) > 0 && prefs.AppChannels == nil {
+		prefs.AppChannels = map[string]string{}
+	}
+	for name, ch := range r.AppChannels {
+		prefs.AppChannels[normalizeInstallLookup(name)] = ch
+	}
 	if ch := strings.TrimSpace(r.Channel); ch != "" {
 		prefs.Channel = ch
 	}
@@ -201,33 +217,28 @@ func filterHeadlessApplications(apps []types.CrossPlatformApp) ([]types.CrossPla
 	return filtered, warnings
 }
 
-// SelectApplicationsWithWarnings is the shared CLI install execution and
+// selectExpanded is the shared CLI install execution and
 // planning selection policy: the requested applications filtered for the
 // current OS and desktop environment, plus the sandbox prerequisites declared
 // by the remaining applications and the missing catalog dependencies.
-func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) (SelectionResult, error) {
+func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest, omit map[string]bool) (SelectionResult, error) {
 	apps, s, osWarnings, err := selectRequestedApplications(ctx, s, r, skipUnsupported)
 	if err != nil {
 		return SelectionResult{Settings: s}, err
 	}
 	filtered, headlessWarnings := filterHeadlessApplications(apps)
+	if len(omit) > 0 {
+		filtered = slices.DeleteFunc(filtered, func(app types.CrossPlatformApp) bool { return omit[normalizeInstallLookup(app.Name)] })
+	}
 	// Dependencies expand first, so an agent installed as a dependency also
 	// gets its sandbox prerequisites. Both expansions skip graphical apps on
 	// headless Linux hosts before resolving or visiting them.
 	prereqPrefs := r.dependencyPreferences()
-	var prereqWarnings []string
-	appendPrereqWarnings := func(warnings []string) {
-		for _, warning := range warnings {
-			if !slices.Contains(prereqWarnings, warning) {
-				prereqWarnings = append(prereqWarnings, warning)
-			}
-		}
-	}
 	withDependencies, depWarnings, err := expandDependencies(ctx, filtered, s, prereqPrefs, r.Repo)
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
-	appendPrereqWarnings(depWarnings)
+	prereqWarnings := depWarnings
 	// Prerequisites go first; order everything after its dependencies and
 	// sandbox prerequisites again, adding what the added apps need, until
 	// nothing new is added. Each round only grows the list, so it ends.
@@ -237,30 +248,19 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		if err != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}
-		appendPrereqWarnings(skipped)
+		prereqWarnings = append(prereqWarnings, skipped...)
 		ordered, skippedDeps, err := expandDependencies(ctx, withPrerequisites, s, prereqPrefs, r.Repo)
 		if err != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}
-		appendPrereqWarnings(skippedDeps)
+		prereqWarnings = append(prereqWarnings, skippedDeps...)
 		grew := len(ordered) > len(expanded)
 		expanded = ordered
 		if !grew {
 			break
 		}
 	}
-	if r.RefuseChannelSwitch && r.Repo != nil {
-		if switchErr := channels.CheckRefusedChannelSwitches(r.Repo, expanded); switchErr != nil {
-			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: switchErr.Error(), cause: switchErr}
-		}
-	}
-	warnings := make([]string, 0, len(osWarnings)+len(headlessWarnings)+len(prereqWarnings))
-	for _, warning := range slices.Concat(osWarnings, headlessWarnings, prereqWarnings) {
-		// An application can be asked for and needed by another one.
-		if !slices.Contains(warnings, warning) {
-			warnings = append(warnings, warning)
-		}
-	}
+	warnings := uniqueWarnings(osWarnings, headlessWarnings, prereqWarnings)
 	requested := make(map[string]bool, len(filtered))
 	for _, app := range filtered {
 		requested[normalizeInstallLookup(app.Name)] = true
@@ -274,6 +274,16 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		Warnings:  warnings,
 		requested: requested,
 	}, nil
+}
+
+func uniqueWarnings(groups ...[]string) []string {
+	warnings := []string{}
+	for _, warning := range slices.Concat(groups...) {
+		if !slices.Contains(warnings, warning) {
+			warnings = append(warnings, warning)
+		}
+	}
+	return warnings
 }
 
 // stackNotes says, for every app in the plan, when the stack's provider for

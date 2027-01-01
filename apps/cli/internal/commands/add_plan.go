@@ -149,6 +149,7 @@ func validatePlan(ctx context.Context, settings config.CrossPlatformSettings, co
 		return err
 	}
 	defer os.RemoveAll(staged)
+	sources := map[string]string{}
 	for i, app := range append(append([]types.CrossPlatformApp{}, configured...), plan...) {
 		path, err := applicationConfigPath(staged, "applications", app.Category, app.Name)
 		if err != nil {
@@ -156,7 +157,9 @@ func validatePlan(ctx context.Context, settings config.CrossPlatformSettings, co
 		}
 		// Configured files can have any name, so two applications whose names
 		// give the same path may both be there already.
+		realPath := strings.Replace(path, staged, settings.GetConfigDir(), 1)
 		path = filepath.Join(filepath.Dir(path), fmt.Sprintf("%04d-%s", i, filepath.Base(path)))
+		sources[path] = realPath
 		if err := writeNewApplicationConfig(app, path); err != nil {
 			return err
 		}
@@ -180,6 +183,9 @@ func validatePlan(ctx context.Context, settings config.CrossPlatformSettings, co
 		var messages []string
 		for _, diagnostic := range result.Diagnostics {
 			if diagnostic.Severity == config.SeverityError {
+				if source, ok := sources[diagnostic.File]; ok {
+					diagnostic.File = source
+				}
 				messages = append(messages, fmt.Sprintf("%s: %s: %s", diagnostic.File, diagnostic.Field, diagnostic.Message))
 			}
 		}

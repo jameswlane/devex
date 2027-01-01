@@ -236,7 +236,13 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		if path, ok := sources[strings.ToLower(e.File)]; ok {
 			e.File = path
 		}
-		result.Add(fromValidationError(SeverityError, category, e))
+		severity := SeverityError
+		// Coexisting definitions are valid. Only the expanded selection can
+		// decide whether both applications (and packages) will be installed.
+		if category == CategoryApplicationConflict {
+			severity = SeverityWarning
+		}
+		result.Add(fromValidationError(severity, category, e))
 	}
 	for _, d := range uncheckedProviders(configured, sources, strict) {
 		result.Add(d)

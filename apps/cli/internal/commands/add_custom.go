@@ -575,6 +575,10 @@ func runAddCustom(cmd *cobra.Command, args []string, settings config.CrossPlatfo
 		}
 		fmt.Fprintf(out, "Configuration preview: %s custom application %s in %s\n---\n%s---\n", verb, app.Name, plan.Path, preview)
 	}
+	addition := addition{settings: settings, definitions: []types.CrossPlatformApp{plan.App}, replace: plan.Replaces}
+	if ok, err := addition.resolve(cmd, opts); !ok {
+		return err
+	}
 	if !opts.DryRun && !opts.Yes {
 		if !interactive {
 			return fmt.Errorf("confirmation required; review with --dry-run, then use --yes to %s the custom application", verb)
@@ -584,14 +588,14 @@ func runAddCustom(cmd *cobra.Command, args []string, settings config.CrossPlatfo
 			return err
 		}
 		if !ok {
-			return fmt.Errorf("addition cancelled; configuration unchanged")
+			return errAdditionCancelled
 		}
 	}
 	if err := cmd.Context().Err(); err != nil {
 		return err
 	}
 	if !opts.DryRun {
-		if err := saveApplications(settings, []types.CrossPlatformApp{plan.App}, plan.Replaces); err != nil {
+		if err := addition.save(cmd); err != nil {
 			return err
 		}
 	}

@@ -36,6 +36,11 @@ func (m *SetupModel) resolvePlanItem(app types.CrossPlatformApp, group planGroup
 	}
 	if resolved.Name == "" {
 		prefs := channels.PreferencesFromViper()
+		if m.selections.preferences != nil {
+			runChannel := prefs.Channel
+			prefs = *m.selections.preferences
+			prefs.Channel = runChannel
+		}
 		if !m.isChosen(app) {
 			prefs = prefs.WithoutExplicitChannel()
 		}
@@ -126,7 +131,7 @@ func joinPlanChannelErrors(plan []planItem) error {
 }
 
 func (m *SetupModel) validatePlanChannels() error {
-	return joinPlanChannelErrors(m.installPlan())
+	return errors.Join(joinPlanChannelErrors(m.installPlan()), m.selections.conflicts.err)
 }
 
 // cycleAppChannel switches the highlighted application to its next available
