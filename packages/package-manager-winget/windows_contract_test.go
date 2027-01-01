@@ -710,6 +710,15 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(output).To(ContainSubstring(`%TEMP%\dd_*.log`))
 			Expect(output + string(diagnostics)).NotTo(Or(ContainSubstring("debug line"), ContainSubstring("System.Threading")))
 		}, Entry("after a change", uint32(0)), Entry("after a failure", uint32(9191)))
+		It("does not take a missing vswhere.exe for a removed product", func() {
+			_, err := run(sdk.CommandUninstall)
+			Expect(err).To(MatchError(And(ContainSubstring("cannot tell whether"), ContainSubstring("vswhere.exe is missing"))))
+			Expect(calls()).To(BeEmpty())
+			Expect(os.Remove(filepath.Join(dir, "setup.exe"))).To(Succeed())
+			resp, err := run(sdk.CommandUninstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusNotInstalled))
+		})
 		It("reports a cancelled uninstall without pretending the instance is gone", func() {
 			before(inventory(complete), 0)
 			script(remove, 1602, "", "")

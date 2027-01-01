@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -70,6 +71,9 @@ func (s studioState) removalPlan(name string) (studioPlan, error) {
 			paths = append(paths, in.Path)
 		}
 		return studioPlan{}, fmt.Errorf("cannot choose which %s instance to uninstall: %s", name, strings.Join(paths, ", "))
+	}
+	if s.unknown {
+		return studioPlan{}, fmt.Errorf("cannot tell whether %s is installed: vswhere.exe is missing from %s. Uninstall it in Visual Studio Installer", name, filepath.Dir(s.installer))
 	}
 	if s.current == nil {
 		return studioPlan{removal: true}, nil

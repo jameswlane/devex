@@ -314,6 +314,10 @@ func Suggest(technologies []Technology, catalog []types.CrossPlatformApp, config
 		if !ok {
 			continue
 		}
+		// Visual Studio has CMake, but not make.
+		if technology.Name == "Make" && app.SelectedOption().IsVisualStudio() {
+			continue
+		}
 		key := strings.ToLower(app.Name)
 		suggestion := byApp[key]
 		if suggestion == nil {
