@@ -1,0 +1,48 @@
+{
+	"name": "@devex/package-manager-vendor",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Vendor download plugin for DevEx CLI",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-package-manager-vendor .",
+		"dev": "node ../../scripts/turbo/go-task.mjs dev-build devex-plugin-package-manager-vendor .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"vendor",
+		"macos",
+		"windows",
+		"package-manager"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/package-manager-vendor"
+	},
+	"devex": {
+		"plugin": {
+			"type": "package-manager",
+			"platforms": [
+				"macos",
+				"windows"
+			],
+			"dependencies": [],
+			"priority": 10,
+			"supports": {
+				"install": true,
+				"remove": true,
+				"update": false,
+				"upgrade": true,
+				"search": false,
+				"list": false
+			}
+		}
+	}
+}
