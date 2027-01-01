@@ -218,7 +218,7 @@ Copy the `O=` (organization) value from the subject line.
 | Code | Result |
 | --- | --- |
 | `0` | Success. DevEx checks that the application appeared in **Installed apps** (on install) or disappeared (on uninstall). |
-| `1641`, `3010` | Restart initiated or required. Counts as success (`installed`, `upgraded`, or `removed`), prints `Restart Windows to finish with <app>. DevEx does not restart it for you.`, and sets `{"restart_required":true}` in result data. DevEx does not restart Windows. |
+| `1641`, `3010` | Restart initiated or required. Counts as success (`installed`, `upgraded`, or `removed`), prints `Notice: Restart Windows to finish with <app>. DevEx does not restart it for you.`, and sets `{"restart_required":true}` in result data. DevEx does not restart Windows. |
 | `1602` | Installer canceled. Failure. |
 | `1603` | Failure. With `scope: user`, DevEx adds that the installer may only install for every user, which needs `scope: system`. |
 | `1223` | Windows UAC prompt declined. Authorization denied failure; nothing changed. |
