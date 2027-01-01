@@ -52,6 +52,9 @@ func (w windowsOS) find(_ context.Context, item VendorItem) (*installation, erro
 		if found != nil && found.product.scope != entry.scope {
 			return nil, fmt.Errorf("%s is installed twice, for this account and for all users; remove one in Settings > Apps > Installed apps", item.Product)
 		}
+		if found != nil && !strings.EqualFold(found.product.key, entry.key) {
+			return nil, fmt.Errorf("%s names more than one application in the Installed apps list: %s and %s; set product to the one that is meant", item.Product, found.product.key, entry.key)
+		}
 		found = &installation{version: entry.version, product: entry}
 	}
 	return found, nil
@@ -156,7 +159,7 @@ func msiexec() string { return systemDirectory() + `\msiexec.exe` }
 
 func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	arguments := item.InstallArgs
-	if file.replaces && len(item.UpgradeArgs) > 0 {
+	if file.replaces != nil && item.UpgradeArgs != nil {
 		arguments = item.UpgradeArgs
 	}
 	if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
@@ -171,9 +174,9 @@ func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact,
 		} else {
 			args = append(args, "ALLUSERS=2", "MSIINSTALLPERUSER=1")
 		}
-		return w.run(ctx, item, scope, msiexec(), append(args, arguments...))
+		return w.run(ctx, item, scope, msiexec(), append(args, arguments...), nil)
 	}
-	return w.run(ctx, item, scope, file.path, arguments)
+	return w.run(ctx, item, scope, file.path, arguments, nil)
 }
 
 func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) (restart bool, err error) {
@@ -182,7 +185,7 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 		if !productCode.MatchString(entry.key) {
 			return false, fmt.Errorf("%s has no valid product code; remove it in Settings > Apps > Installed apps", item.Product)
 		}
-		return w.run(ctx, item, scope, msiexec(), append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...))
+		return w.run(ctx, item, scope, msiexec(), append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...), nil)
 	}
 	command, quiet := entry.quietUninstall, true
 	if command == "" {
@@ -195,6 +198,9 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 	if !ok || !quiet {
 		return false, fmt.Errorf("%s has no uninstall command that runs without a window; remove it in Settings > Apps > Installed apps", item.Product)
 	}
+	if slices.ContainsFunc(args, acceptsTerms.MatchString) {
+		return false, fmt.Errorf("the uninstall command of %s accepts its vendor's terms, and DevEx never does that for you; remove it in Settings > Apps > Installed apps", item.Product)
+	}
 	// The list can name any program, and this one can get administrator rights.
 	var signed signature
 	if err := w.script(ctx, signatureScript, map[string]any{"path": name, "msi": false}, &signed); err != nil {
@@ -203,7 +209,7 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 	if problem := signed.problem(item.Publisher); problem != "" {
 		return false, fmt.Errorf("nothing was removed: the uninstaller %s %s; remove %s in Settings > Apps > Installed apps", name, problem, item.Product)
 	}
-	return w.run(ctx, item, scope, name, args)
+	return w.run(ctx, item, scope, name, args, signed.Certificate)
 }
 
 // productCode names an application in Windows Installer.
@@ -241,8 +247,19 @@ func splitUninstall(command string) (name string, args []string, ok bool) {
 
 // elevatedScript starts one program with administrator rights. Windows shows
 // its own prompt, which names the program and who signed it. Start-Process
-// would turn a declined prompt into an error without its code.
+// would turn a declined prompt into an error without its code. With a
+// certificate, nobody can change the program between the check of who signed it
+// and its start. It is free afterwards, because an uninstaller removes itself.
 const elevatedScript = `
+$lock = $null
+if ($request.certificate) {
+	$lock = [IO.File]::Open([string]$request.name, 'Open', 'Read', 'Read')
+	$signature = Get-AuthenticodeSignature -LiteralPath $request.name
+	if ($signature.Status -ne 'Valid' -or [Convert]::ToBase64String($signature.SignerCertificate.RawData) -ne $request.certificate) {
+		Send @{ changed = $true }
+		return
+	}
+}
 $start = New-Object Diagnostics.ProcessStartInfo $request.name, ([string]$request.arguments)
 $start.UseShellExecute = $true
 $start.Verb = 'runas'
@@ -256,6 +273,8 @@ try {
 		return
 	}
 	throw
+} finally {
+	if ($lock) { $lock.Dispose() }
 }
 $null = $process.Handle
 $process.WaitForExit()
@@ -271,21 +290,29 @@ const (
 )
 
 // run runs the vendor's installer or uninstaller. It asks for administrator
-// rights for that program only.
-func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.OperationScope, name string, args []string) (restart bool, err error) {
+// rights for that program only. With a certificate, a program that gets those
+// rights must still be signed with it when it starts.
+func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.OperationScope, name string, args []string, certificate []byte) (restart bool, err error) {
 	code := 0
-	if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
-		fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s. Once you agree, stopping DevEx doesn't stop it.\n", item.name())
+	elevated := sdk.NewPrivilegeResolver().Elevated
+	if scope == sdk.ScopeSystem && (!elevated || certificate != nil) {
+		if !elevated {
+			fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s. Once you agree, stopping DevEx doesn't stop it.\n", item.name())
+		}
 		var result struct {
 			Code     int  `json:"code"`
 			Declined bool `json:"declined"`
+			Changed  bool `json:"changed"`
 		}
-		if err := w.script(ctx, elevatedScript, map[string]string{"name": name, "arguments": commandLine(args)}, &result); err != nil {
+		if err := w.script(ctx, elevatedScript, map[string]any{"name": name, "arguments": commandLine(args), "certificate": certificate}, &result); err != nil {
 			if ctx.Err() != nil {
 				// Without administrator rights DevEx can't stop it.
-				return false, fmt.Errorf("stopped waiting, but the installer for %s can still be running: %w", item.name(), err)
+				return false, fmt.Errorf("%w: %w", errStillRunning, err)
 			}
 			return false, fmt.Errorf("start %s: %w", name, err)
+		}
+		if result.Changed {
+			return false, fmt.Errorf("another program changed %s after DevEx checked who signed it, so it did not run", name)
 		}
 		if result.Declined {
 			return false, sdk.NewAuthorizationDeniedError("the Windows prompt for administrator rights was declined, so nothing was changed", 1223, nil)

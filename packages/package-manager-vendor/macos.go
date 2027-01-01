@@ -56,13 +56,14 @@ func (m macOS) find(ctx context.Context, item VendorItem) (*installation, error)
 	}
 	found := &installation{version: bundleVersion(ctx, path)}
 	for _, caskroom := range m.caskrooms {
-		// Homebrew moves the application and leaves a link to it.
-		links, _ := filepath.Glob(filepath.Join(caskroom, "*", "*", item.App))
-		if len(links) > 0 {
-			found.manager = "Homebrew"
-			cask, _ := filepath.Rel(caskroom, links[0])
-			cask, _, _ = strings.Cut(filepath.ToSlash(cask), "/")
-			found.removal = "brew uninstall --cask " + cask
+		// Homebrew moves the application and leaves a link to it. The name isn't
+		// part of the pattern, because it can hold characters like [.
+		links, _ := filepath.Glob(filepath.Join(caskroom, "*", "*", "*.app"))
+		for _, link := range links {
+			if strings.EqualFold(filepath.Base(link), item.App) {
+				found.manager = "Homebrew"
+				found.removal = "brew uninstall --cask " + filepath.Base(filepath.Dir(filepath.Dir(link)))
+			}
 		}
 	}
 	return found, nil
@@ -190,7 +191,8 @@ func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string)
 		return nil, err
 	}
 	// RunQuery gives hdiutil no input, so an image that asks to accept a
-	// license stops here instead of being accepted.
+	// license stops here instead of being accepted. Its own check of the image
+	// takes minutes; the signature check below covers what gets installed.
 	detach := func() {
 		ctx := context.WithoutCancel(ctx)
 		if _, _, err := sdk.RunQuery(ctx, "hdiutil", "detach", mount); err != nil {
@@ -199,8 +201,11 @@ func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string)
 			}
 		}
 	}
-	if _, _, err := sdk.RunQuery(ctx, "hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, file); err != nil {
+	if _, _, err := sdk.RunQuery(ctx, "hdiutil", "attach", "-noverify", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, file); err != nil {
 		detach() // a canceled hdiutil can have opened the image already
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("open the disk image for %s (DevEx never accepts a license in one): %w", item.name(), err)
 	}
 	opened := &artifact{path: filepath.Join(mount, item.App), close: detach}
@@ -286,20 +291,34 @@ func pkgVersion(ctx context.Context, file, id string) (string, error) {
 // administrator runs this on a disk image that the user opened.
 const replaceApp = `set -eu
 PATH=$1; shift
-new=$1 app=$2 requirement=$3 replaces=$4
+new=$1 app=$2 requirement=$3 replaces=$4 version=$5
 stage=$(mktemp -d "$(dirname "$app")/.devex.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 copy="$stage/$(basename "$app")"
 ditto "$new" "$copy"
+if [ "$(id -u)" = 0 ]; then
+	# The image names an account of the vendor's own computer.
+	owner=root:admin
+	if [ -e "$app" ]; then owner=$(stat -f %u:%g "$app"); fi
+	chown -RP "$owner" "$copy"
+fi
 codesign --verify --deep --strict -R "$requirement" "$copy"
 trap '' HUP INT TERM
 if [ -e "$app" ] && [ "$replaces" != yes ]; then
 	echo "$app appeared during the install, so DevEx changed nothing" >&2
 	exit 1
 fi
+if [ "$replaces" = yes ] && [ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist" 2>/dev/null || :)" != "$version" ]; then
+	echo "$app changed during the install, so DevEx left it alone" >&2
+	exit 1
+fi
 if [ -e "$app" ]; then mv "$app" "$stage/old"; fi
-if [ ! -e "$app" ] && mv "$copy" "$app"; then exit 0; fi
+if [ ! -e "$app" ] && mv "$copy" "$app"; then
+	# When another program put a folder there just now, mv moved ours into it.
+	[ -e "$app/$(basename "$app")" ] || exit 0
+	rm -rf "$app/$(basename "$app")"
+fi
 if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
 	trap - EXIT
 	echo "The previous version is in $stage/old" >&2
@@ -339,11 +358,11 @@ func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, sco
 		kind, digest, _ := strings.Cut(file.checksum, ":")
 		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher)
 	}
-	replaces := "no"
-	if file.replaces {
-		replaces = "yes"
+	replaces, version := "no", ""
+	if file.replaces != nil {
+		replaces, version = "yes", file.replaces.version
 	}
-	return false, m.changeApp(ctx, item, scope, replaceApp, file.path, m.appPath(item), notarizedBy(item.Publisher), replaces)
+	return false, m.changeApp(ctx, item, scope, replaceApp, file.path, m.appPath(item), notarizedBy(item.Publisher), replaces, version)
 }
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {
@@ -371,7 +390,11 @@ func run(ctx context.Context, scope sdk.OperationScope, name string, args ...str
 		return ctx.Err()
 	}
 	if err != nil {
-		return sdk.QueryError(filepath.Base(name), stderr.String()+"\n"+stdout.String(), err)
+		reason := strings.TrimSpace(stderr.String())
+		if strings.Contains(err.Error(), reason) {
+			reason = "" // macOS reports it in both places
+		}
+		return sdk.QueryError(filepath.Base(name), reason+"\n"+stdout.String(), err)
 	}
 	return nil
 }

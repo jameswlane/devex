@@ -27,6 +27,10 @@ const macOSAuthorizationScript = `on run argv
 	end try
 end run`
 
+// macOSNoInteraction is errAuthorizationInteractionNotAllowed in Apple's
+// Authorization.h.
+const macOSNoInteraction = -60007
+
 type macOSAuthorizationResult struct {
 	status int
 	output string
@@ -89,15 +93,22 @@ func (a macOSAuthorizationAdapter) Run(ctx context.Context, plan ExecutionPlan, 
 		}
 		return nil
 	}
-	if err := writeMacOSAuthorizationOutput(streams.Stderr, result.output); err != nil {
-		return fmt.Errorf("forward authorized command stderr: %w", err)
+	if result.status != macOSNoInteraction {
+		if err := writeMacOSAuthorizationOutput(streams.Stderr, result.output); err != nil {
+			return fmt.Errorf("forward authorized command stderr: %w", err)
+		}
 	}
+	result.output = strings.TrimSpace(result.output)
 	if isMacOSAuthorizationDenial(result.status) {
 		cause := errors.New(result.output)
 		if result.output == "" {
 			cause = fmt.Errorf("AppleScript authorization error %d", result.status)
 		}
 		return NewAuthorizationDeniedError("macOS administrator authorization was denied or canceled; rerun and approve the prompt", result.status, cause)
+	}
+	if result.status == macOSNoInteraction {
+		// AppleScript says that the password was wrong, but nothing asked for one.
+		return NewAuthorizationRequiredError("macOS can't ask for an administrator in this session, such as one over ssh; run the command in Terminal on the Mac itself", nil)
 	}
 	if result.status > 0 {
 		return &macOSAuthorizedCommandError{status: result.status, message: result.output}
