@@ -22,4 +22,5 @@ install:
           components: [main]
           arch: [amd64, arm64]
           key_url: https://repo.cider.sh/APT-GPG-KEY
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
           key_fingerprint: A0CD6B993438E22634450CDD2A236C3F42A61682

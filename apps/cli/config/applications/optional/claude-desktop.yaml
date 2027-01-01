@@ -55,6 +55,7 @@ install:
             9n3CmZUmbynZ+E/QWNENpW/pDNZdWFy43PASmML5FHu4m9Sn
             =oqMI
             -----END PGP PUBLIC KEY BLOCK-----
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
           key_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
   # Anthropic names neither Homebrew nor winget for the desktop app. Both
   # download it from Anthropic's own server.
