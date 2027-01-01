@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
@@ -30,4 +31,7 @@ var _ = BeforeEach(func() {
 	DeferCleanup(func() { security.SystemOrgPolicyPath = previous })
 })
 
-var _ = BeforeSuite(func() { DeferCleanup(testhelper.PinFirstPartyProviders()) })
+var _ = BeforeSuite(func() {
+	DeferCleanup(testhelper.PinFirstPartyProviders())
+	DeferCleanup(homebrew.SetForTesting("/homebrew-of-the-specs/bin", ""))
+})

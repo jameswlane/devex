@@ -77,8 +77,11 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		}
 		plan.Warnings = append(plan.Warnings, c.Warning())
 	}
-	if warning := plan.Homebrew.Warning(); warning != "" {
-		plan.Warnings = append(plan.Warnings, warning)
+	if need := plan.Homebrew; len(need.Apps) > 0 {
+		if !need.Planned {
+			return plan, &Error{Category: "invalid_request", Message: need.Refusal().Error()}
+		}
+		plan.Warnings = append(plan.Warnings, need.Warning())
 	}
 	return plan, ctx.Err()
 }

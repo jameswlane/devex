@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
@@ -125,7 +126,7 @@ var _ = Describe("Full-stack catalog applications", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(Equal([]string{name}))
 			Expect(plan.Apps[0].Method).To(Equal(provider))
-			Expect(plan.Apps[0].Dependencies).To(BeEmpty())
+			Expect(slices.DeleteFunc(plan.Apps[0].Dependencies, func(name string) bool { return name == types.HomebrewApp })).To(BeEmpty())
 			opt := byName[strings.ToLower(name)].SelectedOption()
 			Expect(opt.Official).To(BeTrue())
 			Expect(opt.Hooks.IsEmpty()).To(BeTrue())

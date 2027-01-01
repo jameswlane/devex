@@ -1,0 +1,180 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+)
+
+var _ = Describe("Homebrew question (#1731)", func() {
+	const question = "Install Homebrew? [y/n, q to cancel]"
+	var (
+		settings  config.CrossPlatformSettings
+		repo      *mocks.MockRepository
+		home      string
+		out       bytes.Buffer
+		installed []string
+	)
+	run := func(input string, args ...string) error {
+		out.Reset()
+		installed = nil
+		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
+		cmd.SetIn(strings.NewReader(input))
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(args)
+		return cmd.Execute()
+	}
+	app := func(name, provider string, section map[string]any, dependsOn ...string) types.CrossPlatformApp {
+		return types.CrossPlatformApp{Name: name, Category: "Utilities", Description: name, Install: []types.InstallOption{{
+			Provider: provider, Official: true, Platforms: []string{"macos"}, DependsOn: dependsOn, Config: section}}}
+	}
+	BeforeEach(func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("PATH", home)
+		for _, key := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM"} {
+			GinkgoT().Setenv(key, "")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		DeferCleanup(types.PinCatalogArchForTesting("arm64"))
+		DeferCleanup(homebrew.SetForTesting("", ""))
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		brew := app(homebrew.App, "vendor", map[string]any{"url": "https://example.test/Homebrew.pkg", "publisher": "927JGANW46", "pkg_id": "sh.brew.homebrew"})
+		repo = mocks.NewMockRepository()
+		settings = config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{
+			brew,
+			app("Fd", "brew", map[string]any{"packages": []any{"fd"}}),
+			app("Finder", "mise", map[string]any{"tools": []any{map[string]any{"tool": "finder"}}}, "Fd"),
+			app("Editor", "mise", map[string]any{"tools": []any{map[string]any{"tool": "editor"}}}),
+		}}
+		oldTerm, oldStart := installHasTerminal, startInteractiveInstall
+		DeferCleanup(func() { installHasTerminal, startInteractiveInstall = oldTerm, oldStart })
+		installHasTerminal = func(*cobra.Command) bool { return true }
+		startInteractiveInstall = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings, _ io.Writer, _ func() error, _ func([]types.CrossPlatformApp) error) error {
+			for _, a := range apps {
+				installed = append(installed, a.Name)
+			}
+			return nil
+		}
+	})
+
+	It("says what Homebrew changes and installs it first after a yes", func() {
+		Expect(run("maybe\ny\n", "Fd", "Editor")).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring("Homebrew isn't installed. These need it: Fd."),
+			ContainSubstring("Adds /opt/homebrew, which belongs to your account"),
+			ContainSubstring("Enter y or n."),
+		))
+		Expect(strings.Count(out.String(), question)).To(Equal(2))
+		Expect(installed).To(Equal([]string{"Homebrew", "Fd", "Editor"}))
+	})
+	It("leaves out what needs it after a no, and installs the rest", func() {
+		Expect(run("n\n", "Finder", "Editor")).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring("Not installed without Homebrew: Fd, Finder."),
+			ContainSubstring("To install them later, run the same command again.")))
+		Expect(installed).To(Equal([]string{"Editor"}))
+	})
+	DescribeTable("changes nothing", func(input string) {
+		Expect(run(input, "Fd", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Nothing was changed."))
+		Expect(installed).To(BeEmpty())
+	}, Entry("cancel", "q\n"), Entry("end of input", ""))
+	It("doesn't ask when nothing needs it", func() {
+		Expect(run("", "Editor")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring("Homebrew"))
+		DeferCleanup(homebrew.SetForTesting(filepath.Join(home, "bin"), ""))
+		Expect(run("", "Fd")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(question))
+		Expect(installed).To(Equal([]string{"Fd"}))
+	})
+	It("doesn't ask for an application that is there", func() {
+		DeferCleanup(homebrew.SetForTesting("", ""))
+		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
+		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(run("", "Fd")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(question))
+	})
+	It("doesn't ask when Homebrew is asked for by name", func() {
+		Expect(run("", "Homebrew", "Fd")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(question))
+		Expect(installed).To(Equal([]string{"Homebrew", "Fd"}))
+	})
+	It("says why and installs the rest where Homebrew can't be installed", func() {
+		DeferCleanup(homebrew.SetForTesting("", "no Intel"))
+		Expect(run("", "Fd", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("These need Homebrew: Fd. DevEx can't install it here: no Intel."))
+		Expect(installed).To(Equal([]string{"Editor"}))
+	})
+
+	Describe("without a terminal", func() {
+		BeforeEach(func() { installHasTerminal = func(*cobra.Command) bool { return false } })
+
+		It("stops before the first change and names the command", func() {
+			Expect(run("", "Fd", "Editor")).To(MatchError(And(
+				ContainSubstring("this plan needs it for Fd, so nothing was changed"),
+				ContainSubstring("devex install homebrew"), ContainSubstring("https://brew.sh"))))
+			Expect(installed).To(BeEmpty())
+		})
+		It("lists Homebrew in a dry run", func() {
+			viper.Set("dry-run", true)
+			Expect(run("", "Fd", "--format", "json")).To(Succeed())
+			var plan struct {
+				Roots    []string `json:"roots"`
+				Warnings []string `json:"warnings"`
+			}
+			Expect(json.Unmarshal([]byte(out.String()[strings.Index(out.String(), "{"):]), &plan)).To(Succeed())
+			Expect(plan.Roots).To(Equal([]string{"Homebrew", "Fd"}))
+			Expect(plan.Warnings).To(ContainElement(ContainSubstring("Homebrew isn't installed, and this plan needs it for Fd.")))
+		})
+		It("fails a dry run that would fail", func() {
+			DeferCleanup(homebrew.SetForTesting("", "no Intel"))
+			viper.Set("dry-run", true)
+			Expect(run("", "Fd")).To(MatchError(ContainSubstring("Fd needs Homebrew, which isn't installed: no Intel.")))
+		})
+	})
+
+	It("stops a template that needs it, unless the template installs it", func() {
+		step := func(id, name, method string) templates.PlannedStep {
+			return templates.PlannedStep{ID: id, Type: templates.StepTypeApp, App: &types.AppConfig{BaseConfig: types.BaseConfig{Name: name}, InstallMethod: method}}
+		}
+		steps := []templates.PlannedStep{step("homebrew", "Homebrew", "vendor"), step("fd", "Fd", "brew")}
+		declared := []templates.TemplateStepSpec{{ID: "fd"}}
+		withHomebrew := []templates.TemplateStepSpec{{ID: "fd"}, {ID: "homebrew"}}
+		Expect(requireTemplateHomebrew(&out, declared, steps, false)).To(MatchError(ContainSubstring("needs it for Fd")))
+		out.Reset()
+		Expect(requireTemplateHomebrew(&out, declared, steps, true)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("This template would stop here: Homebrew isn't installed"))
+		Expect(requireTemplateHomebrew(&out, withHomebrew, steps, false)).To(Succeed())
+		Expect(requireTemplateHomebrew(&out, declared, steps[:1], false)).To(Succeed())
+		DeferCleanup(homebrew.SetForTesting(home, ""))
+		Expect(requireTemplateHomebrew(&out, declared, steps, false)).To(Succeed())
+	})
+
+	It("drops what depends on a dropped application", func() {
+		selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Finder", "Editor"}, WithoutHomebrew: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(selection.Apps).To(HaveExactElements(HaveField("Name", "Editor")))
+	})
+})

@@ -145,6 +145,10 @@ func (m *SetupModel) installPlan() []planItem {
 	if m.backendUnanswered() {
 		state.err = errors.Join(state.err, errChooseBackend)
 	}
+	plan = m.settleHomebrew(plan)
+	if m.homebrewUnanswered() {
+		state.err = errors.Join(state.err, errChooseHomebrew)
+	}
 	m.selections.conflicts = state
 	return plan
 }
@@ -249,7 +253,7 @@ func (m *SetupModel) validateChoices(plan []planItem, save []types.CrossPlatform
 	if err != nil {
 		return err
 	}
-	check = withoutDeclined(check)
+	check = next.withoutHomebrew(withoutDeclined(check))
 	if err := joinPlanChannelErrors(check); err != nil {
 		return err
 	}

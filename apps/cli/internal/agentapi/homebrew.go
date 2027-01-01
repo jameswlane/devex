@@ -76,26 +76,18 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp) (kept []typ
 	return kept, dropped
 }
 
-// Warning says for a plan that nobody was asked about that Homebrew is missing,
-// or returns "".
+// Warning says for a dry run that the plan installs Homebrew too.
 func (n HomebrewNeed) Warning() string {
-	switch {
-	case len(n.Apps) == 0:
-		return ""
-	case n.Planned:
-		return fmt.Sprintf("Homebrew isn't installed, and this plan needs it for %s. In a terminal, DevEx says what Homebrew changes and asks before it installs it.", nameList(n.Apps))
-	}
-	return n.Refusal().Error()
+	return fmt.Sprintf("Homebrew isn't installed, and this plan needs it for %s. In a terminal, DevEx says what Homebrew changes and asks before it installs it.", nameList(n.Apps))
 }
 
-// Refusal is the error of a run that needs Homebrew and can't ask, or returns
-// nil.
+// Refusal is the error of a run that needs Homebrew and can't ask, or nil.
 func (n HomebrewNeed) Refusal() error {
-	if len(n.Apps) == 0 {
+	switch {
+	case len(n.Apps) == 0:
 		return nil
-	}
-	if n.Planned {
-		return fmt.Errorf("Homebrew isn't installed, and this plan needs it for %s, so nothing was changed. Install it with 'devex install homebrew' or as %s describes, or run this command in a terminal, where DevEx asks first", nameList(n.Apps), homebrew.Website) //nolint:staticcheck // Starts with a name.
+	case n.Planned:
+		return fmt.Errorf("Homebrew isn't installed, and this plan needs it for %s, so nothing was changed. Install it first with 'devex install homebrew', or as %s describes", nameList(n.Apps), homebrew.Website) //nolint:staticcheck // Starts with a name.
 	}
 	return fmt.Errorf("%s needs Homebrew, which isn't installed: %s. Leave it out, or choose another channel with --channel", nameList(n.Apps), n.Problem)
 }

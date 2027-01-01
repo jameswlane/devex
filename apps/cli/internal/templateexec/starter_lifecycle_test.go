@@ -65,6 +65,7 @@ var _ = Describe("Shipped starter lifecycles with a fake plugin executor", func(
 					InstallCommand: "package-manager-mise ensure-installed",
 				}},
 				PluginAvailable: func(context.Context, string) bool { return true },
+				AppPresent:      func(name, _ string, found bool) bool { return found || name == types.HomebrewApp },
 				System:          map[string]string{"os": goos},
 				LookPath:        lookPath,
 			}

@@ -31,6 +31,9 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 	if m.selections.backend.asked {
 		rows = append(rows, planItem{group: planBackend, app: types.CrossPlatformApp{Name: dockerdesktop.BackendQuestion}})
 	}
+	if m.selections.homebrew.asked() {
+		rows = append(rows, planItem{group: planHomebrew, app: types.CrossPlatformApp{Name: homebrewQuestion}})
+	}
 	return rows
 }
 
@@ -91,6 +94,9 @@ func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 	}
 	if row.group == planBackend {
 		return m.cycleBackend(row)
+	}
+	if row.group == planHomebrew {
+		return m.cycleHomebrew(row)
 	}
 	if row.app.Name == "" {
 		return nil

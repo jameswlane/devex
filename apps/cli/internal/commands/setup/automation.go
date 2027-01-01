@@ -231,6 +231,12 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
+	if need := model.selections.homebrew.need; len(need.Apps) > 0 {
+		if !viper.GetBool("dry-run") || !need.Planned {
+			return fmt.Errorf("%w. To leave out a default tool, use --skip-default", need.Refusal())
+		}
+		fmt.Println(need.Warning())
+	}
 
 	if err := model.preflightGitPlugins(ctx); err != nil {
 		return err

@@ -47,6 +47,7 @@ const (
 type UISelections struct {
 	conflicts           conflictPlan
 	backend             backendChoice
+	homebrew            homebrewChoice
 	omitted             map[string]bool
 	preferences         *channels.Preferences
 	selectedShell       int

@@ -12,6 +12,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -173,6 +174,9 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 		if BinaryPresent(opt) {
 			result[app.Name] = true
 			continue
+		}
+		if opt.Provider == "brew" && !homebrew.Present() {
+			continue // nothing can come from it, and the plan says it is missing
 		}
 		unresolved = append(unresolved, app)
 	}

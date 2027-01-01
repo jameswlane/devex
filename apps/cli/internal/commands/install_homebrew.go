@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
+	"github.com/jameswlane/devex/apps/cli/internal/templates"
 )
 
 // askHomebrew says what Homebrew is and changes, and returns "yes", "no", or ""
@@ -58,4 +60,31 @@ func reportWithoutHomebrew(out io.Writer, selection agentapi.SelectionResult) {
 	if selection.Homebrew.Planned {
 		fmt.Fprintln(out, "To install them later, run the same command again.")
 	}
+}
+
+// requireTemplateHomebrew stops a template that needs a Homebrew that isn't
+// there, unless the template itself has a step for it. A dry run only says so.
+func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpec, planned []templates.PlannedStep, dryRun bool) error {
+	if homebrew.Present() {
+		return nil
+	}
+	need := agentapi.HomebrewNeed{Problem: homebrew.Problem()}
+	need.Planned = need.Problem == ""
+	for _, step := range planned {
+		if step.Type != templates.StepTypeApp || step.App == nil {
+			continue
+		}
+		if step.App.Name == homebrew.App && slices.ContainsFunc(declared, func(spec templates.TemplateStepSpec) bool { return spec.ID == step.ID }) {
+			return nil
+		}
+		if step.App.InstallMethod == "brew" {
+			need.Apps = append(need.Apps, step.App.Name)
+		}
+	}
+	if err := need.Refusal(); err != nil && !dryRun {
+		return err
+	} else if err != nil {
+		fmt.Fprintln(out, "This template would stop here: "+terminalText(err.Error()))
+	}
+	return nil
 }

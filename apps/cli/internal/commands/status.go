@@ -24,6 +24,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -1148,6 +1149,9 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
+		if dep == homebrew.App && homebrew.Present() {
+			continue // every Homebrew app needs it, so only a missing one is news
+		}
 		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}
 
 		var engineErr error

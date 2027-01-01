@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -132,6 +133,9 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		}
 		app, ok := d.catalog[key]
 		if !ok {
+			continue
+		}
+		if app.Name == homebrew.App && !d.needsHomebrew(requester) {
 			continue
 		}
 		// Which kinds of entry setup adds depends on the catalog's default
