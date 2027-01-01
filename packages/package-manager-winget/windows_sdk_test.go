@@ -99,6 +99,7 @@ var _ = Describe("Windows SDK selection", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(hits.Load()).To(Equal(int32(2)))
 		Expect(desc.Actions[0].Detail).To(HaveSuffix("--add " + id + `"`))
+		Expect(desc.Notes).To(ContainElement("Windows SDK: " + v))
 		Expect(strings.Contains(strings.Join(desc.Notes, " "), "out of support")).To(Equal(unsupported))
 	}, Entry("Kits folder", version+".0", sdkID, false), Entry("Windows 10", "10.0.19041", "Microsoft.VisualStudio.Component.Windows10SDK.19041", true))
 	DescribeTable("fails before adding a retired SDK", func(dry bool) {

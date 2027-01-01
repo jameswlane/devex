@@ -49,7 +49,8 @@ func (vs *VisualStudio) UnmarshalJSON(data []byte) error {
 type product struct{ id, version, year, licence string }
 
 var products = func() map[string]product {
-	const terms = " Terms: https://visualstudio.microsoft.com/license-terms/"
+	// The CLI hides full URLs in a plugin's notes, so name the page without https.
+	const terms = " Terms: visualstudio.microsoft.com/license-terms/"
 	const paid = "Licence: paid, per user. Without a subscription or product key it runs as a 30-day trial."
 	table := make(map[string]product)
 	add := func(edition, licence, terms22, terms26 string) {

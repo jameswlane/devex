@@ -45,6 +45,16 @@ func planStudioChanges(ctx context.Context, items []WingetItem, command string, 
 	return plans, WingetItem{}, nil
 }
 
+// An earlier item can change the product this one was planned for. The SDK list
+// was read already, so look at the computer again without the network.
+func (i WingetItem) replanStudio(ctx context.Context, command string, plan studioPlan) (studioPlan, error) {
+	fresh, err := i.planStudio(ctx, command, true)
+	if fresh.sdkNotice != "" {
+		fresh.sdkNotice = plan.sdkNotice
+	}
+	return fresh, err
+}
+
 func (i WingetItem) planStudio(ctx context.Context, command string, offline bool) (studioPlan, error) {
 	req := request{scope: "machine"}
 	plan := studioPlan{studioCommand: studioCommand{"winget", req.changeArgs(command, i.effectivePackages()[0])}}
@@ -163,6 +173,9 @@ func (plan studioPlan) installNotes(item WingetItem) []string {
 	for _, id := range item.VisualStudio.Components {
 		notes = append(notes, "Component: "+id)
 	}
+	if version := item.VisualStudio.WindowsSDK; version != "" {
+		notes = append(notes, "Windows SDK: "+version)
+	}
 	if plan.sdkNotice != "" {
 		notes = append(notes, plan.sdkNotice)
 	}
@@ -238,6 +251,9 @@ func (p *WingetPlugin) changeStudio(ctx context.Context, item WingetItem, comman
 	result := sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled}
 	if plan.sdkNotice != "" {
 		fmt.Fprintln(os.Stderr, "Notice:", plan.sdkNotice)
+	}
+	if plan.licence != "" {
+		fmt.Fprintln(os.Stderr, "Notice:", plan.licence)
 	}
 	if plan.name == "" && len(plan.state.extensions) == 0 {
 		if plan.removal {

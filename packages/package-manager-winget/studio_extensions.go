@@ -101,8 +101,12 @@ func extensionConfig(extensions []StudioExtension) (string, error) {
 	return file.Name(), errors.Join(err, file.Close())
 }
 
-func extensionFailure(ext StudioExtension) error {
-	return fmt.Errorf("%s was not installed. Check that it exists, is signed, and supports this Visual Studio version. Logs: %%TEMP%%\\dd_*.log", ext.Name)
+func extensionFailure(missing []StudioExtension) error {
+	names := make([]string, 0, len(missing))
+	for _, ext := range missing {
+		names = append(names, ext.Name)
+	}
+	return fmt.Errorf("extensions not installed: %s. Check that each one exists, is signed, and supports this Visual Studio version. Logs: %%TEMP%%\\dd_*.log", strings.Join(names, ", "))
 }
 
 func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, state studioState, restart bool) (studioState, bool, error) {
@@ -123,7 +127,7 @@ func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, s
 			fmt.Fprintln(os.Stderr, "Notice: Restart Windows, then rerun the install to add the missing Visual Studio extensions.")
 			return state, true, nil
 		}
-		return state, false, extensionFailure(state.extensions[0])
+		return state, false, extensionFailure(state.extensions)
 	}
 	after, err := item.inspectStudio(ctx)
 	restart = restart || again || (after.current != nil && after.current.Restart)
@@ -131,7 +135,7 @@ func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, s
 		err = item.verifyBase(after)
 	}
 	if err == nil && len(after.extensions) > 0 {
-		err = extensionFailure(after.extensions[0])
+		err = extensionFailure(after.extensions)
 	}
 	return after, restart, err
 }

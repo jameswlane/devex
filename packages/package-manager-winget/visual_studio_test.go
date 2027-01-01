@@ -95,7 +95,7 @@ var _ = Describe("Visual Studio validation", func() {
 			}).Build()
 			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(desc.Notes[len(desc.Notes)-2]).To(And(HavePrefix("Licence: "+summary), HaveSuffix("https://visualstudio.microsoft.com/license-terms/"+path+"/")))
+			Expect(desc.Notes[len(desc.Notes)-2]).To(And(HavePrefix("Licence: "+summary), HaveSuffix(" Terms: visualstudio.microsoft.com/license-terms/"+path+"/")))
 			Expect(desc.Notes[len(desc.Notes)-1]).To(Equal(desc.Actions[0].Detail))
 		}
 	}, Entry("Build Tools", "BuildTools", "needs a licence", "diagnosticbuildtools", "diagnostic-buildtools"),

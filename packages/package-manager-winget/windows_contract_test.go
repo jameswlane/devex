@@ -486,6 +486,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 					Expect(len(resp.Results[0].Data) > 0).To(Equal(code != 0))
 				})
 				Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
+				Expect(strings.Contains(notice, "Notice: Licence:")).To(Equal(start == empty))
 				Expect(calls()).To(Equal([][]string{query, args, query}))
 			},
 			Entry("fresh", empty, install, uint32(0)),
@@ -556,6 +557,19 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(calls()).To(Equal([][]string{args}))
+		})
+		It("checks again when an earlier item already installed the same product", func() {
+			before(empty, 0)
+			item := func(name string, ids main.VisualStudio) main.WingetItem {
+				return main.WingetItem{PackagesItem: sdk.PackagesItem{ID: name, Packages: []string{buildTools}}, VisualStudio: &ids}
+			}
+			req := sdktest.NewRequest(sdk.CommandInstall).Scope("system").
+				Item(item("first", main.VisualStudio{Workloads: []string{workload}, Components: []string{component}})).
+				Item(item("second", main.VisualStudio{Components: []string{component}})).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusInstalled), HaveField("Status", sdk.StatusAlreadyInstalled)))
+			Expect(calls()).To(Equal([][]string{query, query, query, install, query, query}))
 		})
 		remove := []string{"uninstall", "--installPath", `C:\Dev's Build Tools`, "--quiet", "--norestart"}
 		DescribeTable("removes the whole instance silently and verifies removal", func(code uint32) {
@@ -879,7 +893,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				GinkgoT().Setenv("DEVEX_FAKE_AFTER_CONFIG", fixture(some, false))
 				GinkgoT().Setenv("DEVEX_FAKE_CONFIG_EXIT", code)
 				_, err := sdktest.RunProvider(context.Background(), plugin, request())
-				Expect(err).To(MatchError(ContainSubstring(marketName + " was not installed. Check that it exists, is signed")))
+				Expect(err).To(MatchError(ContainSubstring("extensions not installed: " + marketName + ". Check that each one exists, is signed")))
 				checkFile(calls()[1])
 			}, Entry("silent failure", "0"), Entry("invalid signature", "1"))
 			It("does not count a component without the extension flag", func() {
