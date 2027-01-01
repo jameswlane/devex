@@ -421,6 +421,8 @@ importers:
 
   packages/package-manager-snap: {}
 
+  packages/package-manager-windows-feature: {}
+
   packages/package-manager-winget: {}
 
   packages/package-manager-xbps: {}

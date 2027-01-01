@@ -1,0 +1,32 @@
+name: package-manager-windows-feature
+type: package-manager
+description: Turn on Windows optional features, or install WSL without a Linux distribution
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-windows-feature
+platforms:
+  windows:
+    distros: []
+    architectures: [amd64, arm64]
+sdk_version: "1.0.0"
+api_version: 2
+provides: [windows-feature]
+roles: [system-packages]
+requires: []
+schemas: [item, settings]
+dependencies: []
+conflicts: []
+supports:
+  install: true
+  uninstall: true
+  update: false
+  upgrade: false
+  search: false
+  list: false
+priority: 30
+tags: [package-manager, windows-feature, wsl, windows]
+# Without setup_platforms, setup never picks this provider as a default.
+catalog:
+  container_exclusion: "Windows feature"
