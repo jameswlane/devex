@@ -143,7 +143,7 @@ func installed() ([]Edition, error) {
 			continue
 		}
 		// Compare the folders, because a path can also be a short name or a link.
-		if info, err := os.Stat(dir); err != nil || !os.SameFile(info, cwd) {
+		if info, err := fs.Stat(os.DirFS(dir), "."); err != nil || !os.SameFile(info, cwd) {
 			dirs = append(dirs, dir)
 		}
 	}
