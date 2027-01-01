@@ -40,11 +40,11 @@ hdiutil)
   detach) rm -rf "$last" ;;
   esac ;;
 mv)
-  case "$1" in *.devex.*/Tool.app) [ ! -e "$MAC/unmovable" ] || exit 1 ;; esac
+  case "$1" in *.devex.*/Tool.app) [ ! -e "$MAC/unmovable" ] || exit 1; [ ! -e "$MAC/nests" ] || mkdir "$2" ;; esac
   exec /bin/mv "$@" ;;
 plutil) cat "$last" ;;
 ps) cat "$MAC/processes" 2>/dev/null || : ;;
-ditto) [ ! -e "$MAC/full" ] || exit 1; [ ! -e "$MAC/appears" ] || cp -R "$1" "$(dirname "$(dirname "$2")")/"; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
+ditto) [ ! -e "$MAC/full" ] || exit 1; [ ! -e "$MAC/appears" ] || cp -R "$1" "$(dirname "$(dirname "$2")")/"; [ ! -e "$MAC/updates" ] || echo 2.5 > "$(dirname "$(dirname "$2")")/Tool.app/Contents/Info.plist"; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
 codesign)
   case "$1" in
   --display) echo "TeamIdentifier=$(cat "$last/team")" >&2 ;;
@@ -137,6 +137,14 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).To(MatchError(ContainSubstring("appeared during the install")))
 		onlyApp("Tool.app")
+	})
+
+	It("notices a folder that appears right before the last step", func() {
+		flag("nests", "")
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(HaveOccurred())
+		onlyApp("Tool.app")
+		Expect(filepath.Join(apps, "Tool.app", "Tool.app")).NotTo(BeADirectory())
 	})
 
 	It("can change a folder this account owns, but not a read-only one", func() {
@@ -283,6 +291,36 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(installed()).To(Equal("2.5"))
 		})
 
+		It("does not replace one that updates itself while the new one is copied", func() {
+			flag("updates", "")
+			site.publish(image, "Tool.app 2.1 "+team+" yes\n")
+			_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("changed during the install")))
+			Expect(installed()).To(Equal("2.5"))
+			onlyApp("Tool.app")
+		})
+
+		It("looks at the download again when only a signature is configured", func() {
+			verification := sdk.ArtifactVerification{SignatureURL: image + ".sig"}
+			Expect(sdk.RecordArtifactPin(pluginName, tool.record(), sdk.PinOf(image, verification))).To(Succeed())
+			tool.Verification = verification
+			site.requested = nil
+			_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).To(HaveOccurred(), "the site has no signature")
+			Expect(site.requested).To(ContainElement(HavePrefix(image)))
+		})
+
+		It("does not take over another application for the same entry", func() {
+			Expect(os.Rename(filepath.Join(apps, "Tool.app"), filepath.Join(apps, "Tool Beta.app"))).To(Succeed())
+			tool.App = "Tool Beta.app"
+			site.publish(image, "Tool.app 2.1 "+team+" yes\n")
+			site.requested = nil
+			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(site.requested).To(BeEmpty())
+		})
+
 		It("tries again later when it can't compare the versions", func() {
 			for range 2 {
 				site.publish(image, "Tool.app next "+team+" yes\n")
@@ -338,7 +376,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
 			onlyApp()
-			_, recorded, err := sdk.InstalledArtifactPin(pluginName, "tool")
+			_, recorded, err := sdk.InstalledArtifactPin(pluginName, tool.record())
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorded).To(BeFalse())
 			resp, err = send(plugin, sdk.CommandUninstall, "", tool)
@@ -350,7 +388,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 	Context("with an application from elsewhere", func() {
 		BeforeEach(func() {
 			install()
-			Expect(sdk.ForgetArtifactPin(pluginName, "tool")).To(Succeed())
+			Expect(sdk.ForgetArtifactPin(pluginName, tool.record())).To(Succeed())
 			site.publish(image, "Tool.app 3.0 "+team+" yes\n")
 			site.requested = nil
 		})
@@ -376,6 +414,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+
+			By("also with characters that mean something in a pattern")
+			Expect(os.Rename(filepath.Join(apps, "Tool.app"), filepath.Join(apps, "Tool[1].app"))).To(Succeed())
+			Expect(os.Rename(filepath.Join(cask, "Tool.app"), filepath.Join(cask, "Tool[1].app"))).To(Succeed())
+			tool.App = "Tool[1].app"
+			_, err = send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("brew uninstall --cask tool-desktop")))
 		})
 	})
 

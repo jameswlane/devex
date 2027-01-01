@@ -126,7 +126,10 @@ Copy the `O=` (organization) value from the subject line.
     for administrator rights once. A `.pkg` always runs Apple's `installer` for
     all users with administrator rights. Under `sudo`, DevEx runs as the
     invoking user, unless `scope: system` is set, so you own the app and can
-    update it; only steps that need an administrator ask. If macOS reports
+    update it; only steps that need an administrator ask. macOS can't ask over
+    ssh: there, run the command in Terminal on the Mac itself, or use `sudo`
+    with `scope: system`. An app that an administrator puts in place belongs to
+    `root:admin`, or to the owner of the copy it replaces. If macOS reports
     `Operation not permitted`, allow your terminal in **System Settings >
     Privacy & Security > App Management** and run the command again.
   - On Windows, the default `scope: user` installs for your account without a
@@ -151,7 +154,11 @@ Copy the `O=` (organization) value from the subject line.
   copy before moving it into `/Applications`, keeping the old app until the new
   one is ready, and installs a `.pkg` from a copy that only an administrator can
   change. On Windows, DevEx locks the downloaded file from before the signature
-  check until the installer exits so another program cannot change it.
+  check until the installer exits so another program cannot change it. If you
+  stop DevEx while an installer with administrator rights runs, the lock ends,
+  and DevEx leaves the download in place and names its folder. An uninstaller
+  that gets administrator rights is locked from its signature check until it
+  starts.
 
 ## Upgrade and uninstall
 
@@ -160,8 +167,12 @@ Copy the `O=` (organization) value from the subject line.
 - DevEx upgrades only applications that this plugin installed. An application
   installed through Homebrew, winget, or by hand is left alone and reported as
   already installed.
-- When `verification` has a pin (`sha256`, `checksum_url`, or `signature_url`),
-  DevEx checks whether the pin changed before downloading the installer.
+- When `verification` has `sha256` or `checksum_url`, DevEx checks whether the
+  checksum changed before downloading the installer. Otherwise it downloads the
+  installer and compares the versions.
+- An entry whose `app`, `pkg_id` or `product` now names another application
+  doesn't own that one, so DevEx leaves it alone.
+- An installer that reports success but leaves the old version fails.
 - Upgrades never go to an older version. DevEx compares dotted numeric versions
   and skips the install when the download is the same or older (for example,
   after the app updated itself). If it can't tell which version is newer, such
@@ -185,7 +196,9 @@ Copy the `O=` (organization) value from the subject line.
   `msiexec /x <key> /qn /norestart` (plus any `uninstall_args`).
 - On Windows, DevEx removes `.exe` applications using the registry's quiet
   uninstall command, or the regular uninstall command with `uninstall_args`
-  replacing its arguments. The uninstaller must be signed by `publisher`. If it
+  replacing its arguments. It refuses a recorded command that accepts license
+  terms, and waits up to 30 seconds for an uninstaller that goes on in a copy of
+  itself. The uninstaller must be signed by `publisher`. If it
   isn't, or if it can't run without a window, DevEx stops and asks you to remove
   the app in **Settings > Apps > Installed apps**.
 
