@@ -462,6 +462,29 @@ requires: [fakepm-cli]
 			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
 		}))
 	})
+
+	It("finds MacPorts through its manifest, and never as a default (#124)", func() {
+		manifests, err := providers.ReadMetadataDir("../../../../packages")
+		Expect(err).NotTo(HaveOccurred())
+		built := providers.Build(manifests, nil)
+		macports := built["macports"]
+		Expect(macports.Plugin).To(Equal("package-manager-macports"))
+		Expect(macports.Platforms).To(Equal([]string{"macos"}))
+		Expect(macports.Executables()).To(Equal([]string{"port"}))
+		Expect(macports.Roles).To(Equal([]string{"system-packages"}))
+		Expect(macports.Catalog.Maintenance).To(Equal([]string{"update", "upgrade"}))
+		Expect(macports.Catalog.SetupPlatforms).To(BeEmpty())
+		Expect(macports.Priority).To(BeNumerically(">", built["brew"].Priority))
+
+		Expect(filepath.WalkDir("../../config", func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			Expect(string(data)).NotTo(ContainSubstring("provider: macports"), path)
+			return err
+		})).To(Succeed())
+	})
 })
 
 var _ = Describe("Declarative item-from-operand (#1036)", func() {

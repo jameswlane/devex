@@ -92,7 +92,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 ### Package Managers Status
 - [x] **Homebrew** - ✅ Basic implementation **NEEDS TESTING** ([#109](https://github.com/jameswlane/devex/issues/109))
-- [ ] **MacPorts** - Alternative package manager (lower priority) ([#124](https://github.com/jameswlane/devex/issues/124))
+- [x] **MacPorts** - 🧪 Experimental plugin, an alternative to Homebrew ([#124](https://github.com/jameswlane/devex/issues/124))
 - [x] **Mac App Store (mas)** - 🧪 Experimental plugin for App Store installations ([#110](https://github.com/jameswlane/devex/issues/110))
 
 ### macOS Implementation Milestones

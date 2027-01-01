@@ -58,7 +58,7 @@ Each plugin owns its own configuration schema — see
 
 ### Package Manager Plugins
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
-- **macOS**: brew, mas (experimental)
+- **macOS**: brew, mas and macports (experimental)
 - **Windows**: winget (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
 - **Cross-platform**: brew (macOS/Linux), npm & pnpm (`stack.js-packages`, Linux, macOS, and Windows)
@@ -537,7 +537,7 @@ git commit -m "feat!: redesign configuration system"
 
 ### Package Managers
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk
-- **macOS**: brew, mas (experimental)
+- **macOS**: brew, mas and macports (experimental)
 - **Windows**: winget (experimental)
 - **Universal**: flatpak, snap, appimage, docker, pip, mise, npm, pnpm
 - **Cross-platform**: brew (macOS/Linux)

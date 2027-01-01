@@ -397,6 +397,8 @@ importers:
 
   packages/package-manager-flatpak: {}
 
+  packages/package-manager-macports: {}
+
   packages/package-manager-mas: {}
 
   packages/package-manager-mise: {}
