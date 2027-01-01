@@ -158,8 +158,8 @@ install:
 - [ ] **Windows Terminal** - Configuration and themes ([#136](https://github.com/jameswlane/devex/issues/136))
 
 ### Development Environment
-- [ ] **Visual Studio Integration** - Extensions and settings ([#137](https://github.com/jameswlane/devex/issues/137))
-- [ ] **Windows SDK** - Development tools ([#137](https://github.com/jameswlane/devex/issues/137))
+- [x] **Visual Studio Integration** - Editions, workloads, components, and signed Marketplace extensions ([#137](https://github.com/jameswlane/devex/issues/137))
+- [x] **Windows SDK** - Versioned Windows SDK selection and availability checks ([#137](https://github.com/jameswlane/devex/issues/137))
 - [x] **Docker Desktop** - Containerization ([#138](https://github.com/jameswlane/devex/issues/138))
 - [ ] **Git for Windows** - Version control ([#139](https://github.com/jameswlane/devex/issues/139))
 - [ ] **Windows Defender Exclusions** - Development folders ([#140](https://github.com/jameswlane/devex/issues/140))

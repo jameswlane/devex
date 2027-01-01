@@ -5,7 +5,9 @@ description: Install a declarative application list in scripts, CI, and server a
 
 # Non-interactive installs
 
-Use non-interactive mode when DevEx must finish without a terminal or user prompts. It installs applications directly instead of starting the interactive UI, prints one status line per application, and ends with an `installed N of M applications` summary.
+Use non-interactive mode when DevEx must finish without a terminal or user prompts. It installs applications directly instead of starting the interactive UI, prints one status line per application, and ends with an `installed N of M applications` summary (with `, 1 needs a restart` or `, N need a restart` when an installation needs a Windows restart).
+
+For Visual Studio on Windows, `restart needed <name>: restart Windows to finish` counts as installed and exits `0`, while `administrator rights needed <name>: ...` and `cancelled <name>: ...` fail.
 
 ```bash
 devex install --non-interactive --config ./devex.yaml

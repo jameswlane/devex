@@ -508,6 +508,7 @@ Setup adapts to your platform:
     - Makes up to three attempts when a `winget` installed check returns `0x8A150001`. If the winget plugin is missing, DevEx warns once for all winget applications. If an individual check still fails, DevEx shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
     - Checks both package scope and `shell` hook scope before installing: refuses applications whose hooks cannot run and lists each refusal once in the setup errors (exit code `1`), installs the apps that fit the current terminal, runs its other setup steps, prints follow-up commands for apps that need the other terminal or wait for Docker Desktop, and exits `3` when all attempted steps succeed ([two terminals](/platforms/windows#installs-that-need-two-terminals), [Docker Desktop](/platforms/windows#docker-desktop))
+    - Allows Visual Studio installations at least two hours and reports distinct **Restart needed** and **Administrator rights needed** groups in the final summary
   </Tab>
 </Tabs>
 
@@ -524,10 +525,11 @@ After setup completes:
 
 ### What changed and undo
 
-The final screen lists **What changed**: which apps were installed, updated,
-already installed (skipped), failed, canceled or not run, the default tools you
-chose to skip, and each configuration change (shell, desktop settings, Git
-identity, aliases and settings, SSH key, theme).
+The final screen lists **What changed**: which apps were installed, **Restart
+needed**, **Administrator rights needed**, updated, already installed
+(skipped), failed, canceled or not run, the default tools you chose to skip,
+and each configuration change (shell, desktop settings, Git identity, aliases
+and settings, SSH key, theme).
 
 Setup doesn't install the [GNOME extensions in your configuration](/docs/configuration/desktop#extensions).
 On a GNOME desktop, the final screen and unattended runs name the ones that are

@@ -58,7 +58,7 @@ Inside a provider section, `packages` is a list of strings. Quote values that YA
 
 DevEx refuses to load anything else in `packages` or `options`, and `devex config validate` reports it.
 
-A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID. A `winget` section can also declare `visual_studio` workloads and components; see [Visual Studio workloads and components](#visual-studio-workloads-and-components).
+A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID. A `winget` section can also declare `visual_studio` workloads, components, Windows SDK versions, and extensions; see [Visual Studio workloads and components](#visual-studio-workloads-and-components).
 
 For tools installed the same way on every platform, omit `platforms` on the install option:
 
@@ -323,7 +323,7 @@ Removing a pattern removes only the pattern itself, as `zypper remove -t pattern
 
 ### Visual Studio workloads and components
 
-On Windows, a `provider: winget` option can add `winget.visual_studio` to install and verify specific Visual Studio workloads and components:
+On Windows, a `provider: winget` option can add `winget.visual_studio` to install and verify Visual Studio workloads, components, a Windows SDK version, and signed Marketplace extensions:
 
 ```yaml
 install:
@@ -332,24 +332,26 @@ install:
     official: true
     scope: system
     system_requirements:
-      min_disk_space_mb: 10240
+      min_disk_space_mb: 20480
     winget:
-      packages: [Microsoft.VisualStudio.2022.BuildTools]
+      packages: [Microsoft.VisualStudio.Community]
       visual_studio:
-        workloads: [Microsoft.VisualStudio.Workload.VCTools]
-        components:
-          - Microsoft.VisualStudio.Component.VC.Tools.x86.x64
-          - Microsoft.VisualStudio.Component.Windows11SDK.26100
-          - Microsoft.VisualStudio.Component.VC.CMake.Project
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+        extensions:
+          - name: publisher.extension
+            vsix_id: Publisher.Extension.VSIXID
 ```
 
 - `winget.packages` must contain exactly one supported Visual Studio package: `Microsoft.VisualStudio.2022.<Edition>` (version 17) or `Microsoft.VisualStudio.<Edition>` (version 18 or later), where `<Edition>` is `BuildTools`, `Community`, `Professional`, or `Enterprise`.
 - Set `scope: system` on the install option.
-- Supply at least one ID under `workloads` or `components`, and omit any empty list.
-- Workload IDs must start with `Microsoft.VisualStudio.Workload.`. Component IDs can be a single segment (such as `android`). Each ID may use up to 128 ASCII letters, digits, and dots, with no empty segments or duplicates (compared case-insensitively).
+- Supply at least one workload, component, or `windows_sdk`, and omit any empty list (`workloads`, `components`, `extensions`).
+- `workloads` IDs must start with `Microsoft.VisualStudio.Workload.`. `components` IDs can be a single segment (such as `android`). Each ID may use up to 128 ASCII letters, digits, and dots, with no empty segments or duplicates (compared case-insensitively).
+- `windows_sdk` takes `10.0.<5-digit build>` with an optional `.0` (such as `10.0.26100` or `10.0.26100.0`) and resolves to the matching `Windows11SDK` or `Windows10SDK` component ID. When that SDK would be added, DevEx checks Microsoft's release catalog (about 18 MB) before making changes and stops with the offered versions if it is retired.
+- `extensions` lists Visual Studio Marketplace extensions to install for all users as a second step. Each item requires `name` (the `itemName` in the Marketplace address, `publisher.extension`) and `vsix_id` (`"VsixId"` in the Marketplace page source, or `Identity Id` in `extension.vsixmanifest` inside the `.vsix`). Only signed Marketplace extensions are supported, and `extensions` is not accepted for `BuildTools`.
 - List every recommended component you need; `include_recommended` and raw installer switches are not accepted.
 
-See [Windows Support](/platforms/windows#visual-studio-workloads-and-components) for how DevEx checks, modifies, upgrades, and uninstalls Visual Studio packages.
+See [Windows Support](/platforms/windows#visual-studio-workloads-and-components) for license details, SDK availability checks, extension verification, and how DevEx modifies, upgrades, and uninstalls Visual Studio packages.
 
 ### Global JavaScript packages (`npm` and `pnpm`)
 

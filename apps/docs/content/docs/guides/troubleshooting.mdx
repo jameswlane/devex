@@ -470,9 +470,28 @@ devex install --config /path/to/config.yaml --dry-run
     - If winget returns `0x8A15010A` (restart required before installation),
       nothing was installed. Restart Windows and run DevEx again.
 
-    **Visual Studio workloads and Build Essential:**
-    - Install, upgrade, and uninstall require a terminal opened with **Run as
-      administrator**.
+    **Visual Studio, Windows SDK, extensions, and Build Essential:**
+    - **Administrator rights needed (`administrator rights needed <name>: ...`):**
+      Install, upgrade, and uninstall fail without elevation. Open a terminal
+      with **Run as administrator** and retry.
+    - **Restart needed (`restart needed <name>: restart Windows to finish`):**
+      The installation succeeded (exit `0`), but Windows must restart to finish
+      the changes. Restart Windows before using Visual Studio, or before
+      rerunning the install if a pending restart blocked the extension step.
+    - **Cancelled (`cancelled <name>: ...`):** The installer was cancelled or
+      closed before finishing. Rerun the command when ready.
+    - **Retired Windows SDK:** If Microsoft no longer offers the requested
+      `windows_sdk` for that Visual Studio version, DevEx stops before changing
+      anything and lists the offered versions. Update `windows_sdk` to one of
+      the offered versions. An out-of-support version still installs with a
+      note. When offline or unable to read Microsoft's list, DevEx prints a
+      note and continues; if the component is still missing afterwards, the
+      install fails.
+    - **Missing extension:** Visual Studio Installer can report success without
+      installing an extension, so DevEx checks with `vswhere.exe` afterwards
+      and fails if any extension is missing. Confirm that the extension exists
+      on Visual Studio Marketplace, is signed, supports that Visual Studio
+      version, and has the right `vsix_id`, then inspect `%TEMP%\dd_*.log`.
     - If DevEx reports an incomplete Visual Studio installation, finish or
       repair it in Visual Studio Installer, then retry.
     - If DevEx reports that `vswhere.exe` is missing, repair Visual Studio
