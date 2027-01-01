@@ -44,7 +44,7 @@ mv)
   exec /bin/mv "$@" ;;
 plutil) cat "$last" ;;
 ps) cat "$MAC/processes" 2>/dev/null || : ;;
-ditto) [ ! -e "$MAC/full" ] || exit 1; [ ! -e "$MAC/appears" ] || cp -R "$1" "$(dirname "$(dirname "$2")")/"; [ ! -e "$MAC/updates" ] || echo 2.5 > "$(dirname "$(dirname "$2")")/Tool.app/Contents/Info.plist"; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
+ditto) [ ! -e "$MAC/full" ] || exit 1; [ ! -e "$MAC/slowcopy" ] || { mkdir "$2"; touch "$MAC/copying"; exec sleep 20; }; [ ! -e "$MAC/appears" ] || cp -R "$1" "$(dirname "$(dirname "$2")")/"; [ ! -e "$MAC/updates" ] || echo 2.5 > "$(dirname "$(dirname "$2")")/Tool.app/Contents/Info.plist"; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
 codesign)
   case "$1" in
   --display) echo "TeamIdentifier=$(cat "$last/team")" >&2 ;;
@@ -221,6 +221,22 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(tool).Build())
 		Expect(err).To(HaveOccurred())
 		Expect(log()).To(ContainSubstring("hdiutil detach"))
+	})
+
+	It("stops copying and cleans up when the run is canceled", func() {
+		flag("slowcopy", "")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			defer GinkgoRecover()
+			defer cancel()
+			Eventually(filepath.Join(state, "copying")).WithTimeout(10 * time.Second).Should(BeAnExistingFile())
+		}()
+		started := time.Now()
+		_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(tool).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(time.Since(started)).To(BeNumerically("<", 10*time.Second))
+		onlyApp()
 	})
 
 	It("refuses a download that changed after its checksum passed", func() {
