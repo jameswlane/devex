@@ -411,11 +411,61 @@ features:
   capability names depend on the Windows edition; a name the edition does not
   have is reported as failed while the remaining items are still applied.
 
+## 🪟 Windows Terminal
+
+`devex plugin run system-setup terminal` merges `defaults`, `profiles`, and
+`schemes` from the `terminal:` section of `system/windows/config.yaml` into
+Windows Terminal's `settings.json`. It reads the same config files as
+`features`, and `--config=FILE` reads another file. The shipped default is
+`terminal: null`, so nothing changes until you set it. Keys inside `defaults`,
+`profiles`, and `schemes` are Windows Terminal's own.
+
+```yaml
+terminal:
+  defaults:
+    colorScheme: One Half Dark
+    font:
+      face: Cascadia Code
+      size: 11
+  profiles:
+    - name: PowerShell
+      startingDirectory: "%USERPROFILE%"
+  schemes:
+    - name: Campbell
+      background: "#101010"
+```
+
+- DevEx updates every existing `settings.json` for the Store, Preview, and
+  unpackaged versions of Windows Terminal. Portable and Canary versions are not
+  covered. Open Windows Terminal once first so `settings.json` exists.
+- A profile is found by `guid`, or else by `name` (add `source` or `guid` when
+  several profiles share a name). A missing profile is added. Without a
+  `guid` of its own it gets a fixed one derived from its name. A color scheme is
+  found by `name`, and a new scheme needs all 16 ANSI colors.
+- Nested objects such as `font` are merged key by key. Lists and single values
+  are replaced. Comments, key order, and unconfigured settings stay as they
+  are.
+- Unknown keys, empty values, and invalid colors are refused before any file
+  changes. Put hex colors in quotes in YAML so `#` does not start a comment.
+- Preview without `--apply` and the dry-run switches work the same as for
+  `features`. No administrator rights are needed.
+- If any settings file cannot be read or is not valid JSON, nothing changes in
+  any of them. A read-only file is reported as failed and left alone.
+- Before changing a file, DevEx saves `settings.json.devex-backup-<time>` next
+  to it and writes `%LOCALAPPDATA%\DevEx\backups\system\terminal-<time>.json`.
+  `devex plugin run system-setup terminal --restore=<file>` undoes only values
+  that still match what DevEx wrote and lists any it leaves alone. Removing a
+  key from the DevEx config does not undo it; use `--restore`. For manual
+  recovery, copy the `settings.json.devex-backup-<time>` file back over
+  `settings.json`.
+- Supports Windows 10 1809 or later and Windows 11 with a Windows Terminal
+  version that uses the current settings format.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS
 - **macOS**: System preferences and Homebrew integration
-- **Windows**: Optional features, capabilities, and services (Windows 10 1809+ and Windows 11)
+- **Windows**: Optional features, capabilities, services, and Windows Terminal settings (Windows 10 1809+ and Windows 11)
 - **Container**: Docker and Podman environment setup
 
 ## 📄 License
