@@ -167,6 +167,7 @@ func NewViewerModel() (*ViewerModel, error) {
 
 	// Initialize viewport
 	vp := viewport.New()
+	vp.SetHorizontalStep(0) // Left goes back, so nothing could undo a scroll to the right
 
 	model := &ViewerModel{
 		helpManager: helpManager,
@@ -204,6 +205,9 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.topicList.SetSize(msg.Width-4, msg.Height-6)
 		m.viewport.SetWidth(msg.Width - 6)
 		m.viewport.SetHeight(msg.Height - 10)
+		if m.currentTopic != nil {
+			m.renderTopic()
+		}
 		m.searchInput.SetWidth(msg.Width - 7) // prompt, cursor, padding and border
 
 	case tea.BackgroundColorMsg:
@@ -373,17 +377,21 @@ func (m *ViewerModel) viewTopic(topic *HelpTopic) (ViewerModel, tea.Cmd) {
 	m.state = StateTopicView
 	m.breadcrumbs = append(m.breadcrumbs, topic.Title)
 
-	// Render topic content
-	content, err := m.helpManager.RenderTopic(topic.ID)
+	m.renderTopic()
+	m.viewport.GotoTop()
+
+	return *m, nil
+}
+
+// renderTopic lays the current topic out for the current width.
+func (m *ViewerModel) renderTopic() {
+	content, err := m.helpManager.RenderTopic(m.currentTopic.ID)
 	if err != nil {
 		content = fmt.Sprintf("Error loading topic: %s", err)
 	}
 
 	m.content = content
 	m.viewport.SetContent(content)
-	m.viewport.GotoTop()
-
-	return *m, nil
 }
 
 // performSearch performs a search and updates the topic list
@@ -471,28 +479,28 @@ func ShowHelpTopic(topicID string) error {
 
 // ShowContextualHelp shows help for a specific context
 func ShowContextualHelp(context HelpContext, specific string) error {
-	helpManager, err := NewHelpManager(os.Stdout)
+	model, err := newContextualViewer(context, specific)
 	if err != nil {
 		return err
 	}
-
-	content, err := helpManager.GetContextualHelp(context, specific)
-	if err != nil {
-		return err
-	}
-
-	// Create a simple viewer model just for displaying content
-	model, err := NewViewerModel()
-	if err != nil {
-		return err
-	}
-
-	model.state = StateTopicView
-	model.content = content
-	model.viewport.SetContent(content)
-	model.breadcrumbs = []string{"Help", string(context)}
 
 	p := interaction.NewProgram(model)
 	_, err = p.Run()
 	return err
+}
+
+func newContextualViewer(context HelpContext, specific string) (*ViewerModel, error) {
+	model, err := NewViewerModel()
+	if err != nil {
+		return nil, err
+	}
+
+	topic, err := model.helpManager.contextualTopic(context, specific)
+	if err != nil {
+		return nil, err
+	}
+
+	model.viewTopic(topic)
+	model.breadcrumbs = []string{"Help", string(context)}
+	return model, nil
 }

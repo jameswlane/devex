@@ -407,6 +407,16 @@ func (hm *HelpManager) loadTopics() error {
 
 // GetContextualHelp provides help based on current context
 func (hm *HelpManager) GetContextualHelp(context HelpContext, specific string) (string, error) {
+	topic, err := hm.contextualTopic(context, specific)
+	if err != nil {
+		return "", err
+	}
+	return hm.RenderTopic(topic.ID)
+}
+
+// contextualTopic finds the topic that matches specific, or else the most
+// important topic of the context.
+func (hm *HelpManager) contextualTopic(context HelpContext, specific string) (*HelpTopic, error) {
 	topics := hm.GetTopicsByContext(context)
 
 	if specific != "" {
@@ -414,17 +424,17 @@ func (hm *HelpManager) GetContextualHelp(context HelpContext, specific string) (
 		for _, topic := range topics {
 			if strings.Contains(strings.ToLower(topic.Title), strings.ToLower(specific)) ||
 				contains(topic.Keywords, strings.ToLower(specific)) {
-				return hm.RenderTopic(topic.ID)
+				return topic, nil
 			}
 		}
 	}
 
 	if len(topics) > 0 {
 		// Return the highest priority topic for this context
-		return hm.RenderTopic(topics[0].ID)
+		return topics[0], nil
 	}
 
-	return "", fmt.Errorf("no help found for context '%s'", context)
+	return nil, fmt.Errorf("no help found for context '%s'", context)
 }
 
 // contains checks if a slice contains a string
