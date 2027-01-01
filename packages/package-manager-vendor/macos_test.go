@@ -333,7 +333,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			site.requested = nil
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 			Expect(site.requested).To(BeEmpty())
 		})
 
@@ -343,7 +343,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 				site.requested = nil
 				resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 				Expect(site.requested).To(ContainElement(image))
 			}
 			Expect(installed()).To(Equal("2.0"))
@@ -412,7 +412,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		It("does not upgrade it", func() {
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 			Expect(site.requested).To(BeEmpty())
 			plan, err := describe(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
@@ -429,7 +429,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			onlyApp("Tool.app")
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 
 			By("also with characters that mean something in a pattern")
 			Expect(os.Rename(filepath.Join(apps, "Tool.app"), filepath.Join(apps, "Tool[1].app"))).To(Succeed())
