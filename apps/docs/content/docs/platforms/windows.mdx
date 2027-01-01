@@ -1,18 +1,20 @@
 ---
 title: Windows Support
-description: Native Windows support through winget, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
+description: Native Windows support through winget, Chocolatey, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
 
 Native Windows package management is **experimental** through the
-[winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
+[winget plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget),
+the
+[Chocolatey plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
 and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
-for vendor PowerShell scripts. Chocolatey and Scoop have no DevEx plugin yet:
-the shipped catalog has no entries for them, and a provider is known only when a
+for vendor PowerShell scripts. Scoop has no DevEx plugin yet:
+the shipped catalog has no entries for it, and a provider is known only when a
 plugin declaring it is in the CLI's registry index or installed locally, so
-using either as a `provider:` is reported as an unknown provider. Provider
+using `provider: scoop` is reported as an unknown provider. Provider
 checks are skipped when the CLI knows no providers at all (for example a first
 offline run with no cached index); see
 [`devex config validate`](/cli-reference/config#devex-config-validate).
@@ -367,6 +369,55 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
 - `devex install --template` does not split its steps across terminals, but
   checks shell hooks before running the package plugin.
 
+## Chocolatey: experimental
+
+The `package-manager-chocolatey` plugin installs, checks, upgrades and removes
+packages through [Chocolatey](https://chocolatey.org). DevEx uses it only for an
+application that names it, and no application in the default catalog does:
+
+```yaml
+# applications/utilities/native-which.yaml
+name: native-which
+description: Find programs on PATH
+category: Utilities
+install:
+  - provider: chocolatey
+    platforms: [windows]
+    scope: system
+    chocolatey:
+      packages: [which]
+      # Optional: use another feed instead of the community feed
+      # source: https://packages.example.org/api/v2/
+```
+
+- **Install Chocolatey yourself.** DevEx never installs Chocolatey. Get
+  Chocolatey CLI 2 or later from
+  [chocolatey.org/install](https://chocolatey.org/install) in an administrator
+  terminal, then open a new terminal.
+- **Administrator rights.** Installs, upgrades and removals need a terminal
+  opened with **Run as administrator**. Otherwise DevEx stops before it changes
+  anything and never opens a UAC prompt. `scope: user` is refused.
+- **Upgrade and update.** `devex upgrade` changes only the packages of the
+  selected applications. It never runs `choco upgrade all`. `devex update` cannot
+  refresh anything because Chocolatey has no local index.
+- **Restart codes.** Exit codes `3010` and `1641` count as done and print a
+  `Restart Windows` notice. Exit codes `350` and `1604` fail and tell you to
+  restart Windows first.
+- **Partial removals.** Uninstall reports an error when Chocolatey drops a
+  package but leaves its application installed.
+- **Package sources and policy.** Each operation uses one HTTPS feed. An
+  application's `chocolatey.source` overrides
+  `plugins.package-manager-chocolatey.source`. When a package uses a feed other
+  than the community feed, `devex install --dry-run` prints
+  `Would use package source for which: https://packages.example.org/api/v2/`.
+  Organization policy (`sources.allow` and `sources.deny`) applies to every
+  feed, including the default `https://community.chocolatey.org/api/v2/`. To use
+  that feed with an allow list, add this address to it.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
+for every operation, exit code and smoke test.
+
 ## Docker Desktop
 
 On Windows, `devex install docker` installs Docker Desktop through `winget`
@@ -465,14 +516,13 @@ Common workstation apps with native Windows options:
 
 ## Managers without plugins
 
-Neither manager has a DevEx plugin yet: a provider is known only when a plugin
+Scoop has no DevEx plugin yet: a provider is known only when a plugin
 declaring it is in the CLI's registry index or installed locally, so catalog
-entries naming them are reported as an unknown provider. Provider checks are
-skipped when the CLI knows no providers at all (for example a first offline run
-with no cached index); see
+entries naming `provider: scoop` are reported as an unknown provider. Provider
+checks are skipped when the CLI knows no providers at all (for example a first
+offline run with no cached index); see
 [`devex config validate`](/cli-reference/config#devex-config-validate).
 
-- [Chocolatey plugin #112](https://github.com/jameswlane/devex/issues/112)
 - [Scoop plugin #113](https://github.com/jameswlane/devex/issues/113)
 
 ## Deferred integration
