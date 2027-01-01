@@ -94,8 +94,9 @@ var _ = Describe("Desktop prerequisites", func() {
 	}
 	It("passes with a hypervisor that masks the firmware flag", func() {
 		results := p.check(context.Background())
-		Expect(results).To(HaveLen(6))
-		Expect(results).To(HaveEach(HaveField("Outcome", Passed)))
+		Expect(results).To(HaveLen(7))
+		Expect(results[:6]).To(HaveEach(HaveField("Outcome", Passed)))
+		Expect(results[6]).To(Equal(Check{"administrator", Warning, "Windows asks for administrator approval during the install."}))
 	})
 	DescribeTable("requires a supported client build", func(build string, product int, outcome Outcome) {
 		facts.Build, facts.Product = build, product
@@ -157,6 +158,7 @@ var _ = Describe("Desktop prerequisites", func() {
 			return []byte(version), nil
 		}
 		Expect(checkOne("macOS").Outcome).To(Equal(outcome))
+		Expect(checkOne("administrator").Message).To(ContainSubstring("administrator password"))
 	}, Entry("old", "13.6", Failed), Entry("minimum", "14.0", Passed), Entry("unreadable", "", Warning))
 	It("runs no probes on Linux", func() {
 		Expect((probes{os: "linux"}).check(context.Background())).To(BeEmpty())
