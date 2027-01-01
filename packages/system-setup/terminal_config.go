@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"go.yaml.in/yaml/v4"
 )
 
 const terminalCommand = "terminal"
@@ -25,43 +27,125 @@ type TerminalConfig struct {
 	Schemes []map[string]any `yaml:"schemes"`
 }
 
-// The keys below are from Windows Terminal's published settings schema
-// (doc/cascadia/profiles.schema.json). Windows Terminal ignores a key it does
-// not know, so a typo would silently do nothing.
+// The keys and the kinds of value they take are from Windows Terminal's
+// published settings schema (doc/cascadia/profiles.schema.json). Windows Terminal
+// ignores a key it does not know, so a typo would silently do nothing.
 var (
-	terminalAppearanceKeys = []string{
-		"adjustIndistinguishableColors", "background", "backgroundImage", "backgroundImageAlignment", "backgroundImageOpacity",
-		"backgroundImageStretchMode", "colorScheme", "cursorColor", "cursorHeight", "cursorShape", "experimental.pixelShaderImagePath",
-		"experimental.pixelShaderPath", "experimental.retroTerminalEffect", "foreground", "intenseTextStyle", "opacity",
-		"selectionBackground", "useAcrylic",
-	}
-	terminalProfileKeys = append([]string{
-		"acrylicOpacity", "altGrAliasing", "answerbackMessage", "antialiasingMode", "autoMarkPrompts", "bellSound", "bellStyle",
-		"closeOnExit", "commandline", "compatibility.allowCursorBlinking", "compatibility.allowDECRQCRA", "compatibility.allowOSC52",
-		"compatibility.allowOSC777", "compatibility.input.forceVT", "compatibility.kittyKeyboardMode",
-		"compatibility.reloadEnvironmentVariables", "connectionType", "cursorBlinking", "dragDropDelimiter", "elevate", "environment",
-		"experimental.autoMarkPrompts", "experimental.rainbowSuggestions", "experimental.repositionCursorWithMouse",
-		"experimental.rightClickContextMenu", "experimental.showMarksOnScrollbar", "font", "fontFace", "fontSize", "fontWeight",
-		"guid", "hidden", "historySize", "icon", "name", "padding", "pathTranslationStyle", "rightClickContextMenu",
-		"scrollbarState", "showMarksOnScrollbar", "snapOnInput", "source", "startingDirectory", "suppressApplicationTitle",
-		"tabColor", "tabTitle", "unfocusedAppearance",
-	}, terminalAppearanceKeys...)
-	terminalFontKeys = []string{
-		"axes", "builtinGlyphs", "cellHeight", "cellWidth", "colorGlyphs", "face", "features", "size", "weight",
-	}
+	terminalAppearanceKeys = keysByKind(map[string][]string{
+		"number": {
+			"backgroundImageOpacity", "opacity",
+		},
+		"text": {
+			"adjustIndistinguishableColors", "backgroundImageAlignment", "backgroundImageStretchMode", "cursorShape",
+			"experimental.pixelShaderImagePath", "experimental.pixelShaderPath", "intenseTextStyle",
+		},
+		"text, keys": {
+			"colorScheme",
+		},
+		"text, null": {
+			"background", "backgroundImage", "cursorColor", "foreground", "selectionBackground",
+		},
+		"true or false": {
+			"experimental.retroTerminalEffect", "useAcrylic",
+		},
+		"whole number, null": {
+			"cursorHeight",
+		},
+	})
+	terminalProfileKeys = withKeys(terminalAppearanceKeys, keysByKind(map[string][]string{
+		"keys": {
+			"environment",
+		},
+		"keys, null": {
+			"font", "unfocusedAppearance",
+		},
+		"number": {
+			"acrylicOpacity", "fontSize",
+		},
+		"text": {
+			"antialiasingMode", "commandline", "connectionType", "dragDropDelimiter", "fontFace", "guid", "name",
+			"pathTranslationStyle", "scrollbarState",
+		},
+		"text, list, null": {
+			"bellSound",
+		},
+		"text, null": {
+			"answerbackMessage", "icon", "source", "startingDirectory", "tabColor", "tabTitle",
+		},
+		"text, true or false": {
+			"closeOnExit",
+		},
+		"text, true or false, list": {
+			"bellStyle",
+		},
+		"text, whole number": {
+			"fontWeight", "padding",
+		},
+		"true or false": {
+			"altGrAliasing", "autoMarkPrompts", "compatibility.allowCursorBlinking", "compatibility.allowDECRQCRA",
+			"compatibility.allowOSC52", "compatibility.allowOSC777", "compatibility.input.forceVT",
+			"compatibility.kittyKeyboardMode", "compatibility.reloadEnvironmentVariables", "cursorBlinking", "elevate",
+			"experimental.autoMarkPrompts", "experimental.rainbowSuggestions", "experimental.repositionCursorWithMouse",
+			"experimental.rightClickContextMenu", "experimental.showMarksOnScrollbar", "hidden", "rightClickContextMenu",
+			"showMarksOnScrollbar", "snapOnInput", "suppressApplicationTitle",
+		},
+		"whole number": {
+			"historySize",
+		},
+	}))
+	terminalFontKeys = keysByKind(map[string][]string{
+		"keys": {
+			"axes", "features",
+		},
+		"number": {
+			"size",
+		},
+		"text": {
+			"face",
+		},
+		"text, null": {
+			"cellHeight", "cellWidth",
+		},
+		"text, whole number": {
+			"weight",
+		},
+		"true or false": {
+			"builtinGlyphs", "colorGlyphs",
+		},
+	})
 	terminalSchemeColors = []string{
 		"black", "red", "green", "yellow", "blue", "purple", "cyan", "white",
 		"brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightPurple", "brightCyan", "brightWhite",
 	}
-	terminalSchemeKeys = append([]string{"name", "background", "cursorColor", "foreground", "selectionBackground"}, terminalSchemeColors...)
+	terminalSchemeKeys = keysByKind(map[string][]string{
+		"text": append([]string{"name", "background", "cursorColor", "foreground", "selectionBackground"}, terminalSchemeColors...),
+	})
 	// terminalNestedKeys are the keys inside a key that holds an object.
-	terminalNestedKeys = map[string][]string{
-		"font": terminalFontKeys, "unfocusedAppearance": terminalAppearanceKeys, "colorScheme": {"dark", "light"},
+	terminalNestedKeys = map[string]map[string]string{
+		"font": terminalFontKeys, "unfocusedAppearance": terminalAppearanceKeys,
+		"colorScheme": keysByKind(map[string][]string{"text": {"dark", "light"}}),
 	}
 
 	terminalColor = regexp.MustCompile(`^#(?:[0-9A-Fa-f]{3}){1,2}$`)
 	terminalGUID  = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$`)
 )
+
+// keysByKind turns the lists around: it returns the kinds of value of each key.
+func keysByKind(kinds map[string][]string) map[string]string {
+	keys := map[string]string{}
+	for kind, names := range kinds {
+		for _, name := range names {
+			keys[name] = kind
+		}
+	}
+	return keys
+}
+
+func withKeys(a, b map[string]string) map[string]string {
+	all := maps.Clone(a)
+	maps.Copy(all, b)
+	return all
+}
 
 // loadTerminal returns the configured section and its file. Both are empty
 // when nothing is configured.
@@ -69,6 +153,9 @@ func loadTerminal(explicit string, paths sdk.Paths) (*TerminalConfig, string, er
 	node, source, err := loadSystemSection(explicit, paths, "windows", terminalCommand, []string{"defaults", "profiles", "schemes"})
 	if err != nil || node == nil {
 		return nil, "", err
+	}
+	if err := checkNoLostValue(node); err != nil {
+		return nil, "", fmt.Errorf("invalid terminal configuration in %s: %w", source, err)
 	}
 	var cfg TerminalConfig
 	if err := node.Decode(&cfg); err != nil {
@@ -78,6 +165,20 @@ func loadTerminal(explicit string, paths sdk.Paths) (*TerminalConfig, string, er
 		return nil, "", fmt.Errorf("invalid terminal configuration in %s: %w", source, err)
 	}
 	return &cfg, source, nil
+}
+
+// checkNoLostValue refuses a key without a value, which is what an unquoted
+// "#1E1E2E" leaves: YAML reads it as a comment. A written null is fine.
+func checkNoLostValue(node *yaml.Node) error {
+	for i, child := range node.Content {
+		if node.Kind == yaml.MappingNode && i%2 == 1 && child.Kind == yaml.ScalarNode && child.Tag == "!!null" && child.Value == "" {
+			return fmt.Errorf("line %d: %s has no value; put a color such as \"#1E1E2E\" in quotes", child.Line, node.Content[i-1].Value)
+		}
+		if err := checkNoLostValue(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (c TerminalConfig) check() error {
@@ -154,62 +255,72 @@ func textOf(object map[string]any, key string) string {
 	return text
 }
 
-func checkTerminalKeys(where string, object map[string]any, allowed []string) error {
+func checkTerminalKeys(where string, object map[string]any, allowed map[string]string) error {
 	for _, key := range slices.Sorted(maps.Keys(object)) {
-		if !slices.Contains(allowed, key) {
+		kinds, ok := allowed[key]
+		if !ok {
 			return fmt.Errorf("%s has the unknown key %q", where, key)
+		}
+		if !slices.ContainsFunc(kindsOf(object[key]), func(kind string) bool { return slices.Contains(strings.Split(kinds, ", "), kind) }) {
+			return fmt.Errorf("%s: %s must be %s", where, key, strings.ReplaceAll(kinds, ", ", " or "))
 		}
 		if err := checkTerminalValue(object[key]); err != nil {
 			return fmt.Errorf("%s: %s %w", where, key, err)
 		}
-		if err := checkTerminalShape(where, key, object[key]); err != nil {
-			return err
+		if nested, ok := object[key].(map[string]any); ok && terminalNestedKeys[key] != nil {
+			if err := checkTerminalKeys(where+": "+key, nested, terminalNestedKeys[key]); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
 }
 
-// checkTerminalShape checks the keys whose value has to be a text or an object.
-func checkTerminalShape(where, key string, value any) error {
-	text, isText := value.(string)
-	if slices.Contains([]string{"guid", "name", "source"}, key) && text == "" {
-		return fmt.Errorf("%s: %s must be a text", where, key)
+func kindsOf(value any) []string {
+	switch value.(type) {
+	case nil:
+		return []string{"null"}
+	case string:
+		return []string{"text"}
+	case bool:
+		return []string{"true or false"}
+	case int, int64, uint64:
+		return []string{"whole number", "number"}
+	case float64:
+		return []string{"number"}
+	case []any:
+		return []string{"list"}
+	case map[string]any:
+		return []string{"keys"}
 	}
-	keys, ok := terminalNestedKeys[key]
-	if !ok || key == "colorScheme" && isText {
-		return nil
-	}
-	nested, ok := value.(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s: %s must hold the keys %s", where, key, strings.Join(keys, ", "))
-	}
-	return checkTerminalKeys(where+": "+key, nested, keys)
+	return nil
 }
 
-// checkTerminalValue refuses what JSON can't hold, and empty values: an
-// unquoted "#1E1E2E" is a YAML comment.
+// checkTerminalValue refuses what JSON can't hold.
 func checkTerminalValue(value any) error {
 	switch value := value.(type) {
-	case nil:
-		return errors.New("has no value; put a color such as \"#1E1E2E\" in quotes")
-	case string, bool, int, int64, uint64, float64:
-		return nil
 	case []any:
 		for _, item := range value {
 			if err := checkTerminalValue(item); err != nil {
 				return err
 			}
 		}
-		return nil
 	case map[string]any:
-		for _, key := range slices.Sorted(maps.Keys(value)) {
-			if err := checkTerminalValue(value[key]); err != nil {
+		for _, item := range value {
+			if err := checkTerminalValue(item); err != nil {
 				return err
 			}
 		}
-		return nil
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return errors.New("has a value that is not a number")
+		}
+	default:
+		if kindsOf(value) == nil {
+			return fmt.Errorf("has a value of an unsupported type (%T)", value)
+		}
 	}
-	return fmt.Errorf("has a value of an unsupported type (%T)", value)
+	return nil
 }
 
 // newProfileGUID derives the guid of an added profile from its name, so that

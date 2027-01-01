@@ -70,6 +70,20 @@ func rawJSON(value hujson.Value) string {
 	return string(hujson.Value{Value: value.Value}.Pack())
 }
 
+// hasComment reports whether there is a comment inside the value.
+func hasComment(value hujson.Value) bool {
+	outer := hujson.Value{Value: value.Value}
+	inner := outer.Clone()
+	text := inner.Pack()
+	inner.Standardize() // replaces comments with spaces of the same length
+	for i, char := range inner.Pack() {
+		if text[i] == '/' && char == ' ' {
+			return true
+		}
+	}
+	return false
+}
+
 // jsonStyle is how the file is laid out.
 type jsonStyle struct{ newline, unit string }
 
@@ -293,10 +307,39 @@ func endWith(last *hujson.Extra, removed hujson.Extra, next *hujson.Extra) {
 	}
 }
 
+// keepComments puts the comments around a removed item before next.
 func keepComments(next *hujson.Extra, before, after hujson.Extra) {
-	comments := slices.Clone(bytes.TrimRight(before, " \t\r\n"))
-	if text := bytes.TrimSpace(after); len(text) > 0 {
-		comments = slices.Concat(comments, []byte(" "), text)
+	kept, end := splitComments(before)
+	if text, textEnd := splitComments(bytes.TrimLeft(after, " \t\r\n")); len(text) > 0 {
+		if end == nil {
+			end = []byte(" ")
+		}
+		kept, end = slices.Concat(kept, end, text), textEnd
 	}
-	*next = slices.Concat(comments, *next)
+	// A // comment needs its line end, or it would swallow what comes next.
+	if bytes.HasPrefix(bytes.TrimLeft(*next, " \t\r"), []byte("\n")) {
+		end = nil
+	}
+	*next = slices.Concat(kept, end, *next)
+}
+
+// splitComments cuts the space after the last comment. end is the line end of
+// that comment when it is a // one, and nil otherwise.
+func splitComments(extra []byte) (comments, end []byte) {
+	comments = bytes.TrimRight(extra, " \t\r\n")
+	for i := 0; i < len(comments); i++ {
+		rest := comments[i:]
+		switch {
+		case bytes.HasPrefix(rest, []byte("//")):
+			length := bytes.IndexByte(rest, '\n')
+			if length < 0 {
+				tail := extra[len(comments):]
+				return comments, tail[:bytes.IndexByte(tail, '\n')+1]
+			}
+			i += length
+		case bytes.HasPrefix(rest, []byte("/*")):
+			i += bytes.Index(rest, []byte("*/")) + 1
+		}
+	}
+	return comments, nil
 }

@@ -21,11 +21,14 @@ import (
 // terminalChange is one value that DevEx set, with what was there before, so
 // --restore can undo exactly that.
 type terminalChange struct {
-	// Section is defaults, profiles or schemes.
+	// Section is defaults, profiles or schemes, or settings for the whole file,
+	// where DevEx adds those three when they are missing.
 	Section string `json:"section"`
-	// GUID and Name say which profile or scheme. Both are empty for defaults.
-	GUID string `json:"guid,omitempty"`
-	Name string `json:"name,omitempty"`
+	// GUID and Name say which profile or scheme. Source is only for a profile
+	// without a GUID. All are empty for defaults and settings.
+	GUID   string `json:"guid,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Source string `json:"source,omitempty"`
 	// Key leads to the value inside the item. It is empty when the whole item is new.
 	Key []string `json:"key,omitempty"`
 	// Old is the earlier text of the value, comments included, or nil when there
@@ -35,11 +38,11 @@ type terminalChange struct {
 }
 
 func (c terminalChange) String() string {
-	where := strings.Join(append([]string{c.Section}, c.Key...), " › ")
-	if c.Section != "defaults" {
-		where = strings.Join(append([]string{c.Section, cmp.Or(c.Name, c.GUID)}, c.Key...), " › ")
+	where := []string{c.Section}
+	if item := cmp.Or(c.Name, c.GUID); item != "" {
+		where = append(where, item)
 	}
-	return where
+	return strings.Join(append(where, c.Key...), " › ")
 }
 
 // terminalFileRecord lists the changes to one settings file.
@@ -227,12 +230,17 @@ func (f *terminalFile) load(edit func(*terminalFile, *hujson.Object, jsonStyle) 
 	if err := edit(f, root, styleOf(text, root)); err != nil {
 		return false, err
 	}
-	f.old, f.edited = content, document.Pack()
-	if marked {
-		f.edited = slices.Concat(utf8Mark, f.edited)
-	}
+	f.old, f.edited = content, content
 	if len(f.changes) == 0 {
-		f.edited = content
+		return true, nil
+	}
+	edited := document.Pack()
+	if check, err := hujson.Parse(edited); err != nil || !sameJSON(check, document) {
+		return false, errors.New("DevEx can't change it without damaging it; change it by hand")
+	}
+	f.edited = edited
+	if marked {
+		f.edited = slices.Concat(utf8Mark, edited)
 	}
 	return true, nil
 }
@@ -245,12 +253,12 @@ type terminalEditor struct {
 
 func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
 	if len(cfg.Defaults) > 0 || len(cfg.Profiles) > 0 {
-		profiles, err := e.object(root, "profiles", "")
+		profiles, err := e.object(root, "", "profiles")
 		if err != nil {
 			return err
 		}
 		if len(cfg.Defaults) > 0 {
-			defaults, err := e.object(profiles, "defaults", e.unit)
+			defaults, err := e.object(profiles, "profiles", "defaults")
 			if err != nil {
 				return err
 			}
@@ -259,7 +267,7 @@ func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
 			}
 		}
 		if len(cfg.Profiles) > 0 {
-			list, err := e.array(profiles, "list", e.unit)
+			list, err := e.array(profiles, "profiles", "list")
 			if err != nil {
 				return err
 			}
@@ -273,7 +281,7 @@ func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
 	if len(cfg.Schemes) == 0 {
 		return nil
 	}
-	schemes, err := e.array(root, "schemes", "")
+	schemes, err := e.array(root, "", "schemes")
 	if err != nil {
 		return err
 	}
@@ -286,28 +294,44 @@ func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
 }
 
 // object returns the object at key, and adds an empty one when it is missing.
-func (e *terminalEditor) object(parent *hujson.Object, key, indent string) (*hujson.Object, error) {
-	if jsonMember(parent, key) == nil {
-		if _, err := e.addMember(parent, key, map[string]any{}, indent); err != nil {
-			return nil, err
-		}
+// inside is the key that holds parent, or empty for the whole file.
+func (e *terminalEditor) object(parent *hujson.Object, inside, key string) (*hujson.Object, error) {
+	value, err := e.container(parent, inside, key, map[string]any{})
+	if err != nil {
+		return nil, err
 	}
-	if object, ok := jsonMember(parent, key).Value.(*hujson.Object); ok {
+	if object, ok := value.Value.(*hujson.Object); ok {
 		return object, nil
 	}
 	return nil, fmt.Errorf("%s has an unexpected format; open the settings of Windows Terminal, save them once, and run this command again", key)
 }
 
-func (e *terminalEditor) array(parent *hujson.Object, key, indent string) (*hujson.Array, error) {
-	if jsonMember(parent, key) == nil {
-		if _, err := e.addMember(parent, key, []any{}, indent); err != nil {
-			return nil, err
-		}
+func (e *terminalEditor) array(parent *hujson.Object, inside, key string) (*hujson.Array, error) {
+	value, err := e.container(parent, inside, key, []any{})
+	if err != nil {
+		return nil, err
 	}
-	if array, ok := jsonMember(parent, key).Value.(*hujson.Array); ok {
+	if array, ok := value.Value.(*hujson.Array); ok {
 		return array, nil
 	}
 	return nil, fmt.Errorf("%s is not a list", key)
+}
+
+func (e *terminalEditor) container(parent *hujson.Object, inside, key string, empty any) (*hujson.Value, error) {
+	if value := jsonMember(parent, key); value != nil {
+		return value, nil
+	}
+	change, indent := terminalChange{Section: "settings", Key: []string{key}}, ""
+	if inside != "" {
+		change.Key, indent = []string{inside, key}, e.unit
+	}
+	added, err := e.addMember(parent, key, empty, indent)
+	if err != nil {
+		return nil, err
+	}
+	change.New = rawJSON(added)
+	e.file.changes = append(e.file.changes, change)
+	return jsonMember(parent, key), nil
 }
 
 // mergeObject sets every wanted key and leaves the others alone. at says which
@@ -341,6 +365,9 @@ func (e *terminalEditor) mergeObject(object *hujson.Object, wanted map[string]an
 		if sameJSON(*current, value) {
 			continue
 		}
+		if hasComment(*current) {
+			return fmt.Errorf("%s has comments inside that would be lost; move them above it, or change it by hand", change)
+		}
 		old := rawJSON(*current)
 		change.Old, change.New = &old, rawJSON(value)
 		current.Value = value.Value
@@ -368,6 +395,9 @@ func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any)
 		return fmt.Errorf("it has %d profiles called %s; add the guid of the one you mean", len(found), cmp.Or(name, guid))
 	case len(found) == 1:
 		at := terminalChange{Section: "profiles", GUID: jsonText(found[0], "guid"), Name: jsonText(found[0], "name")}
+		if at.GUID == "" {
+			at.Source = jsonText(found[0], "source")
+		}
 		return e.mergeObject(found[0], wanted, at, strings.Repeat(e.unit, 3))
 	case name == "":
 		return fmt.Errorf("it has no profile with the guid %s; add a name to create one", guid)
@@ -381,8 +411,13 @@ func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any)
 
 func (e *terminalEditor) mergeScheme(schemes *hujson.Array, wanted map[string]any) error {
 	at := terminalChange{Section: "schemes", Name: textOf(wanted, "name")}
-	if scheme, _ := at.find(schemes); scheme != nil {
-		return e.mergeObject(scheme, wanted, at, e.unit+e.unit)
+	found := at.find(schemes)
+	if len(found) > 1 {
+		return fmt.Errorf("it has %d color schemes called %s; remove the extra ones first", len(found), at.Name)
+	}
+	if len(found) == 1 {
+		scheme, _ := schemes.Elements[found[0]].Value.(*hujson.Object)
+		return e.mergeObject(scheme, withAliases(scheme, wanted), at, e.unit+e.unit)
 	}
 	for _, color := range terminalSchemeColors {
 		if _, ok := wanted[color]; !ok {
@@ -402,18 +437,40 @@ func (e *terminalEditor) add(list *hujson.Array, wanted map[string]any, change t
 	return nil
 }
 
-// find returns the item that c is about and its index, or nil.
-func (c terminalChange) find(list *hujson.Array) (*hujson.Object, int) {
+// withAliases also sets magenta in a scheme that has it. Windows Terminal reads
+// it as another name for purple, and it can win from purple.
+func withAliases(scheme *hujson.Object, wanted map[string]any) map[string]any {
+	wanted = maps.Clone(wanted)
+	for name, alias := range map[string]string{"purple": "magenta", "brightPurple": "brightMagenta"} {
+		color, ok := wanted[name]
+		if !ok || jsonMember(scheme, alias) == nil {
+			continue
+		}
+		wanted[alias] = color
+		if jsonMember(scheme, name) == nil {
+			delete(wanted, name)
+		}
+	}
+	return wanted
+}
+
+// find returns the indexes of the items that c can be about.
+func (c terminalChange) find(list *hujson.Array) []int {
+	var found []int
 	for i, element := range list.Elements {
 		item, ok := element.Value.(*hujson.Object)
 		if !ok {
 			continue
 		}
-		if c.GUID != "" && strings.EqualFold(jsonText(item, "guid"), c.GUID) || c.GUID == "" && jsonText(item, "name") == c.Name {
-			return item, i
+		same := jsonText(item, "name") == c.Name && jsonText(item, "source") == c.Source
+		if c.GUID != "" {
+			same = strings.EqualFold(jsonText(item, "guid"), c.GUID)
+		}
+		if same {
+			found = append(found, i)
 		}
 	}
-	return nil, 0
+	return found
 }
 
 func (p terminalPlan) print() {
@@ -503,6 +560,11 @@ func (p terminalPlan) apply() ([]sdk.Result, error) {
 			results = append(results, sdk.Result{Item: file.title, Status: sdk.StatusFailed, Error: err.Error()})
 			continue
 		}
+		if len(changes) == 0 {
+			fmt.Printf("✓ %s uses the same file, which is already updated\n", file.title)
+			results = append(results, sdk.Result{Item: file.title, Status: sdk.StatusAlreadyInstalled})
+			continue
+		}
 		saved, _ := changes[0].Detail["backup"].(string)
 		record.Files = append(record.Files, terminalFileRecord{Path: file.path, Backup: saved, Changes: file.changes})
 		fmt.Printf("✓ %s updated\n", file.title)
@@ -513,11 +575,12 @@ func (p terminalPlan) apply() ([]sdk.Result, error) {
 
 // save writes the new content, after a copy of the old content was saved next
 // to it. It changes nothing when that copy can't be written or the file is no
-// longer what DevEx read.
+// longer what DevEx read. No changes mean that the file already has the new
+// content, because two versions can share one file through a link.
 func (f terminalFile) save() ([]sdk.Change, error) {
 	current := true
 	changes, err := settingsfile.Edit(f.path, func(old string) string {
-		if current = old == string(f.old); !current {
+		if current = old == string(f.old) || old == string(f.edited); !current {
 			return old
 		}
 		return string(f.edited)
@@ -525,7 +588,7 @@ func (f terminalFile) save() ([]sdk.Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !current || len(changes) == 0 {
+	if !current {
 		return nil, errors.New("another program changed the file at the same time; run the command again")
 	}
 	return changes, nil
@@ -570,6 +633,8 @@ func (c terminalChange) valid() bool {
 		}
 	}
 	switch c.Section {
+	case "settings":
+		return slices.Contains([]string{"profiles {}", "profiles defaults {}", "profiles list []", "schemes []"}, strings.Join(append(slices.Clone(c.Key), c.New), " "))
 	case "defaults":
 		return len(c.Key) > 0
 	case "profiles", "schemes":
@@ -597,20 +662,25 @@ func (f *terminalFile) undo(root *hujson.Object, changes []terminalChange) {
 	}
 }
 
+const (
+	changedSince = "it was changed since DevEx set it, so it stays"
+	editedSince  = "it was changed since DevEx added it, so it stays"
+)
+
 // undo reports whether it changed something, or why it left the value alone.
 func (c terminalChange) undo(root *hujson.Object) (done bool, problem string) {
-	item, list, index := c.item(root)
-	if item == nil {
-		return false, "" // the item is gone, and the value with it
+	place, problem := c.place(root)
+	if place.item == nil {
+		return false, problem // the item is gone, and the value with it
 	}
 	if len(c.Key) == 0 {
-		if !c.untouched(item) {
-			return false, "it was changed since DevEx added it, so it stays"
+		if !c.untouched(place.item) {
+			return false, editedSince
 		}
-		removeElement(list, index)
+		removeElement(place.list, place.index)
 		return true, ""
 	}
-	parent := item
+	parent := place.item
 	for _, key := range c.Key[:len(c.Key)-1] {
 		value := jsonMember(parent, key)
 		if value == nil {
@@ -618,33 +688,36 @@ func (c terminalChange) undo(root *hujson.Object) (done bool, problem string) {
 		}
 		next, ok := value.Value.(*hujson.Object)
 		if !ok {
-			return false, "it was changed since DevEx set it, so it stays"
+			return false, changedSince
 		}
 		parent = next
 	}
 	i := memberIndex(parent, c.Key[len(c.Key)-1])
-	if i < 0 && c.Old == nil {
-		return false, ""
-	}
-	if i < 0 {
+	switch {
+	case i >= 0:
+		return c.undoMember(parent, i)
+	case c.Old != nil:
 		return false, "it was removed since DevEx set it, so it stays removed"
 	}
+	return false, ""
+}
+
+func (c terminalChange) undoMember(parent *hujson.Object, i int) (done bool, problem string) {
 	current := &parent.Members[i].Value
-	if c.Old == nil {
-		if !sameJSON(*current, parsed(c.New)) {
-			return false, "it was changed since DevEx set it, so it stays"
-		}
-		removeMember(parent, i)
-		return true, ""
-	}
-	old := parsed(*c.Old)
-	if sameJSON(*current, old) {
+	if c.Old != nil && sameJSON(*current, parsed(*c.Old)) {
 		return false, ""
 	}
-	if !sameJSON(*current, parsed(c.New)) {
-		return false, "it was changed since DevEx set it, so it stays"
+	if !sameJSON(*current, parsed(c.New)) || hasComment(*current) {
+		if c.Section == "settings" {
+			return false, "" // it holds other settings by now
+		}
+		return false, changedSince
 	}
-	current.Value = old.Value
+	if c.Old == nil {
+		removeMember(parent, i)
+	} else {
+		current.Value = parsed(*c.Old).Value
+	}
 	return true, ""
 }
 
@@ -654,53 +727,49 @@ func parsed(raw string) hujson.Value {
 	return value
 }
 
-// item returns the object that c is about, with its list and place in it.
-func (c terminalChange) item(root *hujson.Object) (*hujson.Object, *hujson.Array, int) {
-	parent, key := root, c.Section
-	if c.Section != "schemes" {
-		profiles := jsonMember(root, "profiles")
-		if profiles == nil {
-			return nil, nil, 0
-		}
-		object, ok := profiles.Value.(*hujson.Object)
-		if !ok {
-			return nil, nil, 0
-		}
-		parent, key = object, map[string]string{"defaults": "defaults", "profiles": "list"}[c.Section]
-	}
-	value := jsonMember(parent, key)
-	if value == nil {
-		return nil, nil, 0
-	}
-	switch value := value.Value.(type) {
-	case *hujson.Object:
-		if c.Section == "defaults" {
-			return value, nil, 0
-		}
-	case *hujson.Array:
-		item, i := c.find(value)
-		return item, value, i
-	}
-	return nil, nil, 0
+// terminalPlace is an object in the file, and where it is when it is in a list.
+type terminalPlace struct {
+	item  *hujson.Object
+	list  *hujson.Array
+	index int
 }
 
-// untouched reports whether an added item still has every value DevEx gave it.
-// Windows Terminal can add hidden itself.
-func (c terminalChange) untouched(item *hujson.Object) bool {
-	added, ok := parsed(c.New).Value.(*hujson.Object)
+// place returns the object that c is about, or why it can't tell which one.
+func (c terminalChange) place(root *hujson.Object) (terminalPlace, string) {
+	path := map[string][]string{"defaults": {"profiles", "defaults"}, "profiles": {"profiles", "list"}, "schemes": {"schemes"}}[c.Section]
+	value := hujson.Value{Value: root}
+	for _, key := range path {
+		parent, ok := value.Value.(*hujson.Object)
+		if !ok {
+			return terminalPlace{}, ""
+		}
+		member := jsonMember(parent, key)
+		if member == nil {
+			return terminalPlace{}, ""
+		}
+		value = *member
+	}
+	if c.Section == "settings" || c.Section == "defaults" {
+		item, _ := value.Value.(*hujson.Object)
+		return terminalPlace{item: item}, ""
+	}
+	list, ok := value.Value.(*hujson.Array)
 	if !ok {
-		return false
+		return terminalPlace{}, ""
 	}
-	for _, member := range item.Members {
-		if name := memberName(member); name != "hidden" && jsonMember(added, name) == nil {
-			return false
-		}
+	found := c.find(list)
+	switch len(found) {
+	case 0:
+		return terminalPlace{}, ""
+	case 1:
+		item, _ := list.Elements[found[0]].Value.(*hujson.Object)
+		return terminalPlace{item: item, list: list, index: found[0]}, ""
 	}
-	for _, member := range added.Members {
-		current := jsonMember(item, memberName(member))
-		if current == nil || !sameJSON(*current, member.Value) {
-			return false
-		}
-	}
-	return true
+	return terminalPlace{}, fmt.Sprintf("there are %d with this name now, so all stay", len(found))
+}
+
+// untouched reports whether an added item is still what DevEx made of it.
+func (c terminalChange) untouched(item *hujson.Object) bool {
+	value := hujson.Value{Value: item}
+	return sameJSON(value, parsed(c.New)) && !hasComment(value)
 }

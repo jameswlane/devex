@@ -155,11 +155,14 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("an unknown key", "  default: {}\n", `unknown key "default"`),
 		Entry("an unknown profile key", "  defaults: {opacty: 80}\n", `unknown key "opacty"`),
 		Entry("an unknown font key", "  defaults: {font: {name: x}}\n", `defaults: font has the unknown key "name"`),
-		Entry("a font that is not a list of keys", "  defaults: {font: Consolas}\n", "font must hold the keys"),
+		Entry("a font that is not a list of keys", "  defaults: {font: Consolas}\n", "font must be keys or null"),
 		Entry("a color lost to a YAML comment", "  defaults:\n    background: #101010\n", "background has no value"),
 		Entry("a name for every profile", "  defaults: {name: x}\n", "defaults can't set name"),
 		Entry("a profile without a name", "  profiles: [{opacity: 80}]\n", "needs a name or a guid"),
-		Entry("a name that is not a text", "  profiles: [{name: 5}]\n", "name must be a text"),
+		Entry("a name that is not a text", "  profiles: [{name: 5}]\n", "name must be text"),
+		Entry("a number in quotes", "  defaults: {opacity: '80'}\n", "opacity must be number"),
+		Entry("a null where Windows Terminal has no use for it", "  defaults: {opacity: null}\n", "opacity must be number"),
+		Entry("a number that JSON doesn't have", "  defaults: {opacity: .nan}\n", "not a number"),
 		Entry("a guid without braces", "  profiles: [{guid: 61c54bbd}]\n", "guid must look like"),
 		Entry("a profile listed twice", "  profiles: [{name: a}, {name: a}]\n", "a is listed twice"),
 		Entry("a scheme listed twice", "  schemes: [{name: a}, {name: a}]\n", "a is listed twice"),
@@ -262,8 +265,110 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("empty defaults and list", "{\n  \"profiles\": {\n    \"defaults\": {},\n    \"list\": []\n  }\n}\n"),
 		Entry("only comments in them", "{\n\t\"profiles\": {\n\t\t\"defaults\": {\n\t\t\t// none\n\t\t},\n\t\t\"list\": [\n\t\t\t/* none */\n\t\t]\n\t}\n}"),
 		Entry("one line", `{"profiles": {"defaults": {"opacity": 90}, "list": [{"name": "A"}]}}`),
+		Entry("nothing at all", "{}"),
+		Entry("no profiles yet", "{\n  \"theme\": \"dark\" // mine\n}"),
 		Entry("trailing commas", "{\n  \"profiles\": {\n    \"defaults\": {\n      \"opacity\": 90,\n    },\n    \"list\": [\n      {\n        \"name\": \"A\", // mine\n      },\n    ],\n  },\n}\n"),
 	)
+
+	edit := func(old, changed string) {
+		GinkgoHelper()
+		content := read(store)
+		Expect(strings.Count(content, old)).To(Equal(1), old)
+		write(store, strings.Replace(content, old, changed, 1))
+	}
+
+	It("does not let a comment swallow the next setting when it restores", func() {
+		write(store, `{"profiles": {"defaults": {}}}`)
+		host.writeConfig("terminal:\n  defaults: {opacity: 80}\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		write(store, "{\"profiles\": {\"defaults\": {\n  // keep\n  \"opacity\": 80, \"padding\": \"8\"}}}")
+		_, _, err = restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal("{\"profiles\": {\"defaults\": {\n  // keep\n \"padding\": \"8\"}}}"))
+	})
+
+	It("restores the profile it changed when another one has the same name", func() {
+		original := `{"profiles": {"list": [{"name": "Work", "opacity": 80}, {"name": "Work", "source": "WSL", "opacity": 90}]}}`
+		write(store, original)
+		host.writeConfig("terminal:\n  profiles: [{name: Work, source: WSL, opacity: 80}]\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		changed := read(store)
+		edit(`{"name": "Work", "opacity": 80}`, `{"name": "Work", "source": "WSL", "opacity": 80}`)
+		_, output, err := restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("there are 2 with this name now"))
+		write(store, changed)
+		_, _, err = restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal(original))
+	})
+
+	DescribeTable("keeps an added profile that was edited since", func(old, changed string) {
+		write(store, storeSettings)
+		host.writeConfig("terminal:\n  profiles: [{name: Dev, commandline: cmd.exe}]\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		edit(old, changed)
+		edited := read(store)
+		response, _, err := restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, "Windows Terminal")).To(Equal(sdk.StatusSkipped))
+		Expect(read(store)).To(Equal(edited))
+	},
+		Entry("hidden", `"name": "Dev",`, `"name": "Dev", "hidden": true,`),
+		Entry("with a comment", `"name": "Dev",`, `"name": "Dev", // mine`),
+		Entry("with another value", `"cmd.exe"`, `"pwsh.exe"`),
+	)
+
+	It("stops when a change would lose a comment", func() {
+		content := "{\"profiles\": {\"defaults\": {\"colorScheme\": {\"dark\": \"A\", /* for the beamer */ \"light\": \"B\"}}}}"
+		write(store, content)
+		host.writeConfig("terminal:\n  defaults: {colorScheme: Campbell}\n")
+		_, _, err := apply()
+		Expect(err).To(MatchError(ContainSubstring("defaults › colorScheme has comments inside that would be lost")))
+		Expect(read(store)).To(Equal(content))
+	})
+
+	It("writes null where Windows Terminal takes it", func() {
+		write(store, `{"profiles": {"defaults": {"tabColor": "#000000"}}}`)
+		host.writeConfig("terminal:\n  defaults: {tabColor: null, closeOnExit: false}\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(MatchJSON(`{"profiles": {"defaults": {"tabColor": null, "closeOnExit": false}}}`))
+	})
+
+	It("sets purple in a scheme that calls it magenta", func() {
+		original := `{"schemes": [{"name": "Mine", "magenta": "#000000", "purple": "#000000", "brightMagenta": "#000000"}]}`
+		write(store, original)
+		host.writeConfig("terminal:\n  schemes: [{name: Mine, purple: '#111111', brightPurple: '#222222'}]\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(MatchJSON(`{"schemes": [{"name": "Mine", "magenta": "#111111", "purple": "#111111", "brightMagenta": "#222222"}]}`))
+		response, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, "Windows Terminal")).To(Equal(sdk.StatusAlreadyInstalled))
+		_, _, err = restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal(original))
+	})
+
+	It("accepts two versions that share one file", func() {
+		write(store, storeSettings)
+		Expect(os.MkdirAll(filepath.Dir(preview), 0o750)).To(Succeed())
+		if err := os.Symlink(store, preview); err != nil {
+			Skip("this user can't make symbolic links")
+		}
+		host.writeConfig(terminalSection)
+		response, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, "Windows Terminal")).To(Equal(sdk.StatusInstalled))
+		Expect(statusOf(response, "Windows Terminal Preview")).To(Equal(sdk.StatusAlreadyInstalled))
+		_, _, err = restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal(storeSettings))
+	})
 
 	It("fills in the sections that a new settings file doesn't have", func() {
 		write(unpackaged, "{}")
@@ -308,6 +413,7 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("a list", "[]", "does not hold a JSON object"),
 		Entry("the old list of profiles", `{"profiles": []}`, "profiles has an unexpected format"),
 		Entry("schemes that are no list", `{"schemes": {}}`, "schemes is not a list"),
+		Entry("two schemes with the name", `{"profiles": {"list": [{"name": "PowerShell"}]}, "schemes": [{"name": "Mine"}, {"name": "Mine"}]}`, "2 color schemes called Mine"),
 		Entry("two profiles with the name", `{"profiles": {"list": [{"name": "PowerShell"}, {"name": "PowerShell"}]}}`, "2 profiles called PowerShell; add the guid"),
 	)
 
@@ -385,6 +491,7 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("another file", `{"version":1,"command":"terminal","files":[{"path":"C:\\Windows\\win.ini","changes":[]}]}`, "is not a settings file of Windows Terminal"),
 		Entry("a broken value", `{"version":1,"command":"terminal","files":[{"path":"STORE","changes":[{"section":"defaults","key":["a"],"new":"{"}]}]}`, "bad change"),
 		Entry("a broken earlier value", `{"version":1,"command":"terminal","files":[{"path":"STORE","changes":[{"section":"defaults","key":["a"],"old":"{","new":"1"}]}]}`, "bad change"),
+		Entry("a part of the file that DevEx never adds", `{"version":1,"command":"terminal","files":[{"path":"STORE","changes":[{"section":"settings","key":["actions"],"new":"[]"}]}]}`, "bad change"),
 		Entry("an unknown section", `{"version":1,"command":"terminal","files":[{"path":"STORE","changes":[{"section":"actions","name":"a","new":"1"}]}]}`, "bad change"),
 	)
 
