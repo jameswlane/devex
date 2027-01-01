@@ -1,0 +1,25 @@
+# Upstream: https://golangci-lint.run/docs/welcome/install/local/
+name: golangci-lint
+description: Runner for many Go linters
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: golangci-lint
+install:
+  # The install page has an install script for Linux, and Chocolatey and Scoop for
+  # Windows. It also lists mise, which installs the recommended release binary, but
+  # the golangci team doesn't maintain that, so it isn't marked official.
+  - provider: mise
+    platforms: [linux, windows]
+    mise:
+      tools:
+        - tool: golangci-lint
+          version: latest
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [golangci-lint]
