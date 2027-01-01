@@ -15,6 +15,18 @@ import (
 
 const defenderCommand = "defender"
 
+var defenderInfo = sdk.PluginCommand{
+	Name:        defenderCommand,
+	Description: "Exclude folders from Microsoft Defender scans",
+	Usage:       "defender [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
+	Flags: map[string]string{
+		"apply":   "Apply the defender: section of system/windows/config.yaml",
+		"dry-run": "Show the planned changes without making them",
+		"config":  "Read the defender: section from this YAML file",
+		"restore": "Remove the exclusions recorded in this file",
+	},
+}
+
 // DefenderConfig is the `defender:` section of system/windows/config.yaml.
 type DefenderConfig struct {
 	// Exclude lists the folders that Microsoft Defender stops scanning. An entry

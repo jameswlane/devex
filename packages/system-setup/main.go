@@ -135,17 +135,7 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 			wallpaperCommand,
 			featuresInfo,
 			terminalInfo,
-			{
-				Name:        "defender",
-				Description: "Exclude folders from Microsoft Defender scans",
-				Usage:       "defender [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
-				Flags: map[string]string{
-					"apply":   "Apply the defender: section of system/windows/config.yaml",
-					"dry-run": "Show the planned changes without making them",
-					"config":  "Read the defender: section from this YAML file",
-					"restore": "Remove the exclusions recorded in this file",
-				},
-			},
+			defenderInfo,
 			{
 				Name:        "backup",
 				Description: "Backup system configuration",
