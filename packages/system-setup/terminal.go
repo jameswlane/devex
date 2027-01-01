@@ -1,0 +1,706 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
+	"github.com/tailscale/hujson"
+)
+
+// terminalChange is one value that DevEx set, with what was there before, so
+// --restore can undo exactly that.
+type terminalChange struct {
+	// Section is defaults, profiles or schemes.
+	Section string `json:"section"`
+	// GUID and Name say which profile or scheme. Both are empty for defaults.
+	GUID string `json:"guid,omitempty"`
+	Name string `json:"name,omitempty"`
+	// Key leads to the value inside the item. It is empty when the whole item is new.
+	Key []string `json:"key,omitempty"`
+	// Old is the earlier text of the value, comments included, or nil when there
+	// was none.
+	Old *string `json:"old,omitempty"`
+	New string  `json:"new"`
+}
+
+func (c terminalChange) String() string {
+	where := strings.Join(append([]string{c.Section}, c.Key...), " › ")
+	if c.Section != "defaults" {
+		where = strings.Join(append([]string{c.Section, cmp.Or(c.Name, c.GUID)}, c.Key...), " › ")
+	}
+	return where
+}
+
+// terminalFileRecord lists the changes to one settings file.
+type terminalFileRecord struct {
+	Path string `json:"path"`
+	// Backup is the copy of the whole file from before the changes.
+	Backup  string           `json:"backup,omitempty"`
+	Changes []terminalChange `json:"changes"`
+}
+
+type terminalRecord struct {
+	windowsRecordHead
+	Files []terminalFileRecord `json:"files"`
+}
+
+// terminalFile is the settings file of one installed Windows Terminal.
+type terminalFile struct {
+	title, path string
+	old, edited []byte
+	changes     []terminalChange
+	// skipped says which recorded changes --restore leaves alone, and why.
+	skipped []string
+}
+
+func (f terminalFile) changed() bool { return !bytes.Equal(f.old, f.edited) }
+
+type terminalPlan struct {
+	paths   sdk.Paths
+	source  string
+	restore string
+	dryRun  bool
+	files   []terminalFile
+}
+
+func (p *SystemSetupPlugin) handleTerminal(_ context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
+	plan, err := p.planTerminal(cc, items, settings)
+	if err != nil {
+		return nil, err
+	}
+	if plan.source == "" {
+		fmt.Printf("No Windows Terminal settings are configured. Add a terminal: section to %s\n", userWindowsConfigPath(plan.paths))
+		return []sdk.Result{{Item: terminalCommand, Status: sdk.StatusSkipped}}, nil
+	}
+	if len(plan.files) == 0 {
+		fmt.Println("No Windows Terminal settings file found. Install Windows Terminal and open it once, then run this command again.")
+		return []sdk.Result{{Item: terminalCommand, Status: sdk.StatusSkipped}}, nil
+	}
+	plan.print()
+	switch {
+	case !slices.ContainsFunc(plan.files, terminalFile.changed):
+		return plan.results(), nil
+	case plan.dryRun:
+		fmt.Println("\nDry run: nothing was changed")
+		return plan.results(), nil
+	case !settings.Apply && plan.restore == "":
+		fmt.Printf("\nTo apply these changes, run: %s\n", windowsCommand(terminalCommand, "--apply", settings))
+		return plan.results(), nil
+	}
+	return plan.apply()
+}
+
+func (p *SystemSetupPlugin) describeTerminal(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (sdk.Description, error) {
+	plan, err := p.planTerminal(cc, items, settings)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	desc := sdk.Description{
+		SchemaVersion: sdk.DescriptionSchemaVersion,
+		Plugin:        p.Info().Name,
+		Command:       terminalCommand,
+		Actions:       []sdk.PlannedAction{},
+	}
+	if plan.source == "" {
+		desc.Notes = append(desc.Notes, fmt.Sprintf("No Windows Terminal settings are configured in %s", userWindowsConfigPath(plan.paths)))
+	} else if len(plan.files) == 0 {
+		desc.Notes = append(desc.Notes, "No Windows Terminal settings file found")
+	}
+	for _, file := range plan.files {
+		if file.changed() {
+			names := make([]string, 0, len(file.changes))
+			for _, change := range file.changes {
+				names = append(names, change.String())
+			}
+			desc.Actions = append(desc.Actions, sdk.PlannedAction{
+				Kind: sdk.ActionFile, Target: file.path, Scope: sdk.ScopeUser, Detail: "Change " + strings.Join(names, ", "),
+			})
+		}
+	}
+	desc.AlreadySatisfied = len(desc.Actions) == 0
+	return desc, nil
+}
+
+// planTerminal works out the new content of every settings file. It fails when
+// one of them can't be read, before any of them changes.
+func (p *SystemSetupPlugin) planTerminal(cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) (terminalPlan, error) {
+	if len(items) > 0 {
+		return terminalPlan{}, errors.New("terminal takes no positional arguments")
+	}
+	if p.platform() != "windows" {
+		return terminalPlan{}, errors.New("the Windows Terminal settings are only available on Windows")
+	}
+	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return terminalPlan{}, fmt.Errorf("resolve user: %w", err)
+	}
+	plan := terminalPlan{
+		paths:   sdk.PathsForHome(identity.HomeDir),
+		restore: settings.Restore,
+		dryRun:  settings.DryRun || (cc != nil && cc.Options.DryRun),
+	}
+	var edit func(*terminalFile, *hujson.Object, jsonStyle) error
+	known := terminalFiles(identity.HomeDir)
+	if plan.restore != "" {
+		record, err := readTerminalRecord(plan.restore, known)
+		if err != nil {
+			return plan, err
+		}
+		plan.source = plan.restore
+		known = slices.DeleteFunc(known, func(file terminalFile) bool { return record.changesTo(file.path) == nil })
+		edit = func(file *terminalFile, root *hujson.Object, _ jsonStyle) error {
+			file.undo(root, record.changesTo(file.path))
+			return nil
+		}
+	} else {
+		cfg, source, err := loadTerminal(settings.Config, plan.paths)
+		if err != nil || cfg == nil {
+			return plan, err
+		}
+		plan.source = source
+		edit = func(file *terminalFile, root *hujson.Object, style jsonStyle) error {
+			return (&terminalEditor{jsonStyle: style, file: file}).merge(root, *cfg)
+		}
+	}
+	for _, file := range known {
+		found, err := file.load(edit)
+		if err != nil {
+			return plan, fmt.Errorf("%s was not changed: %s: %w", file.title, file.path, err)
+		}
+		if found {
+			plan.files = append(plan.files, file)
+		}
+	}
+	return plan, nil
+}
+
+// terminalFiles lists where the Store, Preview and unpackaged versions keep
+// their settings.
+func terminalFiles(home string) []terminalFile {
+	local := os.Getenv("LOCALAPPDATA")
+	if !filepath.IsAbs(local) {
+		local = filepath.Join(home, "AppData", "Local")
+	}
+	return []terminalFile{
+		{title: "Windows Terminal", path: filepath.Join(local, "Packages", "Microsoft.WindowsTerminal_8wekyb3d8bbwe", "LocalState", "settings.json")},
+		{title: "Windows Terminal Preview", path: filepath.Join(local, "Packages", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe", "LocalState", "settings.json")},
+		{title: "Windows Terminal (unpackaged)", path: filepath.Join(local, "Microsoft", "Windows Terminal", "settings.json")},
+	}
+}
+
+var utf8Mark = []byte("\xef\xbb\xbf")
+
+// load reads the file and edits its content in memory. It returns false when
+// there is no file.
+func (f *terminalFile) load(edit func(*terminalFile, *hujson.Object, jsonStyle) error) (bool, error) {
+	content, err := os.ReadFile(f.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		// Windows also reports a folder that is in fact a file this way.
+		if info, statErr := os.Stat(filepath.Dir(f.path)); statErr == nil && !info.IsDir() {
+			return false, err
+		}
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	text, marked := bytes.CutPrefix(content, utf8Mark)
+	document, err := hujson.Parse(text)
+	if err != nil {
+		return false, fmt.Errorf("it is not valid JSON: %w", err)
+	}
+	root, ok := document.Value.(*hujson.Object)
+	if !ok {
+		return false, errors.New("it does not hold a JSON object")
+	}
+	if err := edit(f, root, styleOf(text, root)); err != nil {
+		return false, err
+	}
+	f.old, f.edited = content, document.Pack()
+	if marked {
+		f.edited = slices.Concat(utf8Mark, f.edited)
+	}
+	if len(f.changes) == 0 {
+		f.edited = content
+	}
+	return true, nil
+}
+
+// terminalEditor merges the configuration into one file and notes each change.
+type terminalEditor struct {
+	jsonStyle
+	file *terminalFile
+}
+
+func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
+	if len(cfg.Defaults) > 0 || len(cfg.Profiles) > 0 {
+		profiles, err := e.object(root, "profiles", "")
+		if err != nil {
+			return err
+		}
+		if len(cfg.Defaults) > 0 {
+			defaults, err := e.object(profiles, "defaults", e.unit)
+			if err != nil {
+				return err
+			}
+			if err := e.mergeObject(defaults, cfg.Defaults, terminalChange{Section: "defaults"}, e.unit+e.unit); err != nil {
+				return err
+			}
+		}
+		if len(cfg.Profiles) > 0 {
+			list, err := e.array(profiles, "list", e.unit)
+			if err != nil {
+				return err
+			}
+			for _, profile := range cfg.Profiles {
+				if err := e.mergeProfile(list, profile); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if len(cfg.Schemes) == 0 {
+		return nil
+	}
+	schemes, err := e.array(root, "schemes", "")
+	if err != nil {
+		return err
+	}
+	for _, scheme := range cfg.Schemes {
+		if err := e.mergeScheme(schemes, scheme); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// object returns the object at key, and adds an empty one when it is missing.
+func (e *terminalEditor) object(parent *hujson.Object, key, indent string) (*hujson.Object, error) {
+	if jsonMember(parent, key) == nil {
+		if _, err := e.addMember(parent, key, map[string]any{}, indent); err != nil {
+			return nil, err
+		}
+	}
+	if object, ok := jsonMember(parent, key).Value.(*hujson.Object); ok {
+		return object, nil
+	}
+	return nil, fmt.Errorf("%s has an unexpected format; open the settings of Windows Terminal, save them once, and run this command again", key)
+}
+
+func (e *terminalEditor) array(parent *hujson.Object, key, indent string) (*hujson.Array, error) {
+	if jsonMember(parent, key) == nil {
+		if _, err := e.addMember(parent, key, []any{}, indent); err != nil {
+			return nil, err
+		}
+	}
+	if array, ok := jsonMember(parent, key).Value.(*hujson.Array); ok {
+		return array, nil
+	}
+	return nil, fmt.Errorf("%s is not a list", key)
+}
+
+// mergeObject sets every wanted key and leaves the others alone. at says which
+// item object belongs to.
+func (e *terminalEditor) mergeObject(object *hujson.Object, wanted map[string]any, at terminalChange, indent string) error {
+	for _, key := range keysInOrder(wanted) {
+		change := at
+		change.Key = append(slices.Clone(at.Key), key)
+		current := jsonMember(object, key)
+		if current == nil {
+			added, err := e.addMember(object, key, wanted[key], indent)
+			if err != nil {
+				return err
+			}
+			change.New = rawJSON(added)
+			e.file.changes = append(e.file.changes, change)
+			continue
+		}
+		inner := indent + e.unit
+		nested, isObject := current.Value.(*hujson.Object)
+		if wantedObject, ok := wanted[key].(map[string]any); ok && isObject {
+			if err := e.mergeObject(nested, wantedObject, change, inner); err != nil {
+				return err
+			}
+			continue
+		}
+		value, err := e.value(wanted[key], inner)
+		if err != nil {
+			return err
+		}
+		if sameJSON(*current, value) {
+			continue
+		}
+		old := rawJSON(*current)
+		change.Old, change.New = &old, rawJSON(value)
+		current.Value = value.Value
+		e.file.changes = append(e.file.changes, change)
+	}
+	return nil
+}
+
+func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any) error {
+	guid, name := textOf(wanted, "guid"), textOf(wanted, "name")
+	var found []*hujson.Object
+	for i := range list.Elements {
+		profile, ok := list.Elements[i].Value.(*hujson.Object)
+		if !ok {
+			continue
+		}
+		source := textOf(wanted, "source")
+		if guid != "" && strings.EqualFold(jsonText(profile, "guid"), guid) ||
+			guid == "" && jsonText(profile, "name") == name && (source == "" || jsonText(profile, "source") == source) {
+			found = append(found, profile)
+		}
+	}
+	switch {
+	case len(found) > 1:
+		return fmt.Errorf("it has %d profiles called %s; add the guid of the one you mean", len(found), cmp.Or(name, guid))
+	case len(found) == 1:
+		at := terminalChange{Section: "profiles", GUID: jsonText(found[0], "guid"), Name: jsonText(found[0], "name")}
+		return e.mergeObject(found[0], wanted, at, strings.Repeat(e.unit, 3))
+	case name == "":
+		return fmt.Errorf("it has no profile with the guid %s; add a name to create one", guid)
+	}
+	if guid == "" {
+		wanted = maps.Clone(wanted)
+		wanted["guid"] = newProfileGUID(name)
+	}
+	return e.add(list, wanted, terminalChange{Section: "profiles", GUID: textOf(wanted, "guid"), Name: name}, e.unit+e.unit)
+}
+
+func (e *terminalEditor) mergeScheme(schemes *hujson.Array, wanted map[string]any) error {
+	at := terminalChange{Section: "schemes", Name: textOf(wanted, "name")}
+	if scheme, _ := at.find(schemes); scheme != nil {
+		return e.mergeObject(scheme, wanted, at, e.unit+e.unit)
+	}
+	for _, color := range terminalSchemeColors {
+		if _, ok := wanted[color]; !ok {
+			return fmt.Errorf("the new color scheme %s has no %s; a new scheme needs %s", at.Name, color, strings.Join(terminalSchemeColors, ", "))
+		}
+	}
+	return e.add(schemes, wanted, at, e.unit)
+}
+
+func (e *terminalEditor) add(list *hujson.Array, wanted map[string]any, change terminalChange, indent string) error {
+	added, err := e.addElement(list, wanted, indent)
+	if err != nil {
+		return err
+	}
+	change.New = rawJSON(added)
+	e.file.changes = append(e.file.changes, change)
+	return nil
+}
+
+// find returns the item that c is about and its index, or nil.
+func (c terminalChange) find(list *hujson.Array) (*hujson.Object, int) {
+	for i, element := range list.Elements {
+		item, ok := element.Value.(*hujson.Object)
+		if !ok {
+			continue
+		}
+		if c.GUID != "" && strings.EqualFold(jsonText(item, "guid"), c.GUID) || c.GUID == "" && jsonText(item, "name") == c.Name {
+			return item, i
+		}
+	}
+	return nil, 0
+}
+
+func (p terminalPlan) print() {
+	if p.restore != "" {
+		fmt.Printf("Restoring Windows Terminal settings from: %s\n", p.source)
+	} else {
+		fmt.Printf("Windows Terminal configuration: %s\n", p.source)
+	}
+	for _, file := range p.files {
+		fmt.Printf("\n%s: %s\n", file.title, file.path)
+		for _, change := range file.changes {
+			fmt.Printf("  • %s: %s\n", change, change.describe())
+		}
+		for _, skipped := range file.skipped {
+			fmt.Printf("  ⚠ %s\n", skipped)
+		}
+		if !file.changed() {
+			fmt.Println("  ✓ Nothing to change")
+		}
+	}
+}
+
+func (c terminalChange) describe() string {
+	old, next := "(not set)", oneLine(c.New)
+	if c.Old != nil {
+		old = oneLine(*c.Old)
+	}
+	if len(c.Key) == 0 && c.Old == nil {
+		return "add " + next
+	}
+	if c.New == "" {
+		next = "(removed)"
+	}
+	return old + " → " + next
+}
+
+func oneLine(raw string) string {
+	value, err := hujson.Parse([]byte(raw))
+	if err != nil {
+		return raw
+	}
+	value.Minimize()
+	return value.String()
+}
+
+func (p terminalPlan) results() []sdk.Result {
+	results := make([]sdk.Result, 0, len(p.files))
+	for _, file := range p.files {
+		result := sdk.Result{Item: file.title, Status: sdk.StatusAlreadyInstalled}
+		if file.changed() {
+			result.Status = sdk.StatusPlanned
+		} else if len(file.skipped) > 0 {
+			result.Status, result.Error = sdk.StatusSkipped, strings.Join(file.skipped, "; ")
+		}
+		results = append(results, result)
+	}
+	return results
+}
+
+func (p terminalPlan) apply() ([]sdk.Result, error) {
+	record := terminalRecord{windowsRecordHead: windowsRecordHead{Version: 1, Command: terminalCommand}}
+	for _, file := range p.files {
+		if file.changed() {
+			record.Files = append(record.Files, terminalFileRecord{Path: file.path, Changes: file.changes})
+		}
+	}
+	// Write the record first, so no change is made that can't be undone.
+	recordPath := ""
+	if p.restore == "" {
+		var err error
+		if recordPath, err = newWindowsRecord(p.paths, terminalCommand, record); err != nil {
+			return nil, err
+		}
+	}
+	fmt.Println()
+	record.Files = nil
+	results := make([]sdk.Result, 0, len(p.files))
+	for _, file := range p.files {
+		if !file.changed() {
+			fmt.Printf("✓ %s already matches\n", file.title)
+			results = append(results, terminalPlan{files: []terminalFile{file}}.results()...)
+			continue
+		}
+		changes, err := file.save()
+		if err != nil {
+			fmt.Printf("✗ %s was not changed: %v\n", file.title, err)
+			results = append(results, sdk.Result{Item: file.title, Status: sdk.StatusFailed, Error: err.Error()})
+			continue
+		}
+		saved, _ := changes[0].Detail["backup"].(string)
+		record.Files = append(record.Files, terminalFileRecord{Path: file.path, Backup: saved, Changes: file.changes})
+		fmt.Printf("✓ %s updated\n", file.title)
+		results = append(results, sdk.Result{Item: file.title, Status: sdk.StatusInstalled, Changes: changes})
+	}
+	return results, finishWindowsRecord(recordPath, terminalCommand, record, len(record.Files) == 0, false)
+}
+
+// save writes the new content, after a copy of the old content was saved next
+// to it. It changes nothing when that copy can't be written or the file is no
+// longer what DevEx read.
+func (f terminalFile) save() ([]sdk.Change, error) {
+	current := true
+	changes, err := settingsfile.Edit(f.path, func(old string) string {
+		if current = old == string(f.old); !current {
+			return old
+		}
+		return string(f.edited)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !current || len(changes) == 0 {
+		return nil, errors.New("another program changed the file at the same time; run the command again")
+	}
+	return changes, nil
+}
+
+func (r terminalRecord) changesTo(path string) []terminalChange {
+	for _, file := range r.Files {
+		if strings.EqualFold(file.Path, path) {
+			return file.Changes
+		}
+	}
+	return nil
+}
+
+// readTerminalRecord refuses a record about any file that is not one of the
+// known settings files.
+func readTerminalRecord(path string, known []terminalFile) (terminalRecord, error) {
+	var record terminalRecord
+	if err := readWindowsRecord(path, terminalCommand, &record, &record.windowsRecordHead); err != nil {
+		return record, err
+	}
+	for _, file := range record.Files {
+		if !slices.ContainsFunc(known, func(k terminalFile) bool { return strings.EqualFold(k.path, file.Path) }) {
+			return record, fmt.Errorf("%s is about %s, which is not a settings file of Windows Terminal for this user", path, file.Path)
+		}
+		for _, change := range file.Changes {
+			if !change.valid() {
+				return record, fmt.Errorf("%s is not a DevEx terminal record: bad change %s", path, change)
+			}
+		}
+	}
+	return record, nil
+}
+
+func (c terminalChange) valid() bool {
+	if _, err := hujson.Parse([]byte(c.New)); err != nil {
+		return false
+	}
+	if c.Old != nil {
+		if _, err := hujson.Parse([]byte(*c.Old)); err != nil {
+			return false
+		}
+	}
+	switch c.Section {
+	case "defaults":
+		return len(c.Key) > 0
+	case "profiles", "schemes":
+		return c.GUID != "" || c.Name != ""
+	}
+	return false
+}
+
+// undo takes back the recorded changes that are still in the file. A value that
+// was changed again since then is left alone.
+func (f *terminalFile) undo(root *hujson.Object, changes []terminalChange) {
+	for _, change := range slices.Backward(changes) {
+		done, problem := change.undo(root)
+		switch {
+		case problem != "":
+			f.skipped = append(f.skipped, fmt.Sprintf("%s: %s", change, problem))
+		case done:
+			undone := change
+			undone.New, undone.Old = "", &change.New
+			if change.Old != nil {
+				undone.New = *change.Old
+			}
+			f.changes = append(f.changes, undone)
+		}
+	}
+}
+
+// undo reports whether it changed something, or why it left the value alone.
+func (c terminalChange) undo(root *hujson.Object) (done bool, problem string) {
+	item, list, index := c.item(root)
+	if item == nil {
+		return false, "" // the item is gone, and the value with it
+	}
+	if len(c.Key) == 0 {
+		if !c.untouched(item) {
+			return false, "it was changed since DevEx added it, so it stays"
+		}
+		removeElement(list, index)
+		return true, ""
+	}
+	parent := item
+	for _, key := range c.Key[:len(c.Key)-1] {
+		value := jsonMember(parent, key)
+		if value == nil {
+			return false, ""
+		}
+		next, ok := value.Value.(*hujson.Object)
+		if !ok {
+			return false, "it was changed since DevEx set it, so it stays"
+		}
+		parent = next
+	}
+	i := memberIndex(parent, c.Key[len(c.Key)-1])
+	if i < 0 && c.Old == nil {
+		return false, ""
+	}
+	if i < 0 {
+		return false, "it was removed since DevEx set it, so it stays removed"
+	}
+	current := &parent.Members[i].Value
+	if c.Old == nil {
+		if !sameJSON(*current, parsed(c.New)) {
+			return false, "it was changed since DevEx set it, so it stays"
+		}
+		removeMember(parent, i)
+		return true, ""
+	}
+	old := parsed(*c.Old)
+	if sameJSON(*current, old) {
+		return false, ""
+	}
+	if !sameJSON(*current, parsed(c.New)) {
+		return false, "it was changed since DevEx set it, so it stays"
+	}
+	current.Value = old.Value
+	return true, ""
+}
+
+// parsed is for text that valid already parsed.
+func parsed(raw string) hujson.Value {
+	value, _ := hujson.Parse([]byte(raw))
+	return value
+}
+
+// item returns the object that c is about, with its list and place in it.
+func (c terminalChange) item(root *hujson.Object) (*hujson.Object, *hujson.Array, int) {
+	parent, key := root, c.Section
+	if c.Section != "schemes" {
+		profiles := jsonMember(root, "profiles")
+		if profiles == nil {
+			return nil, nil, 0
+		}
+		object, ok := profiles.Value.(*hujson.Object)
+		if !ok {
+			return nil, nil, 0
+		}
+		parent, key = object, map[string]string{"defaults": "defaults", "profiles": "list"}[c.Section]
+	}
+	value := jsonMember(parent, key)
+	if value == nil {
+		return nil, nil, 0
+	}
+	switch value := value.Value.(type) {
+	case *hujson.Object:
+		if c.Section == "defaults" {
+			return value, nil, 0
+		}
+	case *hujson.Array:
+		item, i := c.find(value)
+		return item, value, i
+	}
+	return nil, nil, 0
+}
+
+// untouched reports whether an added item still has every value DevEx gave it.
+// Windows Terminal can add hidden itself.
+func (c terminalChange) untouched(item *hujson.Object) bool {
+	added, ok := parsed(c.New).Value.(*hujson.Object)
+	if !ok {
+		return false
+	}
+	for _, member := range item.Members {
+		if name := memberName(member); name != "hidden" && jsonMember(added, name) == nil {
+			return false
+		}
+	}
+	for _, member := range added.Members {
+		current := jsonMember(item, memberName(member))
+		if current == nil || !sameJSON(*current, member.Value) {
+			return false
+		}
+	}
+	return true
+}

@@ -135,6 +135,17 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 			wallpaperCommand,
 			featuresInfo,
 			{
+				Name:        "terminal",
+				Description: "Merge settings into Windows Terminal",
+				Usage:       "terminal [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
+				Flags: map[string]string{
+					"apply":   "Apply the terminal: section of system/windows/config.yaml",
+					"dry-run": "Show the planned changes without making them",
+					"config":  "Read the terminal: section from this YAML file",
+					"restore": "Undo the changes recorded in this file",
+				},
+			},
+			{
 				Name:        "backup",
 				Description: "Backup system configuration",
 				Usage:       "Create backup of current system configuration",
@@ -163,6 +174,7 @@ func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("iterm2", p.handleIterm2)
 	prov.Handle("wallpaper", p.handleWallpaper)
 	prov.Handle("features", p.handleFeatures)
+	prov.Handle("terminal", p.handleTerminal)
 	prov.HandleDescribe(p.handleDescribe)
 	p.provider = prov
 }
@@ -213,6 +225,8 @@ func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandC
 		return p.describeWallpaper(ctx, items, settings)
 	case "features":
 		return p.describeFeatures(ctx, cc, items, settings)
+	case "terminal":
+		return p.describeTerminal(cc, items, settings)
 	case "configure", "apply":
 		desc := sdk.Description{
 			SchemaVersion: sdk.DescriptionSchemaVersion,
