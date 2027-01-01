@@ -81,7 +81,8 @@ func (r *ValidationResult) Add(d Diagnostic) {
 	r.Valid = r.Errors == 0
 }
 
-// EffectiveConfigDirs returns the runtime precedence order, including environment layers.
+// EffectiveConfigDirs returns the runtime precedence order, including the
+// environment and machine layers.
 func EffectiveConfigDirs(settings CrossPlatformSettings) []string {
 	return EffectiveConfigDirsFor(settings, settings.GetEnvironment())
 }
@@ -89,8 +90,12 @@ func EffectiveConfigDirs(settings CrossPlatformSettings) []string {
 // EffectiveConfigDirsFor returns the configuration tiers for a named
 // environment (profile).
 func EffectiveConfigDirsFor(settings CrossPlatformSettings, env string) []string {
-	d, t, u, e := settings.ConfigDirsForEnvironment(env)
-	return []string{d, e["default"], t, e["team"], u, e["user"]}
+	tiers := ConfigTiersFor(settings, env)
+	dirs := make([]string, 0, len(tiers))
+	for _, tier := range tiers {
+		dirs = append(dirs, tier.Dir)
+	}
+	return dirs
 }
 
 // ValidateConfig is the shared, read-only semantic validation entry point.
@@ -118,13 +123,28 @@ type ListedApplications struct {
 // ValidateConfigWithCatalog is ValidateConfig for settings that load no
 // catalog. catalogApps only answer the names a configuration refers to: they
 // are not themselves validated, and don't conflict with a configured app.
+// It also checks the folders of other machines, which ValidateConfig leaves
+// out because an install doesn't use them.
 func ValidateConfigWithCatalog(ctx context.Context, settings CrossPlatformSettings, listed ListedApplications, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	return validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), listed, catalogApps, strict)
+	result, err := validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), listed, catalogApps, strict)
+	if err != nil {
+		return result, err
+	}
+	err = checkMachineFolders(ctx, settings, listed, catalogApps, strict, &result)
+	return result, err
 }
 
 func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dirs []string, listed ListedApplications, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
 	result := ValidationResult{Valid: true, Diagnostics: []Diagnostic{}}
 	sources := map[string]string{}
+	if userDir := settings.GetUserConfigDir(); slices.Contains(dirs, userDir) {
+		if machine := MachineIn(userDir); machine.Err != nil {
+			result.Add(Diagnostic{
+				Severity: SeverityError, Category: CategorySchema,
+				File: filepath.Join(userDir, MachinesDirectory), Message: machine.Err.Error(),
+			})
+		}
+	}
 	for i, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -216,7 +236,13 @@ func validateConfigDirs(ctx context.Context, settings CrossPlatformSettings, dir
 		if path, ok := sources[strings.ToLower(e.File)]; ok {
 			e.File = path
 		}
-		result.Add(fromValidationError(SeverityError, category, e))
+		severity := SeverityError
+		// Coexisting definitions are valid. Only the expanded selection can
+		// decide whether both applications (and packages) will be installed.
+		if category == CategoryApplicationConflict {
+			severity = SeverityWarning
+		}
+		result.Add(fromValidationError(severity, category, e))
 	}
 	for _, d := range uncheckedProviders(configured, sources, strict) {
 		result.Add(d)

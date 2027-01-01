@@ -81,11 +81,28 @@ var _ = Describe("Visual Studio validation", func() {
 			for _, scope := range []string{"", "user"} {
 				req := studioRequest(command)
 				req.Options.Scope = scope
-				_, err := plugin.ExecuteRequest(context.Background(), req, nil)
+				results, err := plugin.ExecuteRequest(context.Background(), req, nil)
+				Expect(results).To(HaveLen(1))
+				Expect(results[0].Data).To(MatchJSON(`{"reason":"administrator_rights"}`))
 				Expect(err).To(MatchError(And(ContainSubstring("scope: system"), ContainSubstring("Run as administrator"))))
 			}
 		})
 	}
+	DescribeTable("shows the edition license before the command", func(edition, summary, path22, path26 string) {
+		for prefix, path := range map[string]string{"2022.": "vs2022-ga-" + path22, "": "vs2026-ga-" + path26} {
+			req := sdktest.NewRequest(sdk.CommandInstall).Item(map[string]any{
+				"packages": []string{"Microsoft.VisualStudio." + prefix + edition}, "visual_studio": map[string]any{"workloads": []string{workload}},
+			}).Build()
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Notes[len(desc.Notes)-2]).To(And(HavePrefix("License: "+summary), HaveSuffix(" Terms: visualstudio.microsoft.com/license-terms/"+path+"/")))
+			Expect(desc.Notes[len(desc.Notes)-1]).To(Equal(desc.Actions[0].Detail))
+		}
+	}, Entry("Build Tools", "BuildTools", "needs a license", "diagnosticbuildtools", "diagnostic-buildtools"),
+		Entry("Community", "Community", "free for individuals", "community", "community"),
+		Entry("Professional", "Professional", "paid, per user", "proenterprise", "pro-enterprise"),
+		Entry("Enterprise", "Enterprise", "paid, per user", "proenterprise", "pro-enterprise"))
+
 	It("allows component-only and workload-only previews for all supported editions", func() {
 		for _, prefix := range []string{"Microsoft.VisualStudio.", "Microsoft.VisualStudio.2022."} {
 			for _, edition := range []string{"BuildTools", "Community", "Professional", "Enterprise"} {

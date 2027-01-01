@@ -1,0 +1,10 @@
+applications:
+  - name: native-which
+    description: Find programs on PATH
+    category: Utilities
+    install:
+      - provider: chocolatey
+        platforms: [windows]
+        scope: system
+        chocolatey:
+          packages: [which]

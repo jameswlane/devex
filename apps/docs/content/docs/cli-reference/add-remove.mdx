@@ -107,6 +107,14 @@ When run without an application name, `devex add` launches an interactive applic
   <Card title="Optional Apps" description="Productivity apps, browsers, and specialized software" />
 </Cards>
 
+### Handling conflicts
+
+When an added application (from the catalog or `--custom`) conflicts with an application already in your configuration, or writes a different copy of the same file, `devex add` asks you to choose how to resolve it in a terminal with a YAML config file. Each question shows numbered options and their effects: enter `q` to cancel, or press `Enter` on a file conflict to keep the last copy. Pre-existing conflicts that do not involve the added application do not block `devex add`.
+
+After you answer, `devex add` previews the `conflict_choices:` or `channels:` entry to save and asks you to confirm. Cancelling changes nothing. Confirming validates the result, backs up your configuration, and saves the new definition and your choice together. When saved to your user `config.yaml`, `devex undo` reverses both the added definition and the choice in one step (for a separate `--config` YAML file, DevEx writes a `<file>.bak-...` copy beside it).
+
+Without prompts (including with `--yes`, `--dry-run`, `--format json`, no terminal, non-interactive mode, or a non-YAML `--config` file), an application conflict stops and prints the YAML to add (`--yes` cannot decide an application conflict), while a file conflict prints a warning and continues. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
+
 ### Examples
 
 ```bash
@@ -332,6 +340,8 @@ Applications installed outside DevEx can be uninstalled only when their names ex
 
 The command processes all requested applications and returns a nonzero exit code if any application cannot be resolved or uninstalled, or if a `--stop-services` or `--cleanup-system` step fails. In automation, use `--force` to suppress confirmation prompts and check the exit status.
 
+For Visual Studio packages on Windows, `devex uninstall` removes the entire Visual Studio product through Visual Studio Installer. If Windows needs a restart to finish removal, DevEx prints `restart needed <name>: restart Windows to finish` and succeeds; missing elevation prints `administrator rights needed <name>: ...` and a cancelled installer prints `cancelled <name>: ...`, both as failures.
+
 Category names match case-insensitively against resolved application definitions, so use the full category name, such as "Development Tools". Category selection skips applications known to belong to another category. If a tracked application's definition cannot be resolved and its category is unknown, the command warns and leaves it installed without failing the category operation. Restore its saved definition or pass its original configuration to resolve it, or select it explicitly with `--app` to diagnose the error. Resolution failures for applications known to belong to the requested category still return a nonzero exit code.
 
 `devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. The same goes for a runtime that applications share through `mise`, such as uv or Node.js. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
@@ -452,7 +462,7 @@ Both add and remove commands modify your configuration files:
 
 ### Undo Support
 
-Both commands create a backup before changing configuration (unless `--no-backup` is passed to `devex remove`) and record the files they changed for [`devex undo`](/docs/cli-reference/recovery#configuration-changes-add-remove-and-init). Undo restores or removes only those files and stops if any of them was edited since; inline application uninstalls performed by `devex remove` are not reversed. See [Configuration Backups](/docs/cli-reference/config#configuration-backups) for what backups hold and how restore works.
+Both commands create a backup before changing configuration (unless `--no-backup` is passed to `devex remove`) and record the files they changed for [`devex undo`](/cli-reference/recovery#configuration-changes-add-remove-init-and-saved-choices). When `devex add` also saves conflict or channel choices to your user `config.yaml`, both the added definition and the saved choices are backed up and undone together. Undo restores or removes only those files and stops if any of them was edited since; inline application uninstalls performed by `devex remove` are not reversed. See [Configuration Backups](/docs/cli-reference/config#configuration-backups) for what backups hold and how restore works.
 
 ```bash
 # View recent changes

@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/url"
@@ -120,7 +121,12 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			continue
 		}
 		d.listed[action] = true
-		action.Target, action.Detail = redact(action.Target), redact(action.Detail)
+		if isSourceURL(action) {
+			action.Target = shownURL(action.Target, redact) // redact would hide the whole address
+		} else {
+			action.Target = redact(action.Target)
+		}
+		action.Detail = redact(action.Detail)
 		changes.actions = append(changes.actions, action)
 		if line := sideChangeLine(action, installsForUser); line != "" {
 			changes.sideLines = append(changes.sideLines, line)
@@ -158,8 +164,9 @@ var startupFiles = []string{
 }
 
 // sideChangeLine describes a change an install makes beside the app itself: a
-// line in a shell startup file, or a system package when the plugin installs
-// the app for the user. It returns "" for any other change.
+// line in a shell startup file, a system package when the plugin installs the
+// app for the user, or the address of a package source. It returns "" for any
+// other change.
 func sideChangeLine(change sdk.PlannedAction, installsForUser bool) string {
 	target, detail := terminalText(change.Target), terminalText(change.Detail)
 	switch {
@@ -173,8 +180,16 @@ func sideChangeLine(change sdk.PlannedAction, installsForUser bool) string {
 			return "Would " + detail + " to " + target
 		}
 		return "Would change " + target
+	case isSourceURL(change):
+		return "Would use " + cmp.Or(detail, "package source") + ": " + target
 	}
 	return ""
+}
+
+// isSourceURL reports whether change names a package source by its address.
+// Other repository changes name a file or a tap.
+func isSourceURL(change sdk.PlannedAction) bool {
+	return change.Kind == sdk.ActionRepository && strings.HasPrefix(strings.ToLower(change.Target), "https://")
 }
 
 // shownURL returns address without its user, query and fragment, which can carry

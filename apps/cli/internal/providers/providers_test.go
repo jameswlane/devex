@@ -109,9 +109,9 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 
 	It("names an unknown provider and the known ones", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
-		_, ok := providers.Lookup("chocolatey")
+		_, ok := providers.Lookup("undeclaredpm")
 		Expect(ok).To(BeFalse())
-		Expect(providers.Unknown("chocolatey")).To(MatchError(`unknown provider "chocolatey": no plugin manifest declares it; known providers: apt`))
+		Expect(providers.Unknown("undeclaredpm")).To(MatchError(`unknown provider "undeclaredpm": no plugin manifest declares it; known providers: apt`))
 		_, ok = providers.Lookup("APT")
 		Expect(ok).To(BeFalse(), "installs would look for package-manager-APT")
 

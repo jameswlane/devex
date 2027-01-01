@@ -25,7 +25,7 @@ const DefaultPlanTTL = 10 * time.Minute
 // Outcome is the result for one application.
 type Outcome struct {
 	App    string `json:"app"`
-	Status string `json:"status"` // installed, skipped, removed, failed, cancelled, not_run
+	Status string `json:"status" jsonschema:"Outcome (installed, skipped, removed, restart_needed, failed, cancelled, administrator_required or not_run). restart_needed succeeds but requires restarting Windows."`
 	Error  string `json:"error,omitempty"`
 	// Recovery preserves the approved paths for retry/manual cleanup after an uninstall failure.
 	Recovery *UninstallTarget `json:"recovery,omitempty"`
@@ -455,7 +455,7 @@ func finish(ctx context.Context, apps []string, outcomes []Outcome, err error, n
 	failed, succeeded := 0, 0
 	for _, outcome := range clean {
 		switch outcome.Status {
-		case "failed", "cancelled", "not_run":
+		case "failed", "cancelled", "administrator_required", "not_run":
 			failed++
 		default:
 			succeeded++

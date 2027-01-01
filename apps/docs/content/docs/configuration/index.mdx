@@ -61,7 +61,7 @@ plugins:
     registry: https://registry.npmjs.org
 ```
 
-The Stack screen in `devex setup` and `devex init --profile <name>` save your `stack:` choices to `config.yaml` while preserving other keys. Interactive `devex install` and the Confirmation screen in `devex setup` also save chosen dependency channels under `channels:` in the active config file (`--config`, or `config.yaml`) while preserving other keys (see [Stack & Channels](/configuration/stack)). Tier sections are not read from `config.yaml` (or `--config`): DevEx warns if `config.yaml` contains `plugins`, `agents`, `git`, `ssh`, `terminal`, `global_theme`, `terminal_applications`, `terminal_optional_applications`, `desktop_applications`, `desktop_optional_applications`, `database_applications`, `programming_languages`, `fonts`, `shell`, `security`, `gnome`, `kde`, `macos`, or `windows`, and tells you which file in `~/.config/devex/config/` (or `~/.config/devex/security.yaml` for `security`) to use instead. To author a provider plugin that declares its own roles and config schema, see [Writing a Provider Plugin](/guides/plugin-authoring).
+The Stack screen in `devex setup` and `devex init --profile <name>` save your `stack:` choices to `config.yaml` while preserving other keys. Interactive `devex install`, `devex setup`, and `devex add` also save chosen dependency channels under `channels:` and conflict resolutions under `conflict_choices:` (or a compatible channel under `channels:`) in the active YAML config file (`--config`, or `config.yaml`) after validating and backing it up, while preserving comments and other keys (see [Stack & Channels](/configuration/stack) and [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Tier sections are not read from `config.yaml` (or `--config`): DevEx warns if `config.yaml` contains `plugins`, `agents`, `git`, `ssh`, `terminal`, `global_theme`, `terminal_applications`, `terminal_optional_applications`, `desktop_applications`, `desktop_optional_applications`, `database_applications`, `programming_languages`, `fonts`, `shell`, `security`, `gnome`, `kde`, `macos`, or `windows`, and tells you which file in `~/.config/devex/config/` (or `~/.config/devex/security.yaml` for `security`) to use instead. To author a provider plugin that declares its own roles and config schema, see [Writing a Provider Plugin](/guides/plugin-authoring).
 
 ## Configuration priority
 
@@ -73,10 +73,50 @@ Configuration tiers load from lowest to highest priority:
 4. Team environment: `<team>/environments/<env>/`
 5. User: `~/.config/devex/config/`
 6. User environment: `~/.config/devex/config/environments/<env>/`
+7. Machine: `~/.config/devex/config/machines/<hostname>/`, see [Settings for one machine](#settings-for-one-machine)
 
 The environment is selected from `DEVEX_ENV`, then `ENVIRONMENT`, then `NODE_ENV`, then the active profile chosen with `devex profile switch`, with `dev` as the fallback. Every tier uses the same directory layout. For example, a personal Git override goes in `~/.config/devex/config/applications/development/git.yaml`.
 
 Applications with the same case-insensitive `name` replace the lower-priority definition as a whole. The filename and category do not determine identity. A higher tier wins whether it uses a directory file or a supported legacy file. Within one tier, directory definitions override legacy definitions. Prefer one definition per application per tier.
+
+## Settings for one machine
+
+If several machines share your user configuration, for example through a dotfiles repository, put what belongs to only one of them, such as a graphics driver, in a folder with that machine's name:
+
+```text
+~/.config/devex/config/
+├── applications/                      # Every machine
+└── machines/
+    ├── tower/                         # Only the machine "tower"
+    │   └── applications/drivers/nvidia-driver.yaml
+    └── laptop/                        # Only the machine "laptop"
+        └── system/git.yaml
+```
+
+The machine folder loads last, so it overrides every other tier. It can hold every kind of file that the user tier can, and the same rules apply.
+
+- **The name** is the host name up to the first dot, in any letter case: `tower`, `Tower` and `TOWER` all match the host `tower.home.example`. Name the folder `tower`, not `tower.home.example`.
+- **On macOS**, `hostname` can print another name on another network. DevEx uses the local host name instead, which stays the same. `scutil --get LocalHostName` prints it. You can change it in System Settings > General > Sharing, where it ends in `.local`.
+- **A folder for another machine** changes nothing here. `devex config validate` still checks it, with the tiers that the other machine shares with this one.
+- **Two folders for the same machine**, such as `Tower` and `tower`, are an error, because DevEx can't tell which one counts.
+- **Only your user configuration** can have `machines/`. DevEx doesn't read it in the default or team tier, and `devex config validate` warns about it. A machine folder has no environments (profiles) of its own.
+- **Paths to files**, such as `key_file`, stay relative to `~/.config/devex/config`, not to the machine folder.
+
+`devex config inheritance` and `devex config show` print the name that DevEx looks for, the folders it doesn't use, and the tier that each application comes from. `devex install --dry-run` and `devex setup --dry-run` print the same for the applications in the plan:
+
+```text
+Applications by configuration tier:
+  user: ripgrep
+  machine tower: nvidia-driver
+Machine name: tower, uses /home/user/.config/devex/config/machines/tower
+Not used, for another machine: /home/user/.config/devex/config/machines/laptop (displaylink)
+```
+
+If `config.yaml` has an `applications:` list, that list still decides what `devex install` takes. Add the application's name to it, or install it by name. The dry run tells you when it leaves out an application of the machine folder.
+
+`devex config backup`, `devex config export` and `devex config import` include the folders of all machines, under their own names. What you make for others leaves them out: `devex config team init --from-user`, `devex init --export` and `devex devcontainer generate`.
+
+See [A driver for one machine](/guides/customization#a-driver-for-one-machine) for a complete example.
 
 ## Initialize and inspect
 

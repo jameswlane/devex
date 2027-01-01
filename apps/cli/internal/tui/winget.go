@@ -108,7 +108,11 @@ func warnWingetCheck(ctx context.Context, name string, err error, warn func(stri
 
 // The check runs silently, so carry a pending restart into the same visible
 // output as other check notices, including setup's confirmation screen.
-func reportWingetRestart(ctx context.Context, name string, resp sdk.Response, warn func(string, string)) {
+func reportWingetRestart(ctx context.Context, app types.CrossPlatformApp, resp sdk.Response, warn func(string, string)) {
+	name := app.Name
+	if app.SelectedOption().IsVisualStudio() {
+		installers.NoteStudioCheck(name, resp)
+	}
 	for _, result := range resp.Results {
 		var data struct {
 			Restart bool `json:"restart_required"`
@@ -157,7 +161,7 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 				})
 				resp, err := runProviderRequest(check, wingetProvider, req)
 				mu.Lock()
-				reportWingetRestart(ctx, app.Name, resp, warn)
+				reportWingetRestart(ctx, app, resp, warn)
 				mu.Unlock()
 				return resp, err
 			})

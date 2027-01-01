@@ -13,9 +13,14 @@ devex config validate --strict --format json
 
 Loading, init, add, import and `config validate` use the same semantic validator.
 Validation reads the runtime precedence stream: defaults, environment defaults,
-team, team environment, user, and user environment. `DEVEX_ENV` selects the
-active environment. Later application definitions replace earlier ones by name.
+team, team environment, user, user environment, and the
+[folder for this machine](/configuration#settings-for-one-machine). `DEVEX_ENV`
+selects the active environment. Later application definitions replace earlier ones by name.
 Optional absent tiers are valid.
+
+`config validate` also checks the folders for other machines in `machines/`, each
+as on its own machine. A problem in one of them is an error here too, but doesn't
+stop other commands on this machine.
 
 ## Modes and severity
 
@@ -35,8 +40,8 @@ string `upgrade_command` in a `plugin` section and the string `version` in a
 nested deeper in an `install` entry, such as under `hooks`,
 `system_requirements`, or `config_files`, follow the general rule; for
 plugin-owned sections, see [Sections plugins own](#sections-plugins-own).
-Both modes reject malformed YAML, invalid application structures, unknown
-install providers, and cycles or conflicts between known applications. Errors
+Both modes reject malformed YAML, invalid application structures, malformed `conflict_choices`, unknown
+install providers, dependency cycles, and unresolved conflicts among selected applications. Coexisting definitions that conflict only produce a warning. Errors
 cause a nonzero exit; mutations stop before destination files, backups or undo
 state are written. Import prepares an isolated candidate configuration first.
 The `--validate=false` flag is retained for compatibility; candidate semantic
@@ -93,17 +98,17 @@ Fonts, Git, global settings and desktop files each use their own typed schema.
 SSH and terminal settings intentionally accept open maps. Unknown-key checks
 also inspect nested structures and every entry in `install`.
 
-`devex config validate` also checks the `applications` list in the CLI config
+`devex config validate` also checks `conflict_choices:` and the `applications` list in the CLI config
 file (`$DEVEX_CONFIG_DIR/config.yaml`, or the file named by `--config` /
-`DEVEX_CONFIG`). It reports the same error `devex install` reports for that file
+`DEVEX_CONFIG`), or your default applications when `applications` is unset. It reports the same error `devex install` reports for that file
 and exits non-zero, including a malformed definition, an unknown application
-name, `applications:` with no value, or a file given with `--config` that has no
-`applications` list. The diagnostic has severity `error`, category `schema` (or
+name, `applications:` with no value, a file given with `--config` that has no
+`applications` list, malformed `conflict_choices:` entries, or unresolved application conflicts among the selected applications. The diagnostic has severity `error`, category `schema` (or
 the underlying finding's category, such as `install_method_unknown`), `file` set
-to the config file path, and `field` set to `applications` (or the key at
-fault, such as `install[0].provider`). Unknown keys in a
+to the config file path, and `field` set to `applications`, `conflict_choices`, or the key at
+fault (such as `install[0].provider`). Two conflicting definitions may coexist in your configuration directories with only an `application_conflict` warning until your `applications:` list or default applications would install both without a choice in `conflict_choices:` or a compatible channel in `channels:` (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Unknown keys in a
 definition in the list are warnings, or errors with `--strict`, like in the
-configuration directories. The MCP tool `validate_config` checks this list too.
+configuration directories. The MCP tool `validate_config` checks this too.
 
 `devex config validate` and other CLI commands also warn when the CLI config
 file (`$DEVEX_CONFIG_DIR/config.yaml` or `--config`) contains sections that

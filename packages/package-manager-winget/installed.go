@@ -62,8 +62,7 @@ func (p *WingetPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandCon
 			if state.installed() {
 				result.Status = sdk.StatusInstalled
 				if state.current.Restart {
-					restartNotice(result.Item)
-					result.Data = []byte(`{"restart_required":true}`)
+					studioRestart(&result)
 				}
 			}
 			results = append(results, result)

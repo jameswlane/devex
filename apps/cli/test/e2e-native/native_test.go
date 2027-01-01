@@ -115,7 +115,13 @@ var _ = Describe("Configuration on the real machine", func() {
 				if runtime.GOOS == "windows" {
 					method, hook = "winget", nil
 				}
-				want := append([]string{"Would install native-hexyl via channel " + method}, hook...)
+				name := host.machineName()
+				want := append([]string{
+					"Applications by configuration tier:",
+					"applications list in the CLI config file: native-hexyl, native-pastel",
+					fmt.Sprintf("Machine name: %s, no folder %s", name, filepath.Join(host.dirs.Config, "config", "machines", name)),
+					"Would install native-hexyl via channel " + method,
+				}, hook...)
 				want = append(want,
 					fmt.Sprintf("Copy %s -> %s (create parent directories)", filepath.Join("native", "app.conf"), filepath.Join(configDir, "new", "app.conf")),
 					fmt.Sprintf("Back up %s -> %s.<time>.devex-bak", existing, existing),

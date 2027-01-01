@@ -81,8 +81,8 @@ It automates the installation and configuration of:
 
 Package manager support:
   • Stable: APT (Debian/Ubuntu)
-  • Experimental: DNF (Fedora/RHEL), Pacman (Arch), Flatpak, Snap, Homebrew, Mac App Store, winget
-  • Planned (no plugin): Chocolatey, Scoop
+  • Experimental: DNF (Fedora/RHEL), Pacman (Arch), Flatpak, Snap, Homebrew, Mac App Store, winget, Chocolatey
+  • Planned (no plugin): Scoop
 
 Support matrix and limitations: https://docs.devex.sh/platforms
 
@@ -494,6 +494,9 @@ func validateViperConfiguration() error {
 			logLevel, strings.Join(validLogLevels, ", "))
 	}
 
+	if _, err := channels.ConflictChoices(viper.GetViper()); err != nil {
+		return err
+	}
 	stack, err := channels.StackFromViper()
 	if err != nil {
 		return fmt.Errorf("invalid stack config: %w", err)

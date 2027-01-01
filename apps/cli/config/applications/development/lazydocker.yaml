@@ -50,9 +50,9 @@ install:
     official: true
     brew:
       packages: [lazydocker]
-  # Upstream documents only scoop and chocolatey, which have no DevEx plugin
-  # yet; the winget package is community-maintained. Add the upstream
-  # channels back as alternatives once those plugins exist (#813).
+  # Upstream documents only scoop and chocolatey; the winget package is
+  # community-maintained. The upstream channels can come back as
+  # alternatives (#813).
   - provider: winget
     platforms: [windows]
     depends_on:

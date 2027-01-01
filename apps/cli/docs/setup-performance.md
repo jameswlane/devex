@@ -92,7 +92,7 @@ CLI's non-interactive mode:
   `internal/commands/setup/automation.go`. Neither exercises the batched TUI
   planner, so neither is a valid candidate timing for this issue.
 
-With no open dependency channel choices, the install command has no confirmation screen, so the pseudo-terminal does not
+With no open dependency channel choices or conflicts, the install command has no confirmation screen, so the pseudo-terminal does not
 require scripted keystrokes or alter the selected apps. `script` gives the child
 a 0x0 terminal, so the runner sets 40 rows by 120 columns before starting the TUI.
 Before the timer starts, both variants get the ref's shipped `apps/cli/config`

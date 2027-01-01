@@ -458,13 +458,25 @@ func captureStatusStdout(fn func()) string {
 		os.Stdout = oldStdout
 	}()
 
-	fn()
+	// Read while fn runs: a full pipe, 4 KiB on Windows, would block it.
+	type result struct {
+		output []byte
+		err    error
+	}
+	read := make(chan result, 1)
+	go func() {
+		output, err := io.ReadAll(readPipe)
+		read <- result{output, err}
+	}()
+	func() {
+		defer writePipe.Close()
+		fn()
+	}()
 
-	Expect(writePipe.Close()).To(Succeed())
-	output, err := io.ReadAll(readPipe)
-	Expect(err).NotTo(HaveOccurred())
+	got := <-read
+	Expect(got.err).NotTo(HaveOccurred())
 	Expect(readPipe.Close()).To(Succeed())
-	return string(output)
+	return string(got.output)
 }
 
 var _ = Describe("Plain status diagnostics", func() {

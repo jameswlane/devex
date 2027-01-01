@@ -71,6 +71,12 @@ The install command automates the installation of your development environment w
   • Post-installation configuration and shell setup
   • Theme application and desktop environment setup
 
+If applications conflict, choose which to keep or switch to a compatible
+channel. For a shared destination, Enter keeps the last copy. Confirm to
+back up the YAML configuration and save conflict_choices and channels.
+Without prompts, unresolved application conflicts stop installation and
+shared files use the last copy with a warning. --dry-run saves nothing.
+
 Exit code 3 means all attempted installs succeeded and some remain.
 Follow the printed commands for apps waiting for Docker on macOS or Windows
 or requiring another Windows terminal.
@@ -145,6 +151,14 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					planned[i].PlannedApp = app
 				}
 				if err == nil {
+					origins, err := config.LoadAppOrigins(snapshot.Settings)
+					if err != nil {
+						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
+					}
+					for i := range planned {
+						origin := origins.Of(planned[i].Name)
+						planned[i].Origin = &origin
+					}
 					if err := describePlannedInstalls(ctx, repo, &snapshot, planned, newInstallDescriber(getPluginBootstrap != nil, snapshot.Settings.Plugins)); err != nil {
 						return writeAPIJSON(cmd, nil, agentapi.APIError(err))
 					}
@@ -171,7 +185,9 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Roots  []string                 `json:"roots"`
 					Policy agentapi.ExecutionPolicy `json:"policy"`
 					Digest string                   `json:"digest"`
-				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest}, err); err != nil {
+					// Machine says which machines/ folder counts.
+					Machine config.MachineReport `json:"machine"`
+				}{snapshot.Plan, planned, snapshot.RootNames(), snapshot.Policy, snapshot.Digest, settings.MachineReport()}, err); err != nil {
 					return err
 				}
 				return refusedInstalls(planned)
@@ -349,6 +365,9 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 		RefuseChannelSwitch: refuseChannelSwitch,
 	}
 	selection, proceed, err := selectInstallProviders(ctx, cmd, settings, dryRun, provider, request)
+	if dryRun && err != nil {
+		showConflictPreview(ctx, out, settings, request, selection)
+	}
 	if err != nil || !proceed {
 		return err
 	}
@@ -358,6 +377,9 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
 	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
+		for _, c := range agentapi.DetectConflicts(selection.Apps, repo) {
+			fmt.Fprintf(out, "In a terminal, install asks which copy to use for %s.\n", terminalText(c.File))
+		}
 	}
 	return err
 }
@@ -392,12 +414,41 @@ func executeSelection(ctx context.Context, span trace.Span, selection agentapi.S
 			_, err := agentapi.CheckOrgPolicy(ctx, policySelection)
 			return err
 		}
+		if err := printAppOrigins(out, settings, appsToInstall); err != nil {
+			return err
+		}
 		return previewInstallationWithSettings(ctx, appsToInstall, repo, settings, provider, out, checkPolicy)
 	}
 	if len(appsToInstall) == 0 && (len(selection.Warnings) > 0 || interaction.IsInteractiveMode()) {
 		return nil
 	}
 	return installSelected(ctx, span, appsToInstall, repo, settings, out, provider)
+}
+
+// printAppOrigins says which configuration tier each application comes from.
+func printAppOrigins(out io.Writer, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp) error {
+	names := make([]string, 0, len(apps))
+	for _, app := range apps {
+		names = append(names, app.Name)
+	}
+	lines, err := config.OriginLines(settings, names)
+	printLines(out, lines)
+	return err
+}
+
+// templateCatalogApps returns the applications that steps take from the
+// configuration or the catalog, not those the template defines.
+func templateCatalogApps(settings config.CrossPlatformSettings, steps []templates.PlannedStep) []types.CrossPlatformApp {
+	var apps []types.CrossPlatformApp
+	for _, step := range steps {
+		if step.Type != templates.StepTypeApp || step.App == nil || !step.CatalogArgs {
+			continue
+		}
+		if app, err := settings.GetApplicationByName(step.App.Name); err == nil && app != nil {
+			apps = append(apps, types.CrossPlatformApp{Name: app.Name})
+		}
+	}
+	return apps
 }
 
 // approvePlan verifies a signed approval of the confirmed plan digest when the
@@ -540,17 +591,7 @@ func executeSnapshotObserved(ctx context.Context, out, errOut io.Writer, snapsho
 	ctx = context.WithValue(ctx, confirmedChangesKey{}, approved)
 	if snapshot.Policy.RollbackOnFailure {
 		fmt.Fprintln(errOut, rollbackEnabledNotice)
-		err := runRollbackBatch(ctx, errOut, snapshot.Roots, repo, settings, provider)
-		if observe != nil {
-			status := "installed"
-			if err != nil {
-				status = "failed"
-			}
-			for _, app := range snapshot.Roots {
-				observe(app.Name, status, err)
-			}
-		}
-		return err
+		return runObservedRollback(ctx, errOut, snapshot.Roots, repo, settings, provider, observe)
 	}
 	// A confirmed install always runs the plain lifecycle, never the TUI, and never switches channels.
 	return runPlainInstallObserved(ctx, out, snapshot.Roots, repo, settings, provider, observe, false)
@@ -627,7 +668,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return fmt.Errorf("installation failed: %w", err)
 	}
 
-	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome == tui.OutcomeInstalled }) {
+	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome.Installed() }) {
 		return nil
 	}
 	// Switch to zsh as the final step (after all installations are complete)
@@ -791,6 +832,10 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if result.DryRun {
 		if opts.Format != "json" {
 			fmt.Fprintf(opts.Out, "Template install plan %s contains %d step(s)\n\n", result.RunID, result.StepsPlanned)
+			if err := printAppOrigins(opts.Out, settings, templateCatalogApps(settings, plan.Steps)); err != nil {
+				return err
+			}
+			fmt.Fprintln(opts.Out)
 		}
 		return displayExecutionPlan(ctx, opts.Out, &redactedPlan, opts.Format, settings.Plugins)
 	}
@@ -835,6 +880,9 @@ type rollbackPreviewKey struct{}
 type plannedInstall struct {
 	agentapi.PlannedApp
 
+	// Origin is the configuration tier the definition comes from. It is not in
+	// the digest, which covers the definition itself.
+	Origin        *config.AppOrigin   `json:"origin,omitempty"`
 	Changes       []sdk.PlannedAction `json:"changes,omitempty"`
 	ChecksumFiles []string            `json:"checksum_files,omitempty"`
 	Signatures    []string            `json:"signatures,omitempty"`

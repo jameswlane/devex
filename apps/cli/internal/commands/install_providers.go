@@ -16,7 +16,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
-	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var installHasTerminal = hasInteractiveTerminal
@@ -47,17 +46,29 @@ func asksForProviders(settings config.CrossPlatformSettings) bool {
 // can introduce new dependencies or drop ones we have already asked about.
 func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings config.CrossPlatformSettings, dryRun bool, provider pluginBootstrapProvider, request agentapi.PlanRequest) (agentapi.SelectionResult, bool, error) {
 	ask := !dryRun && cmd != nil && asksForProviders(settings) && installHasTerminal(cmd)
-	for {
+	if !ask {
 		selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, request)
-		if err != nil || !ask {
-			return selection, err == nil, err
+		return selection, err == nil, err
+	}
+	for {
+		selection, conflicts, err := agentapi.PendingSelection(ctx, settings, request)
+		if err != nil {
+			return selection, false, err
+		}
+		if len(conflicts) > 0 {
+			var ok bool
+			request, ok, err = answerConflict(ctx, cmd, settings, request, selection, conflicts[0])
+			if !ok {
+				return selection, false, providerCancellation(cmd, err)
+			}
+			continue
 		}
 		choices := agentapi.OpenProviderChoices(ctx, selection, request)
 		if err := ctx.Err(); err != nil {
 			return selection, false, err
 		}
 		if len(choices) == 0 {
-			if len(request.AppChannels) == 0 {
+			if len(request.AppChannels)+len(request.Choices) == 0 {
 				return selection, true, nil
 			}
 			return confirmProviderPlan(ctx, cmd, selection, request, provider)
@@ -134,13 +145,7 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 	}
 	selection.Warnings = nil // already printed by the preview
 	path, _ := channels.ChoicesPath(selection.Settings.HomeDir)
-	var save []types.CrossPlatformApp
-	for _, app := range selection.Apps {
-		if _, answered := request.AppChannels[app.Name]; answered {
-			fmt.Fprintf(out, "Save %s = %s to %s\n", terminalText(app.Name), terminalText(app.SelectedChannel()), terminalText(path))
-			save = append(save, app)
-		}
-	}
+	save := previewChoices(out, selection, request, path)
 	yes, err := Confirm(ctx, cmd.InOrStdin(), out, "Install this plan? [y/N] ")
 	if ctx.Err() != nil {
 		return selection, false, ctx.Err()
@@ -148,8 +153,8 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 	if err != nil || !yes {
 		return selection, false, providerCancellation(cmd, err)
 	}
-	if err := channels.SaveChoices(selection.Settings.HomeDir, path, nil, save); err != nil {
-		return selection, false, fmt.Errorf("save dependency channels to %s: %w", path, err)
+	if err := savePlanChoices(ctx, out, selection, request, path, save, nil); err != nil {
+		return selection, false, fmt.Errorf("save dependency channels and conflict choices to %s: %w", path, err)
 	}
 	return selection, true, nil
 }

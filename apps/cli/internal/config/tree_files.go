@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -71,6 +72,27 @@ func configurationFiles(dir string) (files, links []string, err error) {
 	}
 	sort.Strings(files)
 	return files, links, nil
+}
+
+// TierFiles lists the slash-separated paths of the files in dir that belong to
+// this tier. Unlike ConfigurationFiles, it leaves out the folders of profiles,
+// which are tiers themselves, and accepts links, which the loader follows.
+func TierFiles(dir string) ([]string, error) {
+	files, links, err := configurationFiles(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, link := range links {
+		if isYamlFile(link) {
+			files = append(files, filepath.ToSlash(link))
+		}
+	}
+	files = slices.DeleteFunc(files, func(file string) bool {
+		parts := strings.Split(file, "/")
+		return len(parts) > 2 && parts[0] == "environments" && !IsReservedProfile(parts[1])
+	})
+	sort.Strings(files)
+	return files, nil
 }
 
 // LoadApplicationConfigs reads only the applications configured in a single tier.
