@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +19,7 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/spf13/pflag"
+	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
@@ -26,9 +30,11 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
 	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -101,6 +107,9 @@ func main() {
 			loaded.HomeDir = homeDir
 			settings = loaded
 		}
+		if !prepareTools(ctx, newToolCheck(os.Args[1:], resolveStartupRoute(os.Args[1:]).toolUse())) {
+			return
+		}
 		root := commands.NewRootCmd(version, nil, settings)
 		if err := root.ExecuteContext(ctx); err != nil {
 			exit(exitCode(err))
@@ -143,14 +152,8 @@ func main() {
 		handleError("checking platform", fmt.Errorf("unsupported platform: %s", plat.OS))
 	}
 
-	// Required tools are checked with PATH lookups only (no subprocesses).
-	// Presentation commands returned above, so --help and --version stay usable.
-	// The read-only MCP server inspects bundled and local data only, so it must
-	// start in minimal environments that lack installer tools.
-	if !readOnlyMCPServe(os.Args[1:]) {
-		if err := utils.CheckDependencies(ctx, utils.RequiredDependencies); err != nil {
-			handleError("validating required dependencies", fmt.Errorf("%w; %s", err, utils.RequiredDependenciesHint()))
-		}
+	if !prepareTools(ctx, newToolCheck(os.Args[1:], resolveStartupRoute(os.Args[1:]).toolUse())) {
+		return
 	}
 
 	homeDir, err := utils.GetHomeDir()
@@ -165,6 +168,10 @@ func main() {
 		return
 	}
 	defer func() { _ = db.Close() }()
+
+	if startsFirstSetup(os.Args[1:], repo) && !prepareTools(ctx, newToolCheck(os.Args[1:], toolUse{tools: utils.RequiredDependencies})) {
+		return
+	}
 
 	// init --force replaces the shipped files itself once its checks pass, and
 	// config show reports on the files on disk, so neither gets a refresh.
@@ -247,23 +254,31 @@ func handBack() {
 // configuration, so JSON output shows them.
 const configurationStep = "loading cross-platform configuration"
 
-func handleError(context string, err error) {
+// toolsStep names the startup step whose errors say how to install a missing
+// tool, so JSON output shows them too.
+const toolsStep = "validating required dependencies"
+
+func handleError(step string, err error) {
 	if err != nil {
 		if jsonOutputRequested(os.Args[1:]) {
-			if context == configurationStep {
+			code := exitCode(err)
+			switch {
+			case step == configurationStep:
 				err = agentapi.ConfigError(err)
+			case step == toolsStep && !errors.Is(err, context.Canceled):
+				err = &agentapi.Error{Category: "unavailable", Message: err.Error()}
 			}
 			safe := agentapi.APIError(err)
 			_ = json.NewEncoder(os.Stdout).Encode(struct {
 				Error *agentapi.Error `json:"error"`
 			}{safe})
 			_, _ = fmt.Fprintln(os.Stderr, safe.Message)
-			exit(exitCode(err))
+			exit(code)
 			return
 		}
-		log.Error("Error occurred", err, "context", context)
+		log.Error("Error occurred", err, "context", step)
 		closeErr := log.Close()
-		_, writeErr := fmt.Fprintf(os.Stderr, "Error %s: %v\n", context, err)
+		_, writeErr := fmt.Fprintf(os.Stderr, "Error %s: %v\n", step, err)
 		if writeErr != nil {
 			return
 		}
@@ -339,24 +354,35 @@ func initializeDatabase(ctx context.Context, homeDir string, dryRun bool) (types
 // initializeConfig: the --dry-run flag, then DEVEX_DRY_RUN, then the config
 // file.
 func startupDryRun(args []string) bool {
-	if dry, set := explicitDryRun(args); set {
+	if dry, set := explicitBool(args, "dry-run", "DEVEX_DRY_RUN"); set {
 		return dry
 	}
 	return commands.ConfigFileDryRun(startupConfigFile(args))
 }
 
-// explicitDryRun reads --dry-run as Cobra parses it, so a flag value such as
-// --template --dry-run=false is not taken for the flag, and falls back to
-// DEVEX_DRY_RUN. set is false when neither is given.
-func explicitDryRun(args []string) (dry, set bool) {
-	if route := resolveStartupRoute(args); route.flagSet("dry-run") {
-		return route.flagTrue("dry-run"), true
+// explicitBool reads a global boolean flag as Cobra parses it, so a flag value
+// such as --template --dry-run=false is not taken for the flag, and falls back
+// to the first of envs that has a value. set is false when neither is given.
+func explicitBool(args []string, flag string, envs ...string) (value, set bool) {
+	if route := resolveStartupRoute(args); route.flagSet(flag) {
+		return route.flagTrue(flag), true
 	}
-	if value, ok := os.LookupEnv("DEVEX_DRY_RUN"); ok && value != "" {
-		dry, _ = strconv.ParseBool(value)
-		return dry, true
+	for _, env := range envs {
+		if text := os.Getenv(env); text != "" {
+			value, _ = strconv.ParseBool(text)
+			return value, true
+		}
 	}
 	return false, false
+}
+
+// startupBool is a global boolean setting before Cobra runs: the flag, then
+// its environment variables, then the config file.
+func startupBool(args []string, flag string, envs ...string) bool {
+	if value, set := explicitBool(args, flag, envs...); set {
+		return value
+	}
+	return commands.ConfigFileBool(startupConfigFile(args), flag)
 }
 
 // startupConfigFile returns the config file initializeConfig will read: the
@@ -421,12 +447,6 @@ func readCommand(args []string) bool {
 	return resolveStartupRoute(args).read()
 }
 
-// readOnlyMCPServe identifies "devex mcp serve", which needs neither
-// installer tools nor writable state.
-func readOnlyMCPServe(args []string) bool {
-	return resolveStartupRoute(args).readOnlyMCPServe()
-}
-
 func jsonOutputRequested(args []string) bool {
 	for i, arg := range args {
 		if arg == "--" {
@@ -474,6 +494,9 @@ type startupRoute struct {
 	// execution fails with Cobra's own error, or prints help when the argument
 	// validator returns pflag.ErrHelp.
 	invalid bool
+	// args holds the arguments after the command path. For plugin run they
+	// still include flags.
+	args []string
 	// completion is set for Cobra's hidden shell-completion commands, which
 	// Cobra adds only while executing.
 	completion bool
@@ -532,6 +555,7 @@ func computeStartupRoute(args []string) startupRoute {
 		if cmd.DisableFlagParsing {
 			posArgs = rest
 		}
+		route.args = posArgs
 		if err := cmd.ValidateArgs(posArgs); err != nil {
 			return rejected
 		}
@@ -699,4 +723,181 @@ func (r startupRoute) read() bool {
 		return r.agentSkillInstall() || r.agentSkills() || r.agentInit() || r.agentSandbox() || r.is("agent", "diff") || r.agentDoctor() || r.agentLogin()
 	}
 	return false
+}
+
+// toolUse says which tools a command line needs before it starts.
+type toolUse struct {
+	tools []utils.Dependency
+	// inPreview is set when the command's dry run also runs them.
+	inPreview bool
+}
+
+// gitPlugins are the plugins that run Git, directly or through a package
+// manager that needs it.
+var gitPlugins = []string{"package-manager-brew", "package-manager-yay", "tool-git", "tool-github", "tool-gitlab", "tool-shell"}
+
+// toolUse lists the tools the route runs. Everything that installs
+// applications can run any of the required tools: package managers such as
+// Homebrew and mise run Git, and vendor scripts run unzip. The other routes
+// listed run Git only. A route that isn't listed runs neither.
+//
+// Bare "devex" can start setup; see startsFirstSetup.
+func (r startupRoute) toolUse() toolUse {
+	if r.rejected() || r.presentation() {
+		return toolUse{}
+	}
+	switch {
+	case r.is("setup"), r.is("install"), r.is("upgrade"), r.is("maintain"), r.is("runs", "resume"),
+		r.is("rollback") && !r.flagTrue("list"),
+		r.is("mcp", "serve") && !r.readOnlyMCPServe():
+		return toolUse{tools: utils.RequiredDependencies}
+	case r.is("update"),
+		r.is("template", "custom", "install") && r.flagSet("git"),
+		r.is("plugin", "run") && runsGitPlugin(r.args):
+		return toolUse{tools: utils.GitDependency}
+	case r.is("agent", "skills", "add"), r.is("agent", "skills", "update"), r.is("dotfiles", "sync"), r.is("config", "team", "sync"):
+		// These fetch a repository even to preview it.
+		return toolUse{tools: utils.GitDependency, inPreview: true}
+	}
+	return toolUse{}
+}
+
+// runsGitPlugin reports whether "plugin run" with args runs Git. The plugin
+// reads its own flags, so one asked only for a preview or help is left alone.
+func runsGitPlugin(args []string) bool {
+	if slices.Contains(args, "--dry-run") || slices.Contains(args, "--help") || slices.Contains(args, "-h") {
+		return false
+	}
+	name := slices.IndexFunc(args, func(arg string) bool { return !strings.HasPrefix(arg, "-") })
+	return name >= 0 && slices.Contains(gitPlugins, args[name])
+}
+
+// startsFirstSetup reports whether bare "devex" is about to start setup, as
+// the root command decides it.
+func startsFirstSetup(args []string, repo types.Repository) bool {
+	route := resolveStartupRoute(args)
+	if !route.is() || route.rejected() || route.presentation() || !canAsk(args) {
+		return false
+	}
+	apps, err := repo.ListApps()
+	return err == nil && len(apps) == 0
+}
+
+// toolCheck is the startup check of one command line: what it needs and how the
+// user lets DevEx get it.
+type toolCheck struct {
+	toolUse
+	dryRun bool
+	// quiet is set when stdout belongs to JSON output or the MCP server.
+	quiet bool
+	// mayAsk is set when a person can answer a question on this terminal.
+	mayAsk bool
+	// installGit is the user's consent through --install-git.
+	installGit bool
+}
+
+func newToolCheck(args []string, use toolUse) toolCheck {
+	if len(use.tools) == 0 {
+		return toolCheck{}
+	}
+	quiet := jsonOutputRequested(args) || resolveStartupRoute(args).under("mcp")
+	return toolCheck{
+		toolUse:    use,
+		dryRun:     startupDryRun(args),
+		quiet:      quiet,
+		mayAsk:     !quiet && canAsk(args),
+		installGit: startupBool(args, "install-git", "DEVEX_INSTALL_GIT"),
+	}
+}
+
+// prepareTools gets the tools ready. It reports the error and returns false
+// when the command can't start.
+func prepareTools(ctx context.Context, check toolCheck) bool {
+	if err := check.run(ctx); err != nil {
+		handleError(toolsStep, err)
+		return false
+	}
+	return true
+}
+
+// gitProvider installs Git on this platform. It is nil where the user's
+// package manager does.
+var gitProvider = func() utils.GitProvider {
+	if runtime.GOOS == "darwin" {
+		return utils.NewMacGit()
+	}
+	return nil
+}
+
+func (c toolCheck) run(ctx context.Context) error {
+	if len(c.tools) == 0 {
+		return nil
+	}
+	var out io.Writer = os.Stdout
+	if c.quiet {
+		out = os.Stderr
+	}
+	tools := c.tools
+	if provider := gitProvider(); provider != nil {
+		git := utils.GitSetup{
+			Provider:        provider,
+			DryRun:          c.dryRun,
+			PreviewNeedsGit: c.inPreview,
+			Allowed:         c.installGit,
+			CheckPolicy:     checkGitPolicy,
+			Out:             out,
+		}
+		if c.mayAsk {
+			git.Ask = func(ctx context.Context, question string) (bool, error) {
+				return commands.Confirm(ctx, os.Stdin, out, question)
+			}
+		}
+		if err := git.Run(ctx); err != nil {
+			return err
+		}
+		tools = slices.DeleteFunc(slices.Clone(tools), func(tool utils.Dependency) bool { return tool.Command == "git" })
+	}
+	err := utils.CheckDependencies(ctx, tools)
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	hint := utils.DependenciesHint(tools)
+	if c.dryRun && !c.inPreview {
+		_, _ = fmt.Fprintf(out, "A real run would stop here: %v; %s.\n", err, hint)
+		return nil
+	}
+	return fmt.Errorf("%w; %s", err, hint)
+}
+
+// canAsk reports whether startup may ask a question on the terminal.
+func canAsk(args []string) bool {
+	return !startupBool(args, "non-interactive", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE") &&
+		interaction.IsInteractiveMode() && hasTerminal()
+}
+
+var hasTerminal = func() bool {
+	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+// gitApplication is the catalog name and install method that organization
+// policy rules see for the Git that DevEx installs at startup.
+func gitApplication() types.CrossPlatformApp {
+	return types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "xcode-select"}}}
+}
+
+// checkGitPolicy applies the organization policy to installing Git, which
+// happens before any plan exists that could be approved.
+func checkGitPolicy(ctx context.Context) error {
+	homeDir, err := utils.GetHomeDir()
+	if err != nil {
+		return err
+	}
+	policy, err := security.LoadOrgPolicy(homeDir)
+	if err != nil {
+		return err
+	}
+	if err := policy.CheckApproval(ctx); err != nil {
+		return err
+	}
+	return policy.CheckApp(ctx, gitApplication())
 }

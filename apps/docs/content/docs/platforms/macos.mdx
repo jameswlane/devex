@@ -9,6 +9,60 @@ macOS integration is **experimental**. Homebrew and Mac App Store plugins exist,
 a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
 checks do not validate native macOS behavior.
 
+## Git on a fresh Mac
+
+Homebrew, mise and other tools that DevEx runs need Git. macOS has a file at
+`/usr/bin/git` even without Git: running it opens an install window instead. So
+DevEx doesn't trust that file. It asks `xcode-select -p` whether Apple's Command
+Line Tools, or Xcode, are there. A Git that comes first on your `PATH`, such as
+Homebrew's, is used as it is.
+
+| State | What DevEx does |
+| ----- | --------------- |
+| Git runs | Goes on. |
+| The tools are missing | Offers to run `xcode-select --install`, as described below. |
+| The tools are there, but `xcode-select` points to another folder | Stops and names `sudo xcode-select --switch /Library/Developer/CommandLineTools`. |
+| Xcode's license isn't accepted | Stops and names `sudo xcodebuild -license accept`. |
+
+Only commands that run Git check this: `setup`, `install`, `upgrade`, `update`,
+`maintain`, `runs resume`, `rollback`, `dotfiles sync`, `config team sync`,
+`agent skills add` and `update`, `template custom install --git`, `mcp serve
+--allow-mutations`, and `plugin run` for a plugin that uses Git. Help, `status`,
+`list` and the others work without it.
+
+When the tools are missing:
+
+- **In a terminal**, DevEx asks first. After `y`, macOS opens its install window.
+  Click **Install** and accept Apple's license. DevEx waits up to 30 minutes,
+  checks Git again and only then goes on. Press Ctrl+C to stop waiting; the
+  window stays open.
+- **Without prompts** (`--non-interactive`, CI, piped input, JSON output), DevEx
+  stops with an error that names `xcode-select --install`. With `--install-git`,
+  `DEVEX_INSTALL_GIT=1` or `install-git: true` in `config.yaml`, it opens the
+  window, reports that the install is still pending and stops with an error. Run
+  the command again when the install is done.
+- **In a dry run**, DevEx says what it would do and changes nothing. A preview
+  that itself runs Git, such as `dotfiles sync --dry-run`, still stops.
+
+An [organization policy](/guides/security) that denies `git` or requires approved
+plans also applies to this install.
+
+Limits:
+
+- Apple's window needs a person at the Mac's own screen. Over SSH or on a Mac
+  without a screen, install the tools with your device management or Xcode
+  before you run DevEx. DevEx can't accept the license for you.
+- DevEx needs macOS 13 (Ventura) or later. The window downloads the version of
+  the tools that Apple offers for your macOS.
+- If you cancelled the window or the download failed, run the command again. To
+  check by hand, run `xcode-select -p`, and then `git --version` only if that
+  prints a folder.
+
+The catalog has no `git` application for macOS: Apple's updates keep the tools
+current, and a second Git from Homebrew would hide them. DevEx therefore still
+skips `git` in a configuration or template on a Mac. If you want Homebrew's Git,
+run `brew install git`.
+
 ## Homebrew: experimental
 
 The `package-manager-brew` plugin manages Homebrew formulae, Casks, and taps on
@@ -67,9 +121,10 @@ such as Visual Studio Code (`visual-studio-code`), Google Chrome
 app after install).
 
 See [Homebrew user execution and Cask selections #109](https://github.com/jameswlane/devex/issues/109)
-for remaining integration work. Do not assume DevEx automatically provisions
-Xcode Command Line Tools, Homebrew, Rosetta, or system preferences. Review and
-explicitly choose prerequisite installations and configuration changes.
+for remaining integration work. DevEx offers to install the Command Line Tools
+when [Git is missing](#git-on-a-fresh-mac). Do not assume it automatically
+provisions Homebrew, Rosetta, or system preferences. Review and explicitly choose
+prerequisite installations and configuration changes.
 
 ## Mac App Store (mas): experimental
 
@@ -111,7 +166,6 @@ a first offline run with no cached index); see
 ## Deferred integration
 
 Native verification and platform implementation remain in their tracking issues:
-[Git and Xcode prerequisites #129](https://github.com/jameswlane/devex/issues/129),
 [authorization scope #126](https://github.com/jameswlane/devex/issues/126), and
 [opt-in application grouping #176](https://github.com/jameswlane/devex/issues/176).
 No release date or complete feature parity is promised here. Consult the
