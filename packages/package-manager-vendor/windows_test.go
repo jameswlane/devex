@@ -140,7 +140,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Verification: sdk.ArtifactVerification{Policy: "required", ChecksumURL: sums}}
 		site.publish(exe, "installer 2.0")
 		pc.onInstall = func() {
-			pc.products = []product{{key: "Tool Desktop", name: "Tool", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" uninstall`, scope: sdk.ScopeUser}}
+			pc.products = []product{{key: "Tool Desktop", name: "Tool", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" "uninstall"`, scope: sdk.ScopeUser}}
 		}
 	})
 
@@ -173,7 +173,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 	Context("for all users", func() {
 		BeforeEach(func() {
 			pc.onInstall = func() {
-				pc.products = []product{{key: "Tool Desktop", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" uninstall`, scope: sdk.ScopeSystem}}
+				pc.products = []product{{key: "Tool Desktop", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" "uninstall"`, scope: sdk.ScopeSystem}}
 			}
 		})
 
@@ -362,7 +362,11 @@ var _ = Describe("Vendor downloads on Windows", func() {
 	},
 		Entry("quoted", `"C:\My Apps\un.exe" /S /x`, `C:\My Apps\un.exe`, []string{"/S", "/x"}, true),
 		Entry("without quotes", `C:\My Apps\un.EXE /S`, `C:\My Apps\un.EXE`, []string{"/S"}, true),
-		Entry("quoted arguments", `"C:\un.exe" "--dir=x y"`, "", nil, false),
+		Entry("without arguments", `"C:\un.exe"`, `C:\un.exe`, nil, true),
+		Entry("quoted arguments", `"C:\My Apps\un.exe" "uninstall"  "--dir=x y" /S`, `C:\My Apps\un.exe`, []string{"uninstall", "--dir=x y", "/S"}, true),
+		Entry("quotes inside an argument", `"C:\un.exe" --dir="x y"`, `C:\un.exe`, nil, false),
+		Entry("an escaped quote", `"C:\un.exe" "C:\x\" /S"`, `C:\un.exe`, nil, false),
+		Entry("no end of the program", `"C:\un.exe /S`, "", nil, false),
 		Entry("no program", `rundll32 x`, "", nil, false),
 		Entry("nothing", "", "", nil, false),
 	)
