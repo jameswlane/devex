@@ -108,8 +108,9 @@ notices that and ends by itself.
 
 - The display can still turn off, and closing the lid can still put a Mac to sleep.
 - A dry run, and a run that finds everything already installed, do not start it.
-- If `caffeinate` is missing or fails, the install goes on without it and the
-  [log](/files-and-directories) says so.
+- If `caffeinate` is missing or fails, the install goes on without it and a warning goes
+  to the [log](/files-and-directories). `--quiet` and `--log-level error` leave warnings
+  out of the log.
 
 To turn this off, add this top-level setting to your CLI configuration, such as
 `~/.config/devex/config.yaml`:

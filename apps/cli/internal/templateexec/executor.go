@@ -513,7 +513,8 @@ func (r *ExecutionRuntime) Execute(ctx context.Context, plan templates.Execution
 			if compensation.Kind == "noop" && (step.Type == templates.StepTypeApp || step.Type == templates.StepTypePlugin) {
 				outputs = map[string]any{"skipped": "already installed"}
 			} else {
-				if plan.Action == templates.LifecycleInstall || plan.Action == templates.LifecycleMaintain {
+				// A group step only orders other steps; it does nothing itself.
+				if step.Type != templates.StepTypeGroup && (plan.Action == templates.LifecycleInstall || plan.Action == templates.LifecycleMaintain) {
 					keepawake.Start(ctx)
 				}
 				outputs, err = r.executeStep(ctx, step)

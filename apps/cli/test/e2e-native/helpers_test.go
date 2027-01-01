@@ -80,16 +80,15 @@ func (m *machine) devex(args ...string) string {
 // process IDs and commands. Homebrew runs its own, with other arguments.
 var caffeinateProcess = regexp.MustCompile(`(?m)^ *(\d+) /usr/bin/caffeinate -i -s -w (\d+)$`)
 
-func caffeinateRuns() bool {
+// caffeinates lists those processes, each as the whole line, the parent process
+// ID, and the ID of the process it waits for. One that outlives DevEx gets
+// another parent.
+func caffeinates() ([][]string, error) {
 	if runtime.GOOS != "darwin" {
-		return false
+		return nil, nil
 	}
 	output, err := exec.Command("/bin/ps", "-axo", "ppid=,args=").Output()
-	if err != nil {
-		return false
-	}
-	match := caffeinateProcess.FindStringSubmatch(string(output))
-	return match != nil && match[1] == match[2]
+	return caffeinateProcess.FindAllStringSubmatch(string(output), -1), err
 }
 
 // watchCaffeinate looks for DevEx's caffeinate until the returned function is
@@ -104,7 +103,8 @@ func (m *machine) watchCaffeinate() func() bool {
 				seen <- found
 				return
 			case <-time.After(50 * time.Millisecond):
-				found = found || caffeinateRuns()
+				running, _ := caffeinates()
+				found = found || slices.ContainsFunc(running, func(process []string) bool { return process[1] == process[2] })
 			}
 		}
 	}()
@@ -112,7 +112,9 @@ func (m *machine) watchCaffeinate() func() bool {
 		GinkgoHelper()
 		close(stop)
 		found := <-seen
-		Expect(caffeinateRuns()).To(BeFalse(), "caffeinate must end with the install")
+		left, err := caffeinates()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(left).To(BeEmpty(), "caffeinate must end with the install")
 		return found
 	}
 }

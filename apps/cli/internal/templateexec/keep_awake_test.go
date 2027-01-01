@@ -51,4 +51,13 @@ var _ = Describe("Keeping a Mac awake during a template run", func() {
 		Entry("dry run", templates.LifecycleInstall, true, "success"),
 		Entry("removal", templates.LifecycleRemove, false, "success", "step", "step"),
 	)
+
+	It("does nothing for a plan with only group steps", func() {
+		events := []string{}
+		DeferCleanup(keepawake.RecordForTesting(func(event string) { events = append(events, event) }))
+		plan := templates.ExecutionPlan{ID: "run", TemplateID: "demo", Action: templates.LifecycleInstall, Steps: []templates.PlannedStep{{ID: "tools", Type: templates.StepTypeGroup}}}
+		_, err := templateexec.NewExecutionRuntime(newMemoryStateStore(), nil).Execute(context.Background(), plan, templateexec.ExecuteOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).To(BeEmpty())
+	})
 })

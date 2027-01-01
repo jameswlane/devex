@@ -125,6 +125,7 @@ var _ = Describe("Keeping a Mac awake during a plain install", func() {
 
 	It("is on by default, and DEVEX_KEEP_AWAKE turns it off", func() {
 		viper.Reset()
+		GinkgoT().Setenv("DEVEX_KEEP_AWAKE", "") // an empty value counts as not set
 		root := NewRootCmd("test", mocks.NewMockRepository(), settings)
 		Expect(initializeConfig(root)).To(Succeed())
 		Expect(viper.GetBool(keepawake.Setting)).To(BeTrue())
