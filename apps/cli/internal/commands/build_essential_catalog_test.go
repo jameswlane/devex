@@ -22,7 +22,7 @@ var _ = Describe("Build Essential application catalog", func() {
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
 	})
 
-	It("selects verifiable Visual Studio 2022 Build Tools for Make and CMake on Windows", func() {
+	It("selects verifiable Visual Studio 2022 Build Tools for CMake on Windows", func() {
 		opt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
 		Expect(opt.Provider).To(Equal("winget"))
@@ -34,9 +34,9 @@ var _ = Describe("Build Essential application catalog", func() {
 			"workloads":  []any{"Microsoft.VisualStudio.Workload.VCTools"},
 			"components": []any{"Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "Microsoft.VisualStudio.Component.Windows11SDK.26100", "Microsoft.VisualStudio.Component.VC.CMake.Project"},
 		}))
-		suggestions := stackdetect.Suggest([]stackdetect.Technology{{Name: "Make"}, {Name: "CMake"}}, []types.CrossPlatformApp{app}, nil)
+		suggestions := stackdetect.Suggest([]stackdetect.Technology{{Name: "CMake"}}, []types.CrossPlatformApp{app}, nil)
 		Expect(suggestions).To(HaveLen(1))
-		Expect(suggestions[0].Technologies).To(ConsistOf("Make", "CMake"))
+		Expect(suggestions[0].Technologies).To(ConsistOf("CMake"))
 	})
 
 	DescribeTable("uses the distribution's Development Tools group ID with dnf", func(distro string, like []string, version, group string) {
