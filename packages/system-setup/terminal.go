@@ -380,17 +380,21 @@ func (e *terminalEditor) mergeObject(object *hujson.Object, wanted map[string]an
 
 func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any) error {
 	guid, name := textOf(wanted, "guid"), textOf(wanted, "name")
-	var found []*hujson.Object
-	for i := range list.Elements {
-		profile, ok := list.Elements[i].Value.(*hujson.Object)
-		if !ok {
-			continue
+	source := textOf(wanted, "source")
+	found := objectsWhere(list, func(profile *hujson.Object) bool {
+		if guid != "" {
+			return strings.EqualFold(jsonText(profile, "guid"), guid)
 		}
-		source := textOf(wanted, "source")
-		if guid != "" && strings.EqualFold(jsonText(profile, "guid"), guid) ||
-			guid == "" && jsonText(profile, "name") == name && (source == "" || jsonText(profile, "source") == source) {
-			found = append(found, profile)
-		}
+		return jsonText(profile, "name") == name && (source == "" || jsonText(profile, "source") == source)
+	})
+	if guid == "" && len(found) == 0 {
+		// A profile with the guid that DevEx would give was added by DevEx and
+		// renamed since. Another one with that guid would break both.
+		wanted = maps.Clone(wanted)
+		wanted["guid"] = newProfileGUID(name, source)
+		found = objectsWhere(list, func(profile *hujson.Object) bool {
+			return strings.EqualFold(jsonText(profile, "guid"), textOf(wanted, "guid"))
+		})
 	}
 	switch {
 	case len(found) > 1:
@@ -408,16 +412,22 @@ func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any)
 	case name == "":
 		return fmt.Errorf("it has no profile with the guid %s; add a name to create one", guid)
 	}
-	if guid == "" {
-		wanted = maps.Clone(wanted)
-		wanted["guid"] = newProfileGUID(name, textOf(wanted, "source"))
-	}
 	if err := e.add(list, wanted, terminalChange{Section: "profiles", GUID: textOf(wanted, "guid"), Name: name}, e.unit+e.unit); err != nil {
 		return err
 	}
 	added, _ := list.Elements[len(list.Elements)-1].Value.(*hujson.Object)
 	e.merged = append(e.merged, added)
 	return nil
+}
+
+func objectsWhere(list *hujson.Array, matches func(*hujson.Object) bool) []*hujson.Object {
+	var found []*hujson.Object
+	for _, element := range list.Elements {
+		if object, ok := element.Value.(*hujson.Object); ok && matches(object) {
+			found = append(found, object)
+		}
+	}
+	return found
 }
 
 func (e *terminalEditor) mergeScheme(schemes *hujson.Array, wanted map[string]any) error {
@@ -744,6 +754,9 @@ func (c terminalChange) undoMember(parent *hujson.Object, i int) (done bool, pro
 		return false, changedSince
 	}
 	if c.Old == nil {
+		if commentAtColon(parent.Members[i]) {
+			return false, "it has a comment now, so it stays"
+		}
 		removeMember(parent, i)
 	} else {
 		current.Value = parsed(*c.Old).Value

@@ -70,6 +70,11 @@ func rawJSON(value hujson.Value) string {
 	return string(hujson.Value{Value: value.Value}.Pack())
 }
 
+// commentAtColon reports whether there is a comment between the name and the value.
+func commentAtColon(member hujson.ObjectMember) bool {
+	return len(bytes.TrimSpace(slices.Concat(member.Name.AfterExtra, member.Value.BeforeExtra))) > 0
+}
+
 // hasComment reports whether there is a comment inside the value.
 func hasComment(value hujson.Value) bool {
 	outer := hujson.Value{Value: value.Value}

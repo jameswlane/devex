@@ -423,7 +423,7 @@ Windows Terminal's `settings.json`. It reads the same config files as
 ```yaml
 terminal:
   defaults:
-    colorScheme: One Half Dark
+    colorScheme: My Colors
     font:
       face: Cascadia Code
       size: 11
@@ -431,8 +431,25 @@ terminal:
     - name: PowerShell
       startingDirectory: "%USERPROFILE%"
   schemes:
-    - name: Campbell
+    - name: My Colors # a new scheme needs all 16 colors
       background: "#101010"
+      foreground: "#CCCCCC"
+      black: "#0C0C0C"
+      red: "#C50F1F"
+      green: "#13A10E"
+      yellow: "#C19C00"
+      blue: "#0037DA"
+      purple: "#881798"
+      cyan: "#3A96DD"
+      white: "#CCCCCC"
+      brightBlack: "#767676"
+      brightRed: "#E74856"
+      brightGreen: "#16C60C"
+      brightYellow: "#F9F1A5"
+      brightBlue: "#3B78FF"
+      brightPurple: "#B4009E"
+      brightCyan: "#61D6D6"
+      brightWhite: "#F2F2F2"
 ```
 
 - DevEx updates every existing `settings.json` for the Store, Preview, and
@@ -441,8 +458,9 @@ terminal:
 - A profile is found by `guid`, or else by `name` (add `source` or `guid` when
   several profiles share a name). Two entries can't be about the same profile. A
   missing profile is added. Without a `guid` of its own it gets a fixed one
-  derived from its name and `source`. A color scheme is found by `name`, and a
-  new scheme needs all 16 ANSI colors.
+  derived from its name and `source`. If you rename that profile in Windows
+  Terminal, the next apply finds it by this `guid` and plans to set the name back.
+  A color scheme is found by `name`, and a new scheme needs all 16 ANSI colors.
 - Nested objects such as `font` are merged key by key. Lists and single values
   are replaced. Comments, key order, and unconfigured settings stay as they
   are; if replacing a value would lose a comment inside it, DevEx stops without

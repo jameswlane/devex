@@ -137,6 +137,11 @@ var (
 		"font": terminalFontKeys, "unfocusedAppearance": terminalAppearanceKeys,
 		"colorScheme": keysByKind(map[string][]string{"text": {"dark", "light"}}),
 	}
+	// terminalItemKinds are the kinds of value in a key that holds a list or
+	// keys with any name.
+	terminalItemKinds = map[string]string{
+		"axes": "number", "bellSound": "text", "bellStyle": "text", "environment": "text", "features": "whole number",
+	}
 
 	terminalColor = regexp.MustCompile(`^#(?:[0-9A-Fa-f]{3}){1,2}$`)
 	terminalGUID  = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$`)
@@ -287,10 +292,34 @@ func checkTerminalKeys(where string, object map[string]any, allowed map[string]s
 		if err := checkTerminalValue(object[key]); err != nil {
 			return fmt.Errorf("%s: %s %w", where, key, err)
 		}
+		if err := checkTerminalItems(object[key], terminalItemKinds[key]); err != nil {
+			return fmt.Errorf("%s: %s: %w", where, key, err)
+		}
 		if nested, ok := object[key].(map[string]any); ok && terminalNestedKeys[key] != nil {
 			if err := checkTerminalKeys(where+": "+key, nested, terminalNestedKeys[key]); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func checkTerminalItems(value any, kind string) error {
+	if kind == "" {
+		return nil
+	}
+	items := map[string]any{}
+	switch value := value.(type) {
+	case map[string]any:
+		items = value
+	case []any:
+		for i, item := range value {
+			items[fmt.Sprintf("entry %d", i+1)] = item
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(items)) {
+		if !slices.Contains(kindsOf(items[name]), kind) {
+			return fmt.Errorf("%s must be %s", name, kind)
 		}
 	}
 	return nil

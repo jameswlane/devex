@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -163,6 +164,11 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("a number in quotes", "  defaults: {opacity: '80'}\n", "opacity must be number"),
 		Entry("a null where Windows Terminal has no use for it", "  defaults: {opacity: null}\n", "opacity must be number"),
 		Entry("a number that JSON doesn't have", "  defaults: {opacity: .nan}\n", "not a number"),
+		Entry("an environment variable that is a number", "  defaults: {environment: {PORT: 8080}}\n", "defaults: environment: PORT must be text"),
+		Entry("a font axis that is a text", "  defaults: {font: {axes: {wght: bold}}}\n", "axes: wght must be number"),
+		Entry("a font feature with a fraction", "  defaults: {font: {features: {liga: 0.5}}}\n", "features: liga must be whole number"),
+		Entry("a bell style that is no text", "  defaults: {bellStyle: [window, 5]}\n", "bellStyle: entry 2 must be text"),
+		Entry("a bell sound that is no text", "  profiles: [{name: a, bellSound: [true]}]\n", "bellSound: entry 1 must be text"),
 		Entry("a guid without braces", "  profiles: [{guid: 61c54bbd}]\n", "guid must look like"),
 		Entry("a profile listed twice", "  profiles: [{name: a}, {name: a}]\n", "a is listed twice"),
 		Entry("a profile listed with and without its source", "  profiles: [{name: a, source: x}, {name: a}]\n", "a is listed twice"),
@@ -331,6 +337,41 @@ var _ = Describe("Windows Terminal settings", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(read(store)).To(Equal(original))
 	})
+
+	It("finds a profile it added after the user renamed it", func() {
+		write(store, `{"profiles": {"list": []}}`)
+		host.writeConfig("terminal:\n  profiles: [{name: Dev, commandline: cmd.exe}]\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		first := host.records(terminalCommand)
+		edit(`"Dev"`, `"Mine"`)
+		renamed := read(store)
+		_, output, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring(`name: "Mine" → "Dev"`))
+		Expect(read(store)).To(MatchJSON(`{"profiles": {"list": [{"name": "Dev", "guid": "` + newProfileGUID("Dev", "") + `", "commandline": "cmd.exe"}]}}`))
+		records := slices.DeleteFunc(host.records(terminalCommand), func(path string) bool { return slices.Contains(first, path) })
+		Expect(records).To(HaveLen(1))
+		_, _, err = host.run(terminalCommand, map[string]any{"restore": records[0]})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal(renamed))
+	})
+
+	DescribeTable("keeps a comment beside the colon when it restores", func(comment string) {
+		write(store, `{"profiles": {"defaults": {}}}`)
+		host.writeConfig("terminal:\n  defaults: {opacity: 80}\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		edit(`"opacity": 80`, comment)
+		edited := read(store)
+		_, output, err := restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("it has a comment now, so it stays"))
+		Expect(read(store)).To(Equal(edited))
+	},
+		Entry("before it", `"opacity" /* mine */: 80`),
+		Entry("after it", `"opacity": /* mine */ 80`),
+	)
 
 	It("does not print the values of environment variables", func() {
 		write(store, `{"profiles": {"list": [{"name": "Old", "environment": {"TOKEN": "secret-1"}}, {"name": "Odd", "environment": "secret-2"}]}}`)
