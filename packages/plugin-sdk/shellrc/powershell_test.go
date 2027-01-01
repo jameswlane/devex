@@ -22,11 +22,12 @@ var _ = Describe("PowerShell startup lines", func() {
 	It("recognises existing aliases, scoped functions and environment variables only in profiles", func() {
 		alias, err := rc.PowerShellAlias("ls", listCommand)
 		Expect(err).NotTo(HaveOccurred())
-		for _, own := range []string{`Function GLOBAL:Ls { }`, `function script:ls() {}`, `function ls{}`, `sal LS Get-Item`, `Set-Alias -Name 'LS' -Value dir`, `New-Alias "ls" dir`, `nal -Value dir -Name ls`} {
+		for _, own := range []string{`Function GLOBAL:Ls { }`, `function script:ls() {}`, `function ls{}`, `sal LS Get-Item`, `Set-Alias -Name 'LS' -Value dir`, `New-Alias "ls" dir`, `nal -Value dir -Name ls`, `Set-Alias -Option AllScope ls dir`, `sal -Force -Scope:Global -Description 'my list' 'ls' dir`} {
 			Expect(dialect.Conflicts(own, alias)).To(BeTrue(), own)
 			Expect(rc.Conflicts(own, alias)).To(BeFalse())
 		}
 		Expect(dialect.Conflicts("# function ls\nfunction lsd {}", alias)).To(BeFalse())
+		Expect(dialect.Conflicts("Set-Alias -Option AllScope list ls", alias)).To(BeFalse())
 		Expect(dialect.Conflicts("$ENV:foo=2", firstEntry)).To(BeTrue())
 		for _, name := range []string{"Path", "PSModulePath"} {
 			Expect(dialect.Conflicts("$env:"+name+"=2", "$env:"+name+"=3")).To(BeFalse())
@@ -79,6 +80,10 @@ var _ = Describe("PowerShell startup lines", func() {
 			Expect(dialect.HasPath(line, filepath.Join(home, ".tool", "bin"))).To(BeTrue(), dir)
 		}
 		Expect(dialect.HasPath(`$env:Path = $HOME + '\.tool\bin;' + $env:Path`, homeBin)).To(BeTrue())
+		Expect(dialect.HasPath(`if (Test-Path "$HOME\.tool\bin") { $env:PATH = "$HOME\.tool\bin;$env:PATH" }`, homeBin)).To(BeTrue())
+		Expect(dialect.HasPath(`$env:PATH = "$env:PATH;" + $env:USERPROFILE + '\.tool\bin'`, homeBin)).To(BeTrue())
+		Expect(dialect.HasPath(`if (Test-Path "$HOME\.tool\bin") { $env:PATH = "C:\tools;$env:PATH" }`, homeBin)).To(BeFalse())
+		Expect(dialect.HasPath(`# $env:PATH = "$HOME\.tool\bin;$env:PATH"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin-extra"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin extra"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(wide(`$env:Path = "$HOME\.tool\bin"`, binary.LittleEndian), homeBin)).To(BeTrue())

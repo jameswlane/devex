@@ -9,6 +9,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/sys/windows"
 )
 
 var _ = Describe("Windows PowerShell hosts", func() {
@@ -37,8 +38,13 @@ var _ = Describe("Windows PowerShell hosts", func() {
 	It("detects syntax, download marks and signing requirements without executing a temporary script", func(ctx SpecContext) {
 		all, err := installed()
 		Expect(err).NotTo(HaveOccurred())
-		dir := GinkgoT().TempDir()
+		// A bracket must not select the valid script in the sibling directory.
+		root := GinkgoT().TempDir()
+		dir := filepath.Join(root, "dir[1] [x")
 		path := filepath.Join(dir, "test ' é.ps1")
+		Expect(os.MkdirAll(dir, 0700)).To(Succeed())
+		Expect(os.MkdirAll(filepath.Join(root, "dir1 [x"), 0700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "dir1 [x", filepath.Base(path)), nil, 0600)).To(Succeed())
 		query := strings.Replace(probe, "$PROFILE.CurrentUserCurrentHost", Quote(path), 1)
 		for _, host := range all {
 			run := func(policy string) Edition {
@@ -62,6 +68,13 @@ var _ = Describe("Windows PowerShell hosts", func() {
 			Expect(broken.Blocked).To(ContainSubstring("syntax error"), host.Name)
 			Expect(os.WriteFile(path, []byte("throw 'must not run'"), 0600)).To(Succeed())
 			Expect(run(remoteSigned).Blocked).To(BeEmpty(), host.Name)
+			locked, err := windows.UTF16PtrFromString(path)
+			Expect(err).NotTo(HaveOccurred())
+			handle, err := windows.CreateFile(locked, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+			Expect(err).NotTo(HaveOccurred())
+			unreadable := run(remoteSigned).Blocked
+			Expect(windows.CloseHandle(handle)).To(Succeed())
+			Expect(unreadable).To(ContainSubstring("could not load"), host.Name)
 			Expect(run("AllSigned").Blocked).NotTo(BeEmpty(), host.Name)
 			Expect(os.WriteFile(path+":Zone.Identifier", []byte("[ZoneTransfer]\r\nZoneId=3\r\n"), 0600)).To(Succeed())
 			Expect(run(remoteSigned).Blocked).To(ContainSubstring("Unblock-File"), host.Name)

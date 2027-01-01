@@ -94,6 +94,19 @@ func (f rcFile) encode(text string) string {
 	return string(data)
 }
 
+// checkDownloaded refuses a profile with a download mark, which replacing the
+// file would lose.
+func (f rcFile) checkDownloaded() error {
+	if !f.ps || !f.exists {
+		return nil
+	}
+	marked, err := powershell.Downloaded(f.path)
+	if err == nil && marked {
+		err = fmt.Errorf("refusing to replace downloaded profile %s. Review it before running Unblock-File -LiteralPath %s", f.path, powershell.Quote(f.path))
+	}
+	return err
+}
+
 func (f rcFile) save(text string) error {
 	mode := os.FileMode(0600)
 	if f.exists {
@@ -102,14 +115,8 @@ func (f rcFile) save(text string) error {
 			return err
 		}
 		mode = info.Mode().Perm()
-		if f.ps {
-			marked, err := powershell.Downloaded(f.path)
-			if err != nil {
-				return err
-			}
-			if marked {
-				return fmt.Errorf("refusing to replace downloaded profile %s. Review it before running Unblock-File -LiteralPath %s", f.path, powershell.Quote(f.path))
-			}
+		if err := f.checkDownloaded(); err != nil {
+			return err
 		}
 	}
 	return write(f.path, f.original, f.exists, mode, f.encode(text))

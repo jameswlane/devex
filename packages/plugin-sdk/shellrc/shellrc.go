@@ -66,6 +66,11 @@ func PlanMergeLegacy(path string, entries, known []string) ([]string, error) {
 			added = append(added, entry)
 		}
 	}
+	if len(added) > 0 {
+		if err := f.checkDownloaded(); err != nil {
+			return nil, err
+		}
+	}
 	return added, nil
 }
 
@@ -102,7 +107,13 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
 	updated, removed := f.withoutEntries(lines, drop)
-	if len(removed) == 0 || dryRun {
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if dryRun {
+		if err := f.checkDownloaded(); err != nil {
+			return nil, err
+		}
 		return removed, nil
 	}
 	if err := f.save(updated); err != nil {
@@ -370,17 +381,30 @@ func write(path string, original []byte, exists bool, mode os.FileMode, updated 
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	var backup string // the one this call makes
 	if exists {
 		backups, globErr := filepath.Glob(path + ".devex-bak-*")
 		if globErr != nil {
 			return globErr
 		}
 		if len(backups) == 0 {
-			if err := backupOriginal(path, original, mode); err != nil {
+			var err error
+			if backup, err = backupOriginal(path, original, mode); err != nil {
 				return err
 			}
 		}
 	}
+	if err := replace(path, mode, updated); err != nil {
+		if backup != "" {
+			// The file is unchanged. A leftover would stop a later, newer backup.
+			_ = os.Remove(backup)
+		}
+		return err
+	}
+	return nil
+}
+
+func replace(path string, mode os.FileMode, updated string) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), ".devex-rc-*")
 	if err != nil {
 		return err
@@ -401,17 +425,14 @@ func write(path string, original []byte, exists bool, mode os.FileMode, updated 
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := os.Rename(temp.Name(), path); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(temp.Name(), path)
 }
 
-func backupOriginal(path string, original []byte, mode os.FileMode) error {
+func backupOriginal(path string, original []byte, mode os.FileMode) (string, error) {
 	prefix := filepath.Base(path) + ".devex-bak-" + time.Now().UTC().Format("20060102T150405.000000000Z") + "-"
 	backup, err := os.CreateTemp(filepath.Dir(path), prefix)
 	if err != nil {
-		return fmt.Errorf("create rc backup: %w", err)
+		return "", fmt.Errorf("create rc backup: %w", err)
 	}
 	if err = backup.Chmod(mode); err == nil {
 		_, err = backup.Write(original)
@@ -423,11 +444,11 @@ func backupOriginal(path string, original []byte, mode os.FileMode) error {
 	if err != nil || closeErr != nil {
 		_ = os.Remove(backup.Name())
 		if err != nil {
-			return fmt.Errorf("write rc backup: %w", err)
+			return "", fmt.Errorf("write rc backup: %w", err)
 		}
-		return closeErr
+		return "", closeErr
 	}
-	return nil
+	return backup.Name(), nil
 }
 
 // PathEntry returns a shell-native guard that also works in nested shells.

@@ -19,8 +19,9 @@ func ForPath(path string) Dialect { return Dialect{ps: strings.EqualFold(filepat
 
 var (
 	psFunction = regexp.MustCompile(`(?i)^function\s+(?:(?:global|script|local|private):)?([^\s{(]+)`)
-	psAlias    = regexp.MustCompile(`(?i)^(?:set-alias|new-alias|sal|nal)\s+(?:.*?-name(?:\s+|:))?['"]?([^\s'";]+)`)
+	psAlias    = regexp.MustCompile(`(?i)^(?:set-alias|new-alias|sal|nal)\s+(?:.*?-name(?:\s+|:)|(?:-(?:force|passthru)\s+|-(?:option|scope|description|value)(?:\s+|:)(?:'[^']*'|"[^"]*"|\S+)\s+)*)['"]?([^\s'";]+)`)
 	psEnv      = regexp.MustCompile(`(?i)^\$env:([\w-]+)\s*\+?=`)
+	psPath     = regexp.MustCompile(`(?i)\$env:path\s*\+?=`)
 	psHome     = regexp.MustCompile(`(?i)^(?:~|\$home|\$\{home\}|\$env:userprofile)(?:\\|$)`)
 	psName     = regexp.MustCompile(`^[a-zA-Z0-9_.:%][a-zA-Z0-9_.:@%+-]*$`)
 	psNumber   = regexp.MustCompile(`(?i)^(?:0x[\da-f]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:u?[ysln]?|d|un)?(?:[kmgtp]b)?$`)
@@ -32,7 +33,7 @@ const guardPrefix = `if (($env:PATH -split ';') -notcontains (`
 // A previous alias can itself be named Remove-Item, Test-Path or Get-Item.
 const management = `Microsoft.PowerShell.Management\`
 const removeAlias = management + "Remove-Item -LiteralPath 'Alias:"
-const checkAlias = "if (" + management + "Test-Path -LiteralPath 'Alias:"
+const checkAlias = "if ((" + management + "Test-Path -LiteralPath 'Alias:"
 
 func psAliasName(line string) string {
 	if strings.HasPrefix(line, removeAlias) || strings.HasPrefix(line, checkAlias) {
@@ -154,14 +155,15 @@ func (d Dialect) HasPath(content, dir string) bool {
 	if relative {
 		dir = home + dir
 	}
-	pattern := regexp.MustCompile(`(?i)(?:^|[;'"=]\s*)` + regexp.QuoteMeta(dir) + `\\?(?:\s*$|[;'"])`)
+	pattern := regexp.MustCompile(`(?i)(?:^|[;'"=+]\s*)` + regexp.QuoteMeta(dir) + `\\?(?:\s*$|[;'"])`)
 	for _, line := range strings.Split(outside, "\n") {
 		line = strings.TrimSpace(line)
-		match := psEnv.FindStringSubmatch(line)
-		if match == nil || !strings.EqualFold(match[1], "PATH") {
+		at := psPath.FindStringIndex(line)
+		if at == nil || strings.HasPrefix(line, "#") {
 			continue
 		}
-		line = strings.ReplaceAll(unquote(line), "/", `\`)
+		// A condition before the assignment can name another directory.
+		line = strings.ReplaceAll(unquote(line[at[0]:]), "/", `\`)
 		line = homeInLine.ReplaceAllStringFunc(line, func(string) string { return home + `\` })
 		if pattern.MatchString(line) {
 			return true
@@ -183,19 +185,29 @@ func PowerShellAlias(name, value string) (string, error) {
 	if strings.Trim(name, ".") != "" {
 		setup = removeAlias + name + "' -Force -ErrorAction Ignore; "
 	}
-	word := strings.Fields(value)[0]
+	word := value
+	if end := strings.IndexAny(value, " \t;|&(){}<>"); end >= 0 {
+		word = value[:end]
+	}
 	if strings.EqualFold(word, name) {
-		// Keep the builtin's target across repeated loads, after removing the alias.
+		// Keep the builtin's target across repeated loads, after replacing it. A
+		// function, such as mkdir, is kept as its code: the name may be ours now.
 		target := powershell.Quote(name)
 		if setup != "" {
 			variable := "DevExAlias_" + name
 			ref := "${global:" + variable + "}"
-			setup = checkAlias + name + "') { " + ref + " = (" + management + "Get-Item -LiteralPath 'Alias:" + name + "').Definition } " +
-				"elseif (!(" + management + "Test-Path -LiteralPath 'Variable:" + variable + "')) { " + ref + " = '" + name + "' }; " + setup
+			test, get := management+"Test-Path -LiteralPath ", management+"Get-Item -LiteralPath "
+			setup = checkAlias + name + "') -or !(" + test + "'Variable:" + variable + "')) { " + ref + " = '" + name + "'; " +
+				"if (" + test + "'Alias:" + name + "') { " + ref + " = (" + get + "'Alias:" + name + "').Definition }; " +
+				"if (" + test + "\"Function:" + ref + "\") { " + ref + " = (" + get + "\"Function:" + ref + "\").ScriptBlock } }; " + setup
 			target = ref
 		}
 		// Get-Command misses a shadowed, not-yet-imported cmdlet in both editions.
-		value = "& ($ExecutionContext.SessionState.InvokeCommand.GetCommand(" + target + ", 'Application,Cmdlet,ExternalScript'))" + value[len(word):]
+		command := "$ExecutionContext.SessionState.InvokeCommand.GetCommand(" + target + ", 'Application,Cmdlet,ExternalScript')"
+		if setup != "" {
+			command = "$(if (" + target + " -is [scriptblock]) { " + target + " } else { " + command + " })"
+		}
+		value = "& (" + command + ")" + value[len(word):]
 	}
 	return setup + "function " + name + " { & ([scriptblock]::Create(" + powershell.Quote(value+" @args") + ")) @args }", nil
 }

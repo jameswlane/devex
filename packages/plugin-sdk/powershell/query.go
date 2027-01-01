@@ -28,13 +28,16 @@ try {
 } catch { $policy = '' }
 if ($policy -and $policy -notin 'Restricted','AllSigned' -and [IO.File]::Exists($p)) {
     try {
-        $script = Get-Command -Name $p -CommandType ExternalScript -ErrorAction Stop
+        # -Name takes wildcards, and a directory name can hold a bracket.
+        Push-Location -LiteralPath ([IO.Path]::GetDirectoryName($p)) -ErrorAction Stop
+        try { $script = Get-Command -Name ('.\' + [IO.Path]::GetFileName($p)) -CommandType ExternalScript -ErrorAction Stop }
+        finally { Pop-Location }
         if ($null -eq $script.ScriptBlock) { $status = 'blocked' }
     } catch { $status = 'blocked' }
     if ($status -eq 'blocked') {
         $errors = $null
         $null = [System.Management.Automation.Language.Parser]::ParseFile($p,[ref]$null,[ref]$errors)
-        if ($errors.Count) { $status = 'syntax' }
+        if (@($errors | Where-Object { $_.ErrorId -ne 'FileReadError' }).Count) { $status = 'syntax' }
     }
 }
 $codes = [int[]]$p.ToCharArray() -join ','

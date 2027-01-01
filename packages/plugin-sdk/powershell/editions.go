@@ -137,14 +137,16 @@ func checkHome() error {
 func installed() ([]Edition, error) {
 	var editions []Edition
 	cwd, _ := os.Getwd()
-	dirs := filepath.SplitList(os.Getenv("PATH"))
-	if root := os.Getenv("ProgramFiles"); root != "" {
+	var dirs []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if filepath.IsAbs(dir) && !strings.EqualFold(filepath.Clean(dir), cwd) {
+			dirs = append(dirs, dir)
+		}
+	}
+	if root := os.Getenv("ProgramFiles"); filepath.IsAbs(root) {
 		dirs = append(dirs, filepath.Join(root, "PowerShell", "7"))
 	}
 	for _, dir := range dirs {
-		if !filepath.IsAbs(dir) || strings.EqualFold(filepath.Clean(dir), cwd) {
-			continue
-		}
 		path := filepath.Join(dir, "pwsh.exe")
 		// As a shell does, skip a PATH directory that can't be read, such as an empty drive.
 		if ok, err := executable(path); err == nil && ok {

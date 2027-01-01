@@ -22,13 +22,17 @@ var _ = Describe("Loading a temporary PowerShell profile", func() {
 		dir := GinkgoT().TempDir()
 		guard, err := rc.PathEntry(psShell, homeBin)
 		Expect(err).NotTo(HaveOccurred())
-		entries := make([]string, 1, 8)
+		entries := make([]string, 1, 12)
 		entries[0] = guard
 		shadow, err := rc.PowerShellAlias("Remove-Item", "throw 'alias ran during setup'; #")
 		Expect(err).NotTo(HaveOccurred())
 		entries = append(entries, shadow)
 		for name, value := range map[string]string{
 			"ls":           listCommand,
+			"md":           "md -ErrorAction Ignore",
+			"mkdir":        "mkdir -Force",
+			"gci":          "gci;Write-Output done #",
+			"dir":          "dir|Select-Object -First 1 #",
 			"gp":           "Write-Output 'a  b'",
 			"Write-Output": "Write-Output",
 			"..":           "Write-Output 'safe'",
@@ -58,6 +62,13 @@ foreach ($file in @(` + strings.Join(files, ",") + `)) {
     . $file
     if ($global:escaped) { throw 'alias ran at load' }
     if ((gp 'ok') -join ':' -ne 'a  b:ok') { throw 'argument forwarding' }
+    foreach ($i in 1, 2) {
+        $null = md "$file.md"
+        $null = mkdir "$file.mkdir"
+    }
+    if (!(Test-Path "$file.md") -or !(Test-Path "$file.mkdir")) { throw 'function alias' }
+    if ((gci)[-1] -ne 'done') { throw 'command with a semicolon' }
+    if (@(dir).Count -ne 1) { throw 'command with a pipe' }
     if ((.. ) -ne 'safe') { throw 'dot alias' }
     if ((ls -LiteralPath $file).FullName -ne $file) { throw 'recursive alias' }
     if (@($env:PATH -split ';' -eq ($env:USERPROFILE + '\.tool\bin')).Count -ne 1) { throw 'PATH guard' }

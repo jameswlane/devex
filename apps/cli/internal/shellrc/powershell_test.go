@@ -204,6 +204,10 @@ var _ = Describe("PowerShell hooks", func() {
 		GinkgoT().Setenv("PATH", `C:\Other;C:\DEV\Tools\`)
 		path := types.InstallCommand{Path: []string{"c:/dev/tools"}}
 		Expect(rc.ApplyHook(ctx, path)).To(BeFalse())
+		GinkgoT().Setenv("PATH", filepath.Join(home, ".tool", "bin"))
+		for _, dir := range []string{"~/.tool/bin", "$home/.tool/bin", "${HOME}/.tool/bin", `$Env:UserProfile\.tool\bin`} {
+			Expect(rc.ApplyHook(ctx, types.InstallCommand{Path: []string{dir}})).To(BeFalse(), dir)
+		}
 		Expect(os.ReadDir(home)).To(BeEmpty())
 	})
 	It("adds a directory to the edition that lacks it when the other one's profile put it on the PATH", func(ctx SpecContext) {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -157,6 +158,10 @@ func editFile(path, shell, home string, entries []Action, dry bool) ([]Action, b
 	return actions, changed, err
 }
 
+// profileHome matches the spellings of the home directory that the SDK accepts
+// for PowerShell.
+var profileHome = regexp.MustCompile(`(?i)^(?:~|\$home|\$\{home\}|\$env:userprofile)(/|$)`)
+
 func hasPath(shell, home, content string, action Action) bool {
 	dir := action.Dir
 	if shell != PowerShell {
@@ -168,7 +173,10 @@ func hasPath(shell, home, content string, action Action) bool {
 	if action.fromProfile {
 		return false
 	}
-	expanded := expandHome(strings.ReplaceAll(dir, "\\", "/"), home)
+	expanded := strings.ReplaceAll(dir, "\\", "/")
+	if at := profileHome.FindStringSubmatchIndex(expanded); at != nil {
+		expanded = home + expanded[at[2]:]
+	}
 	normalize := func(value string) string { return strings.TrimRight(strings.ReplaceAll(value, "\\", "/"), "/") }
 	return slices.ContainsFunc(strings.Split(os.Getenv("PATH"), ";"), func(part string) bool {
 		return strings.EqualFold(normalize(strings.Trim(part, "\"")), normalize(expanded))
