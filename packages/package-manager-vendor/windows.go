@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/x509"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -112,7 +114,7 @@ type signature struct {
 	Version     string `json:"version"`
 }
 
-func (w windowsOS) open(ctx context.Context, item VendorItem, file string) (*artifact, error) {
+func (w windowsOS) open(ctx context.Context, item VendorItem, file, checksum string) (*artifact, error) {
 	// From here until the installer ends, no other program can change the file.
 	lock, err := lockFile(file)
 	if err != nil {
@@ -120,7 +122,9 @@ func (w windowsOS) open(ctx context.Context, item VendorItem, file string) (*art
 	}
 	opened := &artifact{path: file, close: func() { _ = lock.Close() }}
 	var signed signature
-	if err = w.script(ctx, signatureScript, map[string]any{"path": file, "msi": item.kind() == ".msi"}, &signed); err != nil {
+	if err = unchanged(file, checksum); err != nil {
+		// Another program changed the file before it was locked.
+	} else if err = w.script(ctx, signatureScript, map[string]any{"path": file, "msi": item.kind() == ".msi"}, &signed); err != nil {
 		err = fmt.Errorf("check the signature of the download for %s: %w", item.name(), err)
 	} else if problem := signed.problem(item.Publisher); problem != "" {
 		err = fmt.Errorf("nothing was installed: the download for %s %s", item.name(), problem)
@@ -148,9 +152,17 @@ func (s signature) problem(publisher string) string {
 	return ""
 }
 
+func systemRoot() string { return cmp.Or(os.Getenv("SystemRoot"), `C:\Windows`) }
+
+func msiexec() string { return systemRoot() + `\System32\msiexec.exe` }
+
 func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".msi" {
-		return w.run(ctx, item, scope, "msiexec", append([]string{"/i", file.path, "/qn", "/norestart"}, item.InstallArgs...))
+		args := []string{"/i", file.path, "/qn", "/norestart"}
+		if scope == sdk.ScopeSystem {
+			args = append(args, "ALLUSERS=1") // a package can default to one account
+		}
+		return w.run(ctx, item, scope, msiexec(), append(args, item.InstallArgs...))
 	}
 	return w.run(ctx, item, scope, file.path, item.InstallArgs)
 }
@@ -158,7 +170,10 @@ func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact,
 func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) (restart bool, err error) {
 	entry := found.product
 	if entry.msi {
-		return w.run(ctx, item, scope, "msiexec", append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...))
+		if !productCode.MatchString(entry.key) {
+			return false, fmt.Errorf("%s has no valid product code; remove it in Settings > Apps > Installed apps", item.Product)
+		}
+		return w.run(ctx, item, scope, msiexec(), append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...))
 	}
 	command, quiet := entry.quietUninstall, true
 	if command == "" {
@@ -171,8 +186,19 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 	if !ok || !quiet {
 		return false, fmt.Errorf("%s has no uninstall command that runs without a window; remove it in Settings > Apps > Installed apps", item.Product)
 	}
+	// The list can name any program, and this one can get administrator rights.
+	var signed signature
+	if err := w.script(ctx, signatureScript, map[string]any{"path": name, "msi": false}, &signed); err != nil {
+		return false, fmt.Errorf("check who signed %s: %w", name, err)
+	}
+	if problem := signed.problem(item.Publisher); problem != "" {
+		return false, fmt.Errorf("nothing was removed: the uninstaller %s %s; remove %s in Settings > Apps > Installed apps", name, problem, item.Product)
+	}
 	return w.run(ctx, item, scope, name, args)
 }
+
+// productCode names an application in Windows Installer.
+var productCode = regexp.MustCompile(`^\{[0-9A-Fa-f-]{36}\}$`)
 
 // splitUninstall splits an uninstall command from the registry. Its program is
 // quoted, or ends at the first .exe.
@@ -229,6 +255,10 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 			Declined bool `json:"declined"`
 		}
 		if err := w.script(ctx, elevatedScript, map[string]string{"name": name, "arguments": commandLine(args)}, &result); err != nil {
+			if ctx.Err() != nil {
+				// Without administrator rights DevEx can't stop it.
+				return false, fmt.Errorf("stopped waiting, but the installer for %s can still be running: %w", item.name(), err)
+			}
 			return false, fmt.Errorf("start %s: %w", name, err)
 		}
 		if result.Declined {
@@ -288,10 +318,6 @@ func runScript(ctx context.Context, script string, input, output any) error {
 	if err != nil {
 		return err
 	}
-	root := os.Getenv("SystemRoot")
-	if root == "" {
-		root = `C:\Windows`
-	}
 	// Windows never changes the rights of a running program, so a script keeps
 	// the ones DevEx has.
 	scope := sdk.ScopeUser
@@ -301,7 +327,7 @@ func runScript(ctx context.Context, script string, input, output any) error {
 	var stdout, stderr bytes.Buffer
 	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: sdk.OperationPrivilege{Scope: scope},
-		Name:      root + `\System32\WindowsPowerShell\v1.0\powershell.exe`,
+		Name:      systemRoot() + `\System32\WindowsPowerShell\v1.0\powershell.exe`,
 		Args:      []string{"-NoProfile", "-NonInteractive", "-Command", scriptStart + script},
 		Env:       []string{scriptInput + "=" + string(encoded)},
 	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})

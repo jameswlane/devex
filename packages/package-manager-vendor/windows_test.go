@@ -34,6 +34,8 @@ type fakePC struct {
 	declined  bool
 	code      int
 	onInstall func()
+	// signatures overrides signature for one file.
+	signatures map[string]signature
 	// runs are the programs started directly, and prompts those started through
 	// the Windows prompt for administrator rights.
 	runs, prompts []string
@@ -43,7 +45,7 @@ func (pc *fakePC) change(name, arguments string) {
 	if pc.code != 0 && pc.code != exitRestartRequired {
 		return
 	}
-	if strings.Contains(arguments, "uninstall") || strings.Contains(arguments, "/x") {
+	if strings.Contains(arguments, "uninstall") || strings.HasPrefix(arguments, "/x ") {
 		pc.products = nil
 	} else if pc.onInstall != nil {
 		pc.onInstall()
@@ -84,6 +86,10 @@ func (pc *fakePC) script(_ context.Context, script string, input, output any) er
 		}
 	} else if script != signatureScript {
 		return errors.New("unknown script")
+	} else if path, _ := request["path"].(string); pc.signatures != nil {
+		if other, ok := pc.signatures[path]; ok {
+			report = other
+		}
 	}
 	if data, err = json.Marshal(report); err != nil {
 		return err
@@ -103,8 +109,9 @@ func certificateOf(organization ...string) []byte {
 
 var _ = Describe("Vendor downloads on Windows", func() {
 	const (
-		exe = "https://vendor.test/app/Tool%20Setup.exe"
-		msi = "https://vendor.test/app/Tool.msi"
+		exe  = "https://vendor.test/app/Tool%20Setup.exe"
+		msi  = "https://vendor.test/app/Tool.msi"
+		guid = "{12345678-ABCD-abcd-1234-1234567890AB}"
 	)
 	var (
 		site     *vendorSite
@@ -206,13 +213,24 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		Expect(site.requested).To(BeEmpty())
 	})
 
-	It("reports a restart as its own result", func() {
-		pc.code = exitRestartRequired
+	DescribeTable("reports a restart as its own result", func(code int, scope string) {
+		pc.code = code
 		pc.onInstall = nil
-		resp, err := send(plugin, sdk.CommandInstall, "", tool)
+		resp, err := send(plugin, sdk.CommandInstall, scope, tool)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(resp.Results[0].Data)).To(MatchJSON(`{"restart_required":true}`))
-	})
+	},
+		Entry("required", exitRestartRequired, ""),
+		Entry("required, for all users", exitRestartRequired, "system"),
+		Entry("started", exitRestartInitiated, ""),
+		Entry("started, for all users", exitRestartInitiated, "system"),
+	)
+
+	DescribeTable("fails when the installer is canceled", func(scope string) {
+		pc.code = exitCanceled
+		_, err := send(plugin, sdk.CommandInstall, scope, tool)
+		Expect(err).To(MatchError(ContainSubstring("was canceled")))
+	}, Entry("for this account", ""), Entry("for all users", "system"))
 
 	It("fails with the installer's exit code", func() {
 		pc.code = 5
@@ -265,6 +283,24 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Expect(pc.runs).To(Equal([]string{`C:\Apps\Tool\Tool Setup.exe uninstall --quiet`}))
 		})
 
+		It("does not run an uninstaller that somebody else signed", func() {
+			pc.signatures = map[string]signature{`C:\Apps\Tool\Tool Setup.exe`: {Status: "NotSigned"}}
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(And(ContainSubstring("nothing was removed"), ContainSubstring("Installed apps"))))
+			Expect(pc.runs).To(BeEmpty())
+		})
+
+		It("does not replace a version it can't compare", func() {
+			pc.products[0].version = "2.0.0-beta.2"
+			site.publish(exe, "installer 2.0")
+			site.publish(exe, "installer 2.0.0")
+			pc.signature.Version = "2.0.0"
+			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(pc.runs).To(BeEmpty())
+		})
+
 		It("does not open an uninstaller's window", func() {
 			tool.UninstallArgs = nil
 			_, err := send(plugin, sdk.CommandUninstall, "", tool)
@@ -283,21 +319,36 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		tool.URL, tool.InstallArgs, tool.UninstallArgs = msi, []string{"ALLUSERS=2"}, nil
 		site.publish(msi, "package")
 		pc.onInstall = func() {
-			pc.products = []product{{key: "{GUID}", name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeUser}}
+			pc.products = []product{{key: guid, name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeUser}}
 		}
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(pc.runs).To(ConsistOf(MatchRegexp(`^msiexec /i .*download\.msi"? /qn /norestart ALLUSERS=2$`)))
+		Expect(pc.runs).To(ConsistOf(MatchRegexp(`\\System32\\msiexec\.exe /i .*download\.msi"? /qn /norestart ALLUSERS=2$`)))
 		_, err = send(plugin, sdk.CommandUninstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(pc.runs).To(ContainElement("msiexec /x {GUID} /qn /norestart"))
+		Expect(pc.runs).To(ContainElement(HaveSuffix(`\System32\msiexec.exe /x ` + guid + ` /qn /norestart`)))
+
+		By("asking the package for every user when the entry does")
+		pc.onInstall = func() {
+			pc.products = []product{{key: `{GUID} /i C:\other.msi`, name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeSystem}}
+		}
+		tool.InstallArgs = nil
+		_, err = send(plugin, sdk.CommandInstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pc.prompts).To(ConsistOf(HaveSuffix("/qn /norestart ALLUSERS=1")))
+
+		By("not passing on a product code that isn't one")
+		_, err = send(plugin, sdk.CommandUninstall, "system", tool)
+		Expect(err).To(MatchError(ContainSubstring("no valid product code")))
+		Expect(pc.prompts).To(HaveLen(1))
 	})
 
 	It("says when Windows will ask for administrator rights, and why", func() {
 		plan, err := describe(plugin, sdk.CommandInstall, "system", tool)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
-		Expect(plan.Notes).To(ConsistOf(ContainSubstring("a valid signature by Tool Inc"), ContainSubstring("administrator rights: it installs for every user")))
+		Expect(plan.Downloads[0].Detail).To(ContainSubstring("a valid signature by Tool Inc"))
+		Expect(plan.Notes).To(ConsistOf(ContainSubstring("administrator rights: it installs for every user")))
 	})
 
 	DescribeTable("reads an uninstall command", func(command, name string, args []string, ok bool) {

@@ -546,7 +546,7 @@ install:
   plugin installed (never apps from winget or installed by hand) and never goes
   to an older version. `devex uninstall` runs `msiexec /x` for `.msi` packages.
   For `.exe` apps, it needs a quiet uninstall command in the registry or
-  `uninstall_args`; without one, it stops instead of opening a window and asks
+  `uninstall_args`, and an uninstaller signed by `publisher`; otherwise it asks
   you to remove the app in **Settings > Apps > Installed apps**.
 - **Restart and exit codes.** Exit codes `3010` and `1641` count as done, print
   a restart notice without restarting Windows, and report `restart_required`.

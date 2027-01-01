@@ -3,6 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -104,9 +107,58 @@ func (w *progressWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
+// checksumOf returns the digest of path in the form of like, a
+// sdk.VerificationResult.Checksum, or as sha256 when like is empty.
+func checksumOf(path, like string) (string, error) {
+	kind, sum := "sha256", sha256.New()
+	if strings.HasPrefix(like, "sha512:") {
+		kind, sum = "sha512", sha512.New()
+	}
+	file, err := os.Open(path) //nolint:gosec // The download this plugin checks.
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := io.Copy(sum, file); err != nil {
+		return "", err
+	}
+	return kind + ":" + hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// unchanged fails when path no longer holds the bytes that passed the checksum.
+func unchanged(path, checksum string) error {
+	got, err := checksumOf(path, checksum)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(got, checksum) {
+		return errors.New("nothing was installed: another program changed the download after DevEx checked it")
+	}
+	return nil
+}
+
 // compareVersions compares dotted versions by number, so 4.9 is older than
-// 4.10 and 4.103.0 equals 4.103.0.0. ok is false when one is not dotted numbers.
+// 4.10 and 4.103.0 equals 4.103.0.0. Text after the numbers, as in 2.5.0-beta.2,
+// has no order of its own: ok is false when only that differs, or when one has
+// no numbers.
 func compareVersions(a, b string) (order int, ok bool) {
+	a, suffixA := splitVersion(a)
+	b, suffixB := splitVersion(b)
+	if order, ok = compareNumbers(a, b); order == 0 && suffixA != suffixB {
+		return 0, false
+	}
+	return order, ok
+}
+
+func splitVersion(version string) (numbers, suffix string) {
+	version = strings.TrimSpace(version)
+	if end := strings.IndexFunc(version, func(r rune) bool { return r != '.' && (r < '0' || r > '9') }); end >= 0 {
+		return version[:end], version[end:]
+	}
+	return version, ""
+}
+
+func compareNumbers(a, b string) (order int, ok bool) {
 	left, right := strings.Split(a, "."), strings.Split(b, ".")
 	for i := range max(len(left), len(right)) {
 		x, okX := versionPart(left, i)

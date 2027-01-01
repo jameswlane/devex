@@ -23,6 +23,9 @@ type macOS struct {
 	caskrooms []string
 	// writable reports whether this account can change a folder.
 	writable func(path string) bool
+	// path is the PATH of scripts that can run as an administrator. The user's
+	// own PATH can name folders that other programs write to.
+	path string
 }
 
 func newMacOS() macOS {
@@ -30,6 +33,7 @@ func newMacOS() macOS {
 		applications: "/Applications",
 		caskrooms:    []string{"/opt/homebrew/Caskroom", "/usr/local/Caskroom"},
 		writable:     writable,
+		path:         "/usr/bin:/bin:/usr/sbin:/sbin",
 	}
 }
 
@@ -164,9 +168,16 @@ func (m macOS) signedBy(item VendorItem) string {
 	return "a valid signature by Apple team " + item.Publisher + ", and Apple's notarization"
 }
 
-func (m macOS) open(ctx context.Context, item VendorItem, file string) (*artifact, error) {
+func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string) (*artifact, error) {
+	if err := unchanged(file, checksum); err != nil {
+		return nil, err
+	}
 	if item.kind() == ".pkg" {
-		return openPkg(ctx, item, file)
+		opened, err := openPkg(ctx, item, file)
+		if opened != nil {
+			opened.checksum = checksum
+		}
+		return opened, err
 	}
 	mount := filepath.Join(filepath.Dir(file), "image")
 	if err := os.Mkdir(mount, 0o700); err != nil {
@@ -175,12 +186,16 @@ func (m macOS) open(ctx context.Context, item VendorItem, file string) (*artifac
 	// RunQuery gives hdiutil no input, so an image that asks to accept a
 	// license stops here instead of being accepted.
 	if _, _, err := sdk.RunQuery(ctx, "hdiutil", "attach", "-nobrowse", "-readonly", "-noautoopen", "-mountpoint", mount, file); err != nil {
+		// A canceled hdiutil can have opened the image already.
+		_, _, _ = sdk.RunQuery(context.WithoutCancel(ctx), "hdiutil", "detach", "-force", mount)
 		return nil, fmt.Errorf("open the disk image for %s (DevEx never accepts a license in one): %w", item.name(), err)
 	}
 	opened := &artifact{path: filepath.Join(mount, item.App), close: func() {
 		detach := context.WithoutCancel(ctx)
 		if _, _, err := sdk.RunQuery(detach, "hdiutil", "detach", mount); err != nil {
-			_, _, _ = sdk.RunQuery(detach, "hdiutil", "detach", "-force", mount)
+			if _, _, err := sdk.RunQuery(detach, "hdiutil", "detach", "-force", mount); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: the disk image for %s is still open at %s: %v\n", item.name(), mount, err)
+			}
 		}
 	}}
 	if info, err := os.Lstat(opened.path); err != nil || !info.IsDir() {
@@ -264,6 +279,7 @@ func pkgVersion(ctx context.Context, file, id string) (string, error) {
 // new one is there. It checks the signature once more on the copy, because an
 // administrator runs this on a disk image that the user opened.
 const replaceApp = `set -eu
+PATH=$1; shift
 new=$1 app=$2 requirement=$3
 stage=$(mktemp -d "$(dirname "$app")/.devex.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -273,17 +289,31 @@ ditto "$new" "$copy"
 codesign --verify --deep --strict -R "$requirement" "$copy"
 trap '' HUP INT TERM
 if [ -e "$app" ]; then mv "$app" "$stage/old"; fi
-if ! mv "$copy" "$app"; then
-	if [ -e "$stage/old" ] && ! mv "$stage/old" "$app"; then
-		trap - EXIT
-		echo "The previous version is in $stage/old" >&2
-	fi
+if [ ! -e "$app" ] && mv "$copy" "$app"; then exit 0; fi
+if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
+	trap - EXIT
+	echo "The previous version is in $stage/old" >&2
+fi
+exit 1`
+
+// installPkg installs a copy that only an administrator can change, and only
+// when it still is the file that was checked.
+const installPkg = `set -eu
+PATH=$1; shift
+stage=$(mktemp -d /var/tmp/devex.XXXXXX)
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 1' HUP INT TERM
+cp "$1" "$stage/download.pkg"
+if ! echo "$3  $stage/download.pkg" | shasum -a "$2" -c - >/dev/null 2>&1; then
+	echo "another program changed the download after DevEx checked it" >&2
 	exit 1
-fi`
+fi
+installer -pkg "$stage/download.pkg" -target /`
 
 // removeApp renames the application first: when macOS refuses to change it,
 // nothing was removed.
 const removeApp = `set -eu
+PATH=$1; shift
 app=$1
 stage=$(mktemp -d "$(dirname "$app")/.devex.XXXXXX")
 trap 'rmdir "$stage" 2>/dev/null || :' EXIT
@@ -292,36 +322,38 @@ rm -rf "$stage"`
 
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
-		return false, run(ctx, scope, "installer", "-pkg", file.path, "-target", "/")
+		kind, digest, _ := strings.Cut(file.checksum, ":")
+		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest)
 	}
 	return false, m.changeApp(ctx, item, scope, replaceApp, file.path, m.appPath(item), notarizedBy(item.Publisher))
 }
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {
-	if item.App == "" {
-		return false, fmt.Errorf("macOS has no uninstaller for %s; remove it the way its vendor describes", item.name())
-	}
 	return false, m.changeApp(ctx, item, scope, removeApp, m.appPath(item))
 }
 
 func (m macOS) changeApp(ctx context.Context, item VendorItem, scope sdk.OperationScope, script string, args ...string) error {
-	err := run(ctx, scope, "sh", append([]string{"-c", script, "devex"}, args...)...)
+	err := m.script(ctx, scope, script, args...)
 	if err != nil && strings.Contains(err.Error(), "Operation not permitted") {
 		return fmt.Errorf("macOS did not let this terminal change %s; allow it in System Settings > Privacy & Security > App Management and run the command again: %w", item.App, err)
 	}
 	return err
 }
 
+func (m macOS) script(ctx context.Context, scope sdk.OperationScope, script string, args ...string) error {
+	return run(ctx, scope, "/bin/sh", append([]string{"-c", script, "devex", m.path}, args...)...)
+}
+
 // run runs a command that changes the system and keeps its error text.
 func run(ctx context.Context, scope sdk.OperationScope, name string, args ...string) error {
-	var output bytes.Buffer
+	var stdout, stderr bytes.Buffer // not one buffer: both are written at once
 	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: scope}, Name: name, Args: args},
-		sdk.OperationIO{Stdout: &output, Stderr: &output})
+		sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		return sdk.QueryError(filepath.Base(name), output.String(), err)
+		return sdk.QueryError(filepath.Base(name), stderr.String()+"\n"+stdout.String(), err)
 	}
 	return nil
 }

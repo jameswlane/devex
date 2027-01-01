@@ -19,6 +19,8 @@ import (
 type vendorSite struct {
 	files     map[string]string
 	requested []string
+	// onRequest runs during a download.
+	onRequest func(address string)
 }
 
 func newVendorSite() *vendorSite {
@@ -42,6 +44,9 @@ func (s *vendorSite) publish(address, content string) {
 func (s *vendorSite) RoundTrip(r *http.Request) (*http.Response, error) {
 	address := r.URL.String()
 	s.requested = append(s.requested, address)
+	if s.onRequest != nil {
+		s.onRequest(address)
+	}
 	content, ok := s.files[address]
 	response := &http.Response{Status: "200 OK", StatusCode: http.StatusOK, Header: http.Header{}, ContentLength: int64(len(content)), Body: io.NopCloser(bytes.NewReader([]byte(content))), Request: r}
 	if !ok {

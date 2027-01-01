@@ -16,7 +16,9 @@ var _ = Describe("Windows itself", func() {
 	It("reads who signed a program, also from a PowerShell 7 terminal", func() {
 		GinkgoT().Setenv("PSModulePath", `C:\Program Files\PowerShell\7\Modules`)
 		program := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-		opened, err := newWindows().open(context.Background(), VendorItem{Publisher: "Microsoft Corporation", URL: "https://vendor.test/x.exe"}, program)
+		checksum, err := checksumOf(program, "")
+		Expect(err).NotTo(HaveOccurred())
+		opened, err := newWindows().open(context.Background(), VendorItem{Publisher: "Microsoft Corporation", URL: "https://vendor.test/x.exe"}, program, checksum)
 		Expect(err).NotTo(HaveOccurred())
 		defer opened.close()
 		Expect(opened.version).To(HavePrefix("10."))
@@ -28,7 +30,9 @@ var _ = Describe("Windows itself", func() {
 		program, err := os.ReadFile(os.Args[0])
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.WriteFile(path, program, 0o600)).To(Succeed())
-		_, err = newWindows().open(context.Background(), VendorItem{Publisher: "Tool Inc", URL: "https://vendor.test/x.exe"}, path)
+		checksum, err := checksumOf(path, "")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = newWindows().open(context.Background(), VendorItem{Publisher: "Tool Inc", URL: "https://vendor.test/x.exe"}, path, checksum)
 		Expect(err).To(MatchError(ContainSubstring("Windows reports NotSigned")))
 		Expect(os.Remove(path)).To(Succeed(), "the lock is released")
 	})
@@ -48,9 +52,8 @@ var _ = Describe("Windows itself", func() {
 	It("reads the Installed apps list", func() {
 		products, err := installedProducts()
 		Expect(err).NotTo(HaveOccurred())
-		for _, entry := range products {
-			Expect(entry.scope).To(BeElementOf(sdk.ScopeUser, sdk.ScopeSystem))
-		}
+		// Every Windows has programs for all users, each with its own key.
+		Expect(products).To(ContainElement(And(HaveField("scope", sdk.ScopeSystem), HaveField("key", Not(BeEmpty())), HaveField("name", Not(BeEmpty())))))
 	})
 
 	It("returns the exit code of a program it starts", func() {

@@ -57,6 +57,14 @@ func (i VendorItem) kind() string {
 	return strings.ToLower(path.Ext(parsed.Path))
 }
 
+// removable says why an application can't be removed, or returns nil.
+func (i VendorItem) removable() error {
+	if i.kind() == ".pkg" {
+		return fmt.Errorf("macOS has no uninstaller for %s; remove it the way its vendor describes", i.name())
+	}
+	return nil
+}
+
 var (
 	appleTeam = regexp.MustCompile(`^[A-Z0-9]{10}$`)
 	bundle    = regexp.MustCompile(`^[^/\\:.\x00-\x1f][^/\\:\x00-\x1f]*\.app$`)
@@ -91,6 +99,8 @@ func (i VendorItem) validate(goos string) error {
 		problem = "a .dmg file needs app, the application to copy from it"
 	case kind == ".pkg" && i.PkgID == "":
 		problem = "a .pkg file needs pkg_id, the receipt it leaves"
+	case kind == ".pkg" && i.App != "":
+		problem = "a .pkg file takes pkg_id, not app"
 	case (kind == ".exe" || kind == ".msi") && strings.TrimSpace(i.Product) == "":
 		problem = "an installer needs product, its name in the Installed apps list"
 	}

@@ -124,10 +124,10 @@ Copy the `O=` (organization) value from the subject line.
     your account cannot write there, or when `scope: system` is set, DevEx asks
     for administrator rights once. A `.pkg` always runs Apple's `installer` for
     all users with administrator rights. Under `sudo`, DevEx runs as the
-    invoking user so you own the app and can update it; only steps that need an
-    administrator ask. If macOS reports `Operation not permitted`, allow your
-    terminal in **System Settings > Privacy & Security > App Management** and
-    run the command again.
+    invoking user, unless `scope: system` is set, so you own the app and can
+    update it; only steps that need an administrator ask. If macOS reports
+    `Operation not permitted`, allow your terminal in **System Settings >
+    Privacy & Security > App Management** and run the command again.
   - On Windows, the default `scope: user` installs for your account without a
     prompt, and refuses to run from an administrator terminal. With
     `scope: system`, an administrator terminal runs without a prompt, an
@@ -140,12 +140,16 @@ Copy the `O=` (organization) value from the subject line.
 - **License terms are never accepted.** DevEx refuses arguments such as
   `--accept-license`, `/AcceptEula`, or `ACCEPT_EULA=1` in `install_args` and
   `uninstall_args`. On macOS, `hdiutil` runs with no input, so a `.dmg` that
-  asks you to accept a license stops instead of being accepted.
-- **File protection during checks.** On macOS, DevEx verifies the signature
-  again on the staged copy before moving it into `/Applications`, keeping the
-  old app until the new one is ready. On Windows, DevEx locks the downloaded
-  file from before the signature check until the installer exits so another
-  program cannot change it.
+  asks you to accept a license stops instead of being accepted. DevEx can't see
+  what an installer does with other arguments. Before you add an entry, check in
+  the vendor's documentation that its quiet install accepts no terms and doesn't
+  start the app.
+- **File protection during checks.** DevEx stops when the download changed after
+  its checksum passed. On macOS, it verifies the signature again on the staged
+  copy before moving it into `/Applications`, keeping the old app until the new
+  one is ready, and installs a `.pkg` from a copy that only an administrator can
+  change. On Windows, DevEx locks the downloaded file from before the signature
+  check until the installer exits so another program cannot change it.
 
 ## Upgrade and uninstall
 
@@ -158,8 +162,11 @@ Copy the `O=` (organization) value from the subject line.
   DevEx checks whether the pin changed before downloading the installer.
 - Upgrades never go to an older version. DevEx compares dotted numeric versions
   and skips the install when the download is the same or older (for example,
-  after the app updated itself). If versions are not dotted numbers and the
-  download has no pin, DevEx changes nothing.
+  after the app updated itself). If it can't tell which version is newer, such
+  as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing.
+- DevEx looks at the installed app again after the download. It changes nothing
+  when the app was updated, removed or installed in the meantime, or started on
+  macOS.
 - On macOS, DevEx does not replace a running `.app` (quit it and run again) or
   an `.app` signed by another Apple Team ID.
 
@@ -176,9 +183,9 @@ Copy the `O=` (organization) value from the subject line.
   `msiexec /x <key> /qn /norestart` (plus any `uninstall_args`).
 - On Windows, DevEx removes `.exe` applications using the registry's quiet
   uninstall command, or the regular uninstall command with `uninstall_args`
-  replacing its arguments. If neither is available, DevEx stops instead of
-  opening a window and asks you to remove the app in
-  **Settings > Apps > Installed apps**.
+  replacing its arguments. The uninstaller must be signed by `publisher`. If it
+  isn't, or if it can't run without a window, DevEx stops and asks you to remove
+  the app in **Settings > Apps > Installed apps**.
 
 ## Windows exit codes and restarts
 

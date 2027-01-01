@@ -36,6 +36,7 @@ var _ = Describe("Vendor items", func() {
 		Entry("an image without app", "darwin", "needs app", func(i *VendorItem) { i.App = "" }),
 		Entry("an application outside the folder", "darwin", "name of an application", func(i *VendorItem) { i.App = "../Tool.app" }),
 		Entry("a package without pkg_id", "darwin", "needs pkg_id", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.pkg" }),
+		Entry("a package with app", "darwin", "takes pkg_id, not app", func(i *VendorItem) { i.URL, i.PkgID = "https://vendor.test/Tool.pkg", "com.tool" }),
 		Entry("an option as pkg_id", "darwin", "invalid pkg_id", func(i *VendorItem) { i.PkgID = "--volume" }),
 		Entry("an installer without product", "windows", "needs product", func(i *VendorItem) { i.Product = "" }),
 		Entry("quotation marks", "windows", "quotation marks", func(i *VendorItem) { i.InstallArgs = []string{`/D="x"`} }),
@@ -53,7 +54,10 @@ var _ = Describe("Vendor items", func() {
 		Entry("older", "4.103.0", "4.104", -1, true),
 		Entry("trailing zeros", "4.103.0", "4.103.0.0", 0, true),
 		Entry("leading zeros", "2027.01", "2027.1", 0, true),
-		Entry("words", "4.103-beta", "4.103", 0, false),
+		Entry("only the text differs", "4.103-beta", "4.103", 0, false),
+		Entry("the same text", "4.103 (249122)", "4.103 (249122)", 0, true),
+		Entry("newer numbers before the text", "2.5.0-beta.2", "2.4.0", 1, true),
+		Entry("words", "beta", "4.103", 0, false),
 		Entry("nothing", "", "4.103", 0, false),
 	)
 

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -28,6 +29,7 @@ sudo)
 hdiutil)
   case "$1" in
   attach)
+    [ ! -e "$MAC/slow" ] || { mkdir -p "$(dirname "$last")/image"; touch "$MAC/attached"; exec sleep 20; }
     [ ! -e "$MAC/license" ] || { echo "hdiutil: attach canceled" >&2; exit 1; }
     read -r app version team notarized < "$last"
     image="$(dirname "$last")/image"
@@ -37,6 +39,9 @@ hdiutil)
     echo "$notarized" > "$image/$app/notarized" ;;
   detach) rm -rf "$last" ;;
   esac ;;
+mv)
+  case "$1" in *.devex.*/Tool.app) [ ! -e "$MAC/unmovable" ] || exit 1 ;; esac
+  exec /bin/mv "$@" ;;
 plutil) cat "$last" ;;
 ps) cat "$MAC/processes" 2>/dev/null || : ;;
 ditto) [ ! -e "$MAC/full" ] || exit 1; cp -R "$1" "$2"; [ ! -e "$MAC/tamper" ] || echo ZZZZZ99999 > "$2/team" ;;
@@ -51,6 +56,9 @@ pkgutil)
   --pkg-info) [ -e "$MAC/receipt" ] || exit 1; echo "version: $(cat "$MAC/receipt")" ;;
   esac ;;
 xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" > "$5/PackageInfo" ;;
+shasum)
+  [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
+  while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
 installer) cat "$2" > "$MAC/receipt" ;;
 esac
 `
@@ -82,7 +90,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		state, apps = GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "Applications")
 		Expect(os.Mkdir(apps, 0o755)).To(Succeed())
 		bin := GinkgoT().TempDir()
-		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer"} {
+		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte(fakeMac), 0o755)).To(Succeed())
 		}
 		GinkgoT().Setenv("PATH", bin+":/usr/bin:/bin")
@@ -91,7 +99,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
 		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = adapter })
 		readOnly = false
-		host = macOS{applications: apps, caskrooms: []string{filepath.Join(state, "Caskroom")}, writable: func(string) bool { return !readOnly }}
+		host = macOS{applications: apps, caskrooms: []string{filepath.Join(state, "Caskroom")}, path: bin + ":/usr/bin:/bin", writable: func(string) bool { return !readOnly }}
 		plugin = newPlugin("darwin", host)
 		tool = VendorItem{ItemBase: sdk.ItemBase{ID: "tool"}, URL: image, Publisher: team, App: "Tool.app",
 			Verification: sdk.ArtifactVerification{Policy: "required", ChecksumURL: sums}}
@@ -165,6 +173,44 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		Entry("a copy that changed", "exit status 3", func() { flag("tamper", "") }),
 	)
 
+	It("leaves an application alone that arrives during the download", func() {
+		site.onRequest = func(address string) {
+			if address == image {
+				Expect(os.MkdirAll(filepath.Join(apps, "Tool.app", "Contents"), 0o755)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(apps, "Tool.app", "Contents", "Info.plist"), []byte("1.9\n"), 0o600)).To(Succeed())
+			}
+		}
+		resp, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(installed()).To(Equal("1.9"))
+	})
+
+	It("closes an image that opened while the run was canceled", func() {
+		flag("slow", "")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			defer GinkgoRecover()
+			Eventually(filepath.Join(state, "attached"), 10*time.Second).Should(BeAnExistingFile())
+			cancel()
+		}()
+		_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(tool).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(log()).To(ContainSubstring("hdiutil detach"))
+	})
+
+	It("refuses a download that changed after its checksum passed", func() {
+		file := filepath.Join(GinkgoT().TempDir(), "Tool.dmg")
+		Expect(os.WriteFile(file, []byte("checked"), 0o600)).To(Succeed())
+		checksum, err := checksumOf(file, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(file, []byte("another release"), 0o600)).To(Succeed())
+		_, err = host.open(context.Background(), tool, file, checksum)
+		Expect(err).To(MatchError(ContainSubstring("another program changed the download")))
+		Expect(log()).To(BeEmpty())
+	})
+
 	It("does not accept a license in a disk image", func() {
 		flag("license", "")
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
@@ -197,6 +243,38 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(installed()).To(Equal("2.5"))
+		})
+
+		It("does not replace one that starts or updates itself during the download", func() {
+			site.publish(image, "Tool.app 2.1 "+team+" yes\n")
+			site.onRequest = func(address string) {
+				if address == image {
+					Expect(os.WriteFile(filepath.Join(apps, "Tool.app", "Contents", "Info.plist"), []byte("2.5\n"), 0o600)).To(Succeed())
+				}
+			}
+			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(installed()).To(Equal("2.5"))
+
+			site.publish(image, "Tool.app 2.6 "+team+" yes\n")
+			site.onRequest = func(address string) {
+				if address == image {
+					flag("processes", filepath.Join(apps, "Tool.app", "Contents", "MacOS", "Tool")+"\n")
+				}
+			}
+			_, err = send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("quit it")))
+			Expect(installed()).To(Equal("2.5"))
+		})
+
+		It("puts the old version back when the new one can't be moved into place", func() {
+			flag("unmovable", "")
+			site.publish(image, "Tool.app 2.1 "+team+" yes\n")
+			_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+			Expect(err).To(HaveOccurred())
+			Expect(installed()).To(Equal("2.0"))
+			onlyApp("Tool.app")
 		})
 
 		It("keeps the old version when the new one can't be copied", func() {
@@ -280,7 +358,9 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		Expect(plan.Downloads).To(HaveLen(1))
 		Expect(plan.Downloads[0].Verification.ChecksumURL).To(Equal(sums))
 		Expect(plan.Actions).To(Equal([]sdk.PlannedAction{{Kind: sdk.ActionPackage, Target: "Tool", Scope: sdk.ScopeUser, Detail: "install from the vendor's download"}}))
-		Expect(plan.Notes).To(ConsistOf(And(ContainSubstring(image), ContainSubstring(team))))
+		Expect(plan.Downloads[0].URL).To(Equal(image))
+		Expect(plan.Downloads[0].Detail).To(ContainSubstring(team))
+		Expect(plan.Notes).To(BeEmpty())
 
 		readOnly = true
 		plan, err = describe(plugin, sdk.CommandInstall, "", tool)
@@ -328,7 +408,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			resp, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Version).To(Equal("1.0"))
-			Expect(log()).To(MatchRegexp(`sudo -n -- installer -pkg \S+\.pkg -target /`))
+			Expect(log()).To(And(ContainSubstring("sudo -n -- /bin/sh -c"), MatchRegexp(`installer -pkg /var/tmp/devex\.\S+\.pkg -target /\n`)))
 
 			site.publish(pkg, "1.1")
 			resp, err = send(plugin, sdk.CommandUpgrade, "", tool)
@@ -338,13 +418,22 @@ var _ = Describe("Vendor downloads on macOS", func() {
 
 			_, err = send(plugin, sdk.CommandUninstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("no uninstaller")))
+			_, err = describe(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("no uninstaller")))
+		})
+
+		It("installs nothing when the administrator's copy is another file", func() {
+			flag("swapped", "")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("another program changed the download")))
+			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		})
 
 		DescribeTable("refuses another signature", func(old, replacement string) {
 			flag("signature", strings.Replace(signed, old, replacement, 1))
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("not signed by Apple team")))
-			Expect(log()).NotTo(ContainSubstring("installer -pkg"))
+			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		},
 			Entry("another team", "ABCDE12345", "ZZZZZ99999"),
 			Entry("not notarized", "   Notarization: trusted by the Apple notary service\n", ""),

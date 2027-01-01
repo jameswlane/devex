@@ -36,7 +36,9 @@ type installation struct {
 type artifact struct {
 	path    string
 	version string // "" when the file doesn't say
-	close   func()
+	// checksum is the digest of the checked file, as "sha256:<hex>".
+	checksum string
+	close    func()
 }
 
 // system is what macOS and Windows do differently.
@@ -49,8 +51,8 @@ type system interface {
 	ready(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) error
 	// signedBy says which signature a download must have.
 	signedBy(item VendorItem) string
-	// open checks who signed a download.
-	open(ctx context.Context, item VendorItem, file string) (*artifact, error)
+	// open checks who signed a download, which must still have checksum.
+	open(ctx context.Context, item VendorItem, file, checksum string) (*artifact, error)
 	install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error)
 	uninstall(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) (restart bool, err error)
 }
@@ -236,15 +238,40 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 		return sdk.Result{}, err
 	}
 	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s", item.name(), p.host.signedBy(item)), 0)
-	file, err := p.host.open(ctx, item, path)
+	checksum := verified.Checksum
+	if checksum == "" {
+		if checksum, err = checksumOf(path, ""); err != nil {
+			return sdk.Result{}, err
+		}
+	}
+	file, err := p.host.open(ctx, item, path, checksum)
 	if err != nil {
 		return sdk.Result{}, err
 	}
 	defer file.close()
 
+	// A download takes minutes, in which the application can start, update
+	// itself or arrive from elsewhere.
+	now, err := p.host.find(ctx, item)
+	if err != nil {
+		return sdk.Result{}, err
+	}
+	switch {
+	case found == nil && now != nil:
+		return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: now.version}, nil
+	case found != nil && now == nil:
+		return sdk.Result{}, fmt.Errorf("%s was removed during the download, so DevEx changed nothing", item.name())
+	case now != nil && now.manager != "":
+		return sdk.Result{}, fmt.Errorf("%s now belongs to %s, so DevEx changed nothing", item.name(), now.manager)
+	}
+	found = now
+	if err := p.host.ready(ctx, item, found, scope); err != nil {
+		return sdk.Result{}, err
+	}
+
 	pin := sdk.InstalledPin(item.URL, verification, verified)
 	if found != nil {
-		if reason := notNewer(item, file, found, pin); reason != "" {
+		if reason := notNewer(item, file, found); reason != "" {
 			cc.Progress(item.id(), reason, 0)
 			record(item, pin)
 			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}, nil
@@ -255,8 +282,8 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("install %s: %w", item.name(), err)
 	}
-	now, err := p.host.find(ctx, item)
-	if err != nil {
+	noteRestart(item, restart)
+	if now, err = p.host.find(ctx, item); err != nil {
 		return sdk.Result{}, err
 	}
 	if now == nil {
@@ -265,23 +292,26 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 		}
 		now = &installation{version: file.version}
 	}
+	if got := now.product.scope; got != "" && got != scope {
+		fmt.Fprintf(os.Stderr, "Warning: the installer for %s used scope %s, not %s; set scope: %s on its catalog entry\n", item.name(), got, scope, got)
+	}
 	record(item, pin)
 	result := sdk.Result{Status: sdk.StatusInstalled, Version: now.version, Changes: change(item, "installed", now.version, verified.Detail())}
 	if found != nil {
 		result.Status = sdk.StatusUpgraded
 	}
-	return withRestart(result, item, restart), nil
+	return withRestart(result, restart), nil
 }
 
 // notNewer says why a download doesn't replace the installed version, or
 // returns "". An application that updated itself is never taken back.
-func notNewer(item VendorItem, file *artifact, found *installation, pin sdk.ArtifactPin) string {
+func notNewer(item VendorItem, file *artifact, found *installation) string {
 	order, known := compareVersions(file.version, found.version)
 	switch {
 	case known && order <= 0:
 		return fmt.Sprintf("%s %s is already up to date.", item.name(), found.version)
-	case !known && !pin.IsPinned():
-		return fmt.Sprintf("DevEx can't tell whether the download is newer than %s %s, so it changed nothing.", item.name(), found.version)
+	case !known:
+		return fmt.Sprintf("DevEx can't tell whether the download (version %q) is newer than %s %q, so it changed nothing.", file.version, item.name(), found.version)
 	}
 	return ""
 }
@@ -305,6 +335,9 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	if found.manager != "" {
 		return sdk.Result{}, fmt.Errorf("%s was installed with %s; remove it with: %s", item.name(), found.manager, found.removal)
 	}
+	if err := item.removable(); err != nil {
+		return sdk.Result{}, err
+	}
 	if cc.Options.DryRun {
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "remove", found.version, nil)}, nil
 	}
@@ -316,6 +349,7 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("remove %s: %w", item.name(), err)
 	}
+	noteRestart(item, restart)
 	left, err := p.host.find(ctx, item)
 	if err != nil {
 		return sdk.Result{}, err
@@ -326,16 +360,22 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	if err := sdk.ForgetArtifactPin(pluginName, item.id()); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: DevEx could not remove its record of %s: %v\n", item.name(), err)
 	}
-	return withRestart(sdk.Result{Status: sdk.StatusRemoved, Changes: change(item, "removed", found.version, nil)}, item, restart), nil
+	return withRestart(sdk.Result{Status: sdk.StatusRemoved, Changes: change(item, "removed", found.version, nil)}, restart), nil
 }
 
 func change(item VendorItem, action, version string, detail map[string]any) []sdk.Change {
 	return []sdk.Change{{Kind: "package", Action: action, Name: item.name(), Version: version, Detail: detail}}
 }
 
-func withRestart(result sdk.Result, item VendorItem, restart bool) sdk.Result {
+// noteRestart comes right after the installer, so no later error hides it.
+func noteRestart(item VendorItem, restart bool) {
 	if restart {
 		fmt.Fprintf(os.Stderr, "Restart Windows to finish with %s. DevEx does not restart it for you.\n", item.name())
+	}
+}
+
+func withRestart(result sdk.Result, restart bool) sdk.Result {
+	if restart {
 		result.Data = []byte(`{"restart_required":true}`)
 	}
 	return result
@@ -375,6 +415,9 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 			if found.manager != "" {
 				return sdk.Description{}, fmt.Errorf("%s was installed with %s; remove it with: %s", item.name(), found.manager, found.removal)
 			}
+			if err := item.removable(); err != nil {
+				return sdk.Description{}, err
+			}
 			detail = "remove"
 		default:
 			return sdk.Description{}, sdk.ErrDescribeUnsupported
@@ -385,7 +428,6 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 				return sdk.Description{}, err
 			}
 			changes.Download(sdk.PlannedDownload{URL: item.URL, Verification: verification, Detail: "must have " + p.host.signedBy(item)})
-			changes.Note(fmt.Sprintf("%s comes from %s. DevEx installs it only if it has %s.", item.name(), sdk.ShownURL(item.URL), p.host.signedBy(item)))
 		}
 		if scope == sdk.ScopeSystem {
 			changes.Note(fmt.Sprintf("%s needs administrator rights: %s.", item.name(), reason))
