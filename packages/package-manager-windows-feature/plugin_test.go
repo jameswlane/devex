@@ -364,6 +364,16 @@ var _ = Describe("Windows features", func() {
 			_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(vmm).Build())
 			Expect(err).To(MatchError(ContainSubstring("it can still go on; DevEx won't undo it")))
 		})
+
+		It("is stopped after the switch, and still knows what it turned on", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			pc.meanwhile = cancel
+			_, err := sdktest.RunProvider(ctx, plugin, sdktest.NewRequest(sdk.CommandInstall).Item(vmm).Build())
+			Expect(err).To(MatchError(ContainSubstring("stopped after Windows could turn on")))
+			ours, _, err := split([]string{platform, hypervisor})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ours).To(Equal([]string{platform, hypervisor}))
+		})
 	})
 
 	Describe("is-installed", func() {
@@ -476,18 +486,20 @@ var _ = Describe("Windows features", func() {
 			unchanged()
 		})
 
-		DescribeTable("is told apart from the program that offers it", func(output string, code int, runErr error, installed bool, version string) {
+		DescribeTable("is told apart from the program that offers it", func(output string, code int, runErr error, subsystem string, installed bool, version string) {
+			pc.features[linuxSubsystem] = subsystem
 			plugin.windows.run = func(context.Context, string, ...string) (string, int, error) { return output, code, runErr }
 			result, err := send(sdk.CommandIsInstalled, wsl)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Status == sdk.StatusInstalled).To(Equal(installed))
 			Expect(result.Version).To(Equal(version))
 		},
-			Entry("installed", "WSL version: 2.6.3.0\r\nKernel version: 6.6.87.2-1", 0, nil, true, "2.6.3.0"),
-			Entry("not installed", "", 1, nil, false, ""),
-			Entry("no wsl.exe", "", 0, fs.ErrNotExist, false, ""),
-			Entry("built into an older Windows", "Invalid command line option: --version", 4294967295, nil, true, ""),
-			Entry("broken", "Error code: Wsl/Service/0x8007274c", 1, nil, true, ""),
+			Entry("installed", "WSL version: 2.6.3.0\r\nKernel version: 6.6.87.2-1", 0, nil, "Disabled", true, "2.6.3.0"),
+			Entry("not installed", "", 1, nil, "Enabled", false, ""),
+			Entry("no wsl.exe", "", 0, fs.ErrNotExist, "Disabled", false, ""),
+			Entry("built into an older Windows", "Invalid command line option: --version", 4294967295, nil, "Enabled", true, ""),
+			Entry("built into an older Windows, and turned off", "Invalid command line option: --version", 4294967295, nil, "Disabled", false, ""),
+			Entry("broken", "Error code: Wsl/Service/0x8007274c", 1, nil, "Disabled", true, ""),
 		)
 
 		It("waits for a restart as its own result", func() {

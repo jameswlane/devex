@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -19,14 +20,16 @@ func (c exitError) ExitCode() int { return int(c) }
 func (c exitError) Error() string { return "exit" }
 
 var _ = Describe("The check for WSL", func() {
-	DescribeTable("works in every language", func(output string, err error, installed bool) {
-		Expect(hasWSL(output, err)).To(Equal(installed))
+	DescribeTable("works in every language", func(output string, err error, installed, builtIn bool) {
+		isInstalled, isBuiltIn := hasWSL(output, err)
+		Expect(isInstalled).To(Equal(installed))
+		Expect(isBuiltIn).To(Equal(builtIn))
 	},
-		Entry("installed", "WSL-Version: 2.6.3.0", nil, true),
-		Entry("only the installer", "D\x00a\x00s\x00", exitError(1), false),
-		Entry("broken", "W\x00s\x00l\x00/\x00S\x00", exitError(1), true),
-		Entry("built into an older Windows", "", exitError(-1), true),
-		Entry("no wsl.exe", "", exec.ErrNotFound, false),
+		Entry("installed", "WSL-Version: 2.6.3.0", nil, true, false),
+		Entry("only the installer", "D\x00a\x00s\x00", exitError(1), false, false),
+		Entry("broken", "W\x00s\x00l\x00/\x00S\x00", exitError(1), true, false),
+		Entry("built into an older Windows", "", exitError(-1), false, true),
+		Entry("no wsl.exe", "", exec.ErrNotFound, false, false),
 	)
 	It("installs WSL without a distribution and says so", func() {
 		if runtime.GOOS == "windows" {
@@ -34,9 +37,9 @@ var _ = Describe("The check for WSL", func() {
 		}
 		recorder := sdktest.NewRecorder(GinkgoT(), "wsl")
 		plugin := &SystemSetupPlugin{}
-		Expect(plugin.applyWSL()).To(Succeed())
+		Expect(plugin.applyWSL(context.Background())).To(Succeed())
 		Expect(recorder.Calls("wsl")).To(HaveExactElements(HaveField("Args", []string{"--install", "--no-distribution"})))
-		Expect(plugin.windowsConfigs()).To(ContainElement(And(HaveField("ID", "wsl"), HaveField("Description", ContainSubstring("without Ubuntu")), HaveField("Downloads", true))))
+		Expect(plugin.windowsConfigs(context.Background())).To(ContainElement(And(HaveField("ID", "wsl"), HaveField("Description", ContainSubstring("without Ubuntu")), HaveField("Downloads", true))))
 	})
 })
 
