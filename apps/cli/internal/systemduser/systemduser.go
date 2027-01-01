@@ -435,10 +435,19 @@ func (s *session) setEnabled(ctx context.Context, want Wanted, state unitState, 
 	case state.UnitFileState == "static":
 		return noInstallSection(want.Unit)
 	case !state.enabled():
-		if err := s.systemctl(ctx, Step{Operation: OpEnable, Unit: want.Unit}); err != nil {
+		// Recorded first, so that an interrupted run leaves no unit enabled that
+		// DevEx doesn't know.
+		e.Enabled = true
+		if err := s.keep(*e); err != nil {
 			return err
 		}
-		e.Enabled = true
+		if err := s.systemctl(ctx, Step{Operation: OpEnable, Unit: want.Unit}); err != nil {
+			if ctx.Err() == nil {
+				e.Enabled = false
+				err = errors.Join(err, s.keep(*e))
+			}
+			return err
+		}
 	}
 	e.EnableDone = want.Enable
 	return s.keep(*e)
@@ -746,6 +755,7 @@ func systemctl(ctx context.Context, env []string, args ...string) *exec.Cmd {
 		}
 	}
 	cmd.Env = append(cmd.Env, env...)
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 

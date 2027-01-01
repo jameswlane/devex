@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
@@ -120,12 +121,18 @@ func Deactivate(ctx context.Context, app string, retire RetireOptions, options O
 	return steps, stopped, err
 }
 
+// reactivateTimeout is how long one unit gets to start again. systemd itself
+// gives up on most units after 90 seconds.
+var reactivateTimeout = 2 * time.Minute
+
 // Reactivate undoes Deactivate when the application wasn't removed after all, or
-// when a rollback brought it back.
+// when a rollback brought it back. It does so also when ctx was cancelled.
 func Reactivate(ctx context.Context, app string, stopped []Stopped) error {
 	if !slices.ContainsFunc(stopped, func(unit Stopped) bool { return unit.Stopped || unit.Disabled || unit.Before.Path != "" }) {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(len(stopped))*reactivateTimeout)
+	defer cancel()
 	_, err := run(ctx, request{Action: actReactivate, App: app, Stopped: stopped})
 	return err
 }
@@ -267,13 +274,13 @@ func perform(ctx context.Context, req request) (response, error) {
 	case actApply:
 		err = s.apply(ctx, req.Want)
 	case actRetire:
-		err = s.each(req.Retire, func(e entry) error { return s.release(ctx, e, req.Retire.KeepFiles) })
+		err = s.each(req.Retire, func(e entry) error { return s.release(ctx, e, req.Retire.KeepFiles) }, s.handOver)
 	case actDeactivate:
 		err = s.each(req.Retire, func(e entry) error {
 			stopped, err := s.deactivate(ctx, e)
 			result.Stopped = append(result.Stopped, stopped)
 			return err
-		})
+		}, func(entry, *record) error { return nil }) // it is handed over once the application is gone
 	case actReactivate:
 		err = s.reactivate(ctx, req.Stopped)
 	case actStates:
@@ -285,9 +292,9 @@ func perform(ctx context.Context, req request) (response, error) {
 	return result, err
 }
 
-// each calls leave for the units that options doesn't keep, after it has handed
-// over those that another application uses.
-func (s *session) each(options RetireOptions, leave func(entry) error) error {
+// each calls leave for the units that options doesn't keep, or share for those
+// that another application uses.
+func (s *session) each(options RetireOptions, leave func(entry) error, share func(entry, *record) error) error {
 	var failures []error
 	for _, e := range slices.Clone(s.rec.Units) {
 		if slices.Contains(options.Keep, e.Unit) {
@@ -297,7 +304,7 @@ func (s *session) each(options RetireOptions, leave func(entry) error) error {
 		switch {
 		case err != nil:
 		case other != nil:
-			err = s.handOver(e, other)
+			err = share(e, other)
 		default:
 			err = leave(e)
 		}
@@ -392,7 +399,7 @@ func Uninstall(ctx context.Context, app string, remove func() error) error {
 		err = remove()
 	}
 	if err != nil {
-		return errors.Join(err, Reactivate(context.WithoutCancel(ctx), app, stopped))
+		return errors.Join(err, Reactivate(ctx, app, stopped))
 	}
 	_, err = Retire(ctx, app, RetireOptions{}, Options{})
 	return err

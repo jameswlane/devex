@@ -377,6 +377,24 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(installed).NotTo(BeAnExistingFile())
 		Expect(fake.State("demo.service")).To(BeEmpty())
 	})
+	It("doesn't start the systemd user units when a file can't be restored (#848)", func() {
+		fake := testhelper.FakeSystemctl(GinkgoT())
+		source := filepath.Join(home, "demo.service")
+		write(source, "[Service]\nExecStart=/bin/true\n[Install]\n")
+		write(conf, "setting")
+		app.Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: "demo.service", Source: source}}}
+		_, err := utils.ApplySystemdUnit(ctx, app.Name, *app.Hooks.PostInstall[0].SystemdUser, systemduser.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(os.RemoveAll(filepath.Dir(conf))).To(Succeed())
+		write(filepath.Dir(conf), "in the way")
+		Expect(run(true, false)).To(MatchError(ContainSubstring("the systemd user units of Demo were not started")))
+		Expect(fake.State("demo.service")).To(BeEmpty())
+
+		Expect(os.Remove(filepath.Dir(conf))).To(Succeed())
+		Expect(run(true, false)).To(Succeed(), "it can be tried again")
+		Expect(fake.State("demo.service")).To(Equal("enabled active"))
+	})
 	DescribeTable("reinstates tracking from the saved definition and receipt", func(changed bool) {
 		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
 		Expect(tui.RecordLifecycle(repo, app.Name, !changed)).To(Succeed())

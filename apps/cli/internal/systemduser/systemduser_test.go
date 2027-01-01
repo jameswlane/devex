@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -99,6 +100,9 @@ var _ = Describe("systemd user units (#848)", func() {
 		}))
 		Expect(fake.Calls()).To(Equal([]string{"daemon-reload", "enable demo.service", "start demo.service"}))
 		Expect(content(installed)).To(Equal(service))
+		info, err := os.Stat(filepath.Dir(installed))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(fs.FileMode(0o700)))
 		Expect(fake.State(unit)).To(Equal("enabled active"))
 
 		Expect(apply("demo", want)).To(BeEmpty())
@@ -345,6 +349,60 @@ var _ = Describe("systemd user units (#848)", func() {
 		Expect(apply("demo", want)).To(BeEmpty(), "its record is as before")
 		Expect(units.Uninstall(context.Background(), "demo", func() error { return nil })).To(Succeed())
 		Expect(installed).NotTo(BeAnExistingFile())
+	})
+
+	It("gives up on a unit that doesn't start again", func() {
+		DeferCleanup(units.SetReactivateTimeout(500 * time.Millisecond))
+		apply("demo", want)
+		fake.Set(GinkgoT(), "hang", "")
+		ctx, cancel := context.WithCancel(context.Background())
+		started := time.Now()
+		err := units.Uninstall(ctx, "demo", func() error {
+			cancel()
+			return os.ErrPermission
+		})
+		Expect(err).To(And(MatchError(os.ErrPermission), MatchError(context.DeadlineExceeded)))
+		Expect(time.Since(started)).To(BeNumerically("<", 20*time.Second))
+	})
+
+	It("still owns a shared unit when its removal fails", func() {
+		apply("demo", want)
+		fake.Calls()
+		apply("other", want)
+		Expect(units.Uninstall(context.Background(), "demo", func() error { return os.ErrPermission })).To(MatchError(os.ErrPermission))
+		Expect(recorded("demo")).To(Equal([]string{unit}))
+		Expect(retire("other", units.RetireOptions{})).To(BeEmpty(), "demo still needs the unit")
+		Expect(fake.State(unit)).To(Equal("enabled active"))
+		Expect(retire("demo", units.RetireOptions{})).To(HaveLen(4))
+	})
+
+	It("disables a packaged unit whose install was interrupted after it was enabled", func() {
+		packaged := units.Wanted{Unit: unit, Enable: true}
+		write(fake.Path("packaged/"+unit), service)
+		fake.Set(GinkgoT(), "refuse-enable", "")
+		_, err := units.Apply(context.Background(), "demo", packaged, units.Options{})
+		Expect(err).To(MatchError(ContainSubstring("Access denied")))
+		fake.Calls()
+		Expect(retire("demo", units.RetireOptions{})).To(BeEmpty(), "nothing was enabled")
+
+		Expect(os.Remove(fake.Path("refuse-enable"))).To(Succeed())
+		fake.Set(GinkgoT(), "interrupt", "")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			defer cancel()
+			for range 200 {
+				if fake.State(unit) != "" {
+					return
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		}()
+		_, err = units.Apply(ctx, "demo", packaged, units.Options{})
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(os.Remove(fake.Path("interrupt"))).To(Succeed())
+		fake.Calls()
+		Expect(retire("demo", units.RetireOptions{})).To(Equal([]string{"  Disable demo.service"}))
 	})
 
 	It("previews what an install does after the old channel has stopped the unit", func() {
