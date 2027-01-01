@@ -23,7 +23,7 @@ var _ = Describe("Provider package queries", func() {
 	})
 	It("returns native findings without elevation", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		args := []string{"info", "--show-origin", "git"}
+		args := []string{"info", "--show-origin", "--system", "git"}
 		recorder.Script("flatpak", args, sdktest.Response{Stdout: "unknown\n"})
 		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), req)
@@ -53,11 +53,30 @@ var _ = Describe("Provider package queries", func() {
 		Expect(string(resp.Results[0].Data)).To(found)
 	},
 		Entry("another repository", "company\thttps://company.example/repo/", false),
+		Entry("another repository with Flathub in its name", "my-flathub\thttps://company.example/repo/", false),
+		Entry("another repository with Flathub's address in its path", "flathub\thttps://company.example/https://dl.flathub.org/repo/", false),
 		Entry("Flathub", "flathub\thttps://dl.flathub.org/repo/", true),
+		Entry("Flathub's beta repository", "beta\thttps://dl.flathub.org/beta-repo/", true),
 		Entry("the remote of a .flatpakref file from Flathub", "app-origin\thttps://dl.flathub.org/repo", true),
 	)
+	It("reads the remotes of the installation that has the app, for a name with a branch", func() {
+		const ref = "org.example.App//stable"
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		missing := sdktest.Response{ExitCode: 1, Stderr: "error: " + ref + " not installed\n"}
+		recorder.Script("flatpak", []string{"remote-list", "--system", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "apps\thttps://dl.flathub.org/repo/\tsystem\n"})
+		recorder.Script("flatpak", []string{"remote-list", "--user", "--show-disabled", "--columns=name,url,options"}, sdktest.Response{Stdout: "apps\thttps://company.example/repo/\tuser\n"})
+		recorder.Script("flatpak", []string{"info", "--show-origin", "--system", ref}, missing)
+		recorder.Script("flatpak", []string{"info", "--show-origin", "--user", ref}, sdktest.Response{Stdout: "apps\n"})
+		recorder.Script("flatpak", []string{"info", "--show-origin", ref}, sdktest.Response{Stdout: "apps\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: ref}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring("not from official Flathub"))
+	})
 	It("fails when its command does (#1666)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		for _, scope := range []string{"--system", "--user"} {
+			recorder.Script("flatpak", []string{"info", "--show-origin", scope, "git"}, sdktest.Response{ExitCode: 1, Stderr: "error: git/*unspecified* not installed\n"})
+		}
 		recorder.Script("flatpak", []string{"info", "--show-origin", "git"}, sdktest.Response{ExitCode: 1, Stderr: "error: git/*unspecified* not installed\n"})
 		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
 		Expect(err).To(HaveOccurred())

@@ -325,7 +325,11 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("gives Flatpak's reason when it can't read the invoking user's app under sudo", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"info", "--show-origin", exampleApp}, sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"})
+		missing := sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"}
+		recorder.Script("flatpak", []string{"info", "--show-origin", exampleApp}, missing)
+		for _, scope := range []string{"--system", "--user"} {
+			recorder.Script("flatpak", []string{"info", "--show-origin", scope, exampleApp}, missing)
+		}
 		elevateUnderSudo("alice")
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest(sdk.CommandRepositoryStatus).Build())
 		Expect(err).To(MatchError(ContainSubstring("error: not installed")))
@@ -333,6 +337,7 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("lists the invoking user's apps under sudo, not root's", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"info", "--show-origin", "--system", exampleApp}, sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"})
 		elevateUnderSudo("alice")
 
 		for _, command := range []string{sdk.CommandList, "remote-list"} {
@@ -346,7 +351,7 @@ var _ = Describe("Flatpak installation", func() {
 			{Args: asAlice("remote-list")},
 			{Args: asAlice("remote-list", "--user", "--show-disabled", "--columns=name,url,options")},
 			{Args: asAlice("list", "--all", "--user", "--columns=application,version")},
-			{Args: asAlice("info", "--show-origin", exampleApp)},
+			{Args: asAlice("info", "--show-origin", "--user", exampleApp)},
 		}))
 	})
 })
