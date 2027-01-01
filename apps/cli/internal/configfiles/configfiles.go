@@ -495,6 +495,9 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		message := fmt.Sprintf("%s: config_files %q -> %q: %v", app, mapping.Source, mapping.Destination, err)
 		result.Warnings = append(result.Warnings, message)
+		if opts.Update != nil {
+			opts.Update.Problems = append(opts.Update.Problems, Problem{Destination: destinationKey(mapping.Destination), Detail: message})
+		}
 		if emit != nil {
 			emit("Warning: " + message)
 		}
@@ -601,6 +604,7 @@ func ApplyWithOptions(ctx context.Context, app string, mappings []types.ConfigFi
 		}
 		if update != nil {
 			update.Changed = true
+			update.Copies = append(update.Copies, file)
 			update.appliedCopy(i)
 		}
 		result.recordCopy(file)
@@ -712,7 +716,7 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 	}
 	backup := ""
 	if !own && existing != nil {
-		backup = destination + "." + time.Now().UTC().Format("20060102T150405.000000000") + ".devex-bak"
+		backup = p.newBackup(destination)
 		file.Backup = backup
 	}
 	if p.emit != nil {
@@ -732,6 +736,24 @@ func (p copyPass) applyContents(source, destination, rel string, data []byte, re
 		}
 		return err
 	})
+}
+
+var backupTime = time.Now
+
+// newBackup returns a name that is still free. The clock of Windows is coarse
+// enough for two applications that replace one file to get the same time, and
+// the second backup would overwrite the user's original.
+func (p copyPass) newBackup(destination string) string {
+	for at := backupTime().UTC(); ; at = at.Add(1) {
+		backup := destination + "." + at.Format("20060102T150405.000000000") + ".devex-bak"
+		rel, err := relativeDestination(p.home, backup)
+		if err != nil {
+			return backup
+		}
+		if _, err := p.root.Lstat(rel); err != nil {
+			return backup
+		}
+	}
 }
 
 func readSource(ctx context.Context, source string) ([]byte, error) {
@@ -778,6 +800,7 @@ func (p copyPass) existing(rel string) ([]byte, error) {
 func (p copyPass) unchangedCopy(file File, own bool) File {
 	if p.update != nil {
 		p.update.appliedCopy(p.index)
+		p.update.Matches = append(p.update.Matches, file.Destination)
 		return File{}
 	}
 	if p.emit != nil {

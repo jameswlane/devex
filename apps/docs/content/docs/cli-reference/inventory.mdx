@@ -47,8 +47,14 @@ When DevEx installs an application, it records a receipt: the manager, the nativ
 | `host_changed` | The receipt was written on another machine: the DevEx records were copied or restored here |
 | `no_definition` | DevEx has no recorded definition; reinstall the application with `devex install` to record one |
 | `unmanaged` | With `--include-unmanaged` only: a catalog application installed natively but not tracked by DevEx |
+| `config_changed` | The application's configuration changed since install; run `devex config apply` to apply it |
+| `config_edited` | You edited a copied configuration file, alias, or systemd user unit (or another installed application supplied the current copy) |
+| `config_missing` | A copied configuration file, systemd user unit, or startup line is gone |
+| `config_unknown` | DevEx could not compare the application's configuration |
 
-`--check` exits nonzero when there is drift, for use in automation.
+`--check` exits nonzero when there is any drift, including all configuration drift kinds and files you edited on purpose. A check that passed before can fail when configuration files, startup lines, or units differ.
+
+If the `applications:` list in your config file is invalid, `devex inventory` prints a warning to stderr and continues with the package inventory; `devex inventory --check` exits nonzero with that error.
 
 ## Unmanaged software
 
