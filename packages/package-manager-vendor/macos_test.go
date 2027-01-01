@@ -564,6 +564,8 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			requested := len(site.requested)
 			Expect(install()).To(MatchError(ContainSubstring(tool.AccountFile + " already chooses an account")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+			_, err := describe(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("already chooses an account")))
 			Expect(site.requested).To(HaveLen(requested), "before the download")
 			Expect(os.Remove(tool.AccountFile)).To(Succeed())
 			Expect(install()).To(Succeed())

@@ -132,11 +132,19 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// accountTaken refuses a package for which an administrator chose an account.
+func accountTaken(item VendorItem) error {
+	if item.AccountFile == "" || !exists(item.AccountFile) {
+		return nil
+	}
+	return fmt.Errorf("%s already chooses an account for %s's package, so DevEx doesn't install it; ask this Mac's administrator", item.AccountFile, item.name())
+}
+
 // ready refuses to replace or remove an application that runs, or one that
 // somebody else signed.
 func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) error {
-	if item.AccountFile != "" && exists(item.AccountFile) {
-		return fmt.Errorf("%s already chooses an account for %s's package, so DevEx doesn't install it; ask this Mac's administrator", item.AccountFile, item.name())
+	if err := accountTaken(item); err != nil {
+		return err
 	}
 	if err := canAsk(ctx, item, scope); err != nil {
 		return err
@@ -195,7 +203,7 @@ var auditSession = regexp.MustCompile(`(?m)^\s*asid = (\d+)`)
 // (Aqua), but it has that session's number.
 func onScreen(ctx context.Context) bool {
 	name, _, err := sdk.RunQuery(ctx, "launchctl", "managername")
-	if name = strings.TrimSpace(name); err != nil || name == "" || name == "Aqua" {
+	if err == nil && strings.TrimSpace(name) == "Aqua" {
 		return true
 	}
 	session := func(target string) string {
