@@ -1,0 +1,10 @@
+applications:
+  - name: native-mcrcon
+    description: Portable command-line tool for the Scoop round trip
+    category: Utilities
+    install:
+      - provider: scoop
+        platforms: [windows]
+        scope: user
+        scoop:
+          packages: [games/mcrcon]

@@ -6,6 +6,7 @@ on:
       - 'packages/**'
       - '.mise.toml'
       - '.github/workflows/native-e2e.yml'
+      - 'scripts/ci/native-scoop.ps1'
   push:
     branches: [main]
     paths:
@@ -13,6 +14,7 @@ on:
       - 'packages/**'
       - '.mise.toml'
       - '.github/workflows/native-e2e.yml'
+      - 'scripts/ci/native-scoop.ps1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +28,7 @@ jobs:
   native:
     name: Round trip (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -63,18 +65,23 @@ jobs:
           path: |
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-chocolatey/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
-      - name: Build the CLI and plugins
+          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-chocolatey/go.sum', 'packages/package-manager-scoop/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
+      - name: Build the CLI, native suite and plugins
         env:
           PACKAGE_MANAGER: ${{ matrix.package-manager }}
         run: |
           ext=$(go env GOEXE)
           mkdir -p "$RUNNER_TEMP/devex/plugins"
           (cd apps/cli && go build -o "$RUNNER_TEMP/devex/devex$ext" ./cmd/main.go)
+          (cd apps/cli && go test -tags e2e -c -o "$RUNNER_TEMP/devex/native$ext" ./test/e2e-native)
           plugins=("package-manager-$PACKAGE_MANAGER" tool-shell tool-git)
-          if [[ "$RUNNER_OS" == Windows ]]; then plugins+=(package-manager-chocolatey); fi
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            plugins+=(package-manager-chocolatey package-manager-scoop)
+          fi
           for plugin in "${plugins[@]}"; do
             (cd "packages/$plugin" && go build -o "$RUNNER_TEMP/devex/plugins/$plugin$ext" .)
+            mkdir -p "$RUNNER_TEMP/devex/metadata/$plugin"
+            cp "packages/$plugin/metadata.yaml" "$RUNNER_TEMP/devex/metadata/$plugin/"
           done
           echo "DEVEX_E2E_BINARY=$RUNNER_TEMP/devex/devex$ext" >> "$GITHUB_ENV"
           echo "DEVEX_E2E_PLUGINS=$RUNNER_TEMP/devex/plugins" >> "$GITHUB_ENV"
@@ -83,8 +90,16 @@ jobs:
         if: matrix.package-manager == 'winget'
         run: winget source update --disable-interactivity
       - name: Run the native suite
-        working-directory: apps/cli
+        working-directory: apps/cli/test/e2e-native
         env:
           # The suite changes the real profile. Don't set this on your own machine.
           DEVEX_E2E_NATIVE_SANDBOX: "1"
-        run: go test -tags e2e -count=1 -timeout 15m -v ./test/e2e-native
+        run: |
+          "$RUNNER_TEMP/devex/native" -test.timeout=15m -test.v -ginkgo.label-filter='!scoop' -ginkgo.fail-on-empty
+      - name: Run the Scoop round trip as a standard user
+        if: runner.os == 'Windows'
+        timeout-minutes: 12
+        shell: pwsh
+        env:
+          DEVEX_E2E_NATIVE_SANDBOX: "1"
+        run: ./scripts/ci/native-scoop.ps1

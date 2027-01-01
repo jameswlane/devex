@@ -135,6 +135,7 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 			wallpaperCommand,
 			featuresInfo,
 			terminalInfo,
+			defenderInfo,
 			{
 				Name:        "backup",
 				Description: "Backup system configuration",
@@ -165,6 +166,7 @@ func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("wallpaper", p.handleWallpaper)
 	prov.Handle("features", p.handleFeatures)
 	prov.Handle("terminal", p.handleTerminal)
+	prov.Handle("defender", p.handleDefender)
 	prov.HandleDescribe(p.handleDescribe)
 	p.provider = prov
 }
@@ -217,6 +219,8 @@ func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandC
 		return p.describeFeatures(ctx, cc, items, settings)
 	case "terminal":
 		return p.describeTerminal(cc, items, settings)
+	case "defender":
+		return p.describeDefender(ctx, cc, items, settings)
 	case "configure", "apply":
 		desc := sdk.Description{
 			SchemaVersion: sdk.DescriptionSchemaVersion,

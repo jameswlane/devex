@@ -39,7 +39,7 @@ func selectResolved(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 		return plan, err
 	}
 	plan.Apps = apps
-	plan.Warnings = append(plan.Warnings, notes...)
+	plan.Warnings = uniqueWarnings(plan.Warnings, notes, SharedDestinationWarnings(plan.Apps, r.Repo))
 	if r.RefuseChannelSwitch && r.Repo != nil {
 		if err := channels.CheckRefusedChannelSwitches(r.Repo, plan.Apps); err != nil {
 			return SelectionResult{Settings: plan.Settings}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
