@@ -25,22 +25,8 @@ func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 
 	configs := dm.getDefaultConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range configs {
-		if err := batch.record(setGSettingWithContext(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err(ctx, "gnome configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "gnome configuration", sdk.GSettingWrites(configs, setGSettingWithContext))
+	if err != nil {
 		return nil, err
 	}
 
@@ -100,27 +86,16 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 
 	dashToDockConfigs := dm.getDashToDockConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range dashToDockConfigs {
-		if batch.record(setGSettingWithContext(ctx, config.schema, config.key, config.value)) == nil {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
+	var batch sdk.SettingsBatch
+	changes := batch.Apply(ctx, sdk.GSettingWrites(dashToDockConfigs, setGSettingWithContext))
 
-	if err := batch.err(ctx, "gnome dock configuration"); err != nil {
+	if err := batch.Err(ctx, "gnome dock configuration"); err != nil {
 		if ctx.Err() != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%w; the Dash to Dock extension may not be installed. %s", err, dockExtensionHint)
 	}
-	if batch.failed > 0 {
+	if batch.Failed > 0 {
 		fmt.Println("Note: Some dock settings failed. The Dash to Dock extension may not be installed.")
 		fmt.Println(dockExtensionHint)
 	}
@@ -130,11 +105,7 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 }
 
 // gsettingConfig represents a GSetting configuration.
-type gsettingConfig struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingConfig struct{ Schema, Key, Value string }
 
 // getDefaultConfigurations returns the default GNOME configurations.
 func (dm *DesktopManager) getDefaultConfigurations() []gsettingConfig {
@@ -170,7 +141,7 @@ func (dm *DesktopManager) configurePlan() [][]string {
 	settings := dm.getDefaultConfigurations()
 	commands := make([][]string, 0, len(settings))
 	for _, setting := range settings {
-		commands = append(commands, []string{"gsettings", "set", setting.schema, setting.key, setting.value})
+		commands = append(commands, []string{"gsettings", "set", setting.Schema, setting.Key, setting.Value})
 	}
 	return commands
 }

@@ -456,34 +456,9 @@ var _ = Describe("Pantheon command contracts", func() {
 		Entry("configure-wingpanel", "configure-wingpanel", "pantheon wingpanel configuration", func() []sdktest.Call { return wingpanelCalls }),
 	)
 
-	// The rest of an operation's commands fail once it is cancelled, which must
-	// not pass for the partial success of a best-effort write.
-	DescribeTable("fails when cancelled after the first write",
-		func(command, success string, request func() sdk.Request) {
-			req := request()
-			ctx := recorder.CancelAfter("gsettings")
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = plugin.ExecuteRequest(ctx, req, nil)
-			})
-			Expect(err).To(HaveOccurred())
-			Expect(output).NotTo(ContainSubstring(success))
-			Expect(recorder.Calls("gsettings")).To(HaveLen(1))
-		},
-		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
-		Entry("configure-dock", "configure-dock", "complete!", func() sdk.Request { return sdk.NewRequest("configure-dock") }),
-		Entry("configure-wingpanel", "configure-wingpanel", "complete!", func() sdk.Request { return sdk.NewRequest("configure-wingpanel") }),
-		Entry("apply-theme", "apply-theme", "applied successfully", func() sdk.Request {
-			return sdktest.NewRequest("apply-theme").Settings(&PantheonSettings{Theme: "Arc-Dark"}).Build()
-		}),
-		Entry("set-background", "set-background", "✓ Wallpaper set to", func() sdk.Request {
-			return sdktest.NewRequest("set-background").Settings(&PantheonSettings{Wallpaper: fixture("wall.png", "image")}).Build()
-		}),
-	)
-
 	It("writes no backup when cancelled between two dumps", func() {
 		recorder.Fallback("dconf", sdktest.Response{Stdout: "[files/preferences]\ndefault-viewmode='list'\n"})
-		ctx := recorder.CancelAfter("dconf")
+		ctx := recorder.CancelAfter("dconf", 2)
 		_, err := plugin.ExecuteRequest(ctx, sdktest.NewRequest("backup").Settings(&PantheonSettings{BackupDir: fixtures}).Build(), nil)
 		Expect(err).To(MatchError(context.Canceled))
 		Expect(filepath.Glob(filepath.Join(fixtures, "pantheon-settings-*"))).To(BeEmpty())
@@ -544,4 +519,21 @@ var _ = Describe("Pantheon command contracts", func() {
 		Expect(output).To(ContainSubstring("Restore cancelled."))
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *PantheonSettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(err).NotTo(MatchError(ContainSubstring("may not be installed")))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", &PantheonSettings{Theme: "elementary"}, "applied successfully"),
+		Entry("set-background", "set-background", &PantheonSettings{Wallpaper: "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-dock", "configure-dock", nil, "complete!"),
+		Entry("configure-wingpanel", "configure-wingpanel", nil, "complete!"),
+	)
 })

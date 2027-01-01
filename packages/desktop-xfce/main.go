@@ -239,22 +239,8 @@ func (p *XFCEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 	}
 	fmt.Println("Configuring XFCE desktop environment...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range xfceConfigureSettings {
-		if err := batch.record(setXFCESetting(ctx, config.channel, config.property, config.value, config.dataType)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.channel, config.property, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.channel, config.property, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "xfconf",
-				Action: "set",
-				Name:   config.channel + config.property,
-				Detail: map[string]any{"value": config.value, "type": config.dataType},
-			})
-		}
-	}
-	if err := batch.err(ctx, "xfce configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "xfce configuration", xfceWrites(xfceConfigureSettings))
+	if err != nil {
 		return nil, err
 	}
 
@@ -304,16 +290,7 @@ func (p *XFCEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	}
 
 	_ = setXFCESetting(ctx, "xfce4-desktop", "/backdrop/screen0/monitor0/workspace0/image-style", "5", "int")
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
-	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "xfconf", Action: "set", Name: "xfce4-desktop/wallpaper", Detail: map[string]any{"path": wallpaperPath}}},
-	}}, nil
+	return sdk.WallpaperSet(ctx, wallpaperPath, "xfconf", "xfce4-desktop/wallpaper")
 }
 
 func (p *XFCEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandContext, _ []XFCEItem, _ XFCESettings) ([]sdk.Result, error) {
@@ -325,22 +302,8 @@ func (p *XFCEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandCo
 	}
 	fmt.Println("Configuring XFCE panel...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range xfcePanelSettings {
-		if err := batch.record(setXFCESetting(ctx, config.channel, config.property, config.value, config.dataType)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.channel, config.property, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.property, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "xfconf",
-				Action: "set",
-				Name:   config.channel + config.property,
-				Detail: map[string]any{"value": config.value, "type": config.dataType},
-			})
-		}
-	}
-	if err := batch.err(ctx, "xfce panel configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "xfce panel configuration", xfceWrites(xfcePanelSettings))
+	if err != nil {
 		return nil, err
 	}
 
@@ -357,22 +320,8 @@ func (p *XFCEPlugin) handleConfigureWM(ctx context.Context, cc *sdk.CommandConte
 	}
 	fmt.Println("Configuring XFCE window manager...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range xfceWMSettings {
-		if err := batch.record(setXFCESetting(ctx, config.channel, config.property, config.value, config.dataType)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.channel, config.property, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.property, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "xfconf",
-				Action: "set",
-				Name:   config.channel + config.property,
-				Detail: map[string]any{"value": config.value, "type": config.dataType},
-			})
-		}
-	}
-	if err := batch.err(ctx, "xfce window manager configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "xfce window manager configuration", xfceWrites(xfceWMSettings))
+	if err != nil {
 		return nil, err
 	}
 
@@ -407,16 +356,7 @@ func (p *XFCEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 	if err := setXFCESetting(ctx, "xfwm4", "/general/theme", themeName, "string"); err != nil {
 		fmt.Printf("Note: Failed to set window manager theme. Theme may not be installed.\n")
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("theme was only partly applied: %w", err)
-	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "xfconf", Action: "set", Name: "xsettings/Net/ThemeName", Detail: map[string]any{"theme": themeName}}},
-	}}, nil
+	return sdk.ThemeApplied(ctx, themeName, "xfconf", "xsettings/Net/ThemeName")
 }
 
 func (p *XFCEPlugin) handleBackupReq(ctx context.Context, cc *sdk.CommandContext, items []XFCEItem, settings XFCESettings) ([]sdk.Result, error) {
@@ -494,14 +434,14 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	}
 
 	backup := xfceBackup{Format: xfceBackupFormat, Version: xfceBackupVersion}
-	var readable settingsBatch
+	var readable sdk.SettingsBatch
 	captured := 0
 	for _, channel := range channels {
 		props, err := xfconfQuery(ctx, "-c", channel, "-l")
 		if stop := xfceInterruption(ctx, err); stop != nil {
 			return "", fmt.Errorf("backup interrupted listing channel %s: %w", channel, stop)
 		}
-		if readable.record(err) != nil {
+		if readable.Record(err) != nil {
 			fmt.Printf("Warning: Failed to list channel %s: %v\n", channel, err)
 			continue
 		}
@@ -521,8 +461,8 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 		}
 		backup.Channels = append(backup.Channels, entry)
 	}
-	if readable.applied == 0 {
-		return "", fmt.Errorf("failed to back up XFCE settings: no channel could be read: %w", readable.first)
+	if readable.Applied == 0 {
+		return "", fmt.Errorf("failed to back up XFCE settings: no channel could be read: %w", readable.First)
 	}
 
 	if captured == 0 {
@@ -641,6 +581,26 @@ func itemTheme(items []XFCEItem) string {
 }
 
 // setXFCESetting sets an XFCE setting using xfconf-query.
+func xfceWrites(settings []xfceSettingEntry) []sdk.SettingWrite {
+	writes := make([]sdk.SettingWrite, 0, len(settings))
+	for _, config := range settings {
+		writes = append(writes, sdk.SettingWrite{
+			Name:  config.channel + "." + config.property,
+			Value: config.value,
+			Change: sdk.Change{
+				Kind:   "xfconf",
+				Action: "set",
+				Name:   config.channel + config.property,
+				Detail: map[string]any{"value": config.value, "type": config.dataType},
+			},
+			Write: func(ctx context.Context) error {
+				return setXFCESetting(ctx, config.channel, config.property, config.value, config.dataType)
+			},
+		})
+	}
+	return writes
+}
+
 func setXFCESetting(ctx context.Context, channel, property, value, dataType string) error {
 	var cmd *exec.Cmd
 	switch dataType {

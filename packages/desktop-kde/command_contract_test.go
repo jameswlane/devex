@@ -1056,34 +1056,15 @@ var _ = Describe("KDE command contracts", func() {
 		noNativeCalls()
 	})
 
-	// The rest of an operation's commands fail once it is cancelled, which must
-	// not pass for the partial success of a best-effort write.
-	DescribeTable("fails when cancelled after the first write",
-		func(command, success string, request func() sdk.Request) {
-			req := request()
-			ctx := recorder.CancelAfter("kwriteconfig5")
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = plugin.ExecuteRequest(ctx, req, nil)
-			})
-			Expect(err).To(HaveOccurred())
-			Expect(output).NotTo(ContainSubstring(success))
-			Expect(recorder.Calls("kwriteconfig5")).To(HaveLen(1))
-		},
-		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
-		Entry("configure-panel", "configure-panel", "complete!", func() sdk.Request { return sdk.NewRequest("configure-panel") }),
-		Entry("configure-fonts", "configure-fonts", "complete!", func() sdk.Request { return sdk.NewRequest("configure-fonts") }),
-	)
-
-	It("fails apply-theme when cancelled after the first part", func() {
-		ctx := recorder.CancelAfter("plasma-apply-desktoptheme")
+	It("fails apply-theme when cancelled during the second part", func() {
+		ctx := recorder.CancelAfter("plasma-apply-colorscheme", 1)
 		var err error
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
 			err = NewThemeManager().ApplyTheme(ctx, "Fusion")
 		})
 		Expect(err).To(MatchError(context.Canceled))
 		Expect(output).NotTo(ContainSubstring("applied successfully"))
-		Expect(recorder.Calls("plasma-apply-colorscheme")).To(BeEmpty())
+		Expect(recorder.Calls("plasma-apply-colorscheme")).To(HaveLen(1))
 		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 	})
 
@@ -1249,4 +1230,18 @@ var _ = Describe("KDE command contracts", func() {
 		Expect(filesUnder(os.Getenv("HOME"))).To(BeEmpty())
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *KDESettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "kwriteconfig5")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("kwriteconfig5")).To(HaveLen(2))
+		},
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-panel", "configure-panel", nil, "complete!"),
+		Entry("configure-fonts", "configure-fonts", nil, "complete!"),
+	)
 })

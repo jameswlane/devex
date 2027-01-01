@@ -568,31 +568,6 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("configure-fonts", "configure-fonts", "gnome font configuration", func() []sdktest.Call { return fontCalls("JetBrains Mono 10") }),
 	)
 
-	// The rest of an operation's commands fail once it is cancelled, which must
-	// not pass for the partial success of a best-effort write.
-	DescribeTable("fails when cancelled after the first write",
-		func(command, success string, request func() sdk.Request) {
-			req := request()
-			ctx := recorder.CancelAfter("gsettings")
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = plugin.ExecuteRequest(ctx, req, nil)
-			})
-			Expect(err).To(HaveOccurred())
-			Expect(output).NotTo(ContainSubstring(success))
-			Expect(recorder.Calls("gsettings")).To(HaveLen(1))
-		},
-		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
-		Entry("configure-dock", "configure-dock", "complete!", func() sdk.Request { return sdk.NewRequest("configure-dock") }),
-		Entry("configure-fonts", "configure-fonts", "complete!", func() sdk.Request { return sdk.NewRequest("configure-fonts") }),
-		Entry("apply-theme", "apply-theme", "applied successfully", func() sdk.Request {
-			return sdktest.NewRequest("apply-theme").Settings(map[string]any{"theme": "Arc-Dark"}).Build()
-		}),
-		Entry("set-background", "set-background", "✓ Wallpaper set to", func() sdk.Request {
-			return sdktest.NewRequest("set-background").Settings(map[string]any{"wallpaper": fixture("wall.png", "image")}).Build()
-		}),
-	)
-
 	It("explains a failed dock with install-extensions commands that have what they need", func() {
 		for _, text := range []string{
 			"describe install-extensions --extensions=extensions.json",
@@ -718,4 +693,21 @@ var _ = Describe("GNOME command contracts", func() {
 		Expect(err).To(MatchError(ContainSubstring(sdk.ErrRestoreConfirmationRequired.Error())))
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings map[string]any, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(err).NotTo(MatchError(ContainSubstring("may not be installed")))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", map[string]any{"theme": "Arc-Dark"}, "applied successfully"),
+		Entry("set-background", "set-background", map[string]any{"wallpaper": "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-dock", "configure-dock", nil, "complete!"),
+		Entry("configure-fonts", "configure-fonts", nil, "complete!"),
+	)
 })

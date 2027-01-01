@@ -153,7 +153,7 @@ var _ = Describe("MATE command contracts", func() {
 					_, err := runMATE(plugin, "configure-panel", nil)
 					Expect(err).NotTo(HaveOccurred())
 				})
-				Expect(output).To(ContainSubstring("Warning: Failed to set default panel layout: exit status 42"))
+				Expect(output).To(ContainSubstring("Warning: Failed to set org.mate.panel.default-layout: exit status 42"))
 				Expect(recorder.Calls("gsettings")).To(Equal(panelCalls))
 			},
 		},
@@ -308,30 +308,6 @@ var _ = Describe("MATE command contracts", func() {
 		Entry("configure-panel", "configure-panel", "mate panel configuration", func() []sdktest.Call { return panelCalls }),
 	)
 
-	// The rest of an operation's commands fail once it is cancelled, which must
-	// not pass for the partial success of a best-effort write.
-	DescribeTable("fails when cancelled after the first write",
-		func(command, success string, request func() sdk.Request) {
-			req := request()
-			ctx := recorder.CancelAfter("gsettings")
-			var err error
-			output := sdktest.CaptureStdout(GinkgoT(), func() {
-				_, err = plugin.ExecuteRequest(ctx, req, nil)
-			})
-			Expect(err).To(HaveOccurred())
-			Expect(output).NotTo(ContainSubstring(success))
-			Expect(recorder.Calls("gsettings")).To(HaveLen(1))
-		},
-		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
-		Entry("configure-panel", "configure-panel", "complete!", func() sdk.Request { return sdk.NewRequest("configure-panel") }),
-		Entry("apply-theme", "apply-theme", "applied successfully", func() sdk.Request {
-			return sdktest.NewRequest("apply-theme").Settings(&MATESettings{Theme: "Arc-Dark"}).Build()
-		}),
-		Entry("set-background", "set-background", "✓ Wallpaper set to", func() sdk.Request {
-			return sdktest.NewRequest("set-background").Settings(&MATESettings{Wallpaper: fixture("wall.png", "image")}).Build()
-		}),
-	)
-
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {
 			all := calls()
@@ -390,4 +366,19 @@ var _ = Describe("MATE command contracts", func() {
 		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *MATESettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", &MATESettings{Theme: "Arc-Dark"}, "applied successfully"),
+		Entry("set-background", "set-background", &MATESettings{Wallpaper: "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-panel", "configure-panel", nil, "complete!"),
+	)
 })

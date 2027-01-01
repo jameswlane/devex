@@ -54,24 +54,24 @@ func (tm *ThemeManager) ApplyTheme(ctx context.Context, themeName string) error 
 	fmt.Printf("Applying theme: %s\n", themeName)
 
 	// A name need not be every kind of theme, but it must be at least one.
-	var batch settingsBatch
+	var batch sdk.SettingsBatch
 
 	// Apply Plasma theme
-	if err := batch.record(tm.applyPlasmaTheme(ctx, themeName)); err != nil {
+	if err := batch.Record(tm.applyPlasmaTheme(ctx, themeName)); err != nil {
 		fmt.Printf("Warning: Failed to set Plasma theme: %v\n", err)
 	}
 
 	// Apply color scheme if it exists
-	if err := batch.record(tm.applyColorScheme(ctx, themeName)); err != nil {
+	if err := batch.Record(tm.applyColorScheme(ctx, themeName)); err != nil {
 		fmt.Printf("Note: '%s' may not be a color scheme\n", themeName)
 	}
 
 	// Apply widget style
-	if err := batch.record(tm.applyWidgetStyle(ctx, themeName)); err != nil {
+	if err := batch.Record(tm.applyWidgetStyle(ctx, themeName)); err != nil {
 		fmt.Printf("Note: '%s' may not be a widget style\n", themeName)
 	}
 
-	if err := batch.err(ctx, "kde theme"); err != nil {
+	if err := batch.Err(ctx, "kde theme"); err != nil {
 		return err
 	}
 

@@ -36,11 +36,7 @@ type BudgiePlugin struct {
 	provider *sdk.Provider[BudgieItem, BudgieSettings]
 }
 
-type gsettingEntry struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingEntry struct{ Schema, Key, Value string }
 
 var budgieConfigureSettings = []gsettingEntry{
 	// Panel settings
@@ -179,7 +175,7 @@ func (p *BudgiePlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 	for _, cfg := range entries {
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionShell,
-			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.schema, cfg.key, cfg.value),
+			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.Schema, cfg.Key, cfg.Value),
 			Scope:  sdk.ScopeUser,
 			Detail: "Apply Budgie desktop setting",
 		})
@@ -214,22 +210,8 @@ func (p *BudgiePlugin) handleConfigure(ctx context.Context, cc *sdk.CommandConte
 	}
 	fmt.Println("Configuring Budgie desktop environment...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range budgieConfigureSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err(ctx, "budgie configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "budgie configuration", sdk.GSettingWrites(budgieConfigureSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -270,16 +252,7 @@ func (p *BudgiePlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandC
 	if err := setGSetting(ctx, "org.gnome.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
-	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.background.picture-uri", Detail: map[string]any{"path": wallpaperPath}}},
-	}}, nil
+	return sdk.WallpaperSet(ctx, wallpaperPath, "gsetting", "org.gnome.desktop.background.picture-uri")
 }
 
 func (p *BudgiePlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandContext, _ []BudgieItem, _ BudgieSettings) ([]sdk.Result, error) {
@@ -291,22 +264,8 @@ func (p *BudgiePlugin) handleConfigurePanel(ctx context.Context, cc *sdk.Command
 	}
 	fmt.Println("Configuring Budgie panel...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range budgiePanelSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err(ctx, "budgie panel configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "budgie panel configuration", sdk.GSettingWrites(budgiePanelSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -382,16 +341,7 @@ func (p *BudgiePlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCont
 			fmt.Printf("Note: Failed to set Budgie panel theme.\n")
 		}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("theme was only partly applied: %w", err)
-	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.interface.gtk-theme", Detail: map[string]any{"theme": themeName}}},
-	}}, nil
+	return sdk.ThemeApplied(ctx, themeName, "gsetting", "org.gnome.desktop.interface.gtk-theme")
 }
 
 func (p *BudgiePlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []BudgieItem, settings BudgieSettings) ([]sdk.Result, error) {
