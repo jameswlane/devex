@@ -817,6 +817,7 @@ type plannedInstall struct {
 
 	Changes       []sdk.PlannedAction `json:"changes,omitempty"`
 	ChecksumFiles []string            `json:"checksum_files,omitempty"`
+	Signatures    []string            `json:"signatures,omitempty"`
 	Hooks         []tui.HookStep      `json:"hooks,omitempty"`
 }
 
@@ -875,6 +876,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if err == nil {
 			planned[i].Changes = changes.actions
 			planned[i].ChecksumFiles = changes.checksumFiles
+			planned[i].Signatures = changes.signatures
 			planned[i].UnknownEffects = false
 			planned[i].Privileges = string(sdk.ScopeUser)
 			if changes.system {

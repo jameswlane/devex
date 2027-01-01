@@ -53,6 +53,7 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 		Expect(win.Official).To(BeTrue())
 		Expect(win.Scope).To(Equal("user"))
 		Expect(win.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(win.Config["latest"]).To(BeTrue(), "without latest, upgrade would treat the signature as a pin and skip mise")
 		verification, ok := win.Config["verification"].(map[string]any)
 		Expect(ok).To(BeTrue(), "Windows mise option must declare verification")
 		Expect(verification["policy"]).To(Equal("required"))

@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 )
 
@@ -286,6 +287,23 @@ func (m *SetupModel) renderGitDefaultsPreview() string {
 	return b.String()
 }
 
+// downloadChecks says how a provider checks the download that a catalog entry
+// names, or "" when the entry asks for no check.
+func downloadChecks(section map[string]any) string {
+	data, err := json.Marshal(section["verification"])
+	if err != nil {
+		return ""
+	}
+	var verification sdk.ArtifactVerification
+	if json.Unmarshal(data, &verification) != nil {
+		return ""
+	}
+	if verification.SHA256 == "" && verification.ChecksumURL == "" && verification.SignatureURL == "" {
+		return ""
+	}
+	return " (" + displayText(describeVerification(sdk.PlannedDownload{Verification: verification})) + ")"
+}
+
 // planItemDetails lists what installing a plan item changes: the plugin's own
 // description for plugin steps, or the catalog entry's packages, commands,
 // hooks and files.
@@ -309,7 +327,7 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	case opt.InstallCommand() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case opt.DownloadURL() != "":
-		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.DownloadURL()))
+		lines = append(lines, fmt.Sprintf("      %s: %s%s", opt.Provider, opt.DownloadURL(), downloadChecks(opt.Config)))
 	case types.HasStructuredProviderFields(opt.Config):
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.

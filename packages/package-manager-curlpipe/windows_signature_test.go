@@ -155,6 +155,22 @@ var _ = Describe("Windows PowerShell signature verification and upgrades (#448)"
 		Expect(recorder.Calls("powershell.exe")).To(BeEmpty())
 	})
 
+	It("downloads a script with a signature even when its sha256 is cached, so every check covers the locked file", func() {
+		cacheDir := GinkgoT().TempDir()
+		DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+		digest := fmt.Sprintf("%x", sha256.Sum256(scriptBody))
+		Expect(os.WriteFile(filepath.Join(cacheDir, digest), scriptBody, 0o600)).To(Succeed())
+		const sigPath = "/install.ps1.sig"
+		server := serveSignaturePath(sigPath, signOpenPGPMessage(signer, scriptBody))
+		item := signedItem(server.URL + sigPath)
+		item.Verification.SHA256 = digest
+
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("curl")).To(HaveLen(1))
+		Expect(recorder.Calls("powershell.exe")).To(HaveLen(1))
+	})
+
 	Describe("upgrade pinning with signature_url", func() {
 		placeInstalledBinary := func() {
 			binDir := filepath.Join(os.Getenv("HOME"), ".local", "bin")
@@ -162,10 +178,11 @@ var _ = Describe("Windows PowerShell signature verification and upgrades (#448)"
 			Expect(os.WriteFile(filepath.Join(binDir, "mise.exe"), nil, 0o600)).To(Succeed())
 		}
 
-		It("re-runs a script with GitHub's moving latest signature URL on upgrade twice in a row", func() {
+		It("re-runs a signed script that sets latest on every upgrade", func() {
 			const sigPath = "/jdx/mise/releases/latest/download/install.ps1.sig"
 			server := serveSignaturePath(sigPath, signOpenPGPMessage(signer, scriptBody))
 			item := signedItem(server.URL + sigPath)
+			item.Latest = true
 			placeInstalledBinary()
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(item).Build())
@@ -181,10 +198,10 @@ var _ = Describe("Windows PowerShell signature verification and upgrades (#448)"
 			}
 		})
 
-		It("skips upgrade for a signed script at a fixed address", func() {
-			const sigPath = "/jdx/mise/releases/download/v2026.1.0/install.ps1.sig"
+		It("keeps treating a signature as a pin without latest, even at a latest address", func() {
+			const sigPath = "/jdx/mise/releases/latest/download/install.ps1.sig"
 			server := serveSignaturePath(sigPath, signOpenPGPMessage(signer, scriptBody))
-			item := signedItem(server.URL + sigPath + "?ignored=/releases/latest/download/install.ps1.sig")
+			item := signedItem(server.URL + sigPath)
 			placeInstalledBinary()
 
 			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(item).Build())

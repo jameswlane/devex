@@ -624,7 +624,7 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(downloads).To(BeEmpty())
 	})
 
-	It("upgrades an installed archive with a moving signature URL instead of skipping forever", func() {
+	It("upgrades an installed archive that sets latest on every upgrade", func() {
 		archive, _ := buildArchive(map[string]string{"devex-fixture-tool": "#!/bin/sh\necho v1\n"})
 		data, err := fs.ReadFile(os.DirFS(filepath.Dir(archive)), filepath.Base(archive))
 		Expect(err).NotTo(HaveOccurred())
@@ -635,6 +635,7 @@ var _ = Describe("curlpipe release archives", func() {
 		const archiveURL = "https://github.com/example/tool/releases/latest/download/tool.tar.gz"
 		fixtures[archiveURL] = archive
 		it := item(archiveURL, "")
+		it.Latest = true
 		it.Verification = sdk.ArtifactVerification{
 			Policy:        "required",
 			SignatureURL:  server.URL + sigPath,

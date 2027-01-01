@@ -69,10 +69,11 @@ type installChanges struct {
 	// sensitive values redacted.
 	actions []sdk.PlannedAction
 	// sideLines describe the actions beside the app itself, and the checksum
-	// files its downloads are checked against.
+	// files and signatures its downloads are checked against.
 	sideLines []string
-	// checksumFiles are the addresses of those files.
+	// checksumFiles and signatures are the addresses of those files.
 	checksumFiles []string
+	signatures    []string
 	plugin        sdk.PluginInfo
 }
 
@@ -117,6 +118,15 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			checksums = shownURL(checksums, redact)
 			changes.checksumFiles = append(changes.checksumFiles, checksums)
 			changes.sideLines = append(changes.sideLines, "Would check "+shownURL(download.URL, redact)+" against checksum file "+checksums)
+		}
+		if signature := download.Verification.SignatureURL; signature != "" {
+			signature = shownURL(signature, redact)
+			changes.signatures = append(changes.signatures, signature)
+			line := "Would check " + shownURL(download.URL, redact) + " against signature " + signature
+			if key := download.Verification.Fingerprint; key != "" {
+				line += " from key " + terminalText(key)
+			}
+			changes.sideLines = append(changes.sideLines, line)
 		}
 	}
 	for _, action := range description.Actions {

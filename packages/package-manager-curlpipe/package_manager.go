@@ -32,6 +32,7 @@ type CurlpipeItem struct {
 	sdk.DownloadItemBase
 	URL             string                   `json:"url,omitempty" devex:"source=url,description=URL of the install script or release archive"`
 	Verification    sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum or signature the download must match"`
+	Latest          bool                     `json:"latest,omitempty" devex:"description=The URL always serves the vendor's newest release, so upgrade gets it again instead of treating signature_url as a pin"`
 	InstalledBinary string                   `json:"installed_binary,omitempty" devex:"description=Executable the install provides; is-installed and upgrade look for it"`
 	Destination     string                   `json:"destination,omitempty" devex:"description=Absolute directory a release archive is installed into"`
 	ExtractPath     string                   `json:"extract_path,omitempty" devex:"description=Directory inside a release archive that holds what is installed"`
@@ -125,6 +126,7 @@ type resolvedCurlpipe struct {
 	userScope       bool
 	dryRun          bool
 	verification    sdk.ArtifactVerification
+	latest          bool
 	installedBinary string
 	destination     string
 	extractPath     string
@@ -163,35 +165,14 @@ func resolveInstallEnv(id string, env map[string]string) ([]string, error) {
 	return assignments, nil
 }
 
-// isMovingSignatureURL reports whether raw is a GitHub moving release
-// signature address whose path contains /releases/latest/download/.
-func isMovingSignatureURL(raw string) bool {
-	if raw == "" {
-		return false
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(path.Clean(parsed.Path), "/releases/latest/download/")
-}
-
 // fixed reports whether the vendor or the catalog says which file the URL
-// serves, so an upgrade can tell whether that changed. A signature at
-// GitHub's moving /releases/latest/download/ path without sha256 or
-// checksum_url proves who signed the latest file, not which release it is.
+// serves, so an upgrade can tell whether that changed. The signature of an item
+// that sets latest proves who made the newest file, not which release it is.
 func (r resolvedCurlpipe) fixed() bool {
 	if r.verification.ChecksumURL != "" {
 		return true
 	}
-	pin := sdk.PinOf(r.url, r.verification)
-	if pin.SHA256 != "" {
-		return true
-	}
-	if pin.SignatureURL != "" {
-		return !isMovingSignatureURL(pin.SignatureURL)
-	}
-	return false
+	return !r.latest && sdk.PinOf(r.url, r.verification).IsPinned()
 }
 
 // installed reports whether the item is present: its installed_binary when it
@@ -221,6 +202,7 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 		userScope:       cc != nil && cc.Options.Scope == "user",
 		dryRun:          (cc != nil && cc.Options.DryRun) || settings.DryRun,
 		verification:    item.Verification,
+		latest:          item.Latest,
 		installedBinary: item.InstalledBinary,
 		destination:     item.Destination,
 		extractPath:     item.ExtractPath,
@@ -246,6 +228,9 @@ func extractCurlpipeItem(cc *sdk.CommandContext, item CurlpipeItem, settings Cur
 		return res, err
 	}
 	res.verification = verification
+	if res.latest && res.verification.SHA256 != "" {
+		return res, fmt.Errorf("item %s sets both latest and verification.sha256; a fixed checksum can't match every new release, so remove one of them", res.id)
+	}
 	installEnv, err := resolveInstallEnv(res.id, item.InstallEnv)
 	if err != nil {
 		return res, err
@@ -503,8 +488,14 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 		_ = os.Remove(tempPath)
 	}()
 
+	// Only a SHA256 can be checked again once a cached copy is locked, so a
+	// script with another check is always downloaded, locked and then checked.
+	options := sdk.FetchOptionsFrom(cc)
+	if targetOS == "windows" && !options.Offline && (r.verification.SignatureURL != "" || r.verification.ChecksumURL != "") {
+		options.NoCache = true
+	}
 	downloaded := false
-	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, options, func(ctx context.Context, source, destination string) error {
 		if !p.IsAvailable() {
 			return fmt.Errorf("curl is not available on this system")
 		}

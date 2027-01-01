@@ -32,7 +32,7 @@ install:
   # (https://mise.run/powershell). DevEx verifies the script's OpenPGP
   # signature (install.ps1.sig) against mise's built-in release key before
   # running it. The verified script then checks the mise zip against
-  # SHASUMS256.txt fetched from GitHub Releases, installs mise.exe and
+  # SHASUMS256.txt from GitHub Releases, installs mise.exe and
   # mise-shim.exe into ~\.local\bin, and adds that directory to the user PATH.
   # Uninstall removes only those binaries and that PATH entry; do not run
   # `mise implode`, because it also deletes the user's installed tools.
@@ -42,6 +42,7 @@ install:
     scope: user
     curlpipe:
       url: https://mise.run/powershell
+      latest: true
       verification:
         policy: required
         signature_url: https://github.com/jdx/mise/releases/latest/download/install.ps1.sig

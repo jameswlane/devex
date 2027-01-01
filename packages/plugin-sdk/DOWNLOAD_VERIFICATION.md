@@ -139,18 +139,18 @@ On Linux and macOS, the mise bootstrap (`devex setup` and the mise plugin's
 `ensure-installed`) uses this key with `required` policy: it downloads
 `https://mise.run`, verifies it against the release's `install.sh.sig`, and only
 then runs it. The verified script checks the mise binary against the checksums
-it embeds.
+it embeds, or against the release's `SHASUMS256.txt` when it installs another
+version than its own.
 
 On Windows, the shipped `mise` catalog entry (`curlpipe`) uses the same built-in
 key with `required` policy: it downloads `https://mise.run/powershell`, verifies
 it against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`,
 and only then runs PowerShell. The verified script then checks the mise zip
-against `SHASUMS256.txt` fetched from GitHub Releases (that list is not embedded
-in the script, unlike `install.sh`).
+against `SHASUMS256.txt` fetched from GitHub Releases.
 
-If `mise.run` and the newest GitHub release briefly disagree during a mise
-release, the install stops, changes nothing, and can be retried a few minutes
-later. On Windows, `winget` (`--channel winget`) is the alternative channel.
+For up to an hour after a mise release, `mise.run` can still serve the previous
+script, which the new signature doesn't match. The script then doesn't run: try
+again later, or on Windows install with `--channel winget`.
 
 ## How plugins receive the metadata
 
@@ -230,10 +230,7 @@ artifact. `sdk.InstalledPin` gives the one to record. A plugin that puts
 `VerificationResult.Detail()` in its change reports the checksum to DevEx, which
 keeps it in the install receipt.
 How a plugin treats unpinned items and what counts as installed is up to the
-plugin; see the `curlpipe`, `deb` and `appimage` READMEs. In `curlpipe`, an item
-with neither `sha256` nor `checksum_url` whose `signature_url` points at
-GitHub's moving `/releases/latest/download/` path is not treated as fixed to one
-release, because a signature proves who made a file rather than pinning a
-version: `devex upgrade` re-runs scripts and upgrades installed release archives
-(leaving uninstalled archives alone). Items with `sha256` or a `signature_url`
-at a fixed address still skip upgrade when the catalog pin matches.
+plugin; see the `curlpipe`, `deb` and `appimage` READMEs. In `curlpipe`, a
+`signature_url` is not a pin for an item that sets `latest: true`, because it
+proves who made the newest file and not which release it is: every upgrade gets
+and checks that file again.

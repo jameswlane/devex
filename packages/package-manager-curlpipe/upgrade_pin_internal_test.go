@@ -11,47 +11,31 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("moving signature URL pinning rules (#448)", func() {
+var _ = Describe("latest items and what counts as a pin (#448)", func() {
+	const latestSignature = "https://github.com/jdx/mise/releases/latest/download/install.ps1.sig"
+
 	DescribeTable("classifies resolvedCurlpipe.fixed()",
-		func(verification sdk.ArtifactVerification, want bool) {
+		func(latest bool, verification sdk.ArtifactVerification, want bool) {
 			r := resolvedCurlpipe{
 				id:           "mise",
 				url:          "https://mise.run/powershell",
 				verification: verification,
+				latest:       latest,
 			}
 			Expect(r.fixed()).To(Equal(want))
 		},
-		Entry("unpinned script", sdk.ArtifactVerification{}, false),
-		Entry("moving GitHub latest signature only", sdk.ArtifactVerification{
-			Policy:       "required",
-			SignatureURL: "https://github.com/jdx/mise/releases/latest/download/install.ps1.sig",
-			Fingerprint:  sdk.MiseReleaseKeyFingerprint,
-		}, false),
-		Entry("fixed tag signature URL", sdk.ArtifactVerification{
-			Policy:       "required",
-			SignatureURL: "https://github.com/jdx/mise/releases/download/v2026.1.0/install.ps1.sig",
-		}, true),
-		Entry("moving path only in query string", sdk.ArtifactVerification{
-			Policy:       "required",
-			SignatureURL: "https://vendor.example/install.ps1.sig?next=/releases/latest/download/install.ps1.sig",
-		}, true),
-		Entry("moving path only in fragment", sdk.ArtifactVerification{
-			Policy:       "required",
-			SignatureURL: "https://vendor.example/install.ps1.sig#/releases/latest/download/install.ps1.sig",
-		}, true),
-		Entry("sha256 with moving latest signature", sdk.ArtifactVerification{
-			Policy:       "required",
-			SHA256:       strings.Repeat("a", 64),
-			SignatureURL: "https://github.com/jdx/mise/releases/latest/download/install.ps1.sig",
-		}, true),
-		Entry("checksum_url with moving latest signature", sdk.ArtifactVerification{
-			Policy:       "required",
+		Entry("unpinned script", false, sdk.ArtifactVerification{}, false),
+		Entry("latest unpinned script", true, sdk.ArtifactVerification{}, false),
+		Entry("signature", false, sdk.ArtifactVerification{SignatureURL: latestSignature}, true),
+		Entry("signature of a latest item", true, sdk.ArtifactVerification{SignatureURL: latestSignature}, false),
+		Entry("sha256", false, sdk.ArtifactVerification{SHA256: strings.Repeat("a", 64)}, true),
+		Entry("checksum_url of a latest item", true, sdk.ArtifactVerification{
 			ChecksumURL:  "https://github.com/jdx/mise/releases/latest/download/SHASUMS256.txt",
-			SignatureURL: "https://github.com/jdx/mise/releases/latest/download/install.ps1.sig",
+			SignatureURL: latestSignature,
 		}, true),
 	)
 
-	It("reports an uninstalled release archive with a moving signature URL as not installed on upgrade", func() {
+	It("reports an uninstalled release archive that sets latest as not installed on upgrade", func() {
 		DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))
 		dest := filepath.Join(GinkgoT().TempDir(), "bin")
 		downloaded := false
@@ -67,6 +51,7 @@ var _ = Describe("moving signature URL pinning rules (#448)", func() {
 			URL:              "https://github.com/example/tool/releases/latest/download/tool.tar.gz",
 			Destination:      dest,
 			InstalledBinary:  "devex-missing-archive-tool",
+			Latest:           true,
 			Verification: sdk.ArtifactVerification{
 				Policy:       "required",
 				SignatureURL: "https://github.com/example/tool/releases/latest/download/tool.tar.gz.sig",
@@ -77,5 +62,16 @@ var _ = Describe("moving signature URL pinning rules (#448)", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "moving-archive", Status: sdk.StatusNotInstalled}}))
 		Expect(downloaded).To(BeFalse())
+	})
+
+	It("refuses latest together with a fixed checksum", func() {
+		req := sdktest.NewRequest(sdk.CommandUpgrade).Item(CurlpipeItem{
+			DownloadItemBase: sdk.DownloadItemBase{ID: "both"},
+			URL:              "https://mise.run/install",
+			Latest:           true,
+			Verification:     sdk.ArtifactVerification{SHA256: strings.Repeat("a", 64)},
+		}).Build()
+		_, err := sdktest.RunProvider(context.Background(), NewCurlpipePlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("item both sets both latest and verification.sha256")))
 	})
 })

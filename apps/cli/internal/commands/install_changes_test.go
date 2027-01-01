@@ -57,6 +57,11 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: checksummed}]}}
+  - name: signed
+    description: Its download has a signature
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: withsignature}]}}
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -95,6 +100,8 @@ esac
 downloads=
 case "$request" in *checksummed*)
  downloads=',"downloads":[{"url":"https://vendor.test/tool.deb","verification":{"checksum_url":"https://me:hunter44@vendor.test/SHA256SUMS?sig=hunter55"}}]';;
+*withsignature*)
+ downloads=',"downloads":[{"url":"https://vendor.test/tool.deb","verification":{"signature_url":"https://me:hunter44@vendor.test/tool.deb.sig?sig=hunter55","fingerprint":"ABCD1234"}}]';;
 esac
 if [ ! -e "$HOME/.ready" ]; then
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
@@ -216,6 +223,17 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		_, apps := runJSON("checked", "js")
 		Expect(apps["checked"].ChecksumFiles).To(Equal([]string{sums}))
 		Expect(apps["js"].ChecksumFiles).To(BeEmpty())
+		Expect(out.String()).NotTo(ContainSubstring("hunter"))
+	})
+
+	It("names the signature and signing key of a download, without its password", func() {
+		const signature = "https://vendor.test/tool.deb.sig"
+		Expect(run("signed")).To(And(
+			ContainSubstring("Would check https://vendor.test/tool.deb against signature "+signature+" from key ABCD1234\n"),
+			Not(ContainSubstring("hunter"))))
+		_, apps := runJSON("signed", "js")
+		Expect(apps["signed"].Signatures).To(Equal([]string{signature}))
+		Expect(apps["js"].Signatures).To(BeEmpty())
 		Expect(out.String()).NotTo(ContainSubstring("hunter"))
 	})
 
