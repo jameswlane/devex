@@ -50,7 +50,7 @@ func syncTeamConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 		return nil
 	}
 
-	backup, err := replaceWithClone(ctx, repoURL, branch, teamDir)
+	backup, err := replaceWithClone(ctx, repoURL, branch, teamDir, force)
 	if err != nil {
 		return err
 	}
@@ -86,8 +86,8 @@ var teamSyncSwapHook = func() {}
 
 // replaceWithClone clones a repository next to dir and then moves the clone to
 // dir. What was in dir is moved to a folder beside it, whose path is returned.
-// If anything fails, dir stays as it was.
-func replaceWithClone(ctx context.Context, repoURL, branch, dir string) (backup string, err error) {
+// Without force, files in dir make it fail. If anything fails, dir stays as it was.
+func replaceWithClone(ctx context.Context, repoURL, branch, dir string, force bool) (backup string, err error) {
 	parent := filepath.Dir(dir)
 	if err := os.MkdirAll(parent, 0o750); err != nil {
 		return "", fmt.Errorf("failed to create %s: %w", parent, err)
@@ -110,6 +110,8 @@ func replaceWithClone(ctx context.Context, repoURL, branch, dir string) (backup 
 		if err := os.Remove(dir); err != nil {
 			return "", fmt.Errorf("failed to replace %s: %w", dir, err)
 		}
+	case err == nil && !force:
+		return "", fmt.Errorf("nothing was synced, because files were added to %s during the clone; use --force to replace it and keep it as a backup", dir)
 	default:
 		if backup, err = moveToBackup(dir); err != nil {
 			return "", fmt.Errorf("failed to keep a backup of %s, so it was not changed: %w", dir, err)

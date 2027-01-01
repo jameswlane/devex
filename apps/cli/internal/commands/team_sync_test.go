@@ -110,6 +110,13 @@ var _ = Describe("Replacing the team configuration (#1695)", func() {
 		expectLeftovers(1)
 	})
 
+	It("leaves files that were added during the clone alone without --force", func() {
+		_, err := replaceWithClone(context.Background(), repo, "main", teamDir, false)
+		Expect(err).To(MatchError(ContainSubstring("files were added to " + teamDir)))
+		Expect(os.ReadFile(filepath.Join(teamDir, "notes.txt"))).To(BeEquivalentTo("keep me"))
+		expectLeftovers(1)
+	})
+
 	It("makes no backup of an empty folder", func() {
 		Expect(os.Remove(filepath.Join(teamDir, "notes.txt"))).To(Succeed())
 		output, err := sync(repo)
