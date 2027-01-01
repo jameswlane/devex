@@ -369,6 +369,7 @@ var _ = Describe("systemd user units (#848)", func() {
 		const second = "second.service"
 		want.Now = false
 		apply("demo", want)
+		fake.Calls()
 		other := want
 		other.Unit, other.Source = second, filepath.Join(home, "files", second)
 		write(other.Source, service)
@@ -378,7 +379,7 @@ var _ = Describe("systemd user units (#848)", func() {
 			Expect(fake.State(unit) + fake.State(second)).To(BeEmpty())
 			Expect(os.Remove(installed)).To(Succeed())
 			return os.ErrPermission
-		})).To(MatchError(And(ContainSubstring(unit), MatchError(os.ErrPermission))))
+		})).To(And(MatchError(ContainSubstring(unit)), MatchError(os.ErrPermission)))
 		Expect(fake.State(second)).To(Equal("enabled"))
 	})
 
