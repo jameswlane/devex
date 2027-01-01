@@ -245,6 +245,9 @@ func leftAlone(item VendorItem, found *installation) (string, error) {
 func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item VendorItem, found *installation) (sdk.Result, error) {
 	scope, _ := p.host.scope(item, sdk.OperationScope(cc.Options.Scope))
 	if cc.Options.DryRun {
+		if err := accountTaken(item); err != nil {
+			return sdk.Result{}, err
+		}
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "install", "", nil)}, nil
 	}
 	if err := p.host.ready(ctx, item, found, scope); err != nil {
@@ -508,6 +511,9 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 			return sdk.Description{}, sdk.ErrDescribeUnsupported
 		}
 		if command != sdk.CommandUninstall {
+			if err := accountTaken(item); err != nil {
+				return sdk.Description{}, err
+			}
 			verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
 			if err != nil {
 				return sdk.Description{}, err

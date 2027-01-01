@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -69,9 +70,13 @@ func ChangeUserShell(shell string) error {
 }
 
 // sameFile also matches /bin/zsh and /usr/bin/zsh where one folder is a link.
+// A shell can act on its name, so sh that links to zsh is another shell.
 func sameFile(a, b string) bool {
 	if a == b {
 		return true
+	}
+	if filepath.Base(a) != filepath.Base(b) {
+		return false
 	}
 	first, err := os.Stat(a)
 	if err != nil {

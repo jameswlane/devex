@@ -233,16 +233,20 @@ var _ = Describe("Package maintenance commands", func() {
 		ctx := context.Background()
 		target := newRemovalTarget(ctx, types.AppConfig{Name: "Tool", InstallMethod: types.InstallMethodVendor, ProviderConfig: map[string]any{"url": "https://vendor.test/Tool.dmg"}})
 		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
-		var failure error
 		plugins.Describe = func(name string, req sdk.Request) (sdk.Description, error) {
 			Expect(name).To(Equal("package-manager-vendor"))
 			Expect(req.Command).To(Equal(sdk.CommandUninstall))
-			return sdk.Description{Notes: []string{"DevEx did not install Tool."}}, failure
+			return sdk.Description{Actions: []sdk.PlannedAction{{Target: "Tool"}}, Notes: []string{"DevEx did not install Tool."}}, nil
 		}
 		Expect(target.previewRemoval(ctx, plugins)).To(Equal(target.preview() + "\n  DevEx did not install Tool."))
-		failure = sdk.ErrDescribeUnsupported
-		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, failure }
-		Expect(target.previewRemoval(ctx, plugins)).To(Equal(target.preview()))
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) {
+			return sdk.Description{Notes: []string{"DevEx leaves WSL."}}, nil
+		}
+		Expect(target.previewRemoval(ctx, plugins)).To(Equal("nothing to remove\n  DevEx leaves WSL."))
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) {
+			return sdk.Description{}, sdk.ErrDescribeUnsupported
+		}
+		Expect(target.previewRemoval(ctx, plugins)).To(ContainSubstring("could not be asked"))
 	})
 
 	It("hides quoted plugin secrets in upgrade and removal previews", func() {

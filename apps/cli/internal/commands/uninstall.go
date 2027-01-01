@@ -306,10 +306,14 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 		if err = installpreview.Refusal(err, terminalText, app.Name); refusedReason(err) != "" {
 			return "", err
 		}
-		if err != nil {
-			log.Debug("A plugin did not describe its removal", "app", app.Name, "error", err)
-		}
 		lines := []string{target.preview()}
+		switch {
+		case err != nil:
+			log.Debug("A plugin did not describe its removal", "app", app.Name, "error", err)
+			lines = append(lines, "Its plugin could not be asked what this removes, or whether DevEx installed it.")
+		case len(desc.Actions) == 0:
+			lines[0] = "nothing to remove"
+		}
 		for _, note := range desc.Notes {
 			lines = append(lines, terminalText(note))
 		}
