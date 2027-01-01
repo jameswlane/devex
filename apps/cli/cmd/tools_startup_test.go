@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
 
 var _ = Describe("Tools a command needs before it starts", func() {
@@ -80,6 +81,19 @@ var _ = Describe("Tools a command needs before it starts", func() {
 		Entry(nil, none, "plugin", "run", "package-manager-apt", "install", "tool-git"),
 		Entry(nil, none, "plugin", "run", "tool-git", "setup", "--dry-run"),
 	)
+})
+
+var _ = It("installs Git with the tool of this platform, and names it to the organization policy", func() {
+	switch runtime.GOOS {
+	case "darwin":
+		Expect(gitProvider()).To(BeAssignableToTypeOf(&utils.MacGit{}))
+		Expect(gitApplication().Install[0].Provider).To(Equal("xcode-select"))
+	case "windows":
+		Expect(gitProvider()).To(BeAssignableToTypeOf(&winprereq.Git{}))
+		Expect(gitApplication().Install[0].Provider).To(Equal("winget"))
+	default:
+		Expect(gitProvider()).To(BeNil())
+	}
 })
 
 var _ = Describe("Startup without Git", func() {

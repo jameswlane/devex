@@ -47,21 +47,26 @@ func (g *Git) Check(ctx context.Context) utils.GitStatus {
 	if found, err := g.lookPath(gitForWindows.Binary); err == nil {
 		return utils.GitStatus{Path: found}
 	}
+	var broken error
 	for _, dir := range g.dirs() {
 		found, err := exec.LookPath(filepath.Join(dir, "git"))
 		if err != nil {
 			continue
 		}
 		if _, err := utils.RunNative(ctx, found, "--version"); err != nil {
-			return utils.GitStatus{
-				Reason: fmt.Sprintf("git is installed but can't run (%v)", err),
-				Fix:    "repair it with the installer from " + gitDownload,
-			}
+			broken = errors.Join(broken, err)
+			continue
 		}
 		if err := os.Setenv("PATH", strings.TrimPrefix(os.Getenv("PATH")+string(os.PathListSeparator)+dir, string(os.PathListSeparator))); err != nil {
 			return utils.GitStatus{Reason: fmt.Sprintf("git isn't on PATH (%v)", err), Fix: "open a new terminal"}
 		}
 		return utils.GitStatus{Path: found}
+	}
+	if broken != nil {
+		return utils.GitStatus{
+			Reason: fmt.Sprintf("git is installed but can't run (%v)", broken),
+			Fix:    "repair it with the installer from " + gitDownload,
+		}
 	}
 	if _, err := g.lookPath("winget"); err != nil {
 		fix := fmt.Sprintf("install App Installer from the Microsoft Store and run '%s', or install Git from %s", gitForWindows.ManualStep(), gitDownload)
@@ -75,7 +80,7 @@ func (g *Git) Check(ctx context.Context) utils.GitStatus {
 	}
 	return utils.GitStatus{
 		Reason:  "git is missing",
-		Install: fmt.Sprintf("install Git for Windows with '%s'. Windows can ask for administrator rights", gitForWindows.ManualStep()),
+		Install: fmt.Sprintf("install Git for Windows with '%s'. This accepts winget's source and package agreements, and Windows can ask for administrator rights", gitForWindows.ManualStep()),
 		Fix:     fmt.Sprintf("run '%s'", gitForWindows.ManualStep()),
 	}
 }

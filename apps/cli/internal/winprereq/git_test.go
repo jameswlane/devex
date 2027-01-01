@@ -107,7 +107,7 @@ var _ = Describe("Git for Windows", func() {
 	It("asks, installs, and finds the new Git without a new terminal", func(ctx SpecContext) {
 		setup.Ask = yes
 		Expect(setup.Run(ctx)).To(Succeed())
-		Expect(asked).To(SatisfyAll(ContainSubstring("winget install --id Git.Git"), ContainSubstring("administrator rights")))
+		Expect(asked).To(SatisfyAll(ContainSubstring("winget install --id Git.Git"), ContainSubstring("accepts winget's source and package agreements"), ContainSubstring("administrator rights")))
 		calls := recorder.Calls("winget")
 		Expect(calls).To(HaveLen(1))
 		Expect(calls[0].Args).To(Equal(wingetArgs))
@@ -164,6 +164,21 @@ var _ = Describe("Git for Windows", func() {
 		recorder.Script("git", []string{"--version"}, sdktest.Response{ExitCode: 1, Stderr: "missing DLL"})
 		Expect(setup.Run(ctx)).To(MatchError(SatisfyAll(ContainSubstring("can't run"), ContainSubstring("missing DLL"))))
 		Expect(recorder.Calls("winget")).To(BeEmpty())
+	})
+
+	It("goes on to the next Git when one can't run", func(ctx SpecContext) {
+		broken := filepath.Join(GinkgoT().TempDir(), "broken")
+		Expect(os.Mkdir(broken, 0o750)).To(Succeed())
+		// No system can start this: it is no Windows program, and its interpreter is missing.
+		for _, name := range []string{"git", "git.exe"} {
+			Expect(os.WriteFile(filepath.Join(broken, name), []byte("#!/missing\n"), 0o700)).To(Succeed()) //nolint:gosec // a fake program
+		}
+		setup.Provider = winprereq.GitForTest(exec.LookPath, func() []string { return []string{broken, gitDir} })
+		Expect(setup.Run(ctx)).To(Succeed())
+		Expect(recorder.Calls("git")).To(HaveLen(1))
+		found, err := exec.LookPath("git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Dir(found)).To(Equal(gitDir))
 	})
 
 	DescribeTable("says what to do when winget is missing", func(ctx SpecContext, manager, want string) {
