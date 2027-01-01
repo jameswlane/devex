@@ -260,6 +260,7 @@ Send @{ code = $process.ExitCode }
 // Exit codes that Windows installers share.
 const (
 	exitCanceled         = 1602
+	exitFailed           = 1603
 	exitRestartInitiated = 1641
 	exitRestartRequired  = 3010
 )
@@ -286,10 +287,13 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 		}
 		code = result.Code
 	} else if err := run(ctx, scope, name, args...); err != nil {
+		var auth *sdk.AuthorizationError
+		var exit sdk.NativeExitStatus
 		// Any other error keeps its text, which says why the program didn't run.
-		if code = sdk.ExitStatus(err); code != exitRestartInitiated && code != exitRestartRequired && code != exitCanceled {
+		if ctx.Err() != nil || errors.As(err, &auth) || !errors.As(err, &exit) {
 			return false, err
 		}
+		code = exit.ExitCode()
 	}
 	switch code {
 	case 0:
@@ -298,6 +302,10 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 		return true, nil
 	case exitCanceled:
 		return false, fmt.Errorf("the installer for %s was canceled", item.name())
+	case exitFailed:
+		if scope == sdk.ScopeUser {
+			return false, fmt.Errorf("the installer for %s failed with exit code %d; it may only install for every user, which needs scope: system on its catalog entry", item.name(), code)
+		}
 	}
 	return false, fmt.Errorf("the installer for %s failed with exit code %d", item.name(), code)
 }
