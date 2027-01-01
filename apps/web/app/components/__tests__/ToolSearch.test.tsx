@@ -123,8 +123,19 @@ const toolsHandler = vi.fn(
 	async (_url: string): Promise<Response> => jsonResponse(mockToolsResponse),
 );
 
+// Typing advances the fake clock, as waiting does.
+const setupUser = () =>
+	userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+
 describe("ToolSearch", () => {
 	beforeEach(() => {
+		// ToolSearch searches 300 ms after the last key. With a fake clock, no
+		// spec depends on how fast this machine is. Testing Library advances the
+		// clock while it waits, but looks for Jest's to do so.
+		vi.useFakeTimers();
+		vi.stubGlobal("jest", {
+			advanceTimersByTime: (ms: number) => vi.advanceTimersByTime(ms),
+		});
 		metadataHandler.mockImplementation(async () => jsonResponse(mockMetadata));
 		toolsHandler.mockImplementation(async () =>
 			jsonResponse(mockToolsResponse),
@@ -138,6 +149,8 @@ describe("ToolSearch", () => {
 	});
 
 	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
 		vi.clearAllMocks();
 	});
 
@@ -257,7 +270,7 @@ describe("ToolSearch", () => {
 		// Holds the unfiltered response until the test releases it, so it lands
 		// after the response for the newer search.
 		async function searchWhileFirstRequestIsPending() {
-			const user = userEvent.setup();
+			const user = setupUser();
 			let settle: { resolve: () => void; reject: () => void } | undefined;
 			toolsHandler.mockImplementation((url) =>
 				url.includes("search=")
@@ -321,7 +334,7 @@ describe("ToolSearch", () => {
 
 	describe("Search Functionality", () => {
 		it("should trigger search when typing in search input", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 			render(<ToolSearch />);
 
 			await waitFor(() => {
@@ -344,7 +357,7 @@ describe("ToolSearch", () => {
 		});
 
 		it("should reset page when search term changes", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 			render(<ToolSearch />);
 
 			await waitFor(() => {
@@ -366,6 +379,24 @@ describe("ToolSearch", () => {
 		});
 	});
 
+	it("should find a search result on a machine that is busy for over a second", async () => {
+		const user = setupUser();
+		render(<ToolSearch />);
+		await screen.findByText("Test App 1");
+		toolsHandler.mockImplementation(async () => {
+			// Blocks this thread, as a machine without a free CPU would
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
+			return jsonResponse({
+				...mockToolsResponse,
+				tools: [{ ...mockToolsResponse.tools[0], name: "Late result" }],
+			});
+		});
+
+		await user.type(screen.getByRole("textbox"), "late");
+
+		expect(await screen.findByText("Late result")).toBeInTheDocument();
+	});
+
 	describe("Filter Functionality", () => {
 		beforeEach(async () => {
 			render(<ToolSearch />);
@@ -376,7 +407,7 @@ describe("ToolSearch", () => {
 		});
 
 		it("should filter by category", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 
 			const categorySelect = screen.getByLabelText("Category");
 			await user.selectOptions(categorySelect, "Development");
@@ -389,7 +420,7 @@ describe("ToolSearch", () => {
 		});
 
 		it("should filter by platform", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 
 			const platformSelect = screen.getByLabelText("Platform");
 			await user.selectOptions(platformSelect, "linux");
@@ -402,7 +433,7 @@ describe("ToolSearch", () => {
 		});
 
 		it("should filter by type", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 
 			const typeSelect = screen.getByLabelText("Type");
 			await user.selectOptions(typeSelect, "plugin");
@@ -415,7 +446,7 @@ describe("ToolSearch", () => {
 		});
 
 		it("should combine multiple filters", async () => {
-			const user = userEvent.setup();
+			const user = setupUser();
 
 			const searchInput = screen.getByPlaceholderText(
 				"Search tools, descriptions, or tags...",
@@ -425,6 +456,8 @@ describe("ToolSearch", () => {
 
 			await user.type(searchInput, "test");
 			await user.selectOptions(categorySelect, "Development");
+			// The filters are disabled while the tools load
+			await waitFor(() => expect(platformSelect).toBeEnabled());
 			await user.selectOptions(platformSelect, "linux");
 
 			await waitFor(() => {
@@ -606,7 +639,7 @@ describe("ToolSearch", () => {
 					],
 				}),
 			);
-			const user = userEvent.setup();
+			const user = setupUser();
 			await user.type(
 				screen.getByPlaceholderText("Search tools, descriptions, or tags..."),
 				"mysql",
@@ -643,7 +676,7 @@ describe("ToolSearch", () => {
 				}),
 			);
 
-			const user = userEvent.setup();
+			const user = setupUser();
 			const searchInput = screen.getByPlaceholderText(
 				"Search tools, descriptions, or tags...",
 			);
