@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -157,6 +158,10 @@ func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact,
 	arguments := item.InstallArgs
 	if file.replaces && len(item.UpgradeArgs) > 0 {
 		arguments = item.UpgradeArgs
+	}
+	if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
+		// Said now, because nothing can be said once DevEx was stopped.
+		fmt.Fprintf(os.Stderr, "The installer for %s runs from %s. DevEx deletes it afterwards.\n", item.name(), filepath.Dir(file.path))
 	}
 	if item.kind() == ".msi" {
 		args := []string{"/i", file.path, "/qn", "/norestart"}
