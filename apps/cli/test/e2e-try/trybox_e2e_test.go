@@ -54,7 +54,7 @@ func imageAvailable(engine, ref string) bool {
 	return exec.Command(engine, "image", "inspect", ref).Run() == nil
 }
 
-var _ = Describe("Real-engine trybox isolation and cleanup", func() {
+var _ = Describe("Real-engine trybox isolation and cleanup", Label("engine"), func() {
 	var engines []string
 
 	BeforeEach(func() {

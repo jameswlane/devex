@@ -100,6 +100,12 @@ func main() {
 	// read-only database would consult installation state on this computer.
 	if resolveStartupRoute(os.Args[1:]).under("try") {
 		handBackNeeded = false
+		// A closed terminal cancels the trial, unless nohup asked to go on.
+		if !signal.Ignored(syscall.SIGHUP) {
+			var stopHangup context.CancelFunc
+			ctx, stopHangup = signal.NotifyContext(ctx, syscall.SIGHUP)
+			defer stopHangup()
+		}
 		root := commands.NewRootCmd(version, nil, config.CrossPlatformSettings{})
 		if err := root.ExecuteContext(ctx); err != nil {
 			if errors.Is(err, tui.ErrPendingInstalls) {

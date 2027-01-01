@@ -50,7 +50,7 @@ func newTryCmd(home string) *cobra.Command {
 		Long: `Try what automated setup would install on a fresh system, or name just
 the applications to install. Requires local Docker or Podman on Linux.
 DevEx reports what worked, what failed and what it couldn't try.
-Exit code 3 means nothing failed but some steps couldn't be checked.
+Exit code 3 means nothing failed but some steps couldn't be tried or checked.
 Use --dry-run to see the image and files first, even without an engine.`,
 		Example: `  devex try
   devex try ripgrep Ollama

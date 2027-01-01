@@ -233,7 +233,9 @@ func (p Plan) Preview(out io.Writer, choice trybox.Choice, engine string, dry bo
 		return
 	}
 	p.identity(out)
-	fmt.Fprintln(out, "Not tried")
+	if slices.ContainsFunc(p.Spec.Steps, func(s Step) bool { return s.Skip != "" }) {
+		fmt.Fprintln(out, "Not tried")
+	}
 	for _, s := range p.Spec.Steps {
 		if s.Skip != "" {
 			fmt.Fprintf(out, "  %s  %s\n", clean(s.Group, p.Redact), clean(s.Skip, p.Redact))
@@ -260,6 +262,9 @@ func (p Plan) Print(out io.Writer, c trybox.Choice, groups []Group, install, rem
 		counts[g.Status]++
 	}
 	for _, heading := range []string{"Worked", "Failed", "Not tried"} {
+		if counts[strings.ToLower(heading)] == 0 {
+			continue
+		}
 		fmt.Fprintln(out, heading)
 		for _, g := range groups {
 			if g.Status == strings.ToLower(heading) {

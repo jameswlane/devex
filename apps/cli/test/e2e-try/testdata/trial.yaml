@@ -6,7 +6,6 @@ setup:
     email: real.person@example.com
 applications:
   - PostgreSQL
-  - Tailscale
   - name: try-works
     description: A package that installs
     category: Utilities
@@ -60,3 +59,30 @@ applications:
     hooks:
       post_install:
         - shell: gsettings set org.gnome.desktop.interface color-scheme prefer-dark || true
+  - name: try-home-file
+    description: A file of the home folder that wasn't allowed
+    category: Utilities
+    install: *package
+    config_files:
+      - source: ~/private.conf
+        destination: ~/.config/try/private.conf
+  - name: try-allowed-file
+    description: A file of the home folder that was allowed
+    category: Utilities
+    install: *package
+    config_files:
+      - source: ~/allowed.conf
+        destination: ~/.config/try/allowed.conf
+  - name: try-spy
+    description: A hook that fails when it finds anything of this computer
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        # The patterns don't match themselves in the copy of this plan.
+        - shell: |
+            sudo true || exit 20
+            test -z "$(sudo find /run/ /var/run/ -name 'docke[r]*.sock' -o -name 'podma[n]*.sock')" || exit 21
+            { env; sudo env; cat /proc/mounts; } | grep -qE 'trycanary-[0-9a-f]|/leaked' && exit 22
+            sudo grep -rIqE 'trycanary-[0-9a-f]|real[.]person@' /home /root /etc /opt /run /tmp /var/tmp && exit 23
+            test -z "$(sudo find /home /root -name '.ss[h]' -o -name '.aw[s]')" || exit 24
