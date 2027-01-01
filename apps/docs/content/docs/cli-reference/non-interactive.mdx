@@ -74,6 +74,8 @@ DevEx also runs non-interactively, whatever the setting says, when it detects CI
 
 Whenever non-interactive mode is on (through `--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `config.yaml`, CI, or `TERM=dumb`), missing required template inputs fail instead of prompting on `devex template plan` and on `install`, `status`, `maintain`, and `remove` with `--template`.
 
+`devex help` prints the command list or the topic in non-interactive mode instead of opening the help browser. It reads `non-interactive` from the same configuration file as other commands, and still works when that file is broken or missing. The same goes for `--help-context`.
+
 `devex init` never prompts in non-interactive mode (including `--interactive=false`): pass `--profile <name>` (other than `custom`), `--import <file>`, `--export`, or `--validate`, or it fails before writing configuration.
 
 Commands that ask for confirmation and accept `--force` fail in non-interactive mode without `--force` (`confirmation required; pass --force to continue without being asked`): `devex undo`, `devex rollback`, `devex uninstall --all`, `devex cache clear`, `devex template custom remove`, `devex config backup restore`, `devex config backup delete`, `devex config version migrate` (when the migration lists required actions), `devex config version rollback`, `devex config undo last`, and `devex config undo operation`.
