@@ -232,7 +232,7 @@ Checks for:
   • Unknown install methods (a method must be declared by a plugin manifest,
     or be the built-in plugin or script; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
-  • Conflicts between applications that one host could install
+  • Conflicts among selected applications and warnings for coexisting definitions
   • File permissions and accessibility
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
@@ -742,9 +742,6 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 // applications list in the CLI config file, if any. settings hold the catalog
 // but are not loaded: the names in the list are looked up in both.
 func checkApplicationsList(ctx context.Context, settings config.CrossPlatformSettings, result *agentapi.ValidationResult) error {
-	if !viper.IsSet("applications") {
-		return nil
-	}
 	loaded, err := config.LoadCrossPlatformSettingsContext(ctx, settings.HomeDir)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -759,11 +756,11 @@ func checkApplicationsList(ctx context.Context, settings config.CrossPlatformSet
 	loaded.HomeDir = settings.HomeDir
 	loaded.PluginSchemas = settings.PluginSchemas
 	loaded.Catalog = settings.Catalog
-	_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+	err = agentapi.CheckConfiguredSelection(ctx, loaded)
 	var unknown *agentapi.Error
 	if errors.As(err, &unknown) && unknown.Category == "invalid_request" && config.RefreshCatalog(ctx, loaded) == nil {
 		// Only the registry may know the name: look again as an install does.
-		_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+		err = agentapi.CheckConfiguredSelection(ctx, loaded)
 	}
 	return agentapi.AddApplicationsError(ctx, result, err)
 }

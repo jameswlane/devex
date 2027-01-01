@@ -71,6 +71,12 @@ The install command automates the installation of your development environment w
   • Post-installation configuration and shell setup
   • Theme application and desktop environment setup
 
+If applications conflict, choose which to keep or switch to a compatible
+channel. For a shared destination, Enter keeps the last copy. Confirm to
+back up the YAML configuration and save conflict_choices and channels.
+Without prompts, unresolved application conflicts stop installation and
+shared files use the last copy with a warning. --dry-run saves nothing.
+
 Exit code 3 means all attempted installs succeeded and some remain.
 Follow the printed commands for apps waiting for Docker on macOS or Windows
 or requiring another Windows terminal.
@@ -349,6 +355,9 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 		RefuseChannelSwitch: refuseChannelSwitch,
 	}
 	selection, proceed, err := selectInstallProviders(ctx, cmd, settings, dryRun, provider, request)
+	if dryRun && err != nil {
+		showConflictPreview(ctx, out, settings, request, selection)
+	}
 	if err != nil || !proceed {
 		return err
 	}
@@ -358,6 +367,9 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
 	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
+		for _, c := range agentapi.DetectConflicts(selection.Apps, repo) {
+			fmt.Fprintf(out, "In a terminal, install asks which copy to use for %s.\n", terminalText(c.File))
+		}
 	}
 	return err
 }

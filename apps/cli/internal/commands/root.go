@@ -494,6 +494,9 @@ func validateViperConfiguration() error {
 			logLevel, strings.Join(validLogLevels, ", "))
 	}
 
+	if _, err := channels.ConflictChoices(viper.GetViper()); err != nil {
+		return err
+	}
 	stack, err := channels.StackFromViper()
 	if err != nil {
 		return fmt.Errorf("invalid stack config: %w", err)

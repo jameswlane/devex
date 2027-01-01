@@ -383,7 +383,7 @@ are skipped. Without a terminal, --yes is required.`,
 			}
 			// Plan every addition, with dependencies, before the preview so
 			// --dry-run shows and validates exactly what --yes writes.
-			plans, err := planDetectAdditions(cmd.Context(), settings, pending)
+			plans, err := planDetectAdditions(cmd.Context(), stderr, settings, pending)
 			if err != nil {
 				return applyFailure(cmd, opts.format, result, err)
 			}
@@ -433,7 +433,7 @@ are skipped. Without a terminal, --yes is required.`,
 // suggestion are dropped from later plans, so each definition is written once.
 // The combined plan is then checked for destination collisions and validated,
 // so a preview that succeeds describes an addition that will succeed.
-func planDetectAdditions(ctx context.Context, settings config.CrossPlatformSettings, names []string) ([][]types.CrossPlatformApp, error) {
+func planDetectAdditions(ctx context.Context, warn io.Writer, settings config.CrossPlatformSettings, names []string) ([][]types.CrossPlatformApp, error) {
 	planned := map[string]bool{}
 	var plans [][]types.CrossPlatformApp
 	var combined []types.CrossPlatformApp
@@ -470,6 +470,25 @@ func planDetectAdditions(ctx context.Context, settings config.CrossPlatformSetti
 		}
 		if err := validatePlan(ctx, settings, configured, combined, false); err != nil {
 			return nil, err
+		}
+	}
+	if len(combined) > 0 {
+		proposed := addition{settings: settings, definitions: combined}
+		candidate, err := proposed.proposedSettings()
+		if err != nil {
+			return nil, err
+		}
+		conflicts, err := proposed.conflicts(ctx, candidate)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range conflicts {
+			if c.File != "" {
+				fmt.Fprintln(warn, terminalText(c.Warning()))
+			} else {
+				refusal := proposed.request.Options(ctx, candidate, proposed.selection, c).Refusal(settings.HomeDir)
+				return nil, fmt.Errorf("remove one application or resolve the selection: %w", refusal)
+			}
 		}
 	}
 	return plans, nil

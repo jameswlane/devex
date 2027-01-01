@@ -35,7 +35,8 @@ The undo system tracks all configuration operations and allows you to safely
 rollback changes. You can undo the last operation or specify a particular
 operation by its ID.
 
-Undoing add, remove or init puts back the files that the command changed. If you
+Undoing add, remove, init or saved installation choices puts back the files
+that the command changed in your DevEx configuration. If you
 have edited one of them since, nothing is undone and your edit is kept. A change
 made with --no-backup, or by a version of DevEx that kept no copy of these
 files, can't be undone.

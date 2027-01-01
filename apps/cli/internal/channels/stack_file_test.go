@@ -31,7 +31,7 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 			{Provider: "snap", Config: types.ProviderConfig([]string{"other-bin"}, nil)},
 		}}}
 	})
-	save := func() error { return channels.SaveChoices(home, path, nil, selected) }
+	save := func() error { return channels.SaveChoices(home, path, nil, selected, channels.ChoiceUpdate{}) }
 	read := func() string {
 		b, err := fs.ReadFile(os.DirFS(home), filename)
 		Expect(err).NotTo(HaveOccurred())
@@ -98,10 +98,10 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 	}, Entry("none in use", "", true), Entry("yaml", "a.yaml", true), Entry("yml", "a.YML", true), Entry("json", "a.json", false), Entry("toml", "a.toml", false))
 	It("writes the stack and the channels in one step or not at all", func() {
 		stack := channels.Stack{Default: []string{"snap"}}
-		Expect(channels.SaveChoices(home, path, &stack, selected)).To(Succeed())
+		Expect(channels.SaveChoices(home, path, &stack, selected, channels.ChoiceUpdate{})).To(Succeed())
 		Expect(read()).To(MatchYAML("stack: {default: [snap]}\nchannels: {Text Search: snap}"))
 		Expect(os.WriteFile(path, []byte("channels: broken\n"), 0o600)).To(Succeed())
-		Expect(channels.SaveChoices(home, path, &stack, selected)).NotTo(Succeed())
+		Expect(channels.SaveChoices(home, path, &stack, selected, channels.ChoiceUpdate{})).NotTo(Succeed())
 		Expect(read()).To(Equal("channels: broken\n"))
 	})
 	DescribeTable("refuses invalid input without replacing it", func(input string) {
@@ -159,6 +159,7 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 			return nil
 		}))
 		Expect(save()).To(Succeed())
-		Expect(owners).To(Equal([][2]int{{1000, 1001}}))
+		// The backup copy and the new file.
+		Expect(owners).To(Equal([][2]int{{1000, 1001}, {1000, 1001}}))
 	})
 })

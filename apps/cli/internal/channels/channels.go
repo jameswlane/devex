@@ -188,10 +188,14 @@ func (p Preferences) WithoutExplicitChannel() Preferences {
 // Startup validation rejects a malformed stack, so a parse error here leaves
 // the stack empty.
 func PreferencesFromViper() Preferences {
+	return preferences(viper.GetViper())
+}
+
+func preferences(v *viper.Viper) Preferences {
 	prefs := Preferences{
-		Channel: strings.TrimSpace(viper.GetString("channel")),
+		Channel: strings.TrimSpace(v.GetString("channel")),
 	}
-	if raw := viper.GetStringMapString("channels"); len(raw) > 0 {
+	if raw := v.GetStringMapString("channels"); len(raw) > 0 {
 		prefs.AppChannels = make(map[string]string, len(raw))
 		for k, v := range raw {
 			key := normalizeAppKey(k)
@@ -201,7 +205,7 @@ func PreferencesFromViper() Preferences {
 			}
 		}
 	}
-	if stack, err := StackFromViper(); err == nil {
+	if stack, err := ParseStack(v.Get("stack")); err == nil {
 		prefs.Stack = stack
 	}
 	return prefs

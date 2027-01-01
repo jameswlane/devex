@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/devcontainer"
@@ -169,7 +170,7 @@ func devcontainerApps(ctx context.Context, settings config.CrossPlatformSettings
 				apps = append(apps, chosen)
 			}
 		}
-		return apps, nil
+		return containerSelection(apps, image)
 	}
 	known, err := devcontainerCatalog(ctx, settings, image)
 	if err != nil {
@@ -184,7 +185,32 @@ func devcontainerApps(ctx context.Context, settings config.CrossPlatformSettings
 	if len(defaults) == 0 {
 		return nil, errors.New("no default applications are configured; name them with --apps")
 	}
-	return defaults, nil
+	return containerSelection(defaults, image)
+}
+
+func containerSelection(apps []types.CrossPlatformApp, image string) ([]types.CrossPlatformApp, error) {
+	choices, err := channels.ConflictChoices(viper.GetViper())
+	if err != nil {
+		return nil, err
+	}
+	selected, _, err := agentapi.ResolveApps(apps, choices, agentapi.WithoutOmitted(apps))
+	if err != nil {
+		return nil, err
+	}
+	checked := slices.Clone(selected)
+	for i, app := range checked {
+		opts := slices.Clone(containerOptions(app, image))
+		for j := range opts {
+			opts[j].Platforms = nil
+		}
+		checked[i].Install = opts
+	}
+	for _, c := range agentapi.DetectConflicts(checked, nil) {
+		if c.File == "" {
+			return nil, fmt.Errorf("%s: choose one application with --apps or conflict_choices", c.Title())
+		}
+	}
+	return selected, nil
 }
 
 // devcontainerCatalog returns the catalog with the definitions from the
