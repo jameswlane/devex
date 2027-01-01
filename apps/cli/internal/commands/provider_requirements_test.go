@@ -338,6 +338,29 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Expect(out.String()).To(ContainSubstring("Would uninstall Docker"))
 		})
 
+		DescribeTable("keeps a shared runtime while another application uses it",
+			func(tool, user string) {
+				if tool != "Node.js" { // tracked by BeforeEach
+					Expect(repo.AddApp(tool)).To(Succeed())
+				}
+				Expect(run(true, "--app", tool)).To(Succeed(), out.String())
+
+				Expect(repo.AddApp(user)).To(Succeed())
+				Expect(run(true, "--app", tool)).To(HaveOccurred())
+				Expect(out.String()).To(ContainSubstring(tool + " is still used to install " + user))
+				Expect(out.String()).NotTo(ContainSubstring("Would uninstall " + tool))
+
+				Expect(run(true, "--app", tool, "--force")).To(Succeed(), out.String())
+				Expect(out.String()).To(ContainSubstring("Would uninstall " + tool))
+
+				Expect(run(true, "--apps", tool+","+user)).To(Succeed(), out.String())
+				text := out.String()
+				Expect(strings.Index(text, "Would uninstall "+user)).To(BeNumerically("<", strings.Index(text, "Would uninstall "+tool)), text)
+			},
+			Entry("uv", "uv", "Mistral Vibe"),
+			Entry("Node.js", "Node.js", "Vercel CLI"),
+		)
+
 		It("keeps Docker when the container that used it fails to uninstall in the same run", func() {
 			installer := &containerFailingInstaller{}
 			DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return installer }))

@@ -490,12 +490,21 @@ These tools ship opt-in (`default: false`) under `applications/development/`. In
 | Tool | Linux | macOS | Windows | Notes |
 | --- | --- | --- | --- | --- |
 | 7zip | `apt 7zip` (`p7zip-full` on Debian 12 and Ubuntu 22.04), `dnf 7zip` (from EPEL on Enterprise Linux), `7zip` on Arch, openSUSE, Gentoo, Solus, Void and Alpine | `brew sevenzip` | `winget 7zip.7zip` | The command is `7z`; it is `7zz` on macOS and NixOS, and not on `PATH` on Windows |
+| act | Release archive in `/usr/local/bin` on Debian, Ubuntu, Fedora and RHEL (official), `pacman act` (official) | `brew act` (official) | `winget nektos.act` (official) | Installs Docker first. Unsupported where DevEx can't install Docker. Uninstall keeps Docker |
 | action-validator | `mise action-validator` (official) | `mise action-validator` (official) | Unsupported | The project has no Windows release |
 | actionlint | `mise actionlint` (official) | `brew actionlint` (official) | `winget rhysd.actionlint` (official) | |
+| Biome | `mise biome`; `pacman biome` on Arch | `brew biome` (official) | `winget BiomeJS.Biome` (official) | A project should still pin its own version |
+| CodeRabbit CLI | `https://cli.coderabbit.ai/install.sh` (official) | `brew --cask coderabbit` (official) | `https://cli.coderabbit.ai/install.ps1` (official) | The Linux script needs `cmp`, `git`, `openssl` and `unzip`. Linux needs glibc, Windows needs amd64. Sign in with `coderabbit auth login` |
 | golangci-lint | `mise golangci-lint` | `brew golangci-lint` (official) | `mise golangci-lint` | `mise` installs the release binary that the project recommends |
 | hadolint | `mise hadolint` | `brew hadolint` (official) | `winget hadolint.hadolint` (official) | |
+| Lefthook | `apt lefthook` from Lefthook's repository (official); `mise lefthook` on other distributions | `brew lefthook` (official) | `winget evilmartians.lefthook` (official) | |
 | ShellCheck | `apt shellcheck`, `dnf ShellCheck` (from EPEL on Enterprise Linux), `zypper ShellCheck`, `shellcheck` on other distributions | `brew shellcheck` (official) | `winget koalaman.shellcheck` (official) | Official on the distributions that the project lists, so not on Alpine and Void |
+| Starship | `starship` from the distribution (official); the release archive on Debian 12, Ubuntu before 25.04 and Amazon Linux (official); COPR `atim/starship` on Fedora and Enterprise Linux (official) | `brew starship` (official) | `winget Starship.Starship` (official) | Adds the line for bash, zsh or fish to the startup file. In PowerShell, add it yourself |
+| Syncthing | `apt syncthing` from Syncthing's repository (official); `syncthing` on Fedora, Enterprise Linux 10, Arch and openSUSE | `brew --cask syncthing-app` (official) | `winget Syncthing.Syncthing` | On Linux it runs as the user service `syncthing.service`, so it needs a user systemd. On Windows, start it yourself |
+| Task | `apt task` from Task's repository (official); `mise task` on other distributions | `brew go-task` (official) | `winget Task.Task` (official) | Conflicts with Taskwarrior on Debian and Ubuntu, which also has the command `task` |
 | tree | `tree` from the distribution | `brew tree` | Unsupported | Windows has its own `tree` command |
+| uv | `mise uv` | `mise uv` | `mise uv` | One copy, shared with the Python applications. Uninstall keeps it while one of them is installed |
+| Vercel CLI | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | Sign in with `vercel login`. Uninstall keeps Node.js |
 | yamlfmt | `mise yamlfmt` (`pacman` alt) | `mise yamlfmt` (`brew` alt) | `mise yamlfmt` | |
 | yamllint | `yamllint` from the distribution (from EPEL on Enterprise Linux); `mise uv@latest pipx:yamllint` on openSUSE and Amazon Linux | `brew yamllint` (official) | `mise uv@latest pipx:yamllint` (official) | Uninstall keeps `uv`, which other applications share |
 

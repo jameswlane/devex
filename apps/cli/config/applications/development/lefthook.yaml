@@ -1,0 +1,60 @@
+# Upstream: https://lefthook.dev/installation/
+name: Lefthook
+description: Fast Git hooks manager for any type of project
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: lefthook
+install:
+  # Lefthook's own apt repository, which its setup script (setup.deb.sh) adds.
+  - provider: apt
+    platforms: [ubuntu]
+    official: true
+    apt:
+      packages: [lefthook]
+      sources:
+        - name: lefthook
+          uri: https://dl.cloudsmith.io/public/evilmartians/lefthook/deb/ubuntu
+          suites: ["{codename}"]
+          components: [main]
+          key_url: https://dl.cloudsmith.io/public/evilmartians/lefthook/gpg.A05F5DDE3A0BB1D2.key
+          key_fingerprint: 58AF7FF67C2CC5F5284BF321A05F5DDE3A0BB1D2
+      options:
+        uninstall_command: lefthook
+  - provider: apt
+    platforms: [debian]
+    official: true
+    apt:
+      packages: [lefthook]
+      sources:
+        - name: lefthook
+          uri: https://dl.cloudsmith.io/public/evilmartians/lefthook/deb/debian
+          suites: ["{codename}"]
+          components: [main]
+          key_url: https://dl.cloudsmith.io/public/evilmartians/lefthook/gpg.A05F5DDE3A0BB1D2.key
+          key_fingerprint: 58AF7FF67C2CC5F5284BF321A05F5DDE3A0BB1D2
+      options:
+        uninstall_command: lefthook
+  # Lefthook lists mise, but the community maintains it. On Fedora it replaces
+  # Lefthook's rpm repository, which only a setup script adds.
+  - provider: mise
+    platforms: [linux]
+    mise:
+      tools:
+        - tool: lefthook
+          version: latest
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [lefthook]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [evilmartians.lefthook]
+      options:
+        uninstall_command: evilmartians.lefthook

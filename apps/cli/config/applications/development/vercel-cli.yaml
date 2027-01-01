@@ -1,0 +1,35 @@
+# Upstream: https://vercel.com/docs/cli
+name: Vercel CLI
+description: Deploy and manage Vercel projects from the terminal
+category: Development Tools
+role: js-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Sign in with 'vercel login'."
+verify:
+  binary: vercel
+install:
+  # Vercel documents a standalone install script and the npm package. mise installs
+  # the npm package without a global npm prefix.
+  # Node 24, not node@lts: mise's lts is Node 26, whose Linux binaries need
+  # libatomic.so.1, which fresh Debian/Ubuntu images lack (#703).
+  - provider: mise
+    platforms: [linux, macos, windows]
+    official: true
+    mise:
+      tools:
+        - tool: node
+          version: '24'
+          keep_on_uninstall: true
+        - tool: vercel
+          backend: npm
+          version: latest
+  - provider: npm
+    platforms: [linux, macos, windows]
+    npm:
+      package: vercel
+  - provider: pnpm
+    platforms: [linux, macos, windows]
+    pnpm:
+      package: vercel

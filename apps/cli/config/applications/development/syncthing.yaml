@@ -1,0 +1,94 @@
+# Upstream: https://syncthing.net/downloads/
+name: Syncthing
+description: Continuous file synchronization between your computers
+category: Utilities
+role: system-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Open http://127.0.0.1:8384 to add devices and folders."
+verify:
+  binary: syncthing
+install:
+  # Every Linux package below ships the user unit syncthing.service, which DevEx enables
+  # and starts. Without a user systemd, such as in a container, the install fails.
+  # Uninstall keeps the configuration and the synchronized folders.
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    hooks:
+      post_install:
+        - systemd_user:
+            unit: syncthing.service
+    apt:
+      packages: [syncthing]
+      sources:
+        - name: syncthing
+          uri: https://apt.syncthing.net/
+          suites: [syncthing]
+          components: [stable-v2]
+          key_url: https://syncthing.net/release-key.gpg
+          key_fingerprint: FBA2E162F2F44657B38F0309E5665F9BD5970C47
+      options:
+        uninstall_command: syncthing
+  # Syncthing has packages of its own only for Debian and Ubuntu.
+  - provider: dnf
+    platforms: [fedora@>=43]
+    hooks:
+      post_install:
+        - systemd_user:
+            unit: syncthing.service
+    dnf:
+      packages: [syncthing]
+      options:
+        uninstall_command: syncthing
+  # Enterprise Linux 10 has the package in EPEL; 9 has none.
+  - id: dnf-el
+    provider: dnf
+    platforms: [centos@>=10, rocky@>=10, almalinux@>=10]
+    hooks:
+      pre_install:
+        - scope: system
+          shell: dnf install -y epel-release
+      post_install:
+        - systemd_user:
+            unit: syncthing.service
+    dnf:
+      packages: [syncthing]
+      options:
+        uninstall_command: syncthing
+  - provider: pacman
+    platforms: [arch, manjaro]
+    hooks:
+      post_install:
+        - systemd_user:
+            unit: syncthing.service
+    pacman:
+      packages: [syncthing]
+      options:
+        uninstall_command: syncthing
+  - provider: zypper
+    platforms: [opensuse, opensuse-tumbleweed, opensuse-leap, suse]
+    hooks:
+      post_install:
+        - systemd_user:
+            unit: syncthing.service
+    zypper:
+      packages: [syncthing]
+      options:
+        uninstall_command: syncthing
+  # The project's own macOS app. It starts Syncthing at login by itself.
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [syncthing-app]
+      cask: true
+  # Only the program. Start it yourself, or see
+  # https://docs.syncthing.net/users/autostart.html#windows.
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Syncthing.Syncthing]
+      options:
+        uninstall_command: Syncthing.Syncthing

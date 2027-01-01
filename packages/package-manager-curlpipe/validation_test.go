@@ -190,6 +190,7 @@ var _ = Describe("Curlpipe Validation", func() {
 				"raw.githubusercontent.com",
 				"mise.run",
 				"claude.ai",
+				"cli.coderabbit.ai",
 				"opencode.ai",
 				"code.kimi.com",
 				"chatgpt.com",
