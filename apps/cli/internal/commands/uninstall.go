@@ -1751,7 +1751,31 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 			kept = append(kept, app)
 		}
 	}
-	return append(kept, last...), tools, held
+	return append(kept, usersFirst(last)...), tools, held
+}
+
+// usersFirst orders tools so that one that uses another comes before it:
+// Node.js, which installs through mise, before mise.
+func usersFirst(tools []types.AppConfig) []types.AppConfig {
+	ordered := make([]types.AppConfig, 0, len(tools))
+	placed := make([]bool, len(tools))
+	var place func(i int)
+	place = func(i int) {
+		if placed[i] {
+			return
+		}
+		placed[i] = true
+		for j, other := range tools {
+			if usesTool(other, tools[i]) {
+				place(j)
+			}
+		}
+		ordered = append(ordered, tools[i])
+	}
+	for i := range tools {
+		place(i)
+	}
+	return ordered
 }
 
 func providerToolHeld(tool string, users []string) error {

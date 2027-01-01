@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -360,6 +361,19 @@ var _ = Describe("Provider requirements (#862)", func() {
 			Entry("uv", "uv", "Mistral Vibe"),
 			Entry("Node.js", "Node.js", "Vercel CLI"),
 		)
+
+		It("removes a runtime's users, the runtime and its provider in that order", func() {
+			Expect(repo.AddApp("Vercel CLI")).To(Succeed())
+			// The catalog has no uninstall command for mise, so its own removal fails.
+			Expect(run(true, "--apps", "mise,Node.js,Vercel CLI")).To(MatchError(ContainSubstring("manual removal required for [mise]")))
+			text := out.String()
+			order := make([]int, 0, 3)
+			for _, line := range []string{"Would uninstall Vercel CLI", "Would uninstall Node.js", "Would not remove mise"} {
+				order = append(order, strings.Index(text, line))
+			}
+			Expect(order).To(HaveEach(BeNumerically(">=", 0)), text)
+			Expect(slices.IsSorted(order)).To(BeTrue(), text)
+		})
 
 		It("keeps Docker when the container that used it fails to uninstall in the same run", func() {
 			installer := &containerFailingInstaller{}

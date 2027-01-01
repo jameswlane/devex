@@ -28,6 +28,7 @@ install:
           suites: [syncthing]
           components: [stable-v2]
           key_url: https://syncthing.net/release-key.gpg
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
           key_fingerprint: FBA2E162F2F44657B38F0309E5665F9BD5970C47
       options:
         uninstall_command: syncthing

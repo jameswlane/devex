@@ -23,6 +23,7 @@ install:
           suites: ["{codename}"]
           components: [main]
           key_url: https://dl.cloudsmith.io/public/task/task/gpg.046FD1186CA342F0.key
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
           key_fingerprint: D19803B9E1AA18999752F1CA046FD1186CA342F0
       options:
         uninstall_command: task
@@ -39,6 +40,7 @@ install:
           suites: ["{codename}"]
           components: [main]
           key_url: https://dl.cloudsmith.io/public/task/task/gpg.046FD1186CA342F0.key
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
           key_fingerprint: D19803B9E1AA18999752F1CA046FD1186CA342F0
       options:
         uninstall_command: task
