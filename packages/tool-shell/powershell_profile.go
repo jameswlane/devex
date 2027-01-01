@@ -425,7 +425,7 @@ func backupPowerShellEditions(editions []powershell.Edition, backupPath, backups
 			continue
 		}
 		editionDir := filepath.Join(backupPath, psEditionBackupDir(ed))
-		if mkErr := os.MkdirAll(editionDir, 0o750); mkErr != nil {
+		if mkErr := os.MkdirAll(editionDir, 0o700); mkErr != nil {
 			skipped = append(skipped, ed.Profile)
 			continue
 		}

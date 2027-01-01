@@ -8,10 +8,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -278,5 +281,38 @@ $ErrorActionPreference = 'Stop'
 		stateEntries, err := os.ReadDir(tmpState)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stateEntries).To(BeEmpty(), "dry run must not create state files")
+	})
+})
+
+var _ = Describe("PowerShell profile backup", func() {
+	It("fails and names a profile that another program keeps locked", func(ctx SpecContext) {
+		root := GinkgoT().TempDir()
+		testhost.SetHome(GinkgoT(), root)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", filepath.Join(root, "data"))
+		core, desktop := filepath.Join(root, "core.ps1"), filepath.Join(root, "desktop.ps1")
+		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+			return []powershell.Edition{{Name: "PowerShell 7", Core: true, Profile: core}, {Name: "Windows PowerShell 5.1", Profile: desktop}}, nil
+		}))
+		backup := func() (sdk.Response, error) {
+			return sdktest.RunProvider(ctx, NewShellPlugin(), sdktest.NewRequest("backup").Settings(map[string]any{"shell": psShellName}).Build())
+		}
+		Expect(os.WriteFile(core, []byte("# core"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(desktop, []byte("# desktop"), 0o600)).To(Succeed())
+		name, err := syscall.UTF16PtrFromString(desktop)
+		Expect(err).NotTo(HaveOccurred())
+		lock, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, 0, 0)
+		Expect(err).NotTo(HaveOccurred())
+
+		resp, err := backup()
+		Expect(syscall.CloseHandle(lock)).To(Succeed())
+		Expect(err).To(MatchError(And(ContainSubstring("is incomplete"), ContainSubstring(desktop))))
+		Expect(resp.Results).NotTo(BeEmpty())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[0].Changes).To(HaveLen(1), "the other profile is still copied")
+
+		Expect(os.Remove(desktop)).To(Succeed())
+		resp, err = backup()
+		Expect(err).NotTo(HaveOccurred(), "a profile that doesn't exist needs no copy")
+		Expect(resp.Results[0].Changes).To(HaveLen(1))
 	})
 })

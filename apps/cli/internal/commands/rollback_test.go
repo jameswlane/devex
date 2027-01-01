@@ -375,9 +375,12 @@ var _ = Describe("Uninstall backup round trip", func() {
 	It("restores only the PowerShell entries backed up from each edition", func() {
 		DeferCleanup(shellrc.PinWindowsForTesting(true))
 		one, two := filepath.Join(home, "Core", shellrc.ProfileName), filepath.Join(home, "Desktop", shellrc.ProfileName)
-		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
-			return []powershell.Edition{{Core: true, Profile: one}, {Profile: two}}, nil
-		}))
+		host := func(blocked string) func() {
+			return powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+				return []powershell.Edition{{Core: true, Profile: one}, {Name: "Desktop", Profile: two, Blocked: blocked}}, nil
+			})
+		}
+		DeferCleanup(host(""))
 		const line = "$env:DEMO = 'power'"
 		hook := types.InstallCommand{ShellInit: map[string]string{shellrc.PowerShell: line}, Alias: map[string]string{"ll": "Get-ChildItem"}}
 		app.Hooks.PostInstall = []types.InstallCommand{hook}
@@ -394,6 +397,11 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(run(true, false)).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring(one), ContainSubstring(two)))
 		Expect(savedContent(two)).NotTo(ContainSubstring(line))
+		unblock := host("Restricted")
+		out.Reset()
+		Expect(run(true, false)).To(MatchError(ContainSubstring("Restricted")), "the restore itself would fail")
+		Expect(out.String()).To(And(ContainSubstring("Cannot restore: Desktop"), ContainSubstring(one)))
+		unblock()
 		viper.Set("dry-run", false)
 		Expect(run(true, false)).To(Succeed())
 		Expect(savedContent(one)).To(Equal(first))

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 )
@@ -48,7 +49,7 @@ func psAliasName(line string) string {
 	return ""
 }
 
-// Key preserves significant spaces and literal paths in PowerShell aliases.
+// Key preserves literal paths, and the spaces inside quotes.
 func (d Dialect) Key(line string) string {
 	if !d.ps {
 		return Key(line)
@@ -57,7 +58,48 @@ func (d Dialect) Key(line string) string {
 	if psAliasName(line) != "" || strings.HasPrefix(line, guardPrefix) {
 		return line
 	}
-	return strings.Join(strings.Fields(line), " ")
+	return squeeze(line)
+}
+
+// squeeze joins spaces that carry no meaning, which are those outside quotes.
+func squeeze(line string) string {
+	var out strings.Builder
+	var quote rune
+	var space, escaped bool
+	for _, r := range line {
+		if quote == 0 && !escaped && unicode.IsSpace(r) {
+			space = true
+			continue
+		}
+		if space {
+			out.WriteByte(' ')
+			space = false
+		}
+		out.WriteRune(r)
+		kind := quoteKind(r)
+		switch {
+		case escaped:
+			escaped = false
+		case r == '`' && quote != '\'':
+			escaped = true
+		case quote == 0:
+			quote = kind
+		case quote == kind:
+			quote = 0
+		}
+	}
+	return out.String()
+}
+
+// quoteKind returns the plain form of a quote; PowerShell accepts curly ones too.
+func quoteKind(r rune) rune {
+	switch {
+	case strings.ContainsRune("'‘’‚‛", r):
+		return '\''
+	case strings.ContainsRune("\"“”„", r):
+		return '"'
+	}
+	return 0
 }
 
 func setting(line string) string {

@@ -23,9 +23,9 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
-	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
@@ -94,13 +94,8 @@ func ShellRCPaths(ctx context.Context, home string, profiles bool) ([]string, er
 		filepath.Join(home, ".config", "fish", "config.fish"),
 	}
 	if profiles {
-		editions, err := powershell.Editions(ctx)
-		if err != nil {
-			return paths, err
-		}
-		for _, e := range editions {
-			paths = append(paths, e.Profile)
-		}
+		found, err := shellrc.Profiles(ctx, home)
+		return append(paths, found...), err
 	}
 	return paths, nil
 }

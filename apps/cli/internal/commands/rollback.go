@@ -536,8 +536,9 @@ func restoreHook(ctx context.Context, name string, hook types.InstallCommand, dr
 			fmt.Fprintf(out, "  Would restore %s to %s\n", terminalText(action.Entry), terminalText(action.File))
 		}
 	}
+	var failures []error
 	for _, failure := range plan.Failures {
-		fmt.Fprintf(out, "  Restore would fail: %s\n", terminalText(failure))
+		failures = append(failures, errors.New(failure))
 	}
-	return nil
+	return errors.Join(failures...)
 }

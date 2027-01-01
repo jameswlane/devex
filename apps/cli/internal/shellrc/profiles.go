@@ -2,6 +2,7 @@ package shellrc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,6 +79,20 @@ func removalProfiles(ctx context.Context, home string, remove Actions) ([]string
 	}) {
 		return nil, nil
 	}
+	return profiles(ctx, recorded)
+}
+
+// Profiles returns every profile that may hold DevEx lines: the current ones,
+// then those that DevEx wrote before PowerShell's profile folder moved.
+// With an error, it returns the profiles it could confirm.
+func Profiles(ctx context.Context, home string) ([]string, error) {
+	var recorded []string
+	_, loadErr := records.Load(home, records.Dir(home, profileKind), PowerShell, &recorded)
+	paths, err := profiles(ctx, recorded)
+	return paths, errors.Join(loadErr, err)
+}
+
+func profiles(ctx context.Context, recorded []string) ([]string, error) {
 	editions, err := installedEditions(ctx)
 	if err != nil {
 		return nil, err
@@ -92,7 +107,7 @@ func removalProfiles(ctx context.Context, home string, remove Actions) ([]string
 		}
 		ok, err := oldProfile(path)
 		if err != nil {
-			return nil, err
+			return paths, err
 		}
 		if ok {
 			paths = append(paths, path)

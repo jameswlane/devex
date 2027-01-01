@@ -67,6 +67,33 @@ var _ = Describe("PowerShell startup lines", func() {
 		Expect(rc.RemoveEntries(path, []string{two}, nil, false)).To(BeEmpty())
 		Expect(rc.RemoveEntries(path, []string{one}, nil, false)).To(Equal([]string{one}))
 	})
+	It("ignores spacing outside quotes only", func() {
+		for one, two := range map[string]string{
+			"$env:A  =\t'x y'":             "$env:A = 'x y'",
+			"Use-Tool   -Name \"a`\"  b\"": "Use-Tool -Name \"a`\"  b\"",
+			"Use-Tool ’it''s’   -All":      "Use-Tool ’it''s’ -All",
+		} {
+			Expect(dialect.Key(one)).To(Equal(dialect.Key(two)))
+		}
+		for one, two := range map[string]string{
+			"$env:A = 'x  y'":              "$env:A = 'x y'",
+			"$env:A = \"it's  on\"":        "$env:A = \"it's on\"",
+			"$env:A = \"a`\"  b\"":         "$env:A = \"a`\" b\"",
+			"$env:A = “x  y”":              "$env:A = “x y”",
+			"Use-Tool 'C:\\a`'  -All '  '": "Use-Tool 'C:\\a`' -All ' '",
+		} {
+			Expect(dialect.Key(one)).NotTo(Equal(dialect.Key(two)))
+		}
+	})
+	It("updates and removes an entry whose quoted spaces changed", func() {
+		path := filepath.Join(GinkgoT().TempDir(), profileName)
+		const wide, narrow = "$env:A = 'x  y'", "$env:A = 'x y'"
+		Expect(rc.Apply(path, []string{wide})).To(BeTrue())
+		Expect(rc.RemoveEntries(path, []string{narrow}, nil, false)).To(BeEmpty())
+		Expect(rc.Apply(path, []string{narrow})).To(BeTrue())
+		Expect(rc.Merge(path, []string{"$env:A   = 'x y'"})).To(BeFalse())
+		Expect(rc.RemoveEntries(path, []string{"$env:A  = 'x y'"}, nil, false)).To(Equal([]string{narrow}))
+	})
 	It("rejects uncallable names without excluding command-like names", func() {
 		for _, name := range strings.Fields("1 1kb 0x1f 1e3 5d .5 1,2 @at begin process end data filter trap throw try class enum using from define var dynamicparam clean workflow parallel sequence configuration do exit return switch x;echo") {
 			_, err := rc.PowerShellAlias(name, "echo hello")
