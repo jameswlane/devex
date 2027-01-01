@@ -408,30 +408,40 @@ func (f *FlatpakInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandCon
 		return nil, fmt.Errorf("failed to check installed applications: %w", err)
 	}
 	// A failure in one installation does not keep the other from updating.
-	var failures []error
+	failures := map[installation]error{}
 	for _, target := range targets {
 		updateArgs := append([]string{"update", string(target), "-y"}, apps[target]...)
 		if err := target.change(ctx, unattendedFlatpakArgs(cc, updateArgs)...); err != nil {
-			failures = append(failures, err)
+			failures[target] = err
 		}
 	}
-	if err := errors.Join(failures...); err != nil {
-		return nil, fmt.Errorf("failed to update applications: %w", err)
+	var failed error
+	if len(failures) > 0 {
+		failed = fmt.Errorf("failed to update applications: %w", errors.Join(failures[systemInstallation], failures[userInstallation]))
+	} else {
+		f.logger.Success("Applications and runtimes updated successfully")
 	}
-
-	f.logger.Success("Applications and runtimes updated successfully")
 	if len(items) == 0 {
+		if failed != nil {
+			return nil, failed
+		}
 		return []sdk.Result{{Item: "flatpak", Status: sdk.StatusUpgraded}}, nil
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		results = append(results, sdk.Result{
+		result := sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusUpgraded,
 			Changes: appChanges(item.effectivePackages(), "upgraded"),
-		})
+		}
+		for target, err := range failures {
+			if slices.ContainsFunc(item.effectivePackages(), func(app string) bool { return slices.Contains(apps[target], app) }) {
+				result = sdk.Result{Item: result.Item, Status: sdk.StatusFailed, Error: err.Error()}
+			}
+		}
+		results = append(results, result)
 	}
-	return results, nil
+	return results, failed
 }
 
 // upgradeTargets returns the installations an upgrade changes and the requested

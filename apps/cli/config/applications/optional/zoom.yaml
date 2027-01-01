@@ -1,0 +1,36 @@
+# Upstream: https://support.zoom.com/hc/en/article?id=zm_kb&sysparm_article=KB0063458
+name: Zoom
+description: Video meetings, chat and phone
+category: Optional Apps
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+setup_hint: "Open Zoom to join a meeting. Hosting one needs a Zoom account."
+install:
+  # Zoom has no apt repository and publishes no checksum file or signature, so
+  # DevEx does not check this download beyond HTTPS. The address always serves
+  # the latest release: devex upgrade downloads it again and installs it only
+  # when it changed.
+  - provider: deb
+    platforms: [debian/amd64, ubuntu/amd64]
+    official: true
+    deb:
+      packages: [zoom]
+      url: https://zoom.us/client/latest/zoom_amd64.deb
+  # Zoom names neither Homebrew nor winget on its pages. Both download the
+  # installer from Zoom's own server and check it against a pinned SHA-256.
+  - provider: brew
+    platforms: [macos]
+    self_updating: true
+    brew:
+      packages: [zoom]
+      cask: true
+  # Machine-only installer. DevEx fails without an elevated terminal.
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Zoom.Zoom]
+      options:
+        flags: [--scope=machine]
+        uninstall_command: Zoom.Zoom
