@@ -155,6 +155,17 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 		Expect(reports["sshd"].Before.Running).To(BeTrue())
 	})
 
+	It("reports sshd when Windows removes OpenSSH Server at the next restart", func() {
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: featureStubs + "$null = Add-WindowsCapability -Name '" + sshServer + "'; Set-Service sshd Automatic; Start-Service sshd\n" +
+			"function Remove-WindowsCapability([switch]$Online, $Name) { $script:capabilities[$Name] = 'UninstallPending'; [pscustomobject]@{ RestartNeeded = $true } }"}
+		reports := applyItems(featureItem{Kind: kindCapability, Name: sshServer, State: stateOff})
+		Expect(reports[sshServer].Restart).To(BeTrue())
+		Expect(reports["sshd"].Side).To(BeTrue())
+		Expect(reports["sshd"].Leaves).To(BeTrue())
+		Expect(reports["sshd"].Before.Start).To(Equal(serviceAuto))
+		Expect(reports["sshd"].Before.Running).To(BeTrue())
+	})
+
 	It("tells the services of an item from others that change at the same time", func() {
 		others := "$script:others = @([pscustomobject]@{ Name = 'Needed'; StartMode = 'Manual'; State = 'Stopped' }; [pscustomobject]@{ Name = 'Updater'; StartMode = 'Auto'; State = 'Running'; PathName = 'C:\\Program Files\\Updater\\u.exe' })"
 		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: featureStubs + others}

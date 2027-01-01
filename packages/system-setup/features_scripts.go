@@ -148,6 +148,8 @@ foreach ($item in $items) {
 	Send $report
 }
 $off = [bool]($items | Where-Object { $_.state -eq 'off' })
+# Windows removes a running OpenSSH Server at the next restart, and sshd with it.
+$sshLeaves = [bool]($items | Where-Object { $_.kind -eq 'capability' -and $_.name -like 'OpenSSH.Server~*' -and $_.state -eq 'off' -and $restart['capability/' + $_.name] })
 $needed = @{} # services that Windows starts for a listed one
 function Add-Needed($name) {
 	foreach ($service in @((Get-Service -Name $name).ServicesDependedOn)) {
@@ -164,6 +166,8 @@ foreach ($key in @($before.Keys)) {
 		# The services of a signed-in user end in a number and come and go by themselves.
 		if (-not $after.ContainsKey($key)) {
 			if ($off -and $own[$key] -and $name -notmatch '_[0-9a-f]+$') { Send @{ kind = $kind; name = $name; side = $true; missing = $true; before = $before[$key] } }
+		} elseif ($sshLeaves -and $name -eq 'sshd') {
+			Send @{ kind = $kind; name = $name; side = $true; leaves = $true; before = $before[$key]; after = $after[$key] }
 		} elseif ($needed[$key] -and $before[$key].running -ne $after[$key].running) {
 			Send @{ kind = $kind; name = $name; side = $true; before = $before[$key]; after = $after[$key] }
 		}

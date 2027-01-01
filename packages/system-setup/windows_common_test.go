@@ -4,11 +4,21 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+var _ = Describe("The check for WSL", func() {
+	It("reads the UTF-16 output of wsl.exe", func() {
+		output := "Default Version: 2\r\n"
+		Expect(reportsWSL(output)).To(BeTrue())
+		Expect(reportsWSL(strings.Join(strings.Split(output, ""), "\x00") + "\x00")).To(BeTrue())
+		Expect(reportsWSL("U\x00s\x00a\x00g\x00e\x00")).To(BeFalse())
+	})
+})
 
 var _ = Describe("Windows records", func() {
 	It("replaces the record instead of writing through a link", func() {

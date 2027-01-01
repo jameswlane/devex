@@ -386,8 +386,10 @@ features:
   listed service is reported, but not recorded, so `--restore` does not stop
   it.
 - Turning an item off also removes its services (for example `sshd` with
-  `OpenSSH.Server`). DevEx records how those services were set, and `--restore`
-  sets them again after turning the item back on.
+  `OpenSSH.Server`). DevEx records how `sshd` was set, and any other service
+  that goes away during the run. `--restore` sets them again after turning the
+  item back on. Other services that Windows only removes after a restart are not
+  recorded.
 - Enabling `OpenSSH.Server` causes Windows to add the firewall rule
   `OpenSSH-Server-In-TCP` (TCP port 22). If that run added the rule, DevEx
   records it and `--restore` removes it. If DevEx turned `OpenSSH.Server` off

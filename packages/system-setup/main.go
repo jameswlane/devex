@@ -997,7 +997,12 @@ func (p *SystemSetupPlugin) applyWindowsTerminal() error {
 
 func (p *SystemSetupPlugin) checkWSL() bool {
 	output, err := sdk.RunCommand("wsl", "--status")
-	return err == nil && strings.Contains(output, "Default Version:")
+	return err == nil && reportsWSL(output)
+}
+
+// reportsWSL reads the output of wsl.exe, which is UTF-16 when it is not a console.
+func reportsWSL(output string) bool {
+	return strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Default Version:")
 }
 
 func (p *SystemSetupPlugin) applyWSL() error {

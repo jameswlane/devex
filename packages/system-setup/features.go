@@ -584,7 +584,7 @@ func (p featuresPlan) printNotes() {
 		fmt.Println("\nWindows can also switch features and capabilities that belong to a listed one. DevEx reports and records those too.")
 	}
 	if off {
-		fmt.Println("\nTurning an item off also removes its services. DevEx records how they were set, so --restore can set them again.")
+		fmt.Println("\nTurning an item off also removes its services. --restore sets the ones again that go away during the run, and sshd.")
 	}
 	if download {
 		fmt.Println("\nWindows downloads capabilities from Windows Update, which can take several minutes.")
@@ -653,8 +653,10 @@ type featureReport struct {
 	// Missing means that Windows doesn't have the item after the run.
 	Missing bool `json:"missing"`
 	// Side means that Windows switched the item along with a listed one.
-	Side  bool   `json:"side"`
-	Error string `json:"error"`
+	Side bool `json:"side"`
+	// Leaves means that Windows removes the service at the next restart.
+	Leaves bool   `json:"leaves"`
+	Error  string `json:"error"`
 	// Unread says why the state after the run is not known.
 	Unread string `json:"unread"`
 }
@@ -733,13 +735,13 @@ func changedFeatures(reports []featureReport, planned []featureItem) []featureIt
 	var changed []featureItem
 	for _, report := range reports {
 		// A service that was started for a listed one runs until the next restart.
-		if report.Side && report.Kind == kindService && !report.Missing {
+		if report.Side && report.Kind == kindService && !report.Missing && !report.Leaves {
 			continue
 		}
 		before, _, known := report.Before.item()
 		after, _, _ := report.After.item()
 		// A change that waits for a restart may not show yet.
-		if known && (before != after || report.Restart) {
+		if known && (before != after || report.Restart || report.Leaves) {
 			changed = append(changed, before)
 		}
 	}
@@ -820,23 +822,31 @@ func (p featuresPlan) outcome(report featureReport, comes bool) sdk.Result {
 		result.Status, result.Error = sdk.StatusFailed, problem
 		return result
 	}
+	from := before.String()
+	if !existed {
+		from = "not there yet"
+	}
 	switch {
+	case report.Leaves:
+		line("⚠", "%s → removed after a restart (restart needed)%s", before, note)
+		result.Status, result.Data = sdk.StatusPlanned, restartData
+		result.Changes = report.change(from, "removed")
 	case report.Missing && existed:
 		line("✓", "%s → removed%s", before, note)
-		result.Status, result.Changes = sdk.StatusRemoved, report.change(before.String(), "removed")
+		result.Status, result.Changes = sdk.StatusRemoved, report.change(from, "removed")
 	case report.Missing:
 		line("⚠", "Windows has no service with this name yet. If it comes with a listed item, it is there after the restart: run the command again then")
 		result.Status, result.Data = sdk.StatusPlanned, restartData
 	case report.waits():
 		line("⚠", "%s after a restart (restart needed)", p.wanted(report, after))
 		result.Status, result.Data = sdk.StatusPlanned, restartData
-		result.Changes = report.change(before.String(), after.String())
+		result.Changes = report.change(from, after.String())
 	case before == after:
 		line("✓", "already %s", after)
 		result.Status = sdk.StatusAlreadyInstalled
 	default:
-		line("✓", "%s → %s%s", before, cmp.Or(after.String(), report.After.State), note)
-		result.Status, result.Changes = sdk.StatusInstalled, report.change(before.String(), after.String())
+		line("✓", "%s → %s%s", from, cmp.Or(after.String(), report.After.State), note)
+		result.Status, result.Changes = sdk.StatusInstalled, report.change(from, after.String())
 		if after.State == stateOff {
 			result.Status = sdk.StatusRemoved
 		}

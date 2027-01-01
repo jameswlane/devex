@@ -132,8 +132,13 @@ func (w *fakeFeatures) apply(input []byte) []any {
 			"missing": after[key] == nil, "restart": w.pending[item.Name],
 		})
 	}
+	leaves := w.pending[sshServer] && slices.ContainsFunc(request.Items, func(item featureItem) bool { return item.isSSH() && item.State == stateOff })
 	for _, key := range slices.Sorted(maps.Keys(before)) {
 		kind, name, _ := strings.Cut(key, "/")
+		if key == "service/sshd" && leaves {
+			lines = append(lines, map[string]any{"kind": kind, "name": name, "side": true, "leaves": true, "before": before[key], "after": after[key]})
+			continue
+		}
 		if kind == kindFirewall && len(request.Rules) == 0 {
 			continue
 		}
@@ -314,6 +319,7 @@ var _ = Describe("Windows optional features", func() {
 		}), "only what differs, and the service after the capability it comes with")
 		Expect(statusOf(response, sshServer)).To(Equal(sdk.StatusInstalled))
 		Expect(statusOf(response, "sshd")).To(Equal(sdk.StatusInstalled))
+		Expect(output).To(ContainSubstring("✓ sshd: not there yet → running, starts with Windows"))
 		Expect(statusOf(response, "SMB1Protocol")).To(Equal(sdk.StatusAlreadyInstalled))
 		_, restart := response.ResultFor("restart")
 		Expect(restart).To(BeFalse())
@@ -387,6 +393,27 @@ var _ = Describe("Windows optional features", func() {
 		response, _, err = windows.run(featuresPath, restore)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statusOf(response, "sshd")).To(Equal(sdk.StatusSkipped))
+	})
+
+	It("records sshd when Windows removes it at the next restart", func() {
+		windows.elevated = true
+		windows.states["capability/"+sshServer] = "Installed"
+		windows.services["sshd"], windows.rule = featureNow{Start: serviceAuto, Running: true}, true
+		windows.pending[sshServer] = true
+		windows.writeConfig("features:\n  capabilities:\n    OpenSSH.Server: false\n")
+		response, output, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("⚠ sshd: running, starts with Windows → removed after a restart (restart needed)"))
+		Expect(statusOf(response, "sshd")).To(Equal(sdk.StatusPlanned))
+		Expect(statusOf(response, "restart")).To(Equal(sdk.StatusPlanned))
+		Expect(windows.record().Items).To(ContainElement(featureItem{Kind: kindService, Name: "sshd", Start: serviceAuto, Running: true}))
+
+		By("restoring it after the restart")
+		windows.pending, windows.restart = map[string]bool{}, false
+		windows.states["capability/"+sshServer], windows.services = "NotPresent", map[string]featureNow{}
+		_, _, err = windows.run(featuresPath, map[string]any{"restore": windows.records(featuresPath)[0]})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.services).To(HaveKeyWithValue("sshd", featureNow{Start: serviceAuto, Running: true}))
 	})
 
 	It("does not open the firewall when it restores OpenSSH Server without its rule", func() {
