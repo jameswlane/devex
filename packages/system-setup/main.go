@@ -122,6 +122,18 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 				},
 			},
 			{
+				Name:        "iterm2",
+				Description: "Manage iTerm2 profiles and color schemes",
+				Usage:       "iterm2 [--apply] [--dry-run] [--config FILE] [--restore BACKUP]",
+				Flags: map[string]string{
+					"apply":   "Apply the iterm2: section of system/macos/config.yaml",
+					"dry-run": "Show the planned profiles without changing them",
+					"config":  "Read the iterm2: section from this YAML file",
+					"restore": "Go back to the DevEx profiles in this backup",
+				},
+			},
+			wallpaperCommand,
+			{
 				Name:        "backup",
 				Description: "Backup system configuration",
 				Usage:       "Create backup of current system configuration",
@@ -147,6 +159,8 @@ func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle("dock", p.handleDock)
 	prov.Handle("spotlight", p.handleSpotlight)
+	prov.Handle("iterm2", p.handleIterm2)
+	prov.Handle("wallpaper", p.handleWallpaper)
 	prov.HandleDescribe(p.handleDescribe)
 	p.provider = prov
 }
@@ -163,6 +177,12 @@ func (p *SystemSetupPlugin) Info() sdk.PluginInfo {
 func (p *SystemSetupPlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emitter *sdk.EventEmitter) ([]sdk.Result, error) {
 	if p.provider == nil {
 		p.initProvider(p.BasePlugin.Info())
+	}
+	// Under sudo, the files these write in the user's home must belong to the user.
+	if req.Command == "iterm2" || req.Command == "wallpaper" {
+		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emitter); handled || err != nil {
+			return results, err
+		}
 	}
 	return p.provider.ExecuteRequest(ctx, req, emitter)
 }
@@ -185,6 +205,10 @@ func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandC
 		return p.describeDock(ctx, cc, items, settings)
 	case "spotlight":
 		return p.describeSpotlight(ctx, cc, items, settings)
+	case "iterm2":
+		return p.describeIterm2(ctx, items, settings)
+	case "wallpaper":
+		return p.describeWallpaper(ctx, items, settings)
 	case "configure", "apply":
 		desc := sdk.Description{
 			SchemaVersion: sdk.DescriptionSchemaVersion,

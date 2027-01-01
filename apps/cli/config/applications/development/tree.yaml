@@ -1,0 +1,71 @@
+# Upstream: https://oldmanprogrammer.net/source.php?dir=projects/tree
+name: tree
+description: Lists the contents of directories as a tree
+category: Utilities
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: tree
+install:
+  # Upstream publishes only source code, so no option is marked official.
+  # Windows has a `tree` command of its own.
+  - provider: apt
+    platforms: [debian, ubuntu]
+    apt:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: dnf
+    platforms: [fedora, centos, rhel]
+    dnf:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: pacman
+    platforms: [arch, manjaro]
+    pacman:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: zypper
+    platforms: [opensuse, opensuse-tumbleweed, opensuse-leap, suse]
+    zypper:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: emerge
+    platforms: [gentoo]
+    emerge:
+      packages: [app-text/tree]
+      options:
+        uninstall_command: app-text/tree
+  - provider: eopkg
+    platforms: [solus]
+    eopkg:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: xbps
+    platforms: [void]
+    xbps:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: apk
+    platforms: [alpine]
+    apk:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: nixpkgs
+    platforms: [nixos]
+    nixpkgs:
+      packages: [tree]
+      options:
+        uninstall_command: tree
+  - provider: brew
+    platforms: [macos]
+    brew:
+      packages: [tree]
