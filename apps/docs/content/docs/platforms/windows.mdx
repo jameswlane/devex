@@ -613,6 +613,10 @@ Docker Desktop's uninstaller also deletes its images, containers and volumes.
 When DevEx finds such data, `devex uninstall --app Docker` stops and names the
 folder. Back up what you need, then add `--remove-docker-data`.
 
+For the same reason, DevEx never removes Docker Desktop to switch its channel on
+Windows. `devex install` stops and keeps the installed copy. To keep it for good,
+set `Docker: <its channel>` under `channels:`. To switch, uninstall it first.
+
 DevEx never accepts Docker's terms and never opens Docker Desktop. After
 installation, open Docker Desktop once and accept its terms if asked
 (`Open Docker Desktop and accept its terms if asked.`). If you install container
