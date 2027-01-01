@@ -54,18 +54,20 @@ describe("CI Result job", () => {
 					}),
 				},
 			});
-			assert.match(run.stdout, new RegExp(`second: ${result}`));
+			assert.ok(run.stdout.includes(`second: ${result}`), run.stdout);
 			assert.equal(run.status === 0, passes, run.stderr);
 		});
 	}
 });
 
-it("pins every action to a full commit", () => {
-	// The repository setting rejects a run that uses an action by tag or branch.
+it("pins every action to a full commit and names its version", () => {
+	// The repository setting rejects a run that uses an action by tag or branch. Dependabot keeps the
+	// version comment up to date.
+	const pinned = /@[0-9a-f]{40} +# v\d+\.\d+\.\d+$/;
 	const unpinned = fs.readdirSync(workflows).flatMap((name) =>
-		[...read(name).matchAll(/^\s*(?:- )?uses: (\S+)/gm)]
-			.map((match) => match[1])
-			.filter((use) => !use.startsWith("./") && !/@[0-9a-f]{40}$/.test(use))
+		[...read(name).matchAll(/^\s*(?:- )?uses: (.+)$/gm)]
+			.map((match) => match[1].trim())
+			.filter((use) => !use.startsWith("./") && !pinned.test(use))
 			.map((use) => `${name}: ${use}`),
 	);
 	assert.deepEqual(unpinned, []);
