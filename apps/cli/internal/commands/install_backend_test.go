@@ -66,6 +66,7 @@ var _ = Describe("Docker backend question (#1740)", func() {
 			GinkgoT().Setenv(key, "")
 		}
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64")) // Docker VMM is not for Arm
 		DeferCleanup(channels.SetWindowsForTesting(false, false))
 		viper.SetConfigFile(filepath.Join(home, filename))
 		configure(original)

@@ -73,6 +73,7 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		testhelper.SetProfileEnv(GinkgoT(), home)
 		GinkgoT().Setenv("PATH", home)
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64")) // Docker VMM is not for Arm
 		DeferCleanup(channels.SetWindowsForTesting(false, false))
 		DeferCleanup(tui.SetDesktopStateForTesting(dockerdesktop.NotInstalled))
 		oldCheck, oldBackends, oldSplit := installedAppsCheck, dockerBackends, splitsByTerminal
