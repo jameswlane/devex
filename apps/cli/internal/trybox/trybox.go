@@ -6,9 +6,10 @@ package trybox
 
 import (
 	"context"
-	"errors"
 	"io"
 	"io/fs"
+	"strings"
+	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 )
@@ -53,7 +54,7 @@ type Choice struct {
 // ImageFor returns the image for a Linux computer, or an error that lists the
 // supported systems. It never guesses the closest release.
 func ImageFor(computer platform.DetectionResult) (Choice, error) {
-	return Choice{}, errNotBuilt
+	return imageFor(computer)
 }
 
 // File is a file to copy into the container.
@@ -83,47 +84,87 @@ type Options struct {
 }
 
 // Engine is Docker or Podman on this computer.
-type Engine struct{}
+type Engine struct {
+	kind     engineKind
+	binary   string
+	cliName  string
+	endpoint string
+	deps     engineDeps
+}
 
 // FindEngine returns a usable local Docker or Podman. It never installs or
 // starts one, never uses sudo, and refuses an engine on another machine.
-func FindEngine(ctx context.Context) (*Engine, error) { return nil, errNotBuilt }
+func FindEngine(ctx context.Context) (*Engine, error) {
+	return findEngine(ctx, defaultDeps())
+}
 
 // Name is "Docker" or "Podman".
-func (e *Engine) Name() string { return "" }
+func (e *Engine) Name() string {
+	if e == nil {
+		return ""
+	}
+	return string(e.kind)
+}
 
 // RemoveLeftovers removes this user's containers of runs that are no longer
 // active, and returns how many.
-func (e *Engine) RemoveLeftovers(ctx context.Context) (int, error) { return 0, errNotBuilt }
+func (e *Engine) RemoveLeftovers(ctx context.Context) (int, error) {
+	return e.removeLeftovers(ctx)
+}
 
 // RemoveImageCommand is the command that removes a downloaded image.
-func (e *Engine) RemoveImageCommand(image Image) string { return "" }
+func (e *Engine) RemoveImageCommand(image Image) string {
+	cli := e.cliName
+	if cli == "" {
+		cli = strings.ToLower(string(e.kind))
+	}
+	return cli + " rmi " + image.Ref
+}
 
 // Start downloads the image if needed, starts the container, checks that it is
 // isolated, prepares User and the packages, and copies the files in. On an
 // error nothing is left behind.
-func (e *Engine) Start(ctx context.Context, opts Options) (*Box, error) { return nil, errNotBuilt }
+func (e *Engine) Start(ctx context.Context, opts Options) (*Box, error) {
+	return e.startBox(ctx, opts)
+}
 
 // Box is a running container.
-type Box struct{}
+type Box struct {
+	engine       *Engine
+	name         string
+	runID        string
+	keep         bool
+	cfg          *engineConfig
+	releaseLock  func()
+	closeBaseCtx context.Context
+
+	mainProc runningProcess
+	stdin    io.WriteCloser
+	waitDone chan struct{}
+
+	mu     sync.Mutex
+	closed bool
+}
 
 // Run runs a command as User and returns its exit code. The error is for a
 // command that could not be run or was cancelled.
 func (b *Box) Run(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
-	return 0, errNotBuilt
+	return b.runCommand(ctx, args, stdout, stderr)
 }
 
 // Read returns a file of the container, up to limit bytes.
 func (b *Box) Read(ctx context.Context, path string, limit int64) ([]byte, error) {
-	return nil, errNotBuilt
+	return b.readFile(ctx, path, limit)
 }
 
 // Close removes the container and its volumes. It has its own time limit, so it
 // works after ctx of the other calls was cancelled. Its error names the command
 // that removes the container. With Options.Keep it leaves the container.
-func (b *Box) Close() error { return errNotBuilt }
+func (b *Box) Close() error {
+	return b.closeInternal(b.closeBaseCtx, true)
+}
 
 // KeptHelp says how to open and remove a container that was kept.
-func (b *Box) KeptHelp() string { return "" }
-
-var errNotBuilt = errors.New("not built yet")
+func (b *Box) KeptHelp() string {
+	return b.keptHelp()
+}
