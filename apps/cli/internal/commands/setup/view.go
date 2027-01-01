@@ -184,7 +184,11 @@ func (m *SetupModel) render() string {
 	case StepShell:
 		s = titleStyle.Render("🐚 Select Your Shell")
 		s += "\n\n"
-		s += subtitleStyle.Render("Choose your preferred shell (zsh is recommended):")
+		prompt := "Choose your preferred shell (zsh is recommended):"
+		if m.system.detectedPlatform.OS == "windows" {
+			prompt = "Choose the shell to configure:"
+		}
+		s += subtitleStyle.Render(prompt)
 		s += "\n\n"
 
 		currentShell := DetectCurrentShell()

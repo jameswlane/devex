@@ -77,6 +77,10 @@ func (p Preview) runProfiles(ctx context.Context, home string, entries []Action,
 	if err != nil {
 		return p, false, err
 	}
+	// A directory on the PATH because of one edition's profile is missing in the other.
+	for i, action := range entries {
+		entries[i].fromProfile = action.Dir != "" && slices.ContainsFunc(editions, func(e powershell.Edition) bool { return profileHasPath(e.Profile, action) })
+	}
 	var changed bool
 	var failures []error
 	for _, edition := range editions {
@@ -161,9 +165,27 @@ func hasPath(shell, home, content string, action Action) bool {
 	if managed.ForPath(ProfileName).HasPath(content, dir) {
 		return true
 	}
+	if action.fromProfile {
+		return false
+	}
 	expanded := expandHome(strings.ReplaceAll(dir, "\\", "/"), home)
 	normalize := func(value string) string { return strings.TrimRight(strings.ReplaceAll(value, "\\", "/"), "/") }
 	return slices.ContainsFunc(strings.Split(os.Getenv("PATH"), ";"), func(part string) bool {
 		return strings.EqualFold(normalize(strings.Trim(part, "\"")), normalize(expanded))
 	})
+}
+
+// profileHasPath asks the SDK, which also decodes UTF-16 profiles. Installing
+// reports a profile that can't be read.
+func profileHasPath(path string, action Action) bool {
+	_, entries, err := managed.Read(path)
+	if err != nil {
+		return false
+	}
+	profile := managed.ForPath(ProfileName)
+	if slices.ContainsFunc(entries, func(entry string) bool { return profile.Key(entry) == profile.Key(action.Entry) }) {
+		return true
+	}
+	content, err := os.ReadFile(path)
+	return err == nil && profile.HasPath(string(content), action.Dir)
 }

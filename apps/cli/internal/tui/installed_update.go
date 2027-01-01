@@ -288,13 +288,14 @@ func (c *installedChange) addStage(ctx context.Context, preview *HookPreview, ho
 		}
 		steps := preview.shellActions(ctx, addition)
 		// A blocked edition must not stop the other edition's update.
+		blocked := c.describeStage(stage, steps)
 		if !dry && slices.ContainsFunc(steps, func(step HookStep) bool { return !step.Unchanged && step.Error == "" }) {
 			if err := utils.ApplyShellActions(ctx, c.Name, addition); err != nil {
 				return err
 			}
 		}
-		if err := c.describeStage(stage, steps); err != nil {
-			return err
+		if blocked != nil {
+			return blocked
 		}
 		if len(steps) > 0 {
 			c.startupChanged = true

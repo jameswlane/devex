@@ -64,6 +64,8 @@ type Action struct {
 	Alias string `json:"alias,omitempty"`
 	// Present means the shell already has it, so nothing is written.
 	Present bool `json:"present,omitempty"`
+	// fromProfile is set when a PowerShell profile already adds Dir.
+	fromProfile bool
 }
 
 // Preview lists what ApplyHook would write and any editions it cannot configure.

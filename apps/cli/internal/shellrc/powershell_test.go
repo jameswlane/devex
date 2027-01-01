@@ -206,6 +206,20 @@ var _ = Describe("PowerShell hooks", func() {
 		Expect(rc.ApplyHook(ctx, path)).To(BeFalse())
 		Expect(os.ReadDir(home)).To(BeEmpty())
 	})
+	It("adds a directory to the edition that lacks it when the other one's profile put it on the PATH", func(ctx SpecContext) {
+		path := types.InstallCommand{Path: []string{"~/tools/bin"}}
+		editions[1].Blocked = "Restricted"
+		Expect(rc.InstallHook(ctx, "demo", path)).To(MatchError(ContainSubstring("Restricted")))
+		editions[1].Blocked = ""
+		GinkgoT().Setenv("PATH", filepath.Join(home, "tools", "bin"))
+		plan, err := rc.PreviewHook(ctx, path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Actions).To(HaveExactElements(HaveField("Present", true), HaveField("Present", false)))
+		Expect(rc.InstallHook(ctx, "demo", path)).To(Succeed())
+		_, second, err := managed.Read(editions[1].Profile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).To(Equal([]string{plan.Actions[1].Entry}))
+	})
 	It("removes a retired line and hands over a shared one", func(ctx SpecContext) {
 		hook.Alias = map[string]string{"ll": "Get-ChildItem"}
 		Expect(rc.InstallHook(ctx, "demo", hook)).To(Succeed())

@@ -332,7 +332,9 @@ var _ = Describe("Uninstall backup round trip", func() {
 		plan := update(&tui.HookPreview{})
 		Expect(strings.Join(plan.Lines, "\n")).To(And(ContainSubstring("would fail: Desktop"), ContainSubstring(one)))
 		Expect(one).NotTo(BeAnExistingFile())
-		Expect(update(nil).Err).To(MatchError(ContainSubstring("Restricted")))
+		partial := update(nil)
+		Expect(partial.Err).To(MatchError(ContainSubstring("Restricted")))
+		Expect(strings.Join(partial.Lines, "\n")).To(ContainSubstring(one))
 		Expect(savedContent(one)).To(ContainSubstring(line))
 		Expect(two).NotTo(BeAnExistingFile())
 		blocked = ""
