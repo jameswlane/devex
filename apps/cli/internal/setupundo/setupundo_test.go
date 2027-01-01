@@ -47,6 +47,7 @@ var _ = Describe("Setup undo", func() {
 
 	BeforeEach(func() {
 		home = GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
 		ctx = context.Background()
 		runner = &fakeRunner{outputs: map[string]string{}, errs: map[string]error{}}
 	})
