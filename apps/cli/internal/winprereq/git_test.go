@@ -210,16 +210,18 @@ var _ = Describe("Git for Windows", func() {
 		Entry("administrator rights declined", uint32(0x800704C7), "administrator rights was declined"),
 		Entry("no installer", uint32(0x8A150010), "couldn't install"),
 	)
+})
 
-	It("finds the Git of this PC through the registry", func(ctx SpecContext) {
-		if runtime.GOOS != "windows" {
-			Skip("only Windows has a registry")
-		}
-		status := winprereq.NewGit().Check(ctx)
-		if status.Path == "" && os.Getenv("GITHUB_ACTIONS") == "" {
-			Skip("this PC has no Git")
-		}
-		Expect(filepath.IsAbs(status.Path)).To(BeTrue())
-		Expect(exec.LookPath("git")).Error().NotTo(HaveOccurred())
-	})
+// The recorder lets only its own fakes run, so this spec does without it.
+var _ = It("finds and runs the real Git of a Windows PC through the registry", func(ctx SpecContext) {
+	if runtime.GOOS != "windows" {
+		Skip("only Windows has a registry")
+	}
+	GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+	status := winprereq.NewGit().Check(ctx)
+	if status.Path == "" && os.Getenv("GITHUB_ACTIONS") == "" {
+		Skip("this PC has no Git: " + status.Reason)
+	}
+	Expect(filepath.IsAbs(status.Path)).To(BeTrue(), "%+v", status)
+	Expect(exec.LookPath("git")).Error().NotTo(HaveOccurred())
 })
