@@ -126,7 +126,7 @@ DevEx uses package-manager plugins based on your platform and channel preference
 
 - **Linux**: apt (stable), dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
 - **macOS**: brew, mas (Mac App Store), macports, nixpkgs, nixflake
-- **Windows**: winget
+- **Windows**: winget, chocolatey
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
 ## Troubleshooting Installation

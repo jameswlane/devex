@@ -185,14 +185,14 @@ var _ = Describe("Shared semantic validation", func() {
 	It("rejects a provider no plugin manifest declares, naming it", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{
 			Name:    "terminal",
-			Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"terminal"}}}},
+			Install: []types.InstallOption{{Provider: "undeclaredpm", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"terminal"}}}},
 		}}
 		result, err := config.ValidateConfig(context.Background(), settings, true)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(result.Valid).To(BeFalse())
 		Expect(result.Diagnostics).To(ContainElement(And(
 			HaveField("Category", config.CategoryInstallMethodUnknown),
-			HaveField("Message", ContainSubstring(`unknown provider "chocolatey"`)),
+			HaveField("Message", ContainSubstring(`unknown provider "undeclaredpm"`)),
 		)))
 	})
 

@@ -383,6 +383,8 @@ importers:
 
   packages/package-manager-brew: {}
 
+  packages/package-manager-chocolatey: {}
+
   packages/package-manager-curlpipe: {}
 
   packages/package-manager-deb: {}

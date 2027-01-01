@@ -35,9 +35,10 @@ and root CLI help together when support changes.
 | macOS | Mac App Store (mas) | experimental | [Implementation and smoke procedure](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas) |
 | macOS | MacPorts | experimental | [Implementation and smoke procedure](https://github.com/jameswlane/devex/tree/main/packages/package-manager-macports) |
 | Windows native | winget | experimental | [Implementation and smoke test](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget) |
+| Windows native | Chocolatey | experimental | [Implementation and smoke test](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey) |
 | Language / tool methods | mise, npm, pnpm, pip, Docker, curlpipe | experimental | [Plugin implementations](https://github.com/jameswlane/devex/tree/main/packages); availability depends on the host and selected method |
 
-Managers without a DevEx plugin — such as Chocolatey and Scoop — are not
+Managers without a DevEx plugin, such as Scoop, are not
 supported. A provider is known only when a plugin declaring it is in the
 CLI's registry index or installed locally; otherwise a catalog entry naming it
 is reported as an unknown provider. Provider checks are skipped when the CLI

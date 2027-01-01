@@ -33,6 +33,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
                     │ Package Mgr:    │
                     │ • apt, dnf      │
                     │ • brew, winget  │
+                    │ • chocolatey    │
                     │                 │
                     │ Desktop:        │
                     │ • gnome, kde    │
@@ -46,7 +47,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
 
 Handle installation and management of software packages.
 
-**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-winget`
+**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-winget`, `package-manager-chocolatey`
 
 **Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus optional standard commands such as `add-repository` or `item-from-operand`, and manager-specific commands such as `search` or `update`)
 

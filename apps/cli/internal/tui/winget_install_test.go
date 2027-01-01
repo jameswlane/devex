@@ -77,7 +77,7 @@ var _ = Describe("Interactive winget install", func() {
 	})
 
 	It("rejects a package manager that has no plugin instead of running its package name (#813)", func() {
-		for _, method := range []string{"scoop", "chocolatey"} {
+		for _, method := range []string{"scoop", "undeclaredpm"} {
 			Expect(install(types.InstallOption{Provider: method, Config: map[string]any{"packages": []string{"lazydocker"}}})).To(MatchError(ContainSubstring("unknown provider \"" + method + "\"")))
 		}
 		Expect(requests).To(BeEmpty())
