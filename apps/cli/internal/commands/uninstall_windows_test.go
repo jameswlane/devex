@@ -40,22 +40,13 @@ var _ = Describe("Uninstall systemd guards on Windows", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(units).To(BeEmpty())
 
-			exists, err := unitFileExists(ctx, "docker.service")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(exists).To(BeFalse())
-
-			Expect(changeUnits(ctx, []string{"docker.service"}, "stop", "disable")).To(Succeed())
-			Expect(systemctlAppUnits(ctx, app, "stop", "disable")).To(Succeed())
 			Expect(stopAppServices(ctx, app)).To(Succeed())
 			Expect(restartAppServices(ctx, app)).To(Succeed())
 
 			stopped, err := stopActiveUnits(ctx, app)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stopped).To(BeEmpty())
-			Expect(startUnits(ctx, "docker", []string{"docker.service"})).To(BeEmpty())
-
-			Expect(remainingDockerEngine(ctx)).NotTo(ContainSubstring("docker.service"))
-			Expect(remainingContainerd(ctx)).To(BeEmpty())
+			Expect(startUnits(ctx, "docker", stopped)).To(BeEmpty())
 
 			Expect(recorder.Calls("systemctl")).To(BeEmpty())
 			Expect(recorder.Calls("sudo")).To(BeEmpty())

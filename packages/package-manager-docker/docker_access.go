@@ -56,9 +56,6 @@ func dockerPermissionOutput(stderr, stdout string) string {
 // current context, so an elevated command has to name the socket itself. ok is
 // false for any other endpoint, such as ssh://, which local root can't open.
 func selectedDockerSocket(ctx context.Context) (host string, ok bool) {
-	if runtime.GOOS == "windows" {
-		return "", false
-	}
 	stdout, _, err := execCaptured(ctx, false, "docker", "context", "inspect", "--format", dockerEndpointFormat)
 	host = strings.TrimSpace(stdout)
 	return host, err == nil && strings.HasPrefix(host, "unix://")
@@ -100,9 +97,6 @@ func isSudoUnavailableOrDenied(err error, output string) bool {
 // execCaptured runs a command, optionally through sudo, capturing stdout and
 // stderr separately without printing them to the terminal.
 func execCaptured(ctx context.Context, useSudo bool, name string, args ...string) (stdout, stderr string, err error) {
-	if useSudo && runtime.GOOS == "windows" {
-		return "", "", errors.New("sudo is not supported on Windows")
-	}
 	if useSudo && !sdk.NewPrivilegeResolver().Elevated {
 		sudo, lookErr := exec.LookPath("sudo")
 		if lookErr != nil {
@@ -133,11 +127,6 @@ func execCaptured(ctx context.Context, useSudo bool, name string, args ...string
 // the first install the user can't reach the daemon socket until they log in
 // again. The plugin then uses the same elevation that ensure-installed used.
 func (d *DockerInstaller) dockerNeedsSudo(ctx context.Context) bool {
-	if !d.sudoSupported() {
-		needs := false
-		d.dockerSudo = &needs
-		return false
-	}
 	if d.dockerSudo != nil {
 		return *d.dockerSudo
 	}

@@ -1153,9 +1153,6 @@ func systemctlAppUnits(ctx context.Context, app *types.AppConfig, verbs ...strin
 }
 
 func changeUnits(ctx context.Context, units []string, verbs ...string) error {
-	if runtime.GOOS == "windows" {
-		return nil
-	}
 	var failures []error
 	systemctl := "sudo systemctl"
 	if runningAsRoot() && !checkInPath("sudo") {
@@ -1180,7 +1177,7 @@ var systemdRuntimeDir = "/run/systemd/system"
 // appUnits returns the systemd units app has on this host. The names of its
 // services are alternatives, so a host usually lacks some of them, and others
 // are aliases, which systemctl enable refuses: each unit is returned once,
-// under its own name.
+// under its own name. Windows has none, even with a systemctl on PATH.
 func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
 	if runtime.GOOS == "windows" {
 		return nil, nil
@@ -1219,9 +1216,6 @@ func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
 
 // unitFileExists looks for a unit without a running systemd, as in a container.
 func unitFileExists(ctx context.Context, name string) (bool, error) {
-	if runtime.GOOS == "windows" {
-		return false, nil
-	}
 	output, err := runCommand(ctx, "systemctl list-unit-files --no-legend --no-pager -- "+name)
 	if err == nil {
 		return strings.Contains(output, name), nil
@@ -1445,7 +1439,7 @@ func remainingDockerEngine(ctx context.Context) string {
 	}
 
 	unitRunning := false
-	if _, err := exec.LookPath("systemctl"); runtime.GOOS != "windows" && err == nil {
+	if _, err := exec.LookPath("systemctl"); err == nil {
 		out, err := exec.CommandContext(ctx, "systemctl", "show", "--property=ActiveState,ExecStart", "docker.service", "docker.socket").CombinedOutput()
 		if err != nil {
 			if _, statErr := os.Stat("/run/systemd/system"); statErr == nil {
@@ -1529,9 +1523,6 @@ func listeningDockerSocket() (string, error) {
 func remainingContainerd(ctx context.Context) string {
 	if path, err := exec.LookPath("containerd"); err == nil {
 		return path + " is still installed"
-	}
-	if runtime.GOOS == "windows" {
-		return ""
 	}
 	if exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "containerd.service").Run() == nil {
 		return "containerd.service is still running"

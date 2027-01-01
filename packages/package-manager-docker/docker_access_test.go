@@ -145,14 +145,11 @@ var _ = Describe("Docker socket access", func() {
 			_, err := sdktest.RunProvider(context.Background(), NewDockerPlugin(), installReq())
 			Expect(err).To(Succeed())
 
-			want := []sdktest.Call{
+			Expect(recorder.Calls("docker")).To(Equal([]sdktest.Call{
+				{Args: []string{"info"}},
 				{Args: []string{"container", "inspect", "--format", containerInspectFormat, "devex-postgres"}},
 				{Args: []string{"run", "-d", "--name", "devex-postgres", "postgres:16"}},
-			}
-			if runtime.GOOS != "windows" {
-				want = append([]sdktest.Call{{Args: []string{"info"}}}, want...)
-			}
-			Expect(recorder.Calls("docker")).To(Equal(want))
+			}))
 		})
 	})
 

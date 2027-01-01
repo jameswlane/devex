@@ -31,7 +31,7 @@ var _ = Describe("Desktop plugin metadata supports", func() {
 			{"extensions", regexp.MustCompile(`\.Handle\(\s*"[^"]*extensions?"`)},
 			{"widgets", regexp.MustCompile(`\.Handle\(\s*"[^"]*widgets?"`)},
 			{"tiling", regexp.MustCompile(`\.Handle\(\s*"[^"]*tiling"`)},
-			{"activities", regexp.MustCompile(`\.Handle\(\s*"[^"]*activit(?:y|ies)"`)},
+			{"activities", regexp.MustCompile(`\.Handle\(\s*"[^"]*(?:activity|activities)"`)},
 		}
 
 		var expectedSDKVersion string

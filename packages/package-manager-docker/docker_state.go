@@ -77,7 +77,8 @@ func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (docke
 					Daemon: daemon,
 					Detail: msg,
 				}, nil
-			} else if elevate && !sdk.NewPrivilegeResolver().Elevated {
+			}
+			if elevate && !sdk.NewPrivilegeResolver().Elevated {
 				host, ok := selectedDockerSocket(ctx)
 				if ctx.Err() != nil {
 					return dockerStatus{}, ctx.Err()

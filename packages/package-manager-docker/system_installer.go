@@ -853,9 +853,6 @@ func (d *DockerInstaller) userInDockerGroup(ctx context.Context) bool {
 // addUserToDockerGroup adds the current user to the docker group, creating
 // the group first when the packages did not.
 func (d *DockerInstaller) addUserToDockerGroup(ctx context.Context, changes *sdk.Changes) error {
-	if !d.sudoSupported() {
-		return nil
-	}
 	user, err := currentUser()
 	if err != nil {
 		return err

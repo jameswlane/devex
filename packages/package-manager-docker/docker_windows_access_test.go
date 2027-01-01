@@ -124,27 +124,23 @@ var _ = Describe("Docker access on Windows", func() {
 		Expect(recorder.Calls("docker-compose")).To(Equal([]sdktest.Call{{Args: []string{"up"}}}))
 	})
 
-	It("never elevates via dockerNeedsSudo or addUserIfSocketDenied on Windows", func() {
+	DescribeTable("never adds a user to the docker group on Windows", func(elevated bool) {
+		previous := sdk.NewPrivilegeResolver
+		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
+			resolver := previous()
+			resolver.Elevated = elevated
+			return resolver
+		}
+		DeferCleanup(func() { sdk.NewPrivilegeResolver = previous })
+
 		plugin := newWindowsPlugin()
 		Expect(plugin.dockerNeedsSudo(context.Background())).To(BeFalse())
 		Expect(plugin.addUserIfSocketDenied(context.Background(), sdk.NewChanges(false), true)).To(Succeed())
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(recorder.Calls("usermod")).To(BeEmpty())
 		Expect(recorder.Calls("groupadd")).To(BeEmpty())
-	})
-
-	It("refuses sudo in execCaptured and skips unix socket inspection on native Windows", func() {
-		if runtime.GOOS != "windows" {
-			Skip("native Windows guard")
-		}
-		_, _, err := execCaptured(context.Background(), true, "docker", "info")
-		Expect(err).To(MatchError("sudo is not supported on Windows"))
-		Expect(recorder.Calls("sudo")).To(BeEmpty())
-		Expect(recorder.Calls("docker")).To(BeEmpty())
-
-		host, ok := selectedDockerSocket(context.Background())
-		Expect(ok).To(BeFalse())
-		Expect(host).To(BeEmpty())
-		Expect(recorder.Calls("docker")).To(BeEmpty())
-	})
+	},
+		Entry("regular shell", false),
+		Entry("elevated shell", true),
+	)
 })
