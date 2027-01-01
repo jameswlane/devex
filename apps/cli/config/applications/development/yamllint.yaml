@@ -69,7 +69,8 @@ install:
     brew:
       packages: [yamllint]
   # The install page's other way is `pip install --user yamllint`. mise's pipx
-  # backend installs the same PyPI package into an environment of its own with uv.
+  # backend installs that same PyPI package, in an environment of its own with uv, so
+  # it is marked official like the catalog's other npm and PyPI packages.
   # openSUSE gets it too: its package is named after one Python version, such as
   # python313-yamllint, which changes with the release.
   - provider: mise
