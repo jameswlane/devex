@@ -26,6 +26,27 @@ func desktopOverride(command, backend string) string {
 	return "install --quiet --backend=" + cmp.Or(backend, defaultBackend) + " --no-windows-containers"
 }
 
+// backendDetail says in a plan which backend Docker Desktop gets.
+func backendDetail(verb, id, backend string) string {
+	switch {
+	case !strings.EqualFold(id, desktopID):
+	case verb == "install":
+		return ", with the " + cmp.Or(backend, defaultBackend) + " backend"
+	case verb == "upgrade":
+		return ", which keeps the backend it uses"
+	}
+	return ""
+}
+
+// checkBackend refuses a backend that Docker's installer would replace with WSL
+// 2 without saying so.
+func checkBackend(arch, backend string) error {
+	if arch == "arm64" && backend != "" && backend != defaultBackend {
+		return fmt.Errorf("backend: Docker Desktop has only %s on Windows for Arm, not %s", defaultBackend, backend)
+	}
+	return nil
+}
+
 func changeFlags(command, id, backend string) []string {
 	if command == sdk.CommandUninstall {
 		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity"}
@@ -266,6 +287,11 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	if err != nil {
 		return studioRefusals(items, err), err
 	}
+	if command == sdk.CommandInstall {
+		if err := checkBackend(runtime.GOARCH, req.backend); err != nil {
+			return nil, err
+		}
+	}
 	verb := nativeVerb[command]
 	plans, failed, err := planStudioChanges(ctx, items, command, req.offline)
 	if err != nil {
@@ -278,11 +304,13 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 				results = append(results, plan.preview(item))
 				continue
 			}
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: wingetChanges(item.effectivePackages(), verb),
-			})
+			changes := wingetChanges(item.effectivePackages(), verb)
+			for n, change := range changes {
+				if verb == "install" && strings.EqualFold(change.Name, desktopID) {
+					changes[n].Detail = map[string]any{"backend": cmp.Or(req.backend, defaultBackend)}
+				}
+			}
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusPlanned, Changes: changes})
 		}
 		return results, nil
 	}
@@ -448,6 +476,11 @@ func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 			return sdk.Description{}, err
 		}
 		verb := nativeVerb[targetCommand]
+		if verb == "install" {
+			if err := checkBackend(runtime.GOARCH, req.backend); err != nil {
+				return sdk.Description{}, err
+			}
+		}
 		if hasStudio(items) {
 			return describeStudio(ctx, desc, req, items)
 		}
@@ -456,7 +489,7 @@ func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 				Kind:   sdk.ActionPackage,
 				Target: id,
 				Scope:  req.privilege(),
-				Detail: fmt.Sprintf("winget %s %s", verb, id),
+				Detail: fmt.Sprintf("winget %s %s", verb, id) + backendDetail(verb, id, req.backend),
 			})
 		}
 		return desc, nil

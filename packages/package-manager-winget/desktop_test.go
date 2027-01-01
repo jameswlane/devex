@@ -81,6 +81,26 @@ var _ = Describe("Docker Desktop terms", func() {
 		Expect(calls[0].Args).To(ContainElement("install --quiet --backend=docker-vmm --no-windows-containers"))
 		Expect(calls[1].Args).To(ContainElement("install --quiet --no-windows-containers"))
 	})
+	It("says in the plan which backend it gets", func() {
+		for command, detail := range map[string]string{sdk.CommandInstall: "with the docker-vmm backend", sdk.CommandUpgrade: "keeps the backend it uses"} {
+			req := withBackend(command, "docker-vmm", id)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions[0].Detail).To(HaveSuffix(detail))
+		}
+		req := request(sdk.CommandInstall, true)
+		req.Options.DryRun = true
+		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Changes[0].Detail).To(HaveKeyWithValue("backend", "wsl-2"))
+	})
+	It("refuses a backend that Docker replaces with WSL 2 on Arm", func() {
+		Expect(main.CheckBackend("arm64", "docker-vmm")).To(MatchError(ContainSubstring("only wsl-2 on Windows for Arm")))
+		Expect(main.CheckBackend("arm64", "hyper-v")).NotTo(Succeed())
+		Expect(main.CheckBackend("arm64", "wsl-2")).To(Succeed())
+		Expect(main.CheckBackend("arm64", "")).To(Succeed())
+		Expect(main.CheckBackend("amd64", "docker-vmm")).To(Succeed())
+	})
 	DescribeTable("refuses a backend before it runs winget", func(req sdk.Request, reason string) {
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).To(MatchError(ContainSubstring(reason)))

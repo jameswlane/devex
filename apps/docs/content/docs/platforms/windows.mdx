@@ -236,16 +236,21 @@ is not listed, these commands and `devex status` check each `installed_ids`
 entry at any scope, because another installer chose that copy's scope. Install,
 upgrade, and uninstall still use only the ID in `packages`.
 
-A `winget` section can also set `leave_terms: true` beside `packages`. It is
-valid only for `Docker.DockerDesktop`; any other ID fails with
-`leave_terms: no installer override for <id>`. A winget plugin too old to know
-the field refuses the install instead of accepting Docker's terms. For a new
-`Docker.DockerDesktop` install, the winget plugin passes
-`--override "install --quiet --backend=<backend> --no-windows-containers"`
-(`wsl-2` by default). On upgrade, it leaves out `--backend`
-(`--override "install --quiet --no-windows-containers"`) so Docker Desktop keeps
-the backend it uses. It always leaves out `--accept-license` and
-`--accept-package-agreements`.
+A `winget` section can also set `leave_terms: true` and an optional `backend`
+beside `packages`. Both are valid only for `Docker.DockerDesktop`. For
+`leave_terms: true`, any other ID fails with
+`leave_terms: no installer override for <id>`, and a winget plugin too old to
+know the field refuses the install instead of accepting Docker's terms.
+`backend` chooses how a new Docker Desktop runs Linux containers: `docker-vmm`,
+`wsl-2` (the default), or `hyper-v`. Another value, or `backend` on another
+package, fails before winget runs. For `Docker.DockerDesktop`, the winget
+plugin leaves out `--accept-license` and `--accept-package-agreements`, so
+neither an install nor an upgrade accepts Docker's terms; you accept them in
+Docker Desktop. A new install passes
+`--override "install --quiet --backend=<backend> --no-windows-containers"`. An
+upgrade passes `--override "install --quiet --no-windows-containers"`, without
+a backend, so Docker Desktop keeps the backend it already uses. Images,
+containers, and volumes do not move between backends.
 
 If a winget installed check fails with `0x8A150001`, DevEx makes up to three
 attempts (with 150 ms and 300 ms pauses) within the check's deadline. If the

@@ -40,6 +40,9 @@ func (i FeatureItem) validate() error {
 	if i.WSL == (len(i.Features) > 0) {
 		return fmt.Errorf("%s: set either features or wsl: true", i.id())
 	}
+	if len(i.Features) > maxFeatures {
+		return fmt.Errorf("%s: list at most %d features", i.id(), maxFeatures)
+	}
 	for n, name := range i.Features {
 		if !featureName.MatchString(name) {
 			return fmt.Errorf("%s: %q is not the name of a Windows feature; wildcards are not supported", i.id(), name)

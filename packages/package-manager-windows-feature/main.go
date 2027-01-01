@@ -17,10 +17,6 @@ import (
 
 const pluginName = "package-manager-windows-feature"
 
-// wslRecord is the record that DevEx installed WSL. Every other record is the
-// name of a feature DevEx turned on.
-const wslRecord = "wsl"
-
 var version = "dev" // Set by goreleaser
 
 //go:embed metadata.yaml
@@ -47,7 +43,7 @@ func newPlugin(goos string, windows windowsOS) *featurePlugin {
 		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{Name: sdk.CommandInstall, Description: "Turn on Windows features or install WSL", Usage: "Turn on the listed features that are off, or install WSL without a distribution"},
-			{Name: sdk.CommandUninstall, Description: "Turn off what DevEx turned on", Usage: "Turn off the features that DevEx turned on, or remove the WSL that DevEx installed"},
+			{Name: sdk.CommandUninstall, Description: "Turn off what DevEx turned on", Usage: "Turn off the features that DevEx turned on; WSL stays"},
 			{Name: sdk.CommandIsInstalled, Description: "Check whether Windows features are on or WSL is installed", Usage: "Report installed or not_installed for every item"},
 		},
 	})}
@@ -166,7 +162,11 @@ func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandConte
 	}
 	what := "turn " + word + " " + strings.Join(names, ", ")
 	cc.Progress(item.id(), "Waiting for Windows to "+what, 0)
-	restart, changeErr := p.windows.change(ctx, what, powershell(), switchArguments(on, names)...)
+	code, output, changeErr := p.windows.change(ctx, what, powershell(), switchArguments(on, cc.Options.Offline, names)...)
+	switchedNames, restart, ok := switchResult(code, names)
+	if changeErr == nil && !ok {
+		changeErr = fmt.Errorf("could not %s: %s", what, failure(code, output))
+	}
 	var auth *sdk.AuthorizationError
 	if ctx.Err() != nil || errors.As(changeErr, &auth) {
 		return sdk.Result{}, changeErr
@@ -181,7 +181,9 @@ func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandConte
 		changed = names // Some changes only show after the restart.
 	}
 	if on {
-		record(changed...)
+		// Another program can turn a feature on while the prompt waits, and that
+		// feature isn't DevEx's to turn off. After a failure nobody knows which.
+		record(switchedNames...)
 	} else {
 		forget(changed...)
 	}
@@ -217,6 +219,9 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 	if before.Forbidden {
 		return sdk.Result{}, errForbidden
 	}
+	if cc.Options.Offline {
+		return sdk.Result{}, errors.New("Windows downloads WSL from Microsoft; run this again without --offline") //nolint:staticcheck // Starts with a name.
+	}
 	off := before.named(feature.off)
 	if cc.Options.DryRun {
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: append(wslChange("install", ""), switched(off, "on")...)}, nil
@@ -226,10 +231,14 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 		what += " and turn on " + strings.Join(off, ", ")
 	}
 	cc.Progress(item.id(), "Waiting for Windows to "+what+", without a Linux distribution", 0)
-	restart, err := p.windows.change(ctx, what, wslProgram(), "--install", "--no-distribution")
+	code, output, err := p.windows.change(ctx, what, wslProgram(), "--install", "--no-distribution")
 	if err != nil {
-		var auth *sdk.AuthorizationError
-		if ctx.Err() == nil && !errors.As(err, &auth) && !before.exact {
+		return sdk.Result{}, err
+	}
+	restart := code == exitRestartInitiated || code == exitRestartRequired
+	if code != 0 && !restart {
+		err = fmt.Errorf("could not %s: %s", what, failure(code, output))
+		if !before.exact {
 			err = fmt.Errorf("%w; to see what WSL says, run 'wsl --install --no-distribution' in a terminal opened with Run as administrator", err)
 		}
 		return sdk.Result{}, err
@@ -245,76 +254,28 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 		}
 	}
 	// WSL exits with 0 also when its features wait for a restart.
-	restart = restart || len(turnedOn) > 0 || after.waits()
-	noteRestart(restart)
+	restart = restart || len(turnedOn) > 0
 	if !installed && !restart {
 		return sdk.Result{}, errors.New("wsl.exe reported success, but WSL is not there")
 	}
-	record(wslRecord)
+	restart = restart || after.waits()
+	noteRestart(restart)
 	return withRestart(sdk.Result{Status: sdk.StatusInstalled, Version: version, Changes: append(wslChange("installed", version), switched(turnedOn, "on")...)}, restart), nil
 }
 
+// wslStays is why DevEx never removes WSL.
+const wslStays = "DevEx does not remove WSL, because every account on this PC uses the same one, and the files in a Linux distribution can go away with it. To remove it yourself, run: wsl --uninstall"
+
 func (p *featurePlugin) uninstallWSL(ctx context.Context, cc *sdk.CommandContext, item FeatureItem) (sdk.Result, error) {
-	installed, version, err := p.windows.wsl(ctx)
-	if err != nil {
-		return sdk.Result{}, err
+	installed, _, err := p.windows.wsl(ctx)
+	if !installed || err != nil {
+		return sdk.Result{Status: sdk.StatusNotInstalled}, err
 	}
-	if !installed {
-		if !cc.Options.DryRun {
-			forget(wslRecord)
-		}
-		return sdk.Result{Status: sdk.StatusNotInstalled}, nil
-	}
-	keep, err := p.keepWSL(ctx)
-	if err != nil {
-		return sdk.Result{}, err
-	}
-	if keep != "" {
-		cc.Progress(item.id(), keep, 0)
-		return sdk.Result{Status: sdk.StatusSkipped, Error: keep}, nil
-	}
-	if cc.Options.DryRun {
-		return sdk.Result{Status: sdk.StatusPlanned, Changes: wslChange("remove", version)}, nil
-	}
-	cc.Progress(item.id(), "Waiting for Windows to remove WSL. "+wslFeaturesStay, 0)
-	restart, err := p.windows.change(ctx, "remove WSL", wslProgram(), "--uninstall")
-	if err != nil {
-		return sdk.Result{}, err
-	}
-	noteRestart(restart)
-	if installed, _, err = p.windows.wsl(ctx); err != nil {
-		return sdk.Result{}, err
-	}
-	if installed && !restart {
-		return sdk.Result{}, errors.New("wsl.exe reported success, but WSL is still there")
-	}
-	forget(wslRecord)
-	return withRestart(sdk.Result{Status: sdk.StatusRemoved, Changes: wslChange("removed", version)}, restart), nil
+	cc.Progress(item.id(), wslStays, 0)
+	return sdk.Result{Status: sdk.StatusSkipped, Error: wslStays}, nil
 }
 
 var errForbidden = errors.New("an organization policy turned off WSL on this PC (AllowWSL is 0 in HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\WSL), so DevEx does not install it; ask whoever manages this PC")
-
-const wslFeaturesStay = "The Windows features that WSL uses, such as " + machinePlatform + ", stay on."
-
-// keepWSL says why DevEx leaves WSL alone, or returns "". It refuses to remove
-// a WSL that has distributions, because their files would go away with it.
-func (p *featurePlugin) keepWSL(ctx context.Context) (string, error) {
-	ours, _, err := split([]string{wslRecord})
-	if err != nil {
-		return "", err
-	}
-	if len(ours) == 0 {
-		return "DevEx did not install WSL, so it stays. To remove it yourself, run: wsl --uninstall", nil
-	}
-	names, err := p.windows.distributions(ctx)
-	if err != nil {
-		return "", err
-	}
-	if len(names) > 0 {
-		return "", fmt.Errorf("WSL stays, because removing it takes away these Linux distributions with all their files: %s; remove each one first with: wsl --unregister <name>", strings.Join(names, ", "))
-	}
-	return "", nil
-}
 
 // split separates the features DevEx turned on from the ones that were on
 // before.
@@ -353,7 +314,7 @@ func forget(names ...string) {
 }
 
 func staysOn(names []string) string {
-	return "DevEx did not turn on " + strings.Join(names, ", ") + ", so uninstall leaves it on."
+	return "DevEx has no record that it turned on " + strings.Join(names, ", ") + ", so uninstall leaves it on."
 }
 
 func switched(names []string, state string) []sdk.Change {
@@ -466,18 +427,8 @@ func (p *featurePlugin) describeWSL(ctx context.Context, command string, changes
 		}
 		return nil
 	}
-	if !installed {
-		return nil
+	if installed {
+		changes.Note(wslStays)
 	}
-	keep, err := p.keepWSL(ctx)
-	if err != nil {
-		return err
-	}
-	if keep != "" {
-		changes.Note(keep)
-		return nil
-	}
-	do(sdk.ActionPackage, target, "remove it")
-	changes.Note(wslFeaturesStay)
 	return nil
 }

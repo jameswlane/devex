@@ -7,8 +7,8 @@ install:
   # Microsoft's documented command, `wsl --install`, with --no-distribution: it
   # installs the WSL package and turns on Virtual Machine Platform, and leaves
   # the choice of a distribution to the user. An existing WSL and its
-  # distributions are left alone, and uninstall refuses while a distribution is
-  # there, because its files would go away with it.
+  # distributions are left alone, and uninstall leaves WSL to the user, because
+  # every account on the PC uses the same one.
   # https://learn.microsoft.com/en-us/windows/wsl/install
   # https://learn.microsoft.com/en-us/windows/wsl/basic-commands
   - provider: windows-feature

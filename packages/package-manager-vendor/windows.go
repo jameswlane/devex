@@ -185,7 +185,7 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 	}
 	name, args, ok := splitUninstall(command)
 	if len(item.UninstallArgs) > 0 {
-		args, quiet = item.UninstallArgs, true
+		args, quiet, ok = item.UninstallArgs, true, name != ""
 	}
 	if !ok || !quiet {
 		return false, fmt.Errorf("%s has no uninstall command that runs without a window; remove it in Settings > Apps > Installed apps", item.Product)
@@ -204,29 +204,45 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 // productCode names an application in Windows Installer.
 var productCode = regexp.MustCompile(`^\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}$`)
 
+// uninstallArg is one argument without quotation marks, or all in them.
+var uninstallArg = regexp.MustCompile(`^\s+(?:"([^"]*[^"\\])"|([^"\s]+))(?:\s|$)`)
+
 // splitUninstall splits an uninstall command from the registry. Its program is
-// quoted, or ends at the first .exe.
+// quoted, or ends at the first .exe. ok is false when it can't read the
+// arguments; name is then still the program.
 func splitUninstall(command string) (name string, args []string, ok bool) {
 	command = strings.TrimSpace(command)
 	var rest string
 	if quoted, found := strings.CutPrefix(command, `"`); found {
-		name, rest, ok = strings.Cut(quoted, `"`)
+		if name, rest, ok = strings.Cut(quoted, `"`); !ok {
+			return "", nil, false
+		}
 	} else if end := strings.Index(strings.ToLower(command), ".exe"); end > 0 {
-		name, rest, ok = command[:end+4], command[end+4:], true
+		name, rest = command[:end+4], command[end+4:]
 	}
-	if !ok || name == "" || strings.Contains(rest, `"`) {
+	if name == "" {
 		return "", nil, false
 	}
-	return name, strings.Fields(rest), true
+	for rest = strings.TrimRight(rest, " \t"); rest != ""; {
+		match := uninstallArg.FindStringSubmatch(rest)
+		if match == nil {
+			return name, nil, false
+		}
+		args = append(args, match[1]+match[2])
+		rest = strings.TrimPrefix(rest, strings.TrimRight(match[0], " \t"))
+	}
+	return name, args, true
 }
 
 // elevatedScript starts one program with administrator rights. Windows shows
-// its own prompt, which names the program and who signed it.
+// its own prompt, which names the program and who signed it. Start-Process
+// would turn a declined prompt into an error without its code.
 const elevatedScript = `
-$start = @{ FilePath = $request.name; Verb = 'RunAs'; PassThru = $true }
-if ($request.arguments) { $start.ArgumentList = $request.arguments }
+$start = New-Object Diagnostics.ProcessStartInfo $request.name, ([string]$request.arguments)
+$start.UseShellExecute = $true
+$start.Verb = 'runas'
 try {
-	$process = Start-Process @start
+	$process = [Diagnostics.Process]::Start($start)
 } catch {
 	$cause = $_.Exception
 	while ($cause.InnerException) { $cause = $cause.InnerException }
