@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -336,6 +337,43 @@ var _ = Describe("Provider requirements (#862)", func() {
 		It("removes Docker anyway with --force", func() {
 			Expect(run(true, "--app", "Docker", "--force")).To(Succeed(), out.String())
 			Expect(out.String()).To(ContainSubstring("Would uninstall Docker"))
+		})
+
+		DescribeTable("keeps a shared runtime while another application uses it",
+			func(tool, user string) {
+				if tool != "Node.js" { // tracked by BeforeEach
+					Expect(repo.AddApp(tool)).To(Succeed())
+				}
+				Expect(run(true, "--app", tool)).To(Succeed(), out.String())
+
+				Expect(repo.AddApp(user)).To(Succeed())
+				Expect(run(true, "--app", tool)).To(HaveOccurred())
+				Expect(out.String()).To(ContainSubstring(tool + " is still used to install " + user))
+				Expect(out.String()).NotTo(ContainSubstring("Would uninstall " + tool))
+
+				Expect(run(true, "--app", tool, "--force")).To(Succeed(), out.String())
+				Expect(out.String()).To(ContainSubstring("Would uninstall " + tool))
+
+				Expect(run(true, "--apps", tool+","+user)).To(Succeed(), out.String())
+				text := out.String()
+				Expect(text).To(And(ContainSubstring("Would uninstall "+user), ContainSubstring("Would uninstall "+tool)))
+				Expect(strings.Index(text, "Would uninstall "+user)).To(BeNumerically("<", strings.Index(text, "Would uninstall "+tool)), text)
+			},
+			Entry("uv", "uv", "Mistral Vibe"),
+			Entry("Node.js", "Node.js", "Vercel CLI"),
+		)
+
+		It("removes a runtime's users, the runtime and its provider in that order", func() {
+			Expect(repo.AddApp("Vercel CLI")).To(Succeed())
+			// The catalog has no uninstall command for mise, so its own removal fails.
+			Expect(run(true, "--apps", "mise,Node.js,Vercel CLI")).To(MatchError(ContainSubstring("manual removal required for [mise]")))
+			text := out.String()
+			order := make([]int, 0, 3)
+			for _, line := range []string{"Would uninstall Vercel CLI", "Would uninstall Node.js", "Would not remove mise"} {
+				order = append(order, strings.Index(text, line))
+			}
+			Expect(order).To(HaveEach(BeNumerically(">=", 0)), text)
+			Expect(slices.IsSorted(order)).To(BeTrue(), text)
 		})
 
 		It("keeps Docker when the container that used it fails to uninstall in the same run", func() {

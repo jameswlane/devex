@@ -26,6 +26,7 @@ var trustedDomains = []string{
 	"deno.land",
 	"bun.sh",
 	"claude.ai",
+	"cli.coderabbit.ai",
 	"opencode.ai",
 	"code.kimi.com",
 	"chatgpt.com",

@@ -707,7 +707,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if providerTools[strings.ToLower(app.Name)] && !force {
 			// An application that used this tool may have failed to uninstall,
 			// including a selected one that has no tracking row.
-			users, err := providerToolUsers(repo, opts.settings, app.Name, nil)
+			users, err := providerToolUsers(repo, opts.settings, app, nil)
 			if err != nil {
 				fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
 				failures = append(failures, err)
@@ -715,7 +715,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			for _, other := range appsToUninstall {
 				if !removed[strings.ToLower(other.Name)] && !strings.EqualFold(other.Name, app.Name) &&
-					containsFoldString(providerToolRequirements(other.InstallMethod), app.Name) && !containsFoldString(users, other.Name) {
+					usesTool(other, app) && !containsFoldString(users, other.Name) {
 					users = append(users, other.Name)
 				}
 			}
@@ -1653,30 +1653,45 @@ rm -rf -- ` + strings.Join(dirs, " ")})
 }
 
 // providerToolUsers returns the tracked applications, other than the ones in
-// skip, that install through a provider requiring tool (Node.js through mise
-// needs mise). Tracking rows hold only names, so each app's provider comes
-// from its saved definition or the catalog.
-func providerToolUsers(repo types.Repository, settings config.CrossPlatformSettings, tool string, skip map[string]bool) ([]string, error) {
+// skip, that use tool, as usesTool tells. Tracking rows hold only names, so
+// each app's provider comes from its saved definition or the catalog.
+func providerToolUsers(repo types.Repository, settings config.CrossPlatformSettings, tool types.AppConfig, skip map[string]bool) ([]string, error) {
 	installed, err := repo.ListApps()
 	if err != nil {
-		return nil, fmt.Errorf("cannot check which applications still use %s: %w", tool, err)
+		return nil, fmt.Errorf("cannot check which applications still use %s: %w", tool.Name, err)
 	}
 	var users []string
 	for _, tracked := range installed {
-		if strings.EqualFold(tracked.Name, tool) || skip[strings.ToLower(tracked.Name)] {
+		if strings.EqualFold(tracked.Name, tool.Name) || skip[strings.ToLower(tracked.Name)] {
 			continue
 		}
-		method := tracked.InstallMethod
+		user := tracked
 		if resolved, err := resolveUninstallApp(repo, settings, tracked.Name); err == nil {
-			method = resolved.InstallMethod
+			user = resolved
 		} else if receipt, ok := inventory.ReadReceipt(repo, tracked.Name); ok {
-			method = receipt.Manager
+			user.InstallMethod = receipt.Manager
 		}
-		if containsFoldString(providerToolRequirements(method), tool) {
+		if usesTool(user, tool) {
 			users = append(users, tracked.Name)
 		}
 	}
 	return users, nil
+}
+
+// usesTool reports whether app needs tool: app installs through a provider that
+// requires it (Node.js through mise needs mise), or both install through the
+// same provider and app shares a runtime that tool owns (Aider needs uv).
+func usesTool(app, tool types.AppConfig) bool {
+	if containsFoldString(providerToolRequirements(app.InstallMethod), tool.Name) {
+		return true
+	}
+	if !strings.EqualFold(app.InstallMethod, tool.InstallMethod) {
+		return false
+	}
+	owned := types.ToolNames(tool.ProviderConfig, false)
+	return slices.ContainsFunc(types.ToolNames(app.ProviderConfig, true), func(runtime string) bool {
+		return containsFoldString(owned, runtime)
+	})
 }
 
 // providerToolRequirements returns the tools a provider needs installed. A
@@ -1699,9 +1714,9 @@ func containsFoldString(values []string, value string) bool {
 	return false
 }
 
-// holdProviderTools keeps a provider's own tool (mise, Docker) installed
-// while tracked applications outside this run still install through that
-// provider, and orders the tools it removes after the applications in the
+// holdProviderTools keeps a provider's own tool (mise, Docker) or a shared
+// runtime (uv, Node.js) installed while tracked applications outside this run
+// still use it, and orders the tools it removes after the applications in the
 // same run that use them. It returns the names of those tools, which are
 // checked again right before removal in case a user's removal failed.
 // --force removes a tool anyway.
@@ -1717,14 +1732,14 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 	var kept, last []types.AppConfig
 	var held []error
 	for _, app := range apps {
-		users, err := providerToolUsers(repo, settings, app.Name, removing)
+		users, err := providerToolUsers(repo, settings, app, removing)
 		if err != nil && !force {
 			held = append(held, err)
 			continue
 		}
 		usedInRun := false
 		for _, other := range apps {
-			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && containsFoldString(providerToolRequirements(other.InstallMethod), app.Name))
+			usedInRun = usedInRun || (!strings.EqualFold(other.Name, app.Name) && usesTool(other, app))
 		}
 		switch {
 		case len(users) > 0 && !force:
@@ -1736,7 +1751,31 @@ func holdProviderTools(repo types.Repository, settings config.CrossPlatformSetti
 			kept = append(kept, app)
 		}
 	}
-	return append(kept, last...), tools, held
+	return append(kept, usersFirst(last)...), tools, held
+}
+
+// usersFirst orders tools so that one that uses another comes before it:
+// Node.js, which installs through mise, before mise.
+func usersFirst(tools []types.AppConfig) []types.AppConfig {
+	ordered := make([]types.AppConfig, 0, len(tools))
+	placed := make([]bool, len(tools))
+	var place func(i int)
+	place = func(i int) {
+		if placed[i] {
+			return
+		}
+		placed[i] = true
+		for j, other := range tools {
+			if usesTool(other, tools[i]) {
+				place(j)
+			}
+		}
+		ordered = append(ordered, tools[i])
+	}
+	for i := range tools {
+		place(i)
+	}
+	return ordered
 }
 
 func providerToolHeld(tool string, users []string) error {
