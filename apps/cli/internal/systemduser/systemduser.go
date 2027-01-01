@@ -147,10 +147,11 @@ type session struct {
 	rec       record
 	dry       bool
 	// deactivated makes a dry run treat all units as stopped and disabled.
-	deactivated bool
-	steps       []Step
-	available   error
-	checked     bool
+	deactivated    bool
+	preserveRecord bool
+	steps          []Step
+	available      error
+	checked        bool
 }
 
 func open(dir, app string, dry bool) (*session, error) {
@@ -166,7 +167,7 @@ func open(dir, app string, dry bool) (*session, error) {
 }
 
 func (s *session) save() error {
-	if s.dry {
+	if s.dry || s.preserveRecord {
 		return nil
 	}
 	var err error
@@ -522,8 +523,8 @@ type Stopped struct {
 func (s *session) deactivate(ctx context.Context, e entry) (Stopped, error) {
 	done := Stopped{Unit: e.Unit, Before: e}
 	own := false
+	var err error
 	if e.Path != "" {
-		var err error
 		if own, _, err = ownFile(e); err != nil {
 			return done, err
 		}
@@ -532,7 +533,8 @@ func (s *session) deactivate(ctx context.Context, e entry) (Stopped, error) {
 		return done, nil
 	}
 	if s.manager(ctx) != nil {
-		return done, s.disableOffline(ctx, e, own)
+		done.Disabled, err = s.disableOffline(ctx, e, own)
+		return done, err
 	}
 	state, err := s.query(ctx, e.Unit)
 	if err != nil {
@@ -562,7 +564,7 @@ func (e entry) reset() entry {
 // back from a backup.
 func (s *session) reactivate(ctx context.Context, stopped []Stopped) error {
 	if err := s.manager(ctx); err != nil {
-		return err
+		return s.enableOffline(ctx, stopped, err)
 	}
 	if err := s.reload(ctx); err != nil {
 		return err
@@ -585,28 +587,60 @@ func (s *session) reactivate(ctx context.Context, stopped []Stopped) error {
 }
 
 // disableOffline disables a unit while no user systemd runs, so that the next
-// one doesn't start it. There is nothing to stop then.
-func (s *session) disableOffline(ctx context.Context, e entry, own bool) error {
+// one doesn't start it, and reports whether it was enabled. There is nothing to
+// stop then.
+func (s *session) disableOffline(ctx context.Context, e entry, own bool) (bool, error) {
 	if runtime.GOOS != "linux" || (!own && !e.Enabled) {
-		return nil
+		return false, nil
 	}
 	if _, err := exec.LookPath("systemctl"); err != nil {
-		return nil //nolint:nilerr // without systemctl nothing starts the unit either
+		return false, nil //nolint:nilerr // without systemctl nothing starts the unit either
 	}
-	offline := []string{"SYSTEMD_OFFLINE=1"}
 	// is-enabled fails for a unit that isn't enabled, or that is gone.
 	output, err := systemctl(ctx, offline, "is-enabled", "--", e.Unit).Output()
-	if err != nil || !strings.HasPrefix(string(output), "enabled") {
-		return s.keep(e.reset())
+	if state := (unitState{UnitFileState: strings.TrimSpace(string(output))}); err != nil || !state.enabled() {
+		return false, s.keep(e.reset())
 	}
 	err = s.do(Step{Operation: OpDisable, Unit: e.Unit}, func() error {
 		return systemctlDo(ctx, offline, OpDisable, e.Unit)
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
-	return s.keep(e.reset())
+	return true, s.keep(e.reset())
 }
+
+// enableOffline enables what disableOffline disabled. It returns unavailable
+// after all units if one of them still has to start, or to be enabled, because
+// that one needs a user systemd.
+func (s *session) enableOffline(ctx context.Context, stopped []Stopped, unavailable error) error {
+	_, missing := exec.LookPath("systemctl")
+	possible := missing == nil && runtime.GOOS == "linux"
+	blocked := false
+	var failures []error
+	for _, unit := range stopped {
+		if unit.Disabled && !possible {
+			blocked = true
+			continue
+		}
+		var err error
+		if unit.Disabled {
+			err = systemctlDo(ctx, offline, OpEnable, unit.Unit)
+		}
+		if err == nil {
+			err = s.keep(unit.Before)
+		}
+		blocked = blocked || unit.Stopped
+		failures = append(failures, err)
+	}
+	if blocked {
+		failures = append(failures, unavailable)
+	}
+	return errors.Join(failures...)
+}
+
+// offline lets systemctl change the links of units without a user systemd.
+var offline = []string{"SYSTEMD_OFFLINE=1"}
 
 // removeFile deletes the unit file that DevEx installed, and the unit's record.
 func (s *session) removeFile(ctx context.Context, e entry, keepFile bool) error {

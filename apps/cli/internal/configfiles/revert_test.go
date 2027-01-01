@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
@@ -42,6 +43,19 @@ var _ = Describe("Recorded copies", func() {
 	recordPath := func() string {
 		return filepath.Join(devexpaths.ForHome(home).State, "config-files", fmt.Sprintf("%x.json", sha256.Sum256([]byte(app))))
 	}
+	It("never gives two backups of one file the same name", func(ctx SpecContext) {
+		DeferCleanup(configfiles.SetBackupTimeForTesting(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)))
+		dest, source := filepath.Join(home, "shared.cfg"), filepath.Join(src, "shared")
+		write(dest, "the user's own")
+		for _, name := range []string{"one", "two"} {
+			write(source, "copy of "+name)
+			Expect(configfiles.Apply(ctx, name, []types.ConfigFile{{Source: source, Destination: dest}}, false, nil).Warnings).To(BeEmpty())
+		}
+		Expect(configfiles.Cleanup("two", false, nil)).To(Succeed())
+		Expect(read(dest)).To(Equal("copy of one"))
+		Expect(configfiles.Cleanup("one", false, nil)).To(Succeed())
+		Expect(read(dest)).To(Equal("the user's own"))
+	})
 	editRecord := func(edit func(*configfiles.Result)) {
 		data, err := os.ReadFile(recordPath())
 		Expect(err).NotTo(HaveOccurred())

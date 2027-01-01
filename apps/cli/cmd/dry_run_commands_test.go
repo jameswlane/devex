@@ -96,6 +96,7 @@ var dryRunCases = map[string][]dryRunCase{
 	"cache remove":          with("{artifact}", "Would remove cache entry"),
 	"cache stats":           says("Cache Statistics"),
 	"completion":            with("bash", "bash completion"),
+	"config apply":          says("0 updated, 0 failed"),
 	"config backup compare": with("{backup} {backup}", "Comparing"),
 	"config backup create":  says("Would back up"),
 	"config backup delete":  with("{backup}", "Would delete backup {backup}"),

@@ -1,0 +1,47 @@
+{
+	"name": "@devex/package-manager-scoop",
+	"private": true,
+	"version": "0.1.0",
+	"description": "Scoop command-line installer plugin for DevEx CLI",
+	"main": "main.go",
+	"scripts": {
+		"build": "node ../../scripts/turbo/go-task.mjs go build -o devex-plugin-package-manager-scoop .",
+		"dev": "node ../../scripts/turbo/go-task.mjs dev-build devex-plugin-package-manager-scoop .",
+		"test": "node ../../scripts/turbo/go-task.mjs go test ./...",
+		"lint": "node ../../scripts/turbo/go-task.mjs golangci-lint run --allow-parallel-runners",
+		"download": "node ../../scripts/turbo/go-task.mjs go mod download",
+		"mod": "node ../../scripts/turbo/go-task.mjs go mod tidy",
+		"vulncheck": "node ../../scripts/turbo/go-task.mjs vulncheck"
+	},
+	"keywords": [
+		"scoop",
+		"windows",
+		"package-manager"
+	],
+	"author": "DevEx Team",
+	"license": "Apache-2.0",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/jameswlane/devex",
+		"directory": "packages/package-manager-scoop"
+	},
+	"devex": {
+		"plugin": {
+			"type": "package-manager",
+			"platforms": [
+				"windows"
+			],
+			"dependencies": [
+				"scoop"
+			],
+			"priority": 20,
+			"supports": {
+				"install": true,
+				"remove": true,
+				"update": true,
+				"search": true,
+				"list": true
+			}
+		}
+	}
+}

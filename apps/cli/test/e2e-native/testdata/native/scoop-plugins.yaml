@@ -1,0 +1,4 @@
+plugins:
+  package-manager-scoop:
+    buckets:
+      - name: games

@@ -283,6 +283,20 @@ var _ = Describe("systemd user units (#848)", func() {
 		Expect(installed).NotTo(BeAnExistingFile())
 	})
 
+	It("enables every unit again without a user systemd, and names what can't start", func() {
+		second := units.Wanted{Unit: "second.service", Source: source, Enable: true}
+		apply("demo", want)
+		fake.Calls()
+		apply("demo", second)
+		_, stopped, err := units.Deactivate(context.Background(), "demo", units.RetireOptions{}, units.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stopped).To(HaveLen(2))
+		fake.Set(GinkgoT(), "off", "")
+		Expect(units.Reactivate(context.Background(), "demo", stopped)).To(MatchError(units.ErrUnavailable))
+		Expect(fake.State(unit)).To(Equal("enabled"))
+		Expect(fake.State(second.Unit)).To(Equal("enabled"))
+	})
+
 	It("keeps the file but not the unit's state with KeepFiles, and knows it again", func() {
 		apply("demo", want)
 		fake.Calls()
@@ -349,6 +363,24 @@ var _ = Describe("systemd user units (#848)", func() {
 		Expect(apply("demo", want)).To(BeEmpty(), "its record is as before")
 		Expect(units.Uninstall(context.Background(), "demo", func() error { return nil })).To(Succeed())
 		Expect(installed).NotTo(BeAnExistingFile())
+	})
+
+	It("enables the other units offline when one can't be enabled", func() {
+		const second = "second.service"
+		want.Now = false
+		apply("demo", want)
+		fake.Calls()
+		other := want
+		other.Unit, other.Source = second, filepath.Join(home, "files", second)
+		write(other.Source, service)
+		apply("demo", other)
+		fake.Set(GinkgoT(), "off", "")
+		Expect(units.Uninstall(context.Background(), "demo", func() error {
+			Expect(fake.State(unit) + fake.State(second)).To(BeEmpty())
+			Expect(os.Remove(installed)).To(Succeed())
+			return os.ErrPermission
+		})).To(And(MatchError(ContainSubstring(unit)), MatchError(os.ErrPermission)))
+		Expect(fake.State(second)).To(Equal("enabled"))
 	})
 
 	It("gives up on a unit that doesn't start again", func() {

@@ -48,14 +48,14 @@ curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
 - **Linux**: Debian/Ubuntu (APT is stable); Fedora/RHEL, Arch, openSUSE, and other distributions (experimental)
 - **macOS**: Experimental (Homebrew, Mac App Store, vendor downloads, mise)
-- **Windows**: Windows 10 and 11 (experimental; winget, chocolatey, vendor downloads, Windows features, PowerShell scripts, mise)
+- **Windows**: Windows 10 and 11 (experimental; winget, chocolatey, scoop, vendor downloads, Windows features, PowerShell scripts, mise)
 
 ### Do I need to install package managers manually?
 
 DevEx uses the package managers available on your platform through plugins:
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
 - **macOS**: brew, mas, macports, vendor, nixpkgs, nixflake
-- **Windows**: winget, chocolatey, vendor, windows-feature
+- **Windows**: winget, chocolatey, scoop, vendor, windows-feature
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
 ## Configuration

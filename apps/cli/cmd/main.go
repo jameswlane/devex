@@ -192,7 +192,7 @@ func main() {
 	// Undo and plain status use installed plugins only: validating the catalog
 	// reads provider metadata from the cache, never the registry, and does not
 	// reject providers that possibly stale cache omits (#940).
-	if resolveStartupRoute(os.Args[1:]).localPluginsOnly() {
+	if route := resolveStartupRoute(os.Args[1:]); route.is("config", "apply") || route.localPluginsOnly() {
 		viper.Set("skip-plugin-download", true)
 		defer providers.SkipChecks()()
 	}

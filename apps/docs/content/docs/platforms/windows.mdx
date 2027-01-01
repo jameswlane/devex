@@ -1,6 +1,6 @@
 ---
 title: Windows Support
-description: Native Windows support through winget, Chocolatey, vendor downloads, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
+description: Native Windows support through winget, Chocolatey, Scoop, vendor downloads, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
@@ -10,15 +10,17 @@ Native Windows package management is **experimental** through the
 the
 [Chocolatey plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey),
 the
+[Scoop plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-scoop),
+the
 [vendor plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
 for verified vendor installers, the
 [windows-feature plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
 for Windows optional features and WSL, and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
-for vendor PowerShell scripts. Scoop has no DevEx plugin yet:
-the shipped catalog has no entries for it, and a provider is known only when a
-plugin declaring it is in the CLI's registry index or installed locally, so
-using `provider: scoop` is reported as an unknown provider. Provider
+for vendor PowerShell scripts. The shipped catalog has no entries for Chocolatey or
+Scoop. A provider is known only when a plugin declaring it is in the CLI's
+registry index or installed locally; otherwise an entry using it is reported as an
+unknown provider. Provider
 checks are skipped when the CLI knows no providers at all (for example a first
 offline run with no cached index); see
 [`devex config validate`](/cli-reference/config#devex-config-validate).
@@ -512,6 +514,143 @@ See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
 for every operation, exit code and smoke test.
 
+## Scoop
+
+The `package-manager-scoop` plugin installs, checks, upgrades, and removes
+Windows command-line packages through [Scoop](https://scoop.sh/). Scoop is never
+the default of a catalog entry; choose it in your own configuration. Its
+priority (`20`) is lower than winget's (`10`), so winget stays the default
+Windows package manager when both options are present.
+
+### Prerequisites and terminal scope
+
+DevEx never installs Scoop itself. Open a normal, non-administrator PowerShell
+and run:
+
+```powershell
+Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
+Invoke-RestMethod -Uri https://get.scoop.sh | Invoke-Expression
+```
+
+Then open a new terminal. Git must also be on `PATH` to add buckets and run
+`update`. If Scoop is missing, commands that need it fail with those steps.
+`--dry-run` and `describe` still work without Scoop.
+
+Run Scoop only from a normal (non-administrator) terminal. Scoop installs into
+the user's profile, and files made by an administrator can't be updated or
+removed later by the user. Running the Scoop plugin directly from an
+administrator terminal fails with an authorization-required error. In an
+administrator terminal, `devex install` doesn't start Scoop apps. It lists them
+under `regular terminal:` with the command to run there, and exits with code
+`3` (see [Installs that need two terminals](#installs-that-need-two-terminals)).
+
+Only `user` scope is supported. Any `global`, `system`, or `machine` scope
+(through `--scope`, settings, or item options) is refused because a global Scoop
+install needs an administrator terminal and changes every user's apps.
+
+### Package names, buckets, and source policy
+
+A bare name such as `jq` always installs from `main` (`main/jq`). Packages from
+any other bucket need `<bucket>/<app>` (such as `extras/lazygit`).
+
+Declare required buckets under `plugins.package-manager-scoop.buckets` in
+`%APPDATA%\DevEx\config\plugins.yaml`. Each entry sets `name` and an `https://`
+Git `url`. `url` is optional only for Scoop's ten built-in buckets (`main`,
+`extras`, `versions`, `nirsoft`, `sysinternals`, `php`, `nerd-fonts`,
+`nonportable`, `java`, `games`).
+
+Buckets are added only during `install` and `ensure-installed`, only when at
+least one package must be installed, and only when the bucket is not already
+present. A dry run lists each bucket it would add with its address, for example
+`Would use bucket extras: https://github.com/ScoopInstaller/Extras`. If a package needs a bucket
+(including `main` for a bare name) that is neither declared nor already present,
+DevEx fails and tells you to declare it. If an existing bucket points to a
+different Git remote, DevEx fails and names both URLs.
+
+`plugins.package-manager-scoop.buckets[].url` is marked `x-devex-source: url`,
+and `install`, `ensure-installed`, `update`, and `upgrade` are in
+`x-devex-described-sources`. Organization `sources.allow` and `sources.deny`
+rules check:
+
+- buckets that `install` or `ensure-installed` would add (including built-in
+  buckets),
+- the bucket already present that a package to be installed comes from, and
+- for `update` and `upgrade`, every present bucket with an `http(s)` address.
+
+DevEx's source policy does not cover a manifest's dependencies or download
+addresses, bucket remotes that aren't `http(s)`, or Scoop's own repository that
+`scoop update` refreshes.
+
+### Result checking, `update`, and `upgrade`
+
+DevEx passes on Scoop's own exit code. Because Scoop can still fail with exit
+code `0`, DevEx never trusts exit `0` alone:
+
+- `install` and `ensure-installed` check `scoop export` after every install and
+  require the app to be listed for the current user (ignoring `Global install`
+  entries), without `Install failed`, and from the requested bucket (`main` for
+  bare names).
+- `uninstall` (which never passes `--purge`) checks `scoop export` after every
+  uninstall and fails if the user-scoped app is still listed. Packages installed
+  only globally or from another bucket are refused.
+- `update` refreshes Scoop and its bucket lists (`scoop update`) without
+  changing packages. It takes no package names, fails with `--offline`, and
+  checks output for exit-0 abort or error lines.
+- `upgrade` upgrades named packages (`scoop update <app>`, never `*`). If the
+  installed version does not change, `upgrade` succeeds only when Scoop itself
+  says the app is at its latest version and its bucket still has it. Packages
+  installed by hand from a URL or a local manifest are refused, because the
+  source policy can't check them. Held packages fail and name
+  `scoop unhold <app>`. Scoop itself may refresh its bucket lists during an
+  upgrade when they are over 3 hours old; Scoop has no flag to disable that
+  check during `scoop update <app>`.
+
+Scoop has no offline mode, so `install` and `upgrade` also fail with
+`--offline` when there is something to do.
+
+### Configuration example
+
+Declare buckets in `%APPDATA%\DevEx\config\plugins.yaml`:
+
+```yaml
+# %APPDATA%\DevEx\config\plugins.yaml
+plugins:
+  package-manager-scoop:
+    buckets:
+      - name: extras
+```
+
+Reference Scoop in an application YAML file under
+`%APPDATA%\DevEx\config\applications\<category>\<app>.yaml`:
+
+```yaml
+# %APPDATA%\DevEx\config\applications\development\lazygit.yaml
+name: lazygit
+description: Simple terminal UI for git commands
+category: Development Tools
+role: system-packages
+default: false
+verify:
+  binary: lazygit
+install:
+  - provider: scoop
+    platforms: [windows]
+    scope: user
+    scoop:
+      packages: [extras/lazygit]
+```
+
+To add a third-party bucket, include its `https://` Git repository `url`:
+
+```yaml
+# %APPDATA%\DevEx\config\plugins.yaml
+plugins:
+  package-manager-scoop:
+    buckets:
+      - name: team-tools
+        url: https://github.com/example/scoop-team-tools
+```
+
 ## Vendor downloads: experimental
 
 The `package-manager-vendor` plugin installs, checks, upgrades and removes
@@ -854,17 +993,6 @@ Common workstation apps with native Windows options:
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
 | Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). Also sets `installed_ids: [Google.Chrome.EXE]` so a copy installed by Google's own installer counts as installed without being upgraded or removed by DevEx. |
 | Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command. Sign in from the Tailscale app after install. |
-
-## Managers without plugins
-
-Scoop has no DevEx plugin yet: a provider is known only when a plugin
-declaring it is in the CLI's registry index or installed locally, so catalog
-entries naming `provider: scoop` are reported as an unknown provider. Provider
-checks are skipped when the CLI knows no providers at all (for example a first
-offline run with no cached index); see
-[`devex config validate`](/cli-reference/config#devex-config-validate).
-
-- [Scoop plugin #113](https://github.com/jameswlane/devex/issues/113)
 
 ## Deferred integration
 
