@@ -456,9 +456,10 @@ func loadConfigDirs(homeDir string, configDirs []string, applicationLoader Appli
 
 // tierRoot returns the absolute folder of the shipped, team or user
 // configuration that configDir, one of configDirs, belongs to. The folder of a
-// profile belongs to the configuration it is in.
+// profile or a machine belongs to the configuration it is in.
 func tierRoot(configDir string, configDirs []string) (string, error) {
-	if parent := filepath.Dir(configDir); filepath.Base(parent) == "environments" && slices.Contains(configDirs, filepath.Dir(parent)) {
+	parent := filepath.Dir(configDir)
+	if name := filepath.Base(parent); (name == "environments" || name == MachinesDirectory) && slices.Contains(configDirs, filepath.Dir(parent)) {
 		configDir = filepath.Dir(parent)
 	}
 	root, err := filepath.Abs(configDir)
@@ -498,7 +499,8 @@ func (s *CrossPlatformSettings) GetTeamConfigDir() string {
 	return filepath.Join(devexpaths.ForHome(s.HomeDir).Config, "team")
 }
 
-// GetAllConfigDirs returns all config directories in inheritance order: default -> team -> user
+// GetAllConfigDirs returns the base directory of the default, team and user
+// configuration. ConfigTiers lists every tier that loads.
 func (s *CrossPlatformSettings) GetAllConfigDirs() (defaultDir, teamDir, userDir string) {
 	return s.GetConfigDir(), s.GetTeamConfigDir(), s.GetUserConfigDir()
 }

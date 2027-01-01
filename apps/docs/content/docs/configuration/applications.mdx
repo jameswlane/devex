@@ -126,7 +126,7 @@ If a vendor publishes no address for its key, give the key itself instead of `ke
           key_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 ```
 
-`key_file` is relative to the configuration folder that defines the application: shipped, team or user (`~/.config/devex/config`). It must not lead outside that folder, not through a link either. A private key is refused, and the error does not show it. When a key in the configuration changes, `devex upgrade` replaces the keyring, unless someone else wrote or edited it.
+`key_file` is relative to the configuration folder that defines the application: shipped, team or user (`~/.config/devex/config`). For an application in a [machine folder](/configuration#settings-for-one-machine), that is the user folder. It must not lead outside that folder, not through a link either. A private key is refused, and the error does not show it. When a key in the configuration changes, `devex upgrade` replaces the keyring, unless someone else wrote or edited it.
 
 The plugin downloads `key_url` over HTTPS or reads the key from the configuration, keeps only the key whose primary OpenPGP fingerprint matches `key_fingerprint`, writes a binary keyring to `/etc/apt/keyrings/<name>.gpg` (`0644`), writes a deb822 source file to `/etc/apt/sources.list.d/<name>.sources`, and writes any optional `pin` to `/etc/apt/preferences.d/<name>.pref`. Entries in `suites` may include `{codename}`, which the plugin resolves from `/etc/os-release` (`UBUNTU_CODENAME` first, falling back to `VERSION_CODENAME`) before validation, deduplication, conflict checks, rendering, index checks, and `describe` output. Non-flat repositories must specify `components`; flat repositories whose suites end in `/` (such as `./`) must leave `components` empty. Catalog entries whose packages would otherwise add or remove their own repository in maintainer scripts (such as Cursor and Visual Studio Code, which preseed `cursor/add-cursor-repo=false` and `code/add-microsoft-repo=false`) disable that behavior via `apt.debconf` so DevEx remains the sole owner of the source and keyring. If an unmanaged source entry for the same `uri` already exists under `/etc/apt/sources.list` or `/etc/apt/sources.list.d/`, the plugin leaves it untouched and skips writing a conflicting file.
 
@@ -823,7 +823,8 @@ Local application definitions override registry, cached, or bundled defaults by
 case-insensitive application name. A matching local definition replaces the whole
 application, including platform methods; it is not a field-by-field merge. Local
 tiers retain their existing precedence: default data config, its environment,
-team config, its environment, user config, then its environment. Custom names are
+team config, its environment, user config, its environment, then the
+[folder for this machine](/configuration#settings-for-one-machine). Custom names are
 added. Inline `applications` definitions from the selected configuration have the
 highest precedence for installation.
 

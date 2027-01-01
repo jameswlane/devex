@@ -26,7 +26,7 @@ Each profile is a directory named after it under `environments/` in a configurat
 | Team | `~/.config/devex/team/environments/<name>/` |
 | Default | `~/.local/share/devex/config/environments/<name>/` |
 
-Put the same kind of YAML files in it as in your configuration, for example `applications/work-vpn.yaml`. Configuration is applied in this order, with later entries winning: default, the profile's default overrides, team, the profile's team overrides, user, the profile's user overrides.
+Put the same kind of YAML files in it as in your configuration, for example `applications/work-vpn.yaml`. Configuration is applied in this order, with later entries winning: default, the profile's default overrides, team, the profile's team overrides, user, the profile's user overrides, the [folder for this machine](/configuration#settings-for-one-machine).
 
 Profile names use up to 40 lowercase letters, digits, `-` and `_`. `programming-languages`, `shell` and `fonts` are reserved, because DevEx keeps those directories under `environments/`.
 
