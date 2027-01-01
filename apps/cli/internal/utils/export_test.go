@@ -11,8 +11,6 @@ func RequiredDependenciesHintWith(goos string, lookPath func(string) (string, er
 	return dependenciesHint(goos, requiredDependencies(goos), lookPath)
 }
 
-var DependenciesHintWith = dependenciesHint
-
 // MacGitForTest is a MacGit that runs the fake xcode-select on PATH, treats the
 // fake git at placeholder as the macOS one, and calls tick instead of waiting.
 func MacGitForTest(placeholder, toolsDir string, tick func(ctx context.Context) error) *MacGit {

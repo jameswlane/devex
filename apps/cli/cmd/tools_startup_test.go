@@ -111,8 +111,8 @@ var _ = Describe("Startup without Git", func() {
 	)
 
 	It("says in a dry run that a real one would stop, and writes no state", func(ctx SpecContext) {
-		if runtime.GOOS == "darwin" {
-			Skip("macOS has /usr/bin/git; the specs of GitSetup cover it")
+		if runtime.GOOS != "linux" {
+			Skip("macOS has /usr/bin/git, and an elevated terminal on Windows leaves user apps for another one")
 		}
 		stdout, stderr, home, err := run(ctx, "install", "ripgrep", "--dry-run")
 		Expect(err).NotTo(HaveOccurred(), "%s%s", stdout, stderr)
