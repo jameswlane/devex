@@ -300,7 +300,7 @@ func (c *installedChange) refuse(ctx context.Context, repo types.Repository, set
 	if probe.Updated || probe.needsSave {
 		return cause
 	}
-	c.Lines = probe.Lines
+	c.Lines, c.Files = probe.Lines, probe.Files
 	return nil
 }
 

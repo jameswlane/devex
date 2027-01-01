@@ -235,17 +235,22 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 		}
 		return app
 	}
-	drift := ConfigDrift(ctx, s, repo, slices.DeleteFunc(slices.Clone(apps), func(app types.AppConfig) bool {
+	// The datastore doesn't keep the category, so resolve before filtering.
+	apps = slices.Clone(apps)
+	for i, app := range apps {
+		if err := ctx.Err(); err != nil {
+			return results, APIError(err)
+		}
+		apps[i] = resolveStatusApp(app)
+	}
+	apps = slices.DeleteFunc(apps, func(app types.AppConfig) bool {
 		return r.Category != "" && !strings.EqualFold(app.Category, r.Category)
-	}))
+	})
+	drift := ConfigDrift(ctx, s, repo, apps)
 	failed := false
 	for _, app := range apps {
 		if err := ctx.Err(); err != nil {
 			return results, APIError(err)
-		}
-		app = resolveStatusApp(app)
-		if r.Category != "" && !strings.EqualFold(app.Category, r.Category) {
-			continue
 		}
 		result := status.AppStatus{ConfigDrift: drift[app.Name], Name: app.Name, InstallMethod: app.InstallMethod, Channel: app.Channel, Status: "unknown", Issues: []string{}}
 		if reason, ok := unresolved[app.Name]; ok {

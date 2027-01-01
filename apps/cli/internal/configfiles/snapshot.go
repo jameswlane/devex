@@ -60,10 +60,24 @@ func (d Destinations) Mode(path string) (os.FileMode, error) {
 }
 
 // FinishInterrupted completes a copy that a killed run left half done, as the
-// next install would, so that a snapshot never starts from that state.
-func (d Destinations) FinishInterrupted(app string) error {
-	_, err := d.loadForApply(app)
-	return err
+// next install would, so that a snapshot never starts from that state. It
+// reports whether there was one.
+func (d Destinations) FinishInterrupted(app string) (bool, error) {
+	record, err := loadRecords(d.home, app)
+	if err != nil || record.Pending == nil {
+		return false, err
+	}
+	_, err = d.loadForApply(app)
+	return err == nil, err
+}
+
+// SetMode gives an existing file the permissions in mode.
+func (d Destinations) SetMode(path string, mode os.FileMode) error {
+	rel, err := d.checkedPath(path)
+	if err != nil {
+		return err
+	}
+	return d.root.Chmod(rel, mode)
 }
 
 // Restore puts a displaced original back by rename, including its permissions

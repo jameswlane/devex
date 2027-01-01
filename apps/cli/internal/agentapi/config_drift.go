@@ -87,6 +87,7 @@ func (selection ConfigSelection) unavailableDrift(ctx context.Context, repo type
 		report := driftReport{name: name, redact: state.AuditRedactor([]types.CrossPlatformApp{saved, app})}
 		if app.Name != "" && hasConfiguration(app) {
 			report.add(ConfigUnknown, "", selection.Skipped[name].Error())
+			report.findings[0].Unselected = true
 		}
 		report.copies(repo, tui.InstalledUpdate{}, owners)
 		report.units()

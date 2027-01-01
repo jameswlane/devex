@@ -74,8 +74,12 @@ type appliedFile struct {
 	appliedValue
 	Mode os.FileMode
 	// Backup holds the file as it was before, so that undo can move it back.
-	Backup  string
+	Backup string
+	// Copies holds the other backups of the apply, by path and checksum: copies
+	// that one application made and another one replaced.
+	Copies  map[string]string
 	backups []string
+	copies  []string
 }
 type appliedShell struct {
 	Change setupundo.Change
@@ -146,8 +150,19 @@ func (s *applySnapshot) captureRecords(home string, repo types.Repository) error
 }
 
 func (s *applySnapshot) captureShell(home string) {
-	// A declared whole-file copy of a startup file is guarded as a copy.
-	paths := slices.DeleteFunc(setupundo.ShellRCPaths(home), func(path string) bool { return s.Files[path] != nil })
+	// A declared whole-file copy of a startup file is guarded as a copy, also
+	// when the startup file is a link to it.
+	copied := map[string]bool{}
+	for path := range s.Files {
+		copied[path] = true
+		if target, err := filepath.EvalSymlinks(path); err == nil {
+			copied[target] = true
+		}
+	}
+	paths := slices.DeleteFunc(setupundo.ShellRCPaths(home), func(path string) bool {
+		target, err := filepath.EvalSymlinks(path)
+		return copied[path] || (err == nil && copied[target])
+	})
 	s.startup = setupundo.SnapshotShellRC(paths)
 }
 
@@ -220,21 +235,35 @@ func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets
 	})
 }
 
-// BeginConfigApply records an unfinished operation before any file changes.
-// The caller holds the configuration lock through the returned finish call.
-func (um *UndoManager) BeginConfigApply(ctx context.Context, repo types.Repository, targets []ApplyTarget) (func() error, error) {
+// FinishInterruptedCopies completes what a killed run left half done, and names
+// the applications it did that for. That is a change of its own: undo goes back
+// to the state after it.
+func FinishInterruptedCopies(targets []ApplyTarget) ([]string, error) {
 	home, err := utils.GetHomeDir()
 	if err != nil {
 		return nil, err
 	}
+	var finished []string
 	err = configfiles.WithDestinations(dotfiles.ProtectedDirs(home), func(d configfiles.Destinations) error {
 		for _, target := range targets {
-			if err := d.FinishInterrupted(target.Name); err != nil {
+			done, err := d.FinishInterrupted(target.Name)
+			if err != nil {
 				return fmt.Errorf("finish interrupted copy of %s: %w", target.Name, err)
+			}
+			if done {
+				finished = append(finished, target.Name)
 			}
 		}
 		return nil
 	})
+	return finished, err
+}
+
+// BeginConfigApply records an unfinished operation before any file changes. Call
+// FinishInterruptedCopies first. The caller holds the configuration lock through
+// the returned finish call.
+func (um *UndoManager) BeginConfigApply(ctx context.Context, repo types.Repository, targets []ApplyTarget) (func() error, error) {
+	home, err := utils.GetHomeDir()
 	if err != nil {
 		return nil, err
 	}
@@ -386,8 +415,16 @@ func (s *applySnapshot) finishFiles(d configfiles.Destinations) error {
 			if err != nil {
 				return err
 			}
-			if data != nil && f.Before != nil && checksum(data) == checksum(f.Before) {
+			switch hash := checksum(data); {
+			case data == nil:
+			case f.Before != nil && hash == checksum(f.Before):
 				f.Backup = backup
+			case slices.Contains(f.copies, hash):
+				// Anything else in a backup is an edit, and stays.
+				if f.Copies == nil {
+					f.Copies = map[string]string{}
+				}
+				f.Copies[backup] = hash
 			}
 		}
 	}
@@ -431,6 +468,9 @@ func (s *applySnapshot) findBackups(data, before []byte) error {
 	}
 	for _, file := range current.Files {
 		f := s.Files[file.Destination]
+		if f != nil {
+			f.copies = append(f.copies, file.SHA256)
+		}
 		if f != nil && file.Backup != "" && !slices.ContainsFunc(old.Files, func(prev configfiles.File) bool { return prev.Backup == file.Backup }) {
 			f.backups = append(f.backups, file.Backup)
 		}
@@ -556,6 +596,9 @@ func (s *applySnapshot) checkUnits() error {
 			return err
 		}
 		if digestJSON(current) != u.After {
+			if err := systemduser.Available(context.Background()); err != nil {
+				return fmt.Errorf("can't compare the systemd user units of %s, so nothing was undone: %w", name, err)
+			}
 			return changedSince(name + " systemd user units")
 		}
 	}
@@ -647,11 +690,34 @@ func (r appliedRecord) restore(home string) error {
 
 func (f appliedFile) restore(path string, d configfiles.Destinations) error {
 	current, err := d.Read(path)
-	if err != nil || checksum(current) == checksum(f.Before) {
+	if err != nil {
 		return err
 	}
-	if checksum(current) != f.After {
-		return changedSince(path)
+	switch checksum(current) {
+	case checksum(f.Before):
+		// An undo that was interrupted may not have got to the permissions.
+		if f.Before != nil {
+			err = d.SetMode(path, f.Mode)
+		}
+	case f.After:
+		err = d.Restore(path, f.Backup, f.Before, f.Mode, current)
+	default:
+		err = changedSince(path)
 	}
-	return d.Restore(path, f.Backup, f.Before, f.Mode, current)
+	if err != nil {
+		return err
+	}
+	for backup, hash := range f.Copies {
+		data, err := d.Read(backup)
+		if err != nil {
+			return err
+		}
+		if data == nil || checksum(data) != hash {
+			continue
+		}
+		if err := d.Restore(backup, "", nil, 0, data); err != nil {
+			return err
+		}
+	}
+	return nil
 }

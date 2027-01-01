@@ -332,11 +332,14 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 	}
 	found := map[string]bool{}
 	selected := SelectedShell(ctx)
-	declared := 0
+	declared, used := 0, slices.Contains(shells, selected)
 	for _, shell := range shells {
-		if len(a.Init[shell]) > 0 {
-			declared++
+		if len(a.Init[shell]) == 0 {
+			continue
 		}
+		declared++
+		_, entries, err := managed.Read(startupFile(home, shell))
+		used = used || (err == nil && len(entries) > 0)
 	}
 	for _, shell := range shells {
 		if len(a.Init[shell])+len(a.Dirs) == 0 {
@@ -348,8 +351,9 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 			report(path, "", false, err)
 			continue
 		}
-		// An older install is recorded for every shell its hook supports, used or not.
-		if declared > 1 && shell != selected && len(entries) == 0 {
+		// An older install is recorded for every shell its hook supports, used or
+		// not. When nothing tells which shell is in use, the lines are gone from all.
+		if used && declared > 1 && shell != selected && len(entries) == 0 {
 			continue
 		}
 		for _, entry := range a.Init[shell] {

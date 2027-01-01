@@ -87,14 +87,13 @@ func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int
 	updated, failed := 0, 0
 	for _, r := range results {
 		printLines(out, r.Lines)
-		switch {
+		switch err := applyError(r); {
 		case r.Err != nil:
 			failed++
 			fmt.Fprintln(out, r.Status())
-		case len(r.Files.Problems) > 0:
-			// An install only warns, because the application itself is there.
+		case err != nil:
 			failed++
-			fmt.Fprintf(out, "failed %s: %d configuration file(s) could not be copied\n", r.Name, len(r.Files.Problems))
+			fmt.Fprintf(out, "failed %s: %v\n", r.Name, err)
 		case r.Pending():
 			updated++
 			verb := "updated"
@@ -109,6 +108,15 @@ func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int
 		return fmt.Errorf("configuration failed for %d application(s)", failed)
 	}
 	return nil
+}
+
+// applyError also fails an application with a file that couldn't be copied. An
+// install only warns then, because the application itself is there.
+func applyError(r tui.InstalledUpdate) error {
+	if r.Err == nil && len(r.Files.Problems) > 0 {
+		return fmt.Errorf("%d configuration file(s) could not be copied", len(r.Files.Problems))
+	}
+	return r.Err
 }
 
 // applyPending returns no results when it fails before the first change.
@@ -133,8 +141,15 @@ func applyPending(ctx context.Context, repo types.Repository, settings config.Cr
 		return nil, err
 	}
 	defer release()
-	finish, err := manager.BeginConfigApply(ctx, repo, targets)
+	finished, err := undo.FinishInterruptedCopies(targets)
+	var finish func() error
+	if err == nil {
+		finish, err = manager.BeginConfigApply(ctx, repo, targets)
+	}
 	if err != nil {
+		if len(finished) > 0 {
+			return nil, fmt.Errorf("record config apply, so DevEx only finished the interrupted copy of %s: %w", strings.Join(finished, ", "), err)
+		}
 		return nil, fmt.Errorf("record config apply, so nothing was changed: %w", err)
 	}
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
@@ -148,8 +163,9 @@ func applyPending(ctx context.Context, repo types.Repository, settings config.Cr
 	}
 	updates := tui.UpdateInstalled(state.WithAuditApplications(ctx, contexts), repo, settings, pending, nil)
 	for i, r := range updates {
+		r.Updated = r.Updated || (r.Err == nil && slices.Contains(finished, r.Name))
 		results[indices[i]] = r
-		ends[r.Name](r.Err)
+		ends[r.Name](applyError(r))
 	}
 	return results, finish()
 }

@@ -394,6 +394,7 @@ var _ = Describe("Config apply", func() {
 		} else {
 			Expect(read(shared)).To(Equal(original))
 		}
+		Expect(filepath.Glob(path(shared+".*"))).To(BeEmpty(), "no copy of the other application stays behind")
 		Expect(read(dest)).To(Equal(before))
 	}, Entry("that did not exist", ""), Entry("that the user had", "my own"))
 	It("undoes two applies, the later one first", func() {
@@ -441,6 +442,100 @@ var _ = Describe("Config apply", func() {
 		Expect(configure("absent-one", slug, "absent-two")).To(MatchError(And(ContainSubstring("absent-one"), ContainSubstring("absent-two"))))
 		Expect(read(dest)).To(Equal(before))
 	})
+	It("fails a package application with a missing source in the audit log, and under a denying policy", func() {
+		app.Install = []types.InstallOption{{Provider: "brew"}, {Provider: "apt"}, {Provider: "winget"}}
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set(key, string(data))).To(Succeed())
+		app.ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path("absent.txt"), Destination: path("other.cfg")})
+		settings.ApplicationOverrides[0] = app
+		dbPath := path("audit.db")
+		viper.Set(state.DBPathConfigKey, dbPath)
+		Expect(configure()).NotTo(Succeed())
+		db, err := state.OpenBoltStore(dbPath, 0o600)
+		Expect(err).NotTo(HaveOccurred())
+		events, err := db.ListAudit(state.AuditFilter{Event: "result"})
+		Expect(db.Close()).To(Succeed())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(events).NotTo(BeEmpty())
+		for _, event := range events {
+			if event.StepID == "application" {
+				Expect(string(event.Status)).To(Equal("failed"))
+			}
+		}
+
+		old := security.SystemOrgPolicyPath
+		DeferCleanup(func() { security.SystemOrgPolicyPath = old })
+		security.SystemOrgPolicyPath = path("policy.yaml")
+		write("policy.yaml", "version: \"1\"\napplications:\n  deny: ["+name+"]\n")
+		Expect(configure()).NotTo(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("0 updated, 1 failed"))
+	})
+	It("counts a finished interrupted copy as an update, and names it when the apply stops there", func() {
+		interrupt := func() {
+			GinkgoHelper()
+			backup := path(dest + ".20270101T000000.000000000.devex-bak")
+			Expect(os.Rename(path(dest), backup)).To(Succeed())
+			record, err := configfiles.ReadResult(name)
+			Expect(err).NotTo(HaveOccurred())
+			pending := record.Files[0]
+			pending.Backup = backup
+			record.Pending = &pending
+			Expect(records.Save(home, records.Dir(home, "config-files"), name, record)).To(Succeed())
+		}
+		write(source, before)
+		interrupt()
+		Expect(configure(dry)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("1 updated, 0 failed"))
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("1 updated, 0 failed"))
+		Expect(read(dest)).To(Equal(before))
+
+		interrupt()
+		stateDir := devexpaths.ForHome(home).State
+		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte("{"), 0o600)).To(Succeed())
+		Expect(configure()).To(MatchError(And(
+			ContainSubstring("only finished the interrupted copy of "+name),
+			Not(ContainSubstring("nothing was changed")))))
+	})
+	It("finds drift when status is filtered by a category that the datastore doesn't keep", func() {
+		legacy := app.ToLegacyAppConfig()
+		legacy.Category = ""
+		Expect(repo.DeleteApp(name)).To(Succeed())
+		Expect(repo.SaveApp(legacy)).To(Succeed())
+		for category, found := range map[string]int{app.Category: 1, otherChannel: 0} {
+			results, err := agentapi.Status(context.Background(), settings, repo, agentapi.StatusRequest{Category: category}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(found), category)
+			for _, result := range results {
+				Expect(result.ConfigDrift).To(ContainElement(HaveField("Kind", changed)))
+			}
+		}
+	})
+	It("keeps a file error in inventory next to a missing definition", func() {
+		Expect(repo.Set(key, "")).To(Succeed())
+		Expect(run(inventoryCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(unknown))
+		saved, err := filepath.Glob(filepath.Join(devexpaths.ForHome(home).State, "config-files", "*.json"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1))
+		Expect(os.WriteFile(saved[0], []byte("{"), 0o600)).To(Succeed())
+		Expect(run(inventoryCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(unknown))
+	})
+	It("restores a startup file that links to a copied file only once", func() {
+		const shared = "myrc.cfg"
+		original := "export OLD=1\n# >>> devex >>>\nexport OLD=1\n# <<< devex <<<\n"
+		write(shared, original)
+		Expect(testhelper.Symlink(path(shared), path(rc))).To(Succeed())
+		settings.ApplicationOverrides[0].ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path(source), Destination: path(shared)})
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=linked"}}}
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(shared)).To(ContainSubstring(after))
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(shared)).To(Equal(original))
+		Expect(filepath.Glob(path(shared + ".*"))).To(BeEmpty())
+	})
 	It("doesn't miss startup lines of a shell that is not in use", func() {
 		lines := shellrc.Actions{Init: map[string][]string{}}
 		for shell, line := range map[string]string{bash: "export USED=1", "zsh": "export USED=1", "fish": "set -gx USED 1"} {
@@ -459,6 +554,9 @@ var _ = Describe("Config apply", func() {
 		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring(missing))
 		Expect(out.String()).NotTo(ContainSubstring(".zshrc"))
+		GinkgoT().Setenv("SHELL", "/bin/sh")
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(rc), "an unknown shell hides no missing line")
 	})
 	It("still compares the files of an application that left the configuration", func() {
 		settings.ApplicationOverrides = nil
@@ -588,6 +686,16 @@ var _ = Describe("Config apply", func() {
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(installed)).To(Equal(definition))
 		Expect(fake.State(unit)).To(Equal("enabled"))
+	})
+	It("says that user systemd is missing when undo can't compare a running unit", func() {
+		fake := testhelper.FakeSystemctl(GinkgoT())
+		const unit = "running.service"
+		write(unit, "[Service]\nExecStart=/bin/sleep 1\n[Install]\nWantedBy=default.target\n")
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: unit, Source: path(unit)}}}
+		Expect(configure()).To(Succeed(), out.String())
+		fake.Set(GinkgoT(), "off", "")
+		Expect(undoLast()).To(MatchError(And(ContainSubstring("nothing was undone"), ContainSubstring("user systemd"), Not(ContainSubstring("changed since")))))
+		Expect(read(dest)).To(Equal(after))
 	})
 	It("writes audit events without a resumable run", func() {
 		dbPath := path("audit.db")

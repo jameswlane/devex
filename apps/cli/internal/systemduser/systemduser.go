@@ -598,7 +598,7 @@ func (s *session) disableOffline(ctx context.Context, e entry, own bool) (bool, 
 	}
 	// is-enabled fails for a unit that isn't enabled, or that is gone.
 	output, err := systemctl(ctx, offline, "is-enabled", "--", e.Unit).Output()
-	if err != nil || !strings.HasPrefix(string(output), "enabled") {
+	if state := (unitState{UnitFileState: strings.TrimSpace(string(output))}); err != nil || !state.enabled() {
 		return false, s.keep(e.reset())
 	}
 	err = s.do(Step{Operation: OpDisable, Unit: e.Unit}, func() error {
@@ -613,22 +613,24 @@ func (s *session) disableOffline(ctx context.Context, e entry, own bool) (bool, 
 // enableOffline enables what disableOffline disabled. A unit that ran can't
 // start without a user systemd, so that returns unavailable.
 func (s *session) enableOffline(ctx context.Context, stopped []Stopped, unavailable error) error {
+	_, missing := exec.LookPath("systemctl")
 	for _, unit := range stopped {
-		if unit.Stopped {
+		if unit.Stopped || (unit.Disabled && (missing != nil || runtime.GOOS != "linux")) {
 			return unavailable
 		}
 	}
+	var failures []error
 	for _, unit := range stopped {
+		var err error
 		if unit.Disabled {
-			if err := systemctlDo(ctx, offline, OpEnable, unit.Unit); err != nil {
-				return err
-			}
+			err = systemctlDo(ctx, offline, OpEnable, unit.Unit)
 		}
-		if err := s.keep(unit.Before); err != nil {
-			return err
+		if err == nil {
+			err = s.keep(unit.Before)
 		}
+		failures = append(failures, err)
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 // offline lets systemctl change the links of units without a user systemd.

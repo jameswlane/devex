@@ -351,6 +351,23 @@ var _ = Describe("systemd user units (#848)", func() {
 		Expect(installed).NotTo(BeAnExistingFile())
 	})
 
+	It("enables the other units offline when one can't be enabled", func() {
+		const second = "second.service"
+		want.Now = false
+		apply("demo", want)
+		other := want
+		other.Unit, other.Source = second, filepath.Join(home, "files", second)
+		write(other.Source, service)
+		apply("demo", other)
+		fake.Set(GinkgoT(), "off", "")
+		Expect(units.Uninstall(context.Background(), "demo", func() error {
+			Expect(fake.State(unit) + fake.State(second)).To(BeEmpty())
+			Expect(os.Remove(installed)).To(Succeed())
+			return os.ErrPermission
+		})).To(MatchError(And(ContainSubstring(unit), MatchError(os.ErrPermission))))
+		Expect(fake.State(second)).To(Equal("enabled"))
+	})
+
 	It("gives up on a unit that doesn't start again", func() {
 		DeferCleanup(units.SetReactivateTimeout(500 * time.Millisecond))
 		apply("demo", want)
