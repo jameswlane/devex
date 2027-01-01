@@ -146,12 +146,28 @@ func (plan *extensionPlan) preview() []string {
 	lines := make([]string, 0, len(plan.steps))
 	for _, step := range plan.steps {
 		if step.command[0] == extensionBundleRecord {
-			lines = append(lines, fmt.Sprintf("Would save extension %s from %s to %s", step.spec.label(), step.command[2], paths[step.spec.UUID]))
+			lines = append(lines, fmt.Sprintf("Would save extension %s from %s to %s", step.spec.label(), shownArgument(step.command[2]), shownArgument(paths[step.spec.UUID])))
 			continue
 		}
-		lines = append(lines, "Would run "+strings.Join(step.command, " ")+step.named(" for "))
+		words := make([]string, 0, len(step.command))
+		for _, argument := range step.command {
+			words = append(words, shownArgument(argument))
+		}
+		lines = append(lines, "Would run "+strings.Join(words, " ")+step.named(" for "))
 	}
 	return lines
+}
+
+// shownArgument quotes an argument that could be read as several ones, or that
+// has characters a terminal would act on.
+func shownArgument(argument string) string {
+	special := func(r rune) bool {
+		return !unicode.IsGraphic(r) || unicode.IsSpace(r) || strings.ContainsRune("\"'`\\", r)
+	}
+	if argument == "" || strings.ContainsFunc(argument, special) {
+		return strconv.QuoteToGraphic(argument)
+	}
+	return argument
 }
 
 func NewExtensionManager() *ExtensionManager { return &ExtensionManager{Fetch: fetchExtension} }

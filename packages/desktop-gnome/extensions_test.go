@@ -295,6 +295,22 @@ var _ = Describe("Declared extensions", func() {
 			Expect(recorder.Calls("gsettings")).To(BeEmpty())
 		})
 
+		DescribeTable("shows each argument of a dry run as one", func(value, shown string) {
+			data, err := os.ReadFile(declaration)
+			Expect(err).NotTo(HaveOccurred())
+			quoted, err := json.Marshal(value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(declaration, bytes.Replace(data, []byte(`"value":"true"`), append([]byte(`"value":`), quoted...), 1), 0o600)).To(Succeed())
+			_, stderr, err := install("", true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stderr).To(HaveSuffix("Would run gsettings set org.example.test enabled " + shown + "\n"))
+		},
+			Entry("plain", "uint32 5", `"uint32 5"`),
+			Entry("quotes", `'BOTTOM'`, `"'BOTTOM'"`),
+			Entry("empty", "", `""`),
+			Entry("terminal escape and line break", "a\x1b[2J\nWould run nothing", `"a\x1b[2J\nWould run nothing"`),
+		)
+
 		It("refuses in a dry run the accepted plan that an installation refuses", func() {
 			_, _, err := install(preview(), true)
 			Expect(err).NotTo(HaveOccurred())
