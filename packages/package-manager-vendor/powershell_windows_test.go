@@ -53,7 +53,9 @@ var _ = Describe("Windows itself", func() {
 		products, err := installedProducts()
 		Expect(err).NotTo(HaveOccurred())
 		// Every Windows has programs for all users, each with its own key.
-		Expect(products).To(ContainElement(And(HaveField("scope", sdk.ScopeSystem), HaveField("key", Not(BeEmpty())), HaveField("name", Not(BeEmpty())))))
+		Expect(products).To(ContainElement(Satisfy(func(item product) bool {
+			return item.scope == sdk.ScopeSystem && item.key != "" && item.name != ""
+		})))
 	})
 
 	It("returns the exit code of a program it starts", func() {
