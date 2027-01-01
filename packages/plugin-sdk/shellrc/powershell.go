@@ -19,7 +19,7 @@ func ForPath(path string) Dialect { return Dialect{ps: strings.EqualFold(filepat
 
 var (
 	psFunction = regexp.MustCompile(`(?i)^function\s+(?:(?:global|script|local|private):)?([^\s{(]+)`)
-	psAlias    = regexp.MustCompile(`(?i)^(?:set-alias|new-alias|sal|nal)\s+(?:.*?-name(?:\s+|:)|(?:-(?:force|passthru)\s+|-(?:option|scope|description|value)(?:\s+|:)(?:'[^']*'|"[^"]*"|\S+)\s+)*)['"]?([^\s'";]+)`)
+	psAlias    = regexp.MustCompile(`(?i)^(?:set-alias|new-alias|sal|nal)\s+(?:.*?-name(?:\s+|:)|(?:-(?:force|passthru|confirm|whatif)(?::\S+)?\s+|-(?:option|scope|description|value)(?:\s+|:)(?:'[^']*'|"[^"]*"|\S+)\s+)*)['"]?([^\s'";]+)`)
 	psEnv      = regexp.MustCompile(`(?i)^\$env:([\w-]+)\s*\+?=`)
 	psPath     = regexp.MustCompile(`(?i)\$env:path\s*\+?=`)
 	psHome     = regexp.MustCompile(`(?i)^(?:~|\$home|\$\{home\}|\$env:userprofile)(?:\\|$)`)
@@ -130,6 +130,31 @@ func unquote(text string) string {
 	return text
 }
 
+// psCode returns line without its comment, and which of its bytes are in a string.
+func psCode(line string) (string, []bool) {
+	quoted := make([]bool, len(line))
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		quoted[i] = quote != 0
+		switch {
+		case c == '`' && quote != '\'':
+			if i++; i < len(line) {
+				quoted[i] = true // the next character is escaped
+			}
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '#' && (i == 0 || strings.IndexByte(" \t;(){}|&", line[i-1]) >= 0):
+			return line[:i], quoted
+		}
+	}
+	return line, quoted
+}
+
 var homeInLine = regexp.MustCompile(`(?i)(?:\$home|\$\{home\}|\$env:userprofile|~)(?:\s*\+\s*['"])?\\`)
 
 // HasPath matches whole directories in PATH assignments outside the managed block.
@@ -157,13 +182,14 @@ func (d Dialect) HasPath(content, dir string) bool {
 	}
 	pattern := regexp.MustCompile(`(?i)(?:^|[;'"=+]\s*)` + regexp.QuoteMeta(dir) + `\\?(?:\s*$|[;'"])`)
 	for _, line := range strings.Split(outside, "\n") {
-		line = strings.TrimSpace(line)
-		at := psPath.FindStringIndex(line)
-		if at == nil || strings.HasPrefix(line, "#") {
+		line, quoted := psCode(strings.TrimSpace(line))
+		matches := psPath.FindAllStringIndex(line, -1)
+		i := slices.IndexFunc(matches, func(at []int) bool { return !quoted[at[0]] })
+		if i < 0 {
 			continue
 		}
 		// A condition before the assignment can name another directory.
-		line = strings.ReplaceAll(unquote(line[at[0]:]), "/", `\`)
+		line = strings.ReplaceAll(unquote(line[matches[i][0]:]), "/", `\`)
 		line = homeInLine.ReplaceAllStringFunc(line, func(string) string { return home + `\` })
 		if pattern.MatchString(line) {
 			return true

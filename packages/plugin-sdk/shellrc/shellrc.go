@@ -47,31 +47,20 @@ func PlanMergeLegacy(path string, entries, known []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	outside, managed, err := split(f.text, known)
+	updated, unique, managed, err := f.plan(entries, known, true)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, err
+	}
+	if updated != f.text {
+		if _, err := f.replaceMode(); err != nil {
+			return nil, err
+		}
 	}
 	existing := make(map[string]bool, len(managed))
 	for _, entry := range managed {
 		existing[f.Key(entry)] = true
 	}
-	combined := append(slices.Clone(managed), entries...)
-	unique, err := f.selectEntries(outside, combined)
-	if err != nil {
-		return nil, err
-	}
-	var added []string
-	for _, entry := range unique {
-		if !existing[f.Key(entry)] {
-			added = append(added, entry)
-		}
-	}
-	if len(added) > 0 {
-		if err := f.checkDownloaded(); err != nil {
-			return nil, err
-		}
-	}
-	return added, nil
+	return slices.DeleteFunc(unique, func(entry string) bool { return existing[f.Key(entry)] }), nil
 }
 
 // RemoveEntries drops the entries equivalent to one in remove, but to none in
@@ -111,7 +100,7 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 		return nil, nil
 	}
 	if dryRun {
-		if err := f.checkDownloaded(); err != nil {
+		if _, err := f.replaceMode(); err != nil {
 			return nil, err
 		}
 		return removed, nil
@@ -320,18 +309,30 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	outside, managed, err := split(f.text, known)
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", path, err)
-	}
-	if merge {
-		entries = append(managed, entries...)
-	}
-	unique, err := f.selectEntries(outside, entries)
-	if err != nil {
+	updated, _, _, err := f.plan(entries, known, merge)
+	if err != nil || updated == f.text {
 		return false, err
 	}
-	updated := outside
+	if err := f.save(updated); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// plan returns the file's text with entries in its block, the entries in that
+// block, and those that are in it now.
+func (f rcFile) plan(entries, known []string, merge bool) (updated string, unique, managed []string, err error) {
+	outside, managed, err := split(f.text, known)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("read %s: %w", f.path, err)
+	}
+	if merge {
+		entries = append(slices.Clone(managed), entries...)
+	}
+	if unique, err = f.selectEntries(outside, entries); err != nil {
+		return "", nil, nil, err
+	}
+	updated = outside
 	if len(unique) > 0 {
 		block := strings.Join([]string{Start, Comment, strings.Join(unique, f.newline), End, ""}, f.newline)
 		if at := f.blockPosition(known); at >= 0 {
@@ -343,13 +344,7 @@ func edit(path string, entries, known []string, merge bool) (bool, error) {
 			updated += block
 		}
 	}
-	if updated == f.text {
-		return false, nil
-	}
-	if err := f.save(updated); err != nil {
-		return false, err
-	}
-	return true, nil
+	return updated, unique, managed, nil
 }
 
 func (f rcFile) selectEntries(outside string, entries []string) ([]string, error) {
@@ -376,6 +371,8 @@ func (f rcFile) selectEntries(outside string, entries []string) ([]string, error
 	return unique, nil
 }
 
+const backupMark = ".devex-bak-"
+
 // write atomically replaces path with updated, backing up an existing file once.
 func write(path string, original []byte, exists bool, mode os.FileMode, updated string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -383,12 +380,13 @@ func write(path string, original []byte, exists bool, mode os.FileMode, updated 
 	}
 	var backup string // the one this call makes
 	if exists {
-		backups, globErr := filepath.Glob(path + ".devex-bak-*")
-		if globErr != nil {
-			return globErr
+		// The directory's name can hold a bracket, so this can't be a glob.
+		siblings, err := os.ReadDir(filepath.Dir(path))
+		if err != nil {
+			return err
 		}
-		if len(backups) == 0 {
-			var err error
+		prefix := filepath.Base(path) + backupMark
+		if !slices.ContainsFunc(siblings, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), prefix) }) {
 			if backup, err = backupOriginal(path, original, mode); err != nil {
 				return err
 			}
@@ -429,7 +427,7 @@ func replace(path string, mode os.FileMode, updated string) error {
 }
 
 func backupOriginal(path string, original []byte, mode os.FileMode) (string, error) {
-	prefix := filepath.Base(path) + ".devex-bak-" + time.Now().UTC().Format("20060102T150405.000000000Z") + "-"
+	prefix := filepath.Base(path) + backupMark + time.Now().UTC().Format("20060102T150405.000000000Z") + "-"
 	backup, err := os.CreateTemp(filepath.Dir(path), prefix)
 	if err != nil {
 		return "", fmt.Errorf("create rc backup: %w", err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
@@ -94,30 +95,37 @@ func (f rcFile) encode(text string) string {
 	return string(data)
 }
 
-// checkDownloaded refuses a profile with a download mark, which replacing the
-// file would lose.
-func (f rcFile) checkDownloaded() error {
-	if !f.ps || !f.exists {
-		return nil
+// replaceMode returns the mode of the file that replaces this one. It fails for
+// a file that Windows won't replace, and for a profile with a download mark,
+// which replacing the file would lose.
+func (f rcFile) replaceMode() (os.FileMode, error) {
+	if !f.exists {
+		return 0600, nil
 	}
-	marked, err := powershell.Downloaded(f.path)
-	if err == nil && marked {
-		err = fmt.Errorf("refusing to replace downloaded profile %s. Review it before running Unblock-File -LiteralPath %s", f.path, powershell.Quote(f.path))
+	info, err := os.Stat(f.path)
+	if err != nil {
+		return 0, err
 	}
-	return err
+	mode := info.Mode().Perm()
+	if runtime.GOOS == "windows" && mode&0200 == 0 {
+		return 0, fmt.Errorf("%s is read-only: %w", f.path, os.ErrPermission)
+	}
+	if f.ps {
+		marked, err := powershell.Downloaded(f.path)
+		if err != nil {
+			return 0, err
+		}
+		if marked {
+			return 0, fmt.Errorf("refusing to replace downloaded profile %s. Review it before running Unblock-File -LiteralPath %s", f.path, powershell.Quote(f.path))
+		}
+	}
+	return mode, nil
 }
 
 func (f rcFile) save(text string) error {
-	mode := os.FileMode(0600)
-	if f.exists {
-		info, err := os.Stat(f.path)
-		if err != nil {
-			return err
-		}
-		mode = info.Mode().Perm()
-		if err := f.checkDownloaded(); err != nil {
-			return err
-		}
+	mode, err := f.replaceMode()
+	if err != nil {
+		return err
 	}
 	return write(f.path, f.original, f.exists, mode, f.encode(text))
 }

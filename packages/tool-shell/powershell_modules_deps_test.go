@@ -45,6 +45,14 @@ var _ = Describe("powershell-modules ownership", func() {
 		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: action}).Settings(map[string]any{"powershell_modules": modules}).Build()
 		return sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
 	}
+	// preview returns what a dry run prints, which also fails when a step would.
+	preview := func(action string, modules ...any) string {
+		GinkgoHelper()
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: action}).Settings(map[string]any{"powershell_modules": modules}).DryRun(true).Build()
+		return capturedStdout(func() {
+			_, _ = sdktest.RunProvider(context.Background(), NewShellPlugin(), req)
+		})
+	}
 	scripts := func(command string) []string {
 		var found []string
 		for _, call := range env.calls {
@@ -140,9 +148,19 @@ var _ = Describe("powershell-modules ownership", func() {
 		Expect(err).To(MatchError(ContainSubstring("the same version is also in " + shared.Location)))
 		Expect(owned()).To(HaveLen(1))
 
-		env.installed[psEditionCoreKey] = []psLocalModule{shared}
+		By("refusing it in the dry run too, and before it installs another version")
+		Expect(preview(psActionRemove)).To(And(ContainSubstring("Would fail: "), ContainSubstring(shared.Location), Not(ContainSubstring("Would uninstall"))))
 		env.gallery["helper"][0].Version = "3.0.0"
-		_, err = run(psActionApply, map[string]any{"name": helper, "version": "3.0.0"})
+		pinned := map[string]any{"name": helper, "version": "3.0.0"}
+		Expect(preview(psActionApply, pinned)).To(And(ContainSubstring("Would fail: "), Not(ContainSubstring("Would install"))))
+		env.calls = nil
+		_, err = run(psActionApply, pinned)
+		Expect(err).To(MatchError(ContainSubstring("it replaces 2.0.0: the same version is also in")))
+		Expect(scripts("Install-Module")).To(BeEmpty())
+
+		env.installed[psEditionCoreKey] = []psLocalModule{shared}
+		Expect(preview(psActionApply, pinned)).To(And(ContainSubstring("Would install"), Not(ContainSubstring("replaces"))))
+		_, err = run(psActionApply, pinned)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(env.installed[psEditionCoreKey]).To(ConsistOf(shared, local(helper, "3.0.0")))
 		Expect(scripts("Uninstall-Module")).To(BeEmpty())
@@ -171,6 +189,53 @@ var _ = Describe("powershell-modules ownership", func() {
 		_, err = run(psActionRemove)
 		Expect(err).To(MatchError(ContainSubstring("its files are still in")))
 		Expect(owned()).To(HaveLen(1))
+	})
+
+	It("keeps the record when an uninstall leaves files but no module", func() {
+		env.userRoots[psEditionCoreKey] = filepath.Join(GinkgoT().TempDir(), "Modules")
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		left := local(helper, "2.0.0").Location
+		Expect(os.MkdirAll(left, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(left, "payload.dll"), nil, 0o600)).To(Succeed())
+		_, err = run(psActionRemove)
+		Expect(err).To(MatchError(ContainSubstring("its files are still in " + left)))
+		Expect(owned()).To(HaveLen(1))
+	})
+
+	It("manages no module in a folder that PowerShellGet reads as a pattern", func() {
+		env.userRoots[psEditionCoreKey] = `C:\Docs [work]\PowerShell\Modules`
+		_, err := run(psActionApply, helper)
+		Expect(err).To(MatchError(ContainSubstring("as a pattern")))
+		Expect(scripts("Install-Module")).To(BeEmpty())
+
+		env.installed[psEditionCoreKey] = []psLocalModule{local(helper, "2.0.0")}
+		state, err := loadPSModuleState()
+		Expect(err).NotTo(HaveOccurred())
+		state.set(psModuleRecord{Edition: psEditionCoreKey, Name: helper, Version: "2.0.0", Status: psStateInstalled})
+		Expect(savePSModuleState(state)).To(Succeed())
+		Expect(preview(psActionRemove)).To(ContainSubstring("Would fail: "))
+		_, err = run(psActionRemove)
+		Expect(err).To(MatchError(ContainSubstring("as a pattern")))
+		Expect(scripts("Uninstall-Module")).To(BeEmpty())
+		Expect(owned()).To(HaveLen(1))
+	})
+
+	It("cleans up after PowerShellGet only in a dry run", func() {
+		cleaned := func() (found []bool) {
+			for _, call := range env.calls {
+				if strings.Contains(call.script, "PSRepositories.xml") || strings.Contains(call.script, "Find-Module") {
+					found = append(found, strings.Contains(call.script, "InstalledScriptInfos"))
+				}
+			}
+			return found
+		}
+		preview(psActionApply, helper)
+		Expect(cleaned()).To(Equal([]bool{true, true}))
+		env.calls = nil
+		_, err := run(psActionApply, helper)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cleaned()).To(Equal([]bool{false, false}))
 	})
 
 	It("doesn't take a prerelease for the pinned release", func() {

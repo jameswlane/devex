@@ -175,7 +175,7 @@ func buildCheckRepoScript(repo string) (string, error) {
 // when it loads, so that a dry run leaves nothing behind.
 func withoutNewFolders(script string) string {
 	return "$docs = [IO.Path]::GetDirectoryName($PROFILE.CurrentUserCurrentHost)\n" +
-		"$new = @(foreach ($r in $docs, (Join-Path $env:ProgramFiles (Split-Path $docs -Leaf))) { \"$r\\Scripts\\InstalledScriptInfos\"; \"$r\\Scripts\"; $r }) | Where-Object { -not (Test-Path -LiteralPath $_) }\n" +
+		"$new = @(foreach ($r in $docs, (Split-Path $docs), (Join-Path $env:ProgramFiles (Split-Path $docs -Leaf))) { \"$r\\Scripts\\InstalledScriptInfos\"; \"$r\\Scripts\"; $r }) | Where-Object { -not (Test-Path -LiteralPath $_) }\n" +
 		"try {\n" + script + "} finally {\n" +
 		"  foreach ($d in $new) { if ((Test-Path -LiteralPath $d) -and -not [IO.Directory]::GetFileSystemEntries($d)) { [IO.Directory]::Delete($d) } }\n" +
 		"}\n"

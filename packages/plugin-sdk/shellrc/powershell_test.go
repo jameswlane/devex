@@ -22,7 +22,7 @@ var _ = Describe("PowerShell startup lines", func() {
 	It("recognises existing aliases, scoped functions and environment variables only in profiles", func() {
 		alias, err := rc.PowerShellAlias("ls", listCommand)
 		Expect(err).NotTo(HaveOccurred())
-		for _, own := range []string{`Function GLOBAL:Ls { }`, `function script:ls() {}`, `function ls{}`, `sal LS Get-Item`, `Set-Alias -Name 'LS' -Value dir`, `New-Alias "ls" dir`, `nal -Value dir -Name ls`, `Set-Alias -Option AllScope ls dir`, `sal -Force -Scope:Global -Description 'my list' 'ls' dir`} {
+		for _, own := range []string{`Function GLOBAL:Ls { }`, `function script:ls() {}`, `function ls{}`, `sal LS Get-Item`, `Set-Alias -Name 'LS' -Value dir`, `New-Alias "ls" dir`, `nal -Value dir -Name ls`, `Set-Alias -Option AllScope ls dir`, `Set-Alias -Force:$true ls dir`, `sal -Force -Scope:Global -Description 'my list' 'ls' dir`} {
 			Expect(dialect.Conflicts(own, alias)).To(BeTrue(), own)
 			Expect(rc.Conflicts(own, alias)).To(BeFalse())
 		}
@@ -32,6 +32,15 @@ var _ = Describe("PowerShell startup lines", func() {
 		for _, name := range []string{"Path", "PSModulePath"} {
 			Expect(dialect.Conflicts("$env:"+name+"=2", "$env:"+name+"=3")).To(BeFalse())
 		}
+	})
+	It("writes a profile in a folder with a bracket, with one backup", func() {
+		dir := filepath.Join(GinkgoT().TempDir(), "Documents [personal")
+		path := filepath.Join(dir, profileName)
+		Expect(os.Mkdir(dir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(path, []byte("# mine\r\n"), 0o600)).To(Succeed())
+		Expect(rc.Merge(path, []string{"$env:A = 1"})).To(BeTrue())
+		Expect(rc.Merge(path, []string{"$env:B = 2"})).To(BeTrue())
+		Expect(os.ReadDir(dir)).To(HaveLen(2))
 	})
 	It("keeps the block where the user put it", func() {
 		path := filepath.Join(GinkgoT().TempDir(), profileName)
@@ -83,6 +92,15 @@ var _ = Describe("PowerShell startup lines", func() {
 		Expect(dialect.HasPath(`if (Test-Path "$HOME\.tool\bin") { $env:PATH = "$HOME\.tool\bin;$env:PATH" }`, homeBin)).To(BeTrue())
 		Expect(dialect.HasPath(`$env:PATH = "$env:PATH;" + $env:USERPROFILE + '\.tool\bin'`, homeBin)).To(BeTrue())
 		Expect(dialect.HasPath(`if (Test-Path "$HOME\.tool\bin") { $env:PATH = "C:\tools;$env:PATH" }`, homeBin)).To(BeFalse())
+		for _, line := range []string{
+			`Write-Host 'set $env:PATH = "$HOME\.tool\bin;"'`,
+			`Write-Host "set ` + "`" + `$env:PATH = $HOME\.tool\bin;"`,
+			`Get-Date # $env:PATH = "$HOME\.tool\bin;"`,
+			`$env:PATH = "C:\tools;$env:PATH" # "$HOME\.tool\bin"`,
+		} {
+			Expect(dialect.HasPath(line, homeBin)).To(BeFalse(), line)
+		}
+		Expect(dialect.HasPath(`Write-Host '$env:PATH = 1'; $env:PATH += ';' + "$HOME\.tool\bin"`, homeBin)).To(BeTrue())
 		Expect(dialect.HasPath(`# $env:PATH = "$HOME\.tool\bin;$env:PATH"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin-extra"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin extra"`, homeBin)).To(BeFalse())

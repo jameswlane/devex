@@ -208,7 +208,7 @@ $ErrorActionPreference = 'Stop'
 			create := withoutNewFolders("$null = New-Item -ItemType Directory -Force -Path " + infos + "\n")
 			_, err = psRunScript(ctx, host, pretend+create)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(docs).NotTo(BeADirectory())
+			Expect(filepath.Dir(docs)).NotTo(BeADirectory())
 			Expect(os.MkdirAll(docs, 0o700)).To(Succeed())
 			_, err = psRunScript(ctx, host, pretend+create)
 			Expect(err).NotTo(HaveOccurred())

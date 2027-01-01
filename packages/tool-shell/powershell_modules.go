@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -856,7 +857,12 @@ func executeOneInstall(ctx context.Context, req psModulesRequest, plan *psEditio
 		recordRefusal(changes, psResultItem(ed, mod.Name), msg)
 		return psFailedResult(psResultItem(ed, mod.Name), ed, mod.Name, msg, dryRun), errors.New(msg)
 	}
-	recordPlannedInstall(changes, ed, mod, req.repository, inst)
+	if err := checkReplaceable(plan, inst.replaceOld); err != nil {
+		msg := fmt.Sprintf("%s: cannot install %s %s: %v", ed.Name, mod.Name, mod.Version, err)
+		recordRefusal(changes, psResultItem(ed, mod.Name), msg)
+		return psFailedResult(psResultItem(ed, mod.Name), ed, mod.Name, msg, dryRun), errors.New(msg)
+	}
+	recordPlannedInstall(changes, plan, mod, req.repository, inst)
 	if dryRun {
 		return psModuleResult(ed, mod.Name, mod.Version, req.repository, inst.sourceLocation, sdk.StatusPlanned, nil, true), nil
 	}
@@ -898,7 +904,22 @@ func firstMissingDependency(deps []string, installedOK map[string]bool) string {
 	return ""
 }
 
-func recordPlannedInstall(changes *sdk.Changes, ed powershell.Edition, mod psFoundModule, repo string, inst psInstallPlan) {
+// checkReplaceable refuses an install whose old version, or whose own files
+// later on, DevEx couldn't remove.
+func checkReplaceable(plan *psEditionPlan, old []psModuleRecord) error {
+	if err := checkLiteralPath(plan.userRoot); err != nil {
+		return err
+	}
+	for _, rec := range old {
+		if _, err := removableCopy(plan.local, plan.userRoot, rec); err != nil {
+			return fmt.Errorf("it replaces %s: %w", rec.Version, err)
+		}
+	}
+	return nil
+}
+
+func recordPlannedInstall(changes *sdk.Changes, plan *psEditionPlan, mod psFoundModule, repo string, inst psInstallPlan) {
+	ed := plan.edition
 	if isValidHTTPURL(inst.sourceLocation) {
 		changes.Download(sdk.PlannedDownload{
 			URL:    inst.sourceLocation,
@@ -907,6 +928,9 @@ func recordPlannedInstall(changes *sdk.Changes, ed powershell.Edition, mod psFou
 	}
 	detail := fmt.Sprintf("install PowerShell module %s %s for %s (scope %s, repository %s)", mod.Name, mod.Version, ed.Name, psScopeCurrentUser, repo)
 	for _, old := range inst.replaceOld {
+		if !hasCurrentUserModule(plan.local, plan.userRoot, old.Name, old.Version) {
+			continue
+		}
 		detail += fmt.Sprintf("; replaces DevEx-managed %s", old.Version)
 	}
 	_ = changes.Do(sdk.PlannedAction{
@@ -987,6 +1011,37 @@ func verifyInstalledModule(ctx context.Context, ed powershell.Edition, name, ver
 	return nil
 }
 
+// checkLiteralPath refuses a folder that PowerShellGet, which passes it to
+// Remove-Item -Path, would read as a pattern.
+func checkLiteralPath(path string) error {
+	if strings.ContainsAny(path, "[]`") {
+		return fmt.Errorf("PowerShellGet reads the brackets or backtick in %s as a pattern and could remove another folder. Manage this module by hand", path)
+	}
+	return nil
+}
+
+// removableCopy returns the folder of rec's CurrentUser copy, or "" when it is
+// gone. It refuses a copy that Uninstall-Module could mistake for another one.
+func removableCopy(mods []psLocalModule, userRoot string, rec psModuleRecord) (string, error) {
+	var mine, other string
+	for _, mod := range mods {
+		switch {
+		case !strings.EqualFold(mod.Name, rec.Name) || !samePSVersion(mod.Version, rec.Version):
+		case isUnderUserRoot(mod.Location, userRoot):
+			mine = mod.Location
+		default:
+			other = mod.Location
+		}
+	}
+	if mine == "" {
+		return "", nil
+	}
+	if other != "" {
+		return "", fmt.Errorf("the same version is also in %s, and Uninstall-Module could remove that copy. Delete the one in %s by hand", other, mine)
+	}
+	return mine, checkLiteralPath(mine)
+}
+
 // uninstallOneVersion reports whether it removed the CurrentUser copy. That is
 // the only one DevEx owns, but Uninstall-Module takes just a name and version,
 // and it can return before the files are gone.
@@ -995,13 +1050,11 @@ func uninstallOneVersion(ctx context.Context, ed powershell.Edition, rec psModul
 	if err != nil {
 		return false, err
 	}
-	mine := hasCurrentUserModule(mods, userRoot, rec.Name, rec.Version)
-	if mine {
-		for _, mod := range mods {
-			if samePSVersion(mod.Version, rec.Version) && !isUnderUserRoot(mod.Location, userRoot) {
-				return false, fmt.Errorf("the same version is also in %s, and Uninstall-Module could remove that copy. Delete the one in %s by hand", mod.Location, userRoot)
-			}
-		}
+	location, err := removableCopy(mods, userRoot, rec)
+	if err != nil {
+		return false, err
+	}
+	if location != "" {
 		script, err := buildUninstallModuleScript(rec.Name, rec.Version)
 		if err != nil {
 			return false, err
@@ -1012,12 +1065,16 @@ func uninstallOneVersion(ctx context.Context, ed powershell.Edition, rec psModul
 		if userRoot, mods, err = listLocalModules(ctx, ed, []string{rec.Name}); err != nil {
 			return false, err
 		}
-		if hasCurrentUserModule(mods, userRoot, rec.Name, rec.Version) {
-			return false, fmt.Errorf("its files are still in %s. Close every PowerShell window that uses the module and retry", userRoot)
+		left, err := os.ReadDir(location)
+		if err != nil && !os.IsNotExist(err) {
+			return false, err
+		}
+		if len(left) > 0 || hasCurrentUserModule(mods, userRoot, rec.Name, rec.Version) {
+			return false, fmt.Errorf("its files are still in %s. Close every PowerShell window that uses the module, then delete that folder", location)
 		}
 	}
 	state.remove(rec.Edition, rec.Name, rec.Version)
-	return mine, savePSModuleState(state)
+	return location != "", savePSModuleState(state)
 }
 
 func executeOneRemoval(ctx context.Context, ed powershell.Edition, userRoot string, local []psLocalModule, rec psModuleRecord, state *psModuleState, changes *sdk.Changes, dryRun bool) (sdk.Result, error) {
@@ -1033,6 +1090,11 @@ func executeOneRemoval(ctx context.Context, ed powershell.Edition, userRoot stri
 			}
 		}
 		return psModuleResult(ed, rec.Name, rec.Version, "", "", sdk.StatusNotInstalled, nil, dryRun), nil
+	}
+	if _, err := removableCopy(local, userRoot, rec); err != nil {
+		msg := fmt.Sprintf("%s: uninstall %s %s: %v", ed.Name, rec.Name, rec.Version, err)
+		recordRefusal(changes, psResultItem(ed, rec.Name), msg)
+		return psFailedResult(psResultItem(ed, rec.Name), ed, rec.Name, msg, dryRun), errors.New(msg)
 	}
 	_ = changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionPackage,
