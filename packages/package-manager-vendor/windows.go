@@ -185,6 +185,9 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 		if !productCode.MatchString(entry.key) {
 			return false, fmt.Errorf("%s has no valid product code; remove it in Settings > Apps > Installed apps", item.Product)
 		}
+		if err := item.checkMSI(item.UninstallArgs); err != nil { // an .exe can install a package too
+			return false, err
+		}
 		return w.run(ctx, item, scope, msiexec(), append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...), nil)
 	}
 	command, quiet := entry.quietUninstall, true
