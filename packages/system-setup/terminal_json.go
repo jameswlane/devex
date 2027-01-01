@@ -98,20 +98,20 @@ func styleOf(content []byte, root *hujson.Object) jsonStyle {
 		style.newline = "\r\n"
 	}
 	if len(root.Members) > 0 {
-		if _, indent, ok := lastLine(root.Members[0].Name.BeforeExtra); ok && indent != "" {
+		if indent, ok := lastLine(root.Members[0].Name.BeforeExtra); ok && indent != "" {
 			style.unit = indent
 		}
 	}
 	return style
 }
 
-// lastLine splits an extra at its last line break, when only space follows it.
-func lastLine(extra hujson.Extra) (before, indent string, ok bool) {
+// lastLine returns the indent after the last line break, when only space follows it.
+func lastLine(extra hujson.Extra) (indent string, ok bool) {
 	i := bytes.LastIndexByte(extra, '\n')
 	if i < 0 || len(bytes.TrimSpace(extra[i:])) > 0 {
-		return "", "", false
+		return "", false
 	}
-	return string(extra[:i+1]), string(extra[i+1:]), true
+	return string(extra[i+1:]), true
 }
 
 // value renders a configured value for a line with this indent.
@@ -218,7 +218,7 @@ func (s jsonStyle) open(slot jsonSlot, indent string) (before, after hujson.Extr
 		if *slot.last != nil {
 			after = hujson.Extra("") // keep the trailing comma
 		}
-		if _, used, ok := lastLine(slot.first); ok {
+		if used, ok := lastLine(slot.first); ok {
 			inner = used
 			lead = s.newline + inner
 		} else if len(comment) == 0 {
