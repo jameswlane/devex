@@ -281,14 +281,14 @@ func (p *ScoopPlugin) checkManifest(ctx context.Context, app exportApp) error {
 type installPlan struct {
 	missingBuckets []resolvedBucket
 	itemNeeds      []bool
-	pkgInstalled   map[string]bool
+	refNeeds       [][]bool // per item, whether each reference starts an install
 	anyNeedInstall bool
 }
 
 func planInstall(items []resolvedItem, buckets []resolvedBucket, state scoopExport, haveState bool) (installPlan, error) {
 	plan := installPlan{
-		itemNeeds:    make([]bool, len(items)),
-		pkgInstalled: make(map[string]bool),
+		itemNeeds: make([]bool, len(items)),
+		refNeeds:  make([][]bool, len(items)),
 	}
 	declaredSet := make(map[string]bool, len(buckets))
 	for _, b := range buckets {
@@ -297,13 +297,13 @@ func planInstall(items []resolvedItem, buckets []resolvedBucket, state scoopExpo
 
 	planned := make(map[string]string) // app to the bucket an earlier reference installs it from
 	for i, item := range items {
-		for _, ref := range item.refs {
+		plan.refNeeds[i] = make([]bool, len(item.refs))
+		for j, ref := range item.refs {
 			key := strings.ToLower(ref.app)
 			if from, ok := planned[key]; ok {
 				if ref.bucket != "" && !strings.EqualFold(from, ref.bucket) {
 					return plan, fmt.Errorf("scoop package %s is requested from both bucket %q and bucket %q", ref.app, from, ref.bucket)
 				}
-				plan.pkgInstalled[ref.raw] = true
 				continue
 			}
 			app, ok := findUserApp(state.Apps, ref.app)
@@ -311,10 +311,9 @@ func planInstall(items []resolvedItem, buckets []resolvedBucket, state scoopExpo
 				if ref.bucket != "" && !strings.EqualFold(app.Source, ref.bucket) {
 					return plan, fmt.Errorf("scoop package %s is already installed from bucket %q, not requested bucket %q", ref.app, app.Source, ref.bucket)
 				}
-				plan.pkgInstalled[ref.raw] = true
 				continue
 			}
-			plan.itemNeeds[i] = true
+			plan.itemNeeds[i], plan.refNeeds[i][j] = true, true
 			plan.anyNeedInstall = true
 			bucket := ref.installBucket()
 			planned[key] = bucket
@@ -431,8 +430,8 @@ func (p *ScoopPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext,
 				}
 				emittedBuckets = true
 			}
-			for _, ref := range item.refs {
-				if !plan.pkgInstalled[ref.raw] {
+			for j, ref := range item.refs {
+				if plan.refNeeds[i][j] {
 					changes = append(changes, sdk.Change{Kind: "package", Action: "install", Name: ref.installTarget()})
 				}
 			}
@@ -481,8 +480,8 @@ func (p *ScoopPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext,
 			changes = append(changes, addedBuckets...)
 			emittedBuckets = true
 		}
-		for _, ref := range item.refs {
-			if plan.pkgInstalled[ref.raw] {
+		for j, ref := range item.refs {
+			if !plan.refNeeds[i][j] {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
@@ -516,7 +515,6 @@ func (p *ScoopPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext,
 			if !strings.EqualFold(app.Source, wantBucket) {
 				return results, fmt.Errorf("scoop install %s exited 0, but %s was installed from bucket %q instead of %q; see Scoop output above", target, ref.app, app.Source, wantBucket)
 			}
-			plan.pkgInstalled[ref.raw] = true
 			changes = append(changes, sdk.Change{Kind: "package", Action: "installed", Name: ref.raw, Version: app.Version})
 		}
 		results = append(results, sdk.Result{Item: item.id, Status: sdk.StatusInstalled, Changes: changes})
@@ -570,7 +568,9 @@ func (p *ScoopPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContex
 				}
 				continue
 			}
-			if ref.bucket != "" && !strings.EqualFold(userApp.Source, ref.bucket) {
+			// Scoop lists a failed install without its bucket.
+			failed := userApp.Source == "" && hasInfoToken(userApp.Info, "Install failed")
+			if ref.bucket != "" && !failed && !strings.EqualFold(userApp.Source, ref.bucket) {
 				return results, fmt.Errorf("scoop package %s is installed from bucket %q, not requested bucket %q", ref.app, userApp.Source, ref.bucket)
 			}
 			if err := ctx.Err(); err != nil {
@@ -902,9 +902,9 @@ func (p *ScoopPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext
 			})
 			addDownload(b.name, b.url)
 		}
-		for _, item := range resolved {
-			for _, ref := range item.refs {
-				if plan.pkgInstalled[ref.raw] {
+		for i, item := range resolved {
+			for j, ref := range item.refs {
+				if !plan.refNeeds[i][j] {
 					continue
 				}
 				bucketName := ref.installBucket()

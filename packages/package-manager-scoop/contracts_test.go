@@ -615,6 +615,15 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 			Expect(callArgs()).To(Equal([][]string{{"export"}}))
 		})
 
+		It("removes a failed install by its bucket name although Scoop lists no bucket for it", func() {
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, []map[string]any{{"Name": "lazygit", "Version": "0.44.0", "Info": "Install failed"}}), Once: true})
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, nil), Once: true})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandUninstall, nil, scoopItems("extras/lazygit")...))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(callArgs()).To(ContainElement(Equal([]string{"uninstall", "lazygit"})))
+		})
+
 		DescribeTable("fails uninstall on exit-0 leftover, global-only, or bucket mismatch",
 			func(beforeApps, afterApps []map[string]any, ref, wantErr string) {
 				addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(nil, beforeApps), Once: true})
@@ -795,6 +804,24 @@ var _ = Describe("Scoop plugin contracts", Ordered, func() {
 				}
 			}
 			Expect(installs).To(Equal(1))
+		})
+
+		It("installs a package once when the same reference is listed twice", func() {
+			buckets := []map[string]any{{"Name": "main", "Source": "https://github.com/ScoopInstaller/Main"}}
+			item := main.ScoopItem{PackagesItem: sdk.PackagesItem{ID: "tools", Packages: []string{"jq", "jq"}}}
+			dry := scoopReq(sdk.CommandInstall, nil, item)
+			dry.Options.DryRun = true
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, nil), Once: true})
+			results, err := plugin.ExecuteRequest(context.Background(), dry, nil)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results[0].Changes).To(Equal([]sdk.Change{{Kind: "package", Action: "install", Name: "main/jq"}}))
+
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, nil), Once: true})
+			addScript(fakeScript{Args: []string{"export"}, Stdout: exportJSON(buckets, []map[string]any{app("jq", "1.7.1", "main", "")}), Once: true})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, scoopReq(sdk.CommandInstall, nil, item))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(callArgs()[len(callArgs())-3:]).To(Equal([][]string{{"export"}, {"install", "--no-update-scoop", "main/jq"}, {"export"}}))
 		})
 
 		It("fails to upgrade a package that is not installed", func() {
