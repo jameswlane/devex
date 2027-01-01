@@ -91,10 +91,19 @@ func (a *APTInstaller) ValidateAPTSource(src APTSource) error {
 	if err != nil {
 		return err
 	}
-	return a.validateAPTSource(resolved)
+	_, err = a.validateAPTSource(resolved)
+	return err
 }
 
-func (a *APTInstaller) validateAPTSource(src APTSource) error {
+// validateAPTSource returns src with the key of key_data or key_file loaded.
+func (a *APTInstaller) validateAPTSource(src APTSource) (APTSource, error) {
+	if err := a.validateAPTSourceFields(src); err != nil {
+		return src, err
+	}
+	return a.loadKey(src)
+}
+
+func (a *APTInstaller) validateAPTSourceFields(src APTSource) error {
 	if err := validateSourceName(src.Name); err != nil {
 		return err
 	}
@@ -134,9 +143,6 @@ func (a *APTInstaller) validateAPTSource(src APTSource) error {
 		if !dpkgArchPattern.MatchString(arch) {
 			return fmt.Errorf("source %q: invalid architecture %q", src.Name, arch)
 		}
-	}
-	if err := a.validateKeyURL(src.KeyURL); err != nil {
-		return fmt.Errorf("source %q: %w", src.Name, err)
 	}
 	if err := validateFingerprint(src.KeyFingerprint); err != nil {
 		return fmt.Errorf("source %q: %w", src.Name, err)

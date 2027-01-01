@@ -33,7 +33,23 @@ themes:
 # desktop/gnome/extensions/extensions.yaml
 extensions:
   - id: tactile@lundal.io
+    name: Tactile
 ```
+
+`name` is optional. Use it to say which extension the ID belongs to.
+
+The [desktop-gnome plugin](https://github.com/jameswlane/devex/tree/main/packages/desktop-gnome#shell-extension-management) installs extensions from a JSON declaration, which takes the same optional `name`:
+
+```json
+{
+  "shell_version": "48.2",
+  "extensions": [
+    { "uuid": "caffeine@patapon.info", "name": "Caffeine" }
+  ]
+}
+```
+
+Its plan, progress and status then show `Caffeine (caffeine@patapon.info)`. Without a name they show the ID alone.
 
 ## Settings and dock
 

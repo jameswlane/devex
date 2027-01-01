@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"math"
 	"os/exec"
+	"path/filepath"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -48,4 +49,52 @@ func notExist(err error) error {
 		return fmt.Errorf("%w: %w", fs.ErrNotExist, err)
 	}
 	return err
+}
+
+// gitDirs returns the folders that new terminals have on PATH, and the one that
+// Git for Windows records for itself, which is there even when its user chose
+// not to add it to PATH.
+func gitDirs() []string {
+	var dirs []string
+	add := func(dir string) {
+		// A relative entry would run whatever is in the current folder.
+		if filepath.IsAbs(dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, source := range []struct {
+		root registry.Key
+		key  string
+	}{
+		{registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`},
+		{registry.CURRENT_USER, "Environment"},
+	} {
+		for _, dir := range filepath.SplitList(readString(source.root, source.key, "Path")) {
+			add(dir)
+		}
+	}
+	for _, root := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
+		if install := readString(root, `SOFTWARE\GitForWindows`, "InstallPath"); install != "" {
+			add(filepath.Join(install, "cmd"))
+		}
+	}
+	return dirs
+}
+
+// readString returns a registry string with its %VARIABLES% expanded, or ""
+// when it can't be read.
+func readString(root registry.Key, key, value string) string {
+	k, err := registry.OpenKey(root, key, registry.QUERY_VALUE)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = k.Close() }()
+	text, _, err := k.GetStringValue(value)
+	if err != nil {
+		return ""
+	}
+	if expanded, err := registry.ExpandString(text); err == nil {
+		return expanded
+	}
+	return text
 }

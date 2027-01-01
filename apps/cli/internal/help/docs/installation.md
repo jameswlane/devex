@@ -12,7 +12,7 @@ The installer script downloads the latest release archive for your platform, ver
 curl -fsSL https://get.devex.sh/install | bash
 ```
 
-Prerequisites: `curl`, `git`, and `unzip`.
+Prerequisites: `curl`, `git`, and `unzip`. On a fresh Mac, DevEx offers to install Git with `xcode-select --install` when a command needs it.
 
 To install without running interactive setup, pass `--no-setup`:
 
@@ -22,7 +22,7 @@ curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
 ### Windows (Experimental)
 
-Requires `git`. Installs to `%LOCALAPPDATA%\Programs\DevEx\bin\devex.exe` and adds it to your user `PATH`:
+DevEx offers to install Git with winget when a command needs it. Installs to `%LOCALAPPDATA%\Programs\DevEx\bin\devex.exe` and adds it to your user `PATH`:
 
 ```powershell
 irm https://get.devex.sh/install.ps1 | iex

@@ -294,6 +294,8 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 	cmd.PersistentFlags().String("log-level", "info", "Log level (debug, info, warn, error)")
 	cmd.PersistentFlags().Bool("skip-plugin-download", false, "Skip automatic plugin downloads")
 	cmd.PersistentFlags().Bool("non-interactive", false, "Run without interactive prompts")
+	// Read at startup, before Cobra runs (see toolCheck in cmd).
+	cmd.PersistentFlags().Bool("install-git", false, "On macOS and Windows, install a missing Git without asking")
 	cmd.PersistentFlags().Bool("offline", false, "Use installed plugins and cached pinned installation artifacts only")
 	cmd.PersistentFlags().Bool("no-cache", false, "Bypass installation artifact and validation caches")
 	_ = viper.BindPFlag("no-cache", cmd.PersistentFlags().Lookup("no-cache"))
@@ -445,6 +447,13 @@ func ConfigFileDryRun(cfgFile string) bool {
 		return true
 	}
 	return v.GetBool("dry-run")
+}
+
+// ConfigFileBool reads one boolean from the CLI config file before Cobra runs.
+// A file that cannot be read counts as false; execution then reports the error.
+func ConfigFileBool(cfgFile, key string) bool {
+	v := viper.New()
+	return readCLIConfig(v, cfgFile) == nil && v.GetBool(key)
 }
 
 // setConfigurationDefaults sets default values for configuration options

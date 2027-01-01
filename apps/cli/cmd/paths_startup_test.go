@@ -12,7 +12,7 @@ import (
 
 var _ = Describe("Startup dry-run preview policy", func() {
 	It("honors environment and explicit true/false flags, stopping at the argument boundary", func() {
-		explicit := func(args []string) bool { dry, _ := explicitDryRun(args); return dry }
+		explicit := func(args []string) bool { dry, _ := explicitBool(args, "dry-run", "DEVEX_DRY_RUN"); return dry }
 		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
 		Expect(explicit(nil)).To(BeTrue())
 		Expect(explicit([]string{"--dry-run=false", "paths"})).To(BeFalse())
@@ -143,9 +143,9 @@ var _ = Describe("Read-only startup classification", func() {
 		Entry("config show with --help=false is read-only", []string{"config", "show", "--help=false"}, true),
 	)
 
-	DescribeTable("skips installer dependency checks only for the read-only MCP server",
+	DescribeTable("recognizes the read-only MCP server",
 		func(args []string, skip bool) {
-			Expect(readOnlyMCPServe(args)).To(Equal(skip))
+			Expect(resolveStartupRoute(args).readOnlyMCPServe()).To(Equal(skip))
 		},
 		Entry("mcp serve", []string{"mcp", "serve"}, true),
 		Entry("mcp serve with a timeout", []string{"--log-level", "debug", "mcp", "serve", "--request-timeout", "5s"}, true),

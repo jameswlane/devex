@@ -161,6 +161,164 @@ var _ = Describe("Declared extensions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(installed).To(Equal(bundle))
 	})
+	Describe("names (#846)", func() {
+		const label = "Test Extension (test@example.org)"
+		declare := func(name string, local bool) {
+			write(local)
+			data, err := os.ReadFile(declaration)
+			Expect(err).NotTo(HaveOccurred())
+			quoted, err := json.Marshal(name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(declaration, bytes.Replace(data, []byte(`{"uuid":`), fmt.Appendf(nil, `{"name":%s,"uuid":`, quoted), 1), 0o600)).To(Succeed())
+		}
+		rawPlan := func() [][]string {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("describe").TargetCommand("install-extensions").Settings(map[string]any{"extensions": declaration}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			var commands [][]string
+			Expect(json.Unmarshal(resp.Results[0].Data, &commands)).To(Succeed())
+			return commands
+		}
+		install := func(hash string, dryRun bool) (sdk.Response, string, error) {
+			var stderr bytes.Buffer
+			req := sdktest.NewRequest("install-extensions").Settings(map[string]any{"extensions": declaration, "expected_plan": hash}).DryRun(dryRun).Build()
+			resp, code, err := sdktest.RunProviderWithIO(context.Background(), plugin, req, nil, &stderr)
+			Expect(err).NotTo(HaveOccurred())
+			if code != 0 {
+				return resp, stderr.String(), fmt.Errorf("exit %d", code)
+			}
+			return resp, stderr.String(), nil
+		}
+
+		It("shows name (UUID) in the plan and runs the same commands", func() {
+			unnamed := rawPlan()
+			Expect(unnamed[0][1]).To(Equal("test@example.org"))
+			declare("Test Extension", true)
+			named := rawPlan()
+			Expect(named[0][:2]).To(Equal([]string{"extension-bundle", label}))
+			Expect(named[1:]).To(Equal(unnamed[1:]))
+			Expect(run(preview())).To(Succeed())
+			Expect(recorder.Calls("gnome-extensions")).To(HaveLen(2))
+			Expect(recorder.Calls("gnome-extensions")[1].Args).To(Equal([]string{"enable", "test@example.org"}))
+		})
+
+		DescribeTable("shows name (UUID) for each action of the structured preview", func(name string, local bool, bundleTarget, detail string) {
+			declare(name, local)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("install-extensions").Settings(map[string]any{"extensions": declaration}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			actions := desc.Actions
+			if local {
+				Expect(actions[0].Target).To(HavePrefix(bundleTarget))
+				actions = actions[1:]
+			}
+			Expect(actions).To(HaveLen(3))
+			Expect(actions).To(HaveEach(HaveField("Detail", detail)))
+		},
+			Entry("from the site", "Test Extension", false, "", label),
+			Entry("from a local archive", "Test Extension", true, "extension-bundle "+label+" ", label),
+			Entry("as before without a name", "", true, "extension-bundle test@example.org ", ""),
+		)
+
+		DescribeTable("shows each extension in the progress and the status", func(name, shown string, detail map[string]any) {
+			declare(name, true)
+			resp, stderr, err := install(preview(), false)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Progress).To(Equal([]sdk.ProgressEvent{
+				{Message: "Installing extension " + shown},
+				{Message: "Installed extension " + shown, Percent: 100},
+			}))
+			Expect(stderr).To(ContainSubstring("Installed extension " + shown + "\n"))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+			Expect(resp.Results[0].Changes).To(Equal([]sdk.Change{{Kind: "extension", Action: "install", Name: "test@example.org", Detail: detail}}))
+		},
+			Entry("with a name", "Test Extension", label, map[string]any{"name": "Test Extension"}),
+			Entry("without a name", "", "test@example.org", nil),
+		)
+
+		It("names the extension whose installation fails, and does not report it as installed", func() {
+			declare("Test Extension", true)
+			hash := preview()
+			recorder.Script("gnome-extensions", []string{"enable", "test@example.org"}, sdktest.Response{ExitCode: 42, Stderr: "native failure"})
+			_, stderr, err := install(hash, false)
+			Expect(err).To(HaveOccurred())
+			Expect(stderr).To(ContainSubstring("[gnome-extensions enable test@example.org] for " + label + " failed"))
+			Expect(stderr).NotTo(ContainSubstring("Installed extension"))
+		})
+
+		It("names an extension that has no compatible release", func() {
+			declare("Test Extension", false)
+			plugin.extensions.Fetch = func(context.Context, string) ([]byte, error) { return []byte(`{"uuid":"test@example.org"}`), nil }
+			Expect(run("any")).To(MatchError(ContainSubstring("no compatible release for " + label + " on Shell 48")))
+		})
+
+		It("needs a new preview after the name changed", func() {
+			hash := preview()
+			declare("Test Extension", true)
+			Expect(run(hash)).To(MatchError(ContainSubstring("plan changed")))
+			Expect(recorder.Calls("gnome-extensions")).To(BeEmpty())
+		})
+
+		DescribeTable("accepts names people use", func(name string) {
+			declare(name, true)
+			Expect(rawPlan()[0][1]).To(Equal(name + " (test@example.org)"))
+		}, Entry("accents", "Café Größe"), Entry("another script", "拡張機能"), Entry("punctuation", "Net Speed & Stats (v2)"))
+
+		DescribeTable("refuses a name that could garble the plan", func(name string) {
+			declare(name, true)
+			err := run("any")
+			Expect(err).To(MatchError(ContainSubstring("test@example.org has the invalid name")))
+			Expect(err.Error()).NotTo(ContainSubstring(name))
+		},
+			Entry("line break", "Test\nExtension"),
+			Entry("terminal escape", "Test\x1b[2J"),
+			Entry("text direction override", "Test\u202eExtension"),
+		)
+		It("refuses a blank name", func() {
+			declare("  ", true)
+			Expect(run("any")).To(MatchError(ContainSubstring("invalid name")))
+		})
+
+		It("lists in a dry run everything an installation does, and changes nothing", func() {
+			declare("Test Extension", true)
+			commands := rawPlan()
+			resp, stderr, err := install("", true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(resp.Results[0].Changes).To(HaveLen(1))
+			Expect(strings.Split(strings.TrimSpace(stderr), "\n")).To(Equal([]string{
+				"Would save extension " + label + " from " + archive + " to " + commands[1][3],
+				"Would run gnome-extensions install --force " + commands[1][3] + " for " + label,
+				"Would run gnome-extensions enable test@example.org for " + label,
+				"Would run gsettings set org.example.test enabled true for " + label,
+			}))
+			Expect(extensionCache()).NotTo(BeAnExistingFile())
+			Expect(recorder.Calls("gnome-extensions")).To(BeEmpty())
+			Expect(recorder.Calls("gsettings")).To(BeEmpty())
+		})
+
+		DescribeTable("shows each argument of a dry run as one", func(value, shown string) {
+			data, err := os.ReadFile(declaration)
+			Expect(err).NotTo(HaveOccurred())
+			quoted, err := json.Marshal(value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(declaration, bytes.Replace(data, []byte(`"value":"true"`), append([]byte(`"value":`), quoted...), 1), 0o600)).To(Succeed())
+			_, stderr, err := install("", true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(stderr).To(HaveSuffix("Would run gsettings set org.example.test enabled " + shown + "\n"))
+		},
+			Entry("plain", "uint32 5", `"uint32 5"`),
+			Entry("quotes", `'BOTTOM'`, `"'BOTTOM'"`),
+			Entry("empty", "", `""`),
+			Entry("terminal escape and line break", "a\x1b[2J\nWould run nothing", `"a\x1b[2J\nWould run nothing"`),
+		)
+
+		It("refuses in a dry run the accepted plan that an installation refuses", func() {
+			_, _, err := install(preview(), true)
+			Expect(err).NotTo(HaveOccurred())
+			_, stderr, err := install("stale", true)
+			Expect(err).To(HaveOccurred())
+			Expect(stderr).To(ContainSubstring("plan changed"))
+		})
+	})
 	It("requires consent and rejects stale settings, archives, and plans before native calls", func() {
 		req := sdktest.NewRequest("install-extensions").
 			Settings(map[string]any{"extensions": declaration}).

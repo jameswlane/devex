@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -34,7 +35,9 @@ type extensionDeclaration struct {
 	Extensions   []extensionSpec `json:"extensions"`
 }
 type extensionSpec struct {
-	UUID     string             `json:"uuid"`
+	UUID string `json:"uuid"`
+	// Name is what people call the extension. Output shows it before the UUID.
+	Name     string             `json:"name,omitempty"`
 	Archive  string             `json:"archive,omitempty"`
 	Settings []extensionSetting `json:"settings,omitempty"`
 }
@@ -48,10 +51,123 @@ type extensionBundle struct {
 	data []byte
 	path string
 }
+
+// extensionStep is one record of the plan, with the extension it is for.
+type extensionStep struct {
+	spec    extensionSpec
+	command []string
+}
 type extensionPlan struct {
-	commands [][]string
-	bundles  []extensionBundle
-	shell    string
+	steps   []extensionStep
+	bundles []extensionBundle
+	shell   string
+}
+
+// extensionBundleRecord marks the plan record that says which bundle is
+// cached. It is not a command.
+const extensionBundleRecord = "extension-bundle"
+
+// label is how output names the extension: "name (UUID)", or the UUID of an
+// extension without a name.
+func (spec extensionSpec) label() string {
+	if spec.Name == "" {
+		return spec.UUID
+	}
+	return spec.Name + " (" + spec.UUID + ")"
+}
+
+// validateName keeps a name on one line and free of characters that can hide
+// or reorder the text around it.
+func (spec extensionSpec) validateName() error {
+	if spec.Name == "" {
+		return nil
+	}
+	if strings.TrimSpace(spec.Name) != spec.Name || strings.ContainsFunc(spec.Name, func(r rune) bool { return !unicode.IsGraphic(r) }) {
+		return fmt.Errorf("extension %s has the invalid name %q: use one line of visible characters, without spaces around it", spec.UUID, spec.Name)
+	}
+	return nil
+}
+
+func (plan *extensionPlan) add(spec extensionSpec, commands ...[]string) {
+	for _, command := range commands {
+		plan.steps = append(plan.steps, extensionStep{spec: spec, command: command})
+	}
+}
+
+// encode returns the plan that describe prints and --expected-plan hashes.
+func (plan *extensionPlan) encode() ([]byte, error) {
+	commands := make([][]string, 0, len(plan.steps))
+	for _, step := range plan.steps {
+		commands = append(commands, step.command)
+	}
+	return json.Marshal(commands)
+}
+
+// accept refuses a plan other than the one whose hash was accepted.
+func (plan *extensionPlan) accept(expected string) error {
+	data, err := plan.encode()
+	if err != nil {
+		return err
+	}
+	if expected != fmt.Sprintf("%x", sha256.Sum256(data)) {
+		return fmt.Errorf("extension plan changed; preview and confirm again")
+	}
+	return nil
+}
+
+// changes lists the extensions the plan installs.
+func (plan *extensionPlan) changes() []sdk.Change {
+	changes := make([]sdk.Change, 0, len(plan.bundles))
+	for _, bundle := range plan.bundles {
+		change := sdk.Change{Kind: "extension", Action: "install", Name: bundle.spec.UUID}
+		if bundle.spec.Name != "" {
+			change.Detail = map[string]any{"name": bundle.spec.Name}
+		}
+		changes = append(changes, change)
+	}
+	return changes
+}
+
+// named returns separator and the extension's label, or nothing for an
+// extension without a name: its commands already show the UUID.
+func (step extensionStep) named(separator string) string {
+	if step.spec.Name == "" {
+		return ""
+	}
+	return separator + step.spec.label()
+}
+
+// preview says what installing would do, one line for each change.
+func (plan *extensionPlan) preview() []string {
+	paths := map[string]string{}
+	for _, bundle := range plan.bundles {
+		paths[bundle.spec.UUID] = bundle.path
+	}
+	lines := make([]string, 0, len(plan.steps))
+	for _, step := range plan.steps {
+		if step.command[0] == extensionBundleRecord {
+			lines = append(lines, fmt.Sprintf("Would save extension %s from %s to %s", step.spec.label(), shownArgument(step.command[2]), shownArgument(paths[step.spec.UUID])))
+			continue
+		}
+		words := make([]string, 0, len(step.command))
+		for _, argument := range step.command {
+			words = append(words, shownArgument(argument))
+		}
+		lines = append(lines, "Would run "+strings.Join(words, " ")+step.named(" for "))
+	}
+	return lines
+}
+
+// shownArgument quotes an argument that could be read as several ones, or that
+// has characters a terminal would act on.
+func shownArgument(argument string) string {
+	special := func(r rune) bool {
+		return !unicode.IsGraphic(r) || unicode.IsSpace(r) || strings.ContainsRune("\"'`\\", r)
+	}
+	if argument == "" || strings.ContainsFunc(argument, special) {
+		return strconv.QuoteToGraphic(argument)
+	}
+	return argument
 }
 
 func NewExtensionManager() *ExtensionManager { return &ExtensionManager{Fetch: fetchExtension} }
@@ -113,9 +229,9 @@ func (plan *extensionPlan) describeRemote(changes *sdk.Changes, spec extensionSp
 	bundle := extensionSite + "/download-extension/" + url.PathEscape(spec.UUID) + ".shell-extension.zip"
 	changes.Download(sdk.PlannedDownload{URL: extensionInfoURL(spec.UUID, shellVersion)})
 	changes.Download(sdk.PlannedDownload{URL: bundle})
-	plan.commands = append(plan.commands, []string{"gnome-extensions", "install", "--force", bundle}, []string{"gnome-extensions", "enable", spec.UUID})
+	plan.add(spec, []string{"gnome-extensions", "install", "--force", bundle}, []string{"gnome-extensions", "enable", spec.UUID})
 	for _, setting := range spec.Settings {
-		plan.commands = append(plan.commands, []string{"gsettings", "set", setting.Schema, setting.Key, setting.Value})
+		plan.add(spec, []string{"gsettings", "set", setting.Schema, setting.Key, setting.Value})
 	}
 }
 
@@ -154,9 +270,12 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string, descri
 			return nil, fmt.Errorf("invalid or duplicate extension UUID %q", spec.UUID)
 		}
 		seen[spec.UUID] = true
+		if err = spec.validateName(); err != nil {
+			return nil, err
+		}
 		for _, setting := range spec.Settings {
 			if setting.Schema == "" || strings.HasPrefix(setting.Schema, "-") || setting.Key == "" || strings.HasPrefix(setting.Key, "-") {
-				return nil, fmt.Errorf("extension %s requires schema and key", spec.UUID)
+				return nil, fmt.Errorf("extension %s requires schema and key", spec.label())
 			}
 		}
 		if spec.Archive == "" && describing != nil {
@@ -183,7 +302,7 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string, descri
 			var details []byte
 			details, err = em.Fetch(ctx, extensionInfoURL(spec.UUID, declaration.ShellVersion))
 			if err != nil {
-				return nil, fmt.Errorf("resolve %s: %w", spec.UUID, err)
+				return nil, fmt.Errorf("resolve %s: %w", spec.label(), err)
 			}
 			var info struct {
 				UUID        string `json:"uuid"`
@@ -193,7 +312,7 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string, descri
 				return nil, err
 			}
 			if info.UUID != spec.UUID || info.DownloadURL == "" {
-				return nil, fmt.Errorf("no compatible release for %s on Shell %s", spec.UUID, shell)
+				return nil, fmt.Errorf("no compatible release for %s on Shell %s", spec.label(), shell)
 			}
 			base, _ := url.Parse(extensionSite)
 			relative, parseErr := url.Parse(info.DownloadURL)
@@ -213,12 +332,12 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string, descri
 		if len(bundle) > extensionLimit {
 			return nil, fmt.Errorf("extension archive exceeds 32 MiB")
 		}
-		if err = validateExtensionArchive(bundle, spec.UUID, shell); err != nil {
+		if err = validateExtensionArchive(bundle, spec, shell); err != nil {
 			return nil, err
 		}
 		hash := fmt.Sprintf("%x", sha256.Sum256(bundle))
 		path := filepath.Join(cache, "devex", "gnome-extensions", hash+".zip")
-		plan.commands = append(plan.commands, []string{"extension-bundle", spec.UUID, source, hash, shell}, []string{"gnome-extensions", "install", "--force", path}, []string{"gnome-extensions", "enable", spec.UUID})
+		plan.add(spec, []string{extensionBundleRecord, spec.label(), source, hash, shell}, []string{"gnome-extensions", "install", "--force", path}, []string{"gnome-extensions", "enable", spec.UUID})
 		for _, setting := range spec.Settings {
 			command := []string{"gsettings"}
 			zipReader, _ := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
@@ -237,14 +356,14 @@ func (em *ExtensionManager) resolve(ctx context.Context, filename string, descri
 				}
 			}
 			command = append(command, "set", setting.Schema, setting.Key, setting.Value)
-			plan.commands = append(plan.commands, command)
+			plan.add(spec, command)
 		}
 		plan.bundles = append(plan.bundles, extensionBundle{spec: spec, data: bundle, path: path})
 	}
 	return plan, nil
 }
 
-func validateExtensionArchive(data []byte, uuid, shell string) error {
+func validateExtensionArchive(data []byte, spec extensionSpec, shell string) error {
 	reader, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return fmt.Errorf("invalid extension zip: %w", err)
@@ -277,8 +396,8 @@ func validateExtensionArchive(data []byte, uuid, shell string) error {
 		if err = json.Unmarshal(metadata, &info); err != nil {
 			return err
 		}
-		if info.UUID != uuid {
-			return fmt.Errorf("extension archive UUID mismatch: wanted %s, got %s", uuid, info.UUID)
+		if info.UUID != spec.UUID {
+			return fmt.Errorf("extension archive UUID mismatch: wanted %s, got %s", spec.label(), info.UUID)
 		}
 		compatible := false
 		for _, version := range info.Versions {
@@ -288,7 +407,7 @@ func validateExtensionArchive(data []byte, uuid, shell string) error {
 			}
 		}
 		if !compatible {
-			return fmt.Errorf("extension %s incompatible with Shell %s", uuid, shell)
+			return fmt.Errorf("extension %s incompatible with Shell %s", spec.label(), shell)
 		}
 	}
 	if !found {
@@ -305,15 +424,30 @@ func (em *ExtensionManager) Describe(ctx context.Context, filename string) ([]by
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(plan.commands)
+	return plan.encode()
+}
+
+// Preview resolves the plan that InstallExtensions would run, without writing
+// or executing anything. An accepted hash is checked when there is one.
+func (em *ExtensionManager) Preview(ctx context.Context, filename, expected string) (*extensionPlan, error) {
+	if strings.TrimSpace(filename) == "" {
+		return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
+	}
+	plan, err := em.resolve(ctx, filename, nil)
 	if err != nil {
 		return nil, err
 	}
-	return data, nil
+	if strings.TrimSpace(expected) != "" {
+		if err := plan.accept(expected); err != nil {
+			return nil, err
+		}
+	}
+	return plan, nil
 }
 
 // InstallExtensions requires the hash of an explicit, side-effect-free preview.
-func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, expected string) ([]sdk.Change, error) {
+// It reports each extension it works on to progress.
+func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, expected string, progress func(message string, percent int)) ([]sdk.Change, error) {
 	if strings.TrimSpace(filename) == "" {
 		return nil, fmt.Errorf("declare extensions with --extensions FILE; preview with describe install-extensions")
 	}
@@ -324,12 +458,8 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, exp
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(plan.commands)
-	if err != nil {
+	if err = plan.accept(expected); err != nil {
 		return nil, err
-	}
-	if expected != fmt.Sprintf("%x", sha256.Sum256(data)) {
-		return nil, fmt.Errorf("extension plan changed; preview and confirm again")
 	}
 	output, err := exec.CommandContext(ctx, "gdbus", "call", "--session", "--dest", "org.gnome.Shell", "--object-path", "/org/gnome/Shell", "--method", "org.freedesktop.DBus.Properties.Get", "org.gnome.Shell", "ShellVersion").Output()
 	if err != nil {
@@ -347,7 +477,6 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, exp
 	if running != plan.shell {
 		return nil, fmt.Errorf("running GNOME Shell %s differs from accepted %s", running, plan.shell)
 	}
-	var changes []sdk.Change
 	for _, bundle := range plan.bundles {
 		if err = os.MkdirAll(filepath.Dir(bundle.path), 0o700); err != nil {
 			return nil, err
@@ -369,18 +498,22 @@ func (em *ExtensionManager) InstallExtensions(ctx context.Context, filename, exp
 			_ = os.Remove(name)
 			return nil, err
 		}
-		changes = append(changes, sdk.Change{Kind: "extension", Action: "install", Name: bundle.spec.UUID})
 	}
-	for _, command := range plan.commands {
-		if command[0] == "extension-bundle" {
+	for i, step := range plan.steps {
+		command := step.command
+		if command[0] == extensionBundleRecord {
+			progress("Installing extension "+step.spec.label(), 100*i/len(plan.steps))
 			continue
 		}
 		cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 		output, err = cmd.CombinedOutput()
 		if err != nil {
-			return nil, fmt.Errorf("extension operation %v failed: %w: %s; earlier changes remain; log out and back in, then retry the accepted plan if Shell has not discovered a newly installed extension", command, err, strings.TrimSpace(string(output)))
+			return nil, fmt.Errorf("extension operation %v%s failed: %w: %s; earlier changes remain; log out and back in, then retry the accepted plan if Shell has not discovered a newly installed extension", command, step.named(" for "), err, strings.TrimSpace(string(output)))
 		}
 	}
+	for _, bundle := range plan.bundles {
+		progress("Installed extension "+bundle.spec.label(), 100)
+	}
 	fmt.Fprintln(os.Stderr, "Extensions installed and enable requested. Log out and back in to load new or replaced code (required on Wayland); no session restart was performed.")
-	return changes, nil
+	return plan.changes(), nil
 }

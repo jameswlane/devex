@@ -201,6 +201,9 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		if err := target.Decode(&cfg); err != nil {
 			return fmt.Errorf("decode provider section %q: %w", provider, err)
 		}
+		if provider == "apt" {
+			SetAptKeyFileRoot(cfg, "")
+		}
 		opt.Config = cfg
 	}
 	return nil
@@ -413,7 +416,12 @@ func (opt InstallOption) MarshalYAML() (any, error) {
 	if opt.Provider != "" && len(opt.Config) > 0 {
 		var keyNode, valNode yaml.Node
 		keyNode.SetString(opt.Provider)
-		if err := valNode.Encode(opt.Config); err != nil {
+		section := opt.Config
+		if opt.Provider == "apt" {
+			section = cloneAnyMap(section)
+			SetAptKeyFileRoot(section, "")
+		}
+		if err := valNode.Encode(section); err != nil {
 			return nil, err
 		}
 		node.Content = append(node.Content, &keyNode, &valNode)

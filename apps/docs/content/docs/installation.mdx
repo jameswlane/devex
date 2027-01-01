@@ -28,7 +28,7 @@ less devex-install.sh  # Review the script contents
 curl -fsSL https://get.devex.sh/install | bash
 ```
 
-The installer needs `curl`, `git` and `unzip`. If any are missing, it stops and prints the command that installs them.
+The installer needs `curl`, `git` and `unzip`. If any are missing, it stops and prints the command that installs them. On a fresh Mac it goes on, and DevEx itself offers to install Git when a command needs it; see [Git on a fresh Mac](/platforms/macos#git-on-a-fresh-mac).
 
 This installer will:
 1. **Download the latest DevEx release** for your platform
@@ -180,7 +180,7 @@ curl -fsSL https://get.devex.sh/install | bash
 
 ### Windows
 
-Native Windows support is experimental, using `winget`, PowerShell `curlpipe` install scripts, and `mise` (see [Windows Support](/platforms/windows)). The installer needs `git`.
+Native Windows support is experimental, using `winget`, PowerShell `curlpipe` install scripts, and `mise` (see [Windows Support](/platforms/windows)). The installer doesn't need Git. DevEx offers to install Git when a command needs it; see [Git on a fresh PC](/platforms/windows#git-on-a-fresh-pc).
 
 ```powershell
 irm https://get.devex.sh/install.ps1 | iex
