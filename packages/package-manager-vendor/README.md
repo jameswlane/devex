@@ -158,8 +158,10 @@ Copy the `O=` (organization) value from the subject line.
   change. If you stop DevEx while it copies an app with administrator rights,
   macOS can still finish that copy. On Windows, DevEx locks the downloaded file from before the signature
   check until the installer exits so another program cannot change it. If you
-  stop DevEx while an installer with administrator rights runs, the lock ends,
-  and DevEx leaves the download in place and names its folder. An uninstaller
+  stop DevEx while an installer with administrator rights runs, the installer can
+  stop halfway (Ctrl-C reaches some installers, Docker Desktop's among them) or go
+  on without DevEx. The lock ends, and DevEx leaves the download in place and
+  names its folder. Run the install again to finish a half-done one. An uninstaller
   that gets administrator rights is locked from its signature check until it
   starts.
 
@@ -169,7 +171,7 @@ Copy the `O=` (organization) value from the subject line.
 
 - DevEx upgrades only applications that this plugin installed. An application
   installed through Homebrew, winget, or by hand is left alone and reported as
-  already installed.
+  `skipped`, with the reason.
 - When `verification` has `sha256` or `checksum_url`, DevEx checks whether the
   checksum changed before downloading the installer. Otherwise it downloads the
   installer and compares the versions.
@@ -179,7 +181,7 @@ Copy the `O=` (organization) value from the subject line.
 - Upgrades never go to an older version. DevEx compares dotted numeric versions
   and skips the install when the download is the same or older (for example,
   after the app updated itself). If it can't tell which version is newer, such
-  as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing.
+  as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing and reports `skipped`.
 - DevEx looks at the installed app again after the download. It changes nothing
   when the app was updated, removed or installed in the meantime, or started on
   macOS.
