@@ -332,6 +332,59 @@ var _ = Describe("Config apply", func() {
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(rc)).To(Equal("# keep\n# mine\n"))
 	})
+	It("follows a startup file linked outside home and restores only its block", func() {
+		real := filepath.Join(GinkgoT().TempDir(), "bashrc")
+		Expect(os.WriteFile(real, []byte("# private line\n"), 0o600)).To(Succeed())
+		if err := os.Symlink(real, path(rc)); err != nil {
+			Skip("symbolic links are unavailable: " + err.Error())
+		}
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=linked"}}}
+		Expect(configure()).To(Succeed(), out.String())
+		content, err := os.ReadFile(real)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(ContainSubstring("EDITOR=linked"))
+		saved, err := filepath.Glob(filepath.Join(devexpaths.ForHome(home).State, "config-apply", "*.json"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(HaveLen(1))
+		kept, err := os.ReadFile(saved[0])
+		Expect(err).NotTo(HaveOccurred())
+		var snapshot struct{ Files map[string]any }
+		Expect(json.Unmarshal(kept, &snapshot)).To(Succeed())
+		Expect(snapshot.Files).To(HaveLen(1), "only the copy is stored whole")
+		Expect(undoLast()).To(Succeed(), out.String())
+		content, err = os.ReadFile(real)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(content)).To(Equal("# private line\n"))
+		Expect(os.Readlink(path(rc))).To(Equal(real))
+	})
+	It("removes a startup file it created", func() {
+		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=new"}}}
+		Expect(path(rc)).NotTo(BeAnExistingFile())
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(rc)).To(ContainSubstring("EDITOR=new"))
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(path(rc)).NotTo(BeAnExistingFile())
+	})
+	It("leaves no undo entry or snapshot when nothing changed after all", func() {
+		finish, err := manager.BeginConfigApply(context.Background(), repo, []undo.ApplyTarget{{Name: name, Paths: []string{path(dest)}, Shell: true}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(finish()).To(Succeed())
+		op, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(op).To(BeNil())
+		saved, err := filepath.Glob(filepath.Join(devexpaths.ForHome(home).State, "config-apply", "*.json"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(BeEmpty())
+	})
+	It("keeps inventory working when the applications list is invalid, and fails its check", func() {
+		config := path("broken.yaml")
+		write("broken.yaml", "applications:\n  - no-such-application\n")
+		Expect(run(inventoryCmd, format, jsonFmt, "--config", config)).To(Succeed())
+		var result inventory.Inventory
+		Expect(json.Unmarshal(out.Bytes(), &result)).To(Succeed())
+		Expect(result.Items).To(HaveLen(1))
+		Expect(run(inventoryCmd, "--check", "--config", config)).To(MatchError(And(ContainSubstring("compare configuration"), ContainSubstring("no-such-application"))))
+	})
 	It("restores both owners when a startup line changes hands", func() {
 		const shared = "export SHARED_EXAMPLE=1"
 		const other = "Other"

@@ -373,22 +373,28 @@ var _ = Describe("Runtime logging CLI output", func() {
 })
 
 var _ = Describe("Config apply startup", func() {
-	It("leaves an empty profile untouched on both preview and apply", func(ctx SpecContext) {
+	It("leaves an empty profile untouched in a dry run and logs a real run to a file", func(ctx SpecContext) {
 		if runtime.GOOS != "windows" && sdk.NewPrivilegeResolver().Elevated {
 			Skip("an elevated process uses its account home")
 		}
 		home := GinkgoT().TempDir()
 		binary := devex.CLIBinary()
 		_, env := isolatedGoRunEnv(home)
-		for _, args := range [][]string{{"config", "apply", "--dry-run"}, {"config", "apply"}} {
-			command := exec.CommandContext(ctx, binary, args...)
+		run := func(args ...string) string {
+			GinkgoHelper()
+			command := exec.CommandContext(ctx, binary, append([]string{"config", "apply"}, args...)...)
 			command.Env = env
 			data, err := command.CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), string(data))
-			Expect(string(data)).To(ContainSubstring("0 updated"))
-			entries, err := os.ReadDir(home)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(entries).To(BeEmpty())
+			return string(data)
 		}
+		Expect(run("--dry-run")).To(ContainSubstring("0 updated"))
+		entries, err := os.ReadDir(home)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(BeEmpty())
+
+		output := run()
+		Expect(output).To(ContainSubstring("0 updated"))
+		Expect(output).NotTo(ContainSubstring("INFO"))
 	})
 })

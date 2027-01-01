@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -73,19 +74,12 @@ Nothing is changed. Use --check in automation to exit nonzero on drift.`,
 			if err != nil {
 				return err
 			}
-			_, merged, _, err := agentapi.ConfiguredApplications(cmd.Context(), settings)
-			if err != nil {
-				return err
-			}
-			apps := make([]types.AppConfig, len(result.Items))
-			for i, item := range result.Items {
-				apps[i].Name = item.Name
-			}
-			findings := agentapi.ConfigDrift(cmd.Context(), merged, repo, apps)
-			for _, item := range result.Items {
-				for _, d := range findings[item.Name] {
-					result.Drift = append(result.Drift, inventory.Drift{App: item.Name, Kind: d.Kind, Detail: d.Detail})
+			if err := addConfigDrift(cmd.Context(), repo, settings, &result); err != nil {
+				err = fmt.Errorf("compare configuration: %w", err)
+				if check {
+					return err
 				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "Warning: %v\n", err)
 			}
 			out := cmd.OutOrStdout()
 			switch format {
@@ -135,4 +129,24 @@ Nothing is changed. Use --check in automation to exit nonzero on drift.`,
 	cmd.Flags().BoolVar(&check, "check", false, "Exit nonzero when there is drift")
 	cmd.Flags().BoolVar(&unmanaged, "include-unmanaged", false, "Also list catalog applications installed natively but not tracked by DevEx")
 	return cmd
+}
+
+// addConfigDrift fails when the applications list can't be read, because
+// without it every difference would be measured against the wrong definition.
+func addConfigDrift(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, result *inventory.Inventory) error {
+	_, merged, _, err := agentapi.ConfiguredApplications(ctx, settings)
+	if err != nil {
+		return err
+	}
+	apps := make([]types.AppConfig, len(result.Items))
+	for i, item := range result.Items {
+		apps[i].Name = item.Name
+	}
+	findings := agentapi.ConfigDrift(ctx, merged, repo, apps)
+	for _, item := range result.Items {
+		for _, d := range findings[item.Name] {
+			result.Drift = append(result.Drift, inventory.Drift{App: item.Name, Kind: d.Kind, Detail: d.Detail})
+		}
+	}
+	return nil
 }

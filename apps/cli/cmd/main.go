@@ -125,15 +125,13 @@ func main() {
 		return
 	}
 	dryRun := startupDryRun(os.Args[1:]) || readCommand(os.Args[1:])
-	configApply := resolveStartupRoute(os.Args[1:]).is("config", "apply")
-	previewStartup := dryRun || configApply
 
 	// Plugin storage refuses directories an older version left owned by root.
 	// The pass at exit reports what this one could not repair.
 	_ = handBackHome()
 
 	// Initialize the log destination before resolving runtime verbosity.
-	if previewStartup {
+	if dryRun {
 		log.InitDefaultLogger(os.Stderr)
 	} else if err := log.InitFileLogger(false); err != nil {
 		// Fallback to stderr logging if file logging fails
@@ -172,15 +170,12 @@ func main() {
 	}
 
 	// Initialize a database with proper directory creation
-	repo, db, err := initializeDatabase(ctx, homeDir, previewStartup)
+	repo, db, err := initializeDatabase(ctx, homeDir, dryRun)
 	if err != nil {
 		handleError("initializing database", err)
 		return
 	}
 	defer func() { _ = db.Close() }()
-	if configApply && !dryRun {
-		repo = applyRepository{Repository: repo, ctx: ctx, home: homeDir}
-	}
 
 	if startsFirstSetup(os.Args[1:], repo) && !prepareTools(ctx, newToolCheck(os.Args[1:], toolUse{tools: utils.RequiredDependencies})) {
 		return
@@ -190,13 +185,13 @@ func main() {
 	// config show reports on the files on disk, so neither gets a refresh.
 	overwriting := resolveStartupRoute(os.Args[1:]).initOverwrite()
 	if !overwriting && !resolveStartupRoute(os.Args[1:]).is("config", "show") {
-		refreshShippedConfig(homeDir, previewStartup)
+		refreshShippedConfig(homeDir, dryRun)
 	}
 
 	// Undo and plain status use installed plugins only: validating the catalog
 	// reads provider metadata from the cache, never the registry, and does not
 	// reject providers that possibly stale cache omits (#940).
-	if configApply || resolveStartupRoute(os.Args[1:]).localPluginsOnly() {
+	if route := resolveStartupRoute(os.Args[1:]); route.is("config", "apply") || route.localPluginsOnly() {
 		viper.Set("skip-plugin-download", true)
 		defer providers.SkipChecks()()
 	}
@@ -333,23 +328,6 @@ func refreshShippedConfig(homeDir string, dryRun bool) {
 	} else if len(updated) > 0 {
 		log.Info("Refreshed shipped configuration files", "dir", configDir, "count", len(updated))
 	}
-}
-
-// A no-op config apply leaves even a new home untouched. Only open a
-// writable datastore when UpdateInstalled actually saves a definition.
-type applyRepository struct {
-	types.Repository
-	ctx  context.Context
-	home string
-}
-
-func (r applyRepository) Set(key, value string) error {
-	writer, db, err := initializeDatabase(r.ctx, r.home, false)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = db.Close() }()
-	return writer.Set(key, value)
 }
 
 func initializeDatabase(ctx context.Context, homeDir string, dryRun bool) (types.Repository, *datastore.SQLite, error) {

@@ -54,7 +54,11 @@ type ApplyTarget struct {
 }
 
 type applySnapshot struct {
-	Files       map[string]*appliedFile
+	Files map[string]*appliedFile
+	// Shell holds only the DevEx block of each startup file, so the rest of the
+	// file never reaches the snapshot and may be edited before undo.
+	Shell       []appliedShell
+	startup     setupundo.RCSnapshot
 	Records     []appliedRecord
 	Definitions map[string]*appliedValue
 	Receipts    map[string]string
@@ -68,9 +72,11 @@ type appliedValue struct {
 }
 type appliedFile struct {
 	appliedValue
-	Backup     string
-	Shell      *setupundo.Change
-	BlockAfter string
+	Backup string
+}
+type appliedShell struct {
+	Change setupundo.Change
+	After  string
 }
 type appliedRecord struct {
 	Name, Kind string
@@ -136,28 +142,10 @@ func (s *applySnapshot) captureRecords(home string, repo types.Repository) error
 	return nil
 }
 
-func (s *applySnapshot) captureShell(home string) error {
-	for _, path := range setupundo.ShellRCPaths(home) {
-		// A declared whole-file copy of an rc file must still be guarded as a copy.
-		if s.Files[path] != nil {
-			continue
-		}
-		target, err := filepath.EvalSymlinks(path)
-		if errors.Is(err, os.ErrNotExist) {
-			target = path
-		} else if err != nil {
-			return err
-		}
-		if rel, err := filepath.Rel(home, target); err != nil || !filepath.IsLocal(rel) {
-			return fmt.Errorf("startup file outside home: %s", target)
-		}
-		exists, entries, err := managed.Read(path)
-		if err != nil {
-			return err
-		}
-		s.Files[target] = &appliedFile{Shell: &setupundo.Change{Kind: setupundo.KindShellRC, Path: path, Target: target, Existed: exists, Entries: entries}}
-	}
-	return nil
+func (s *applySnapshot) captureShell(home string) {
+	// A declared whole-file copy of a startup file is guarded as a copy.
+	paths := slices.DeleteFunc(setupundo.ShellRCPaths(home), func(path string) bool { return s.Files[path] != nil })
+	s.startup = setupundo.SnapshotShellRC(paths)
 }
 
 func (u appliedUnits) deactivate(ctx context.Context, name string, dry bool) ([]systemduser.Stopped, error) {
@@ -209,9 +197,7 @@ func (s *applySnapshot) captureApp(ctx context.Context, repo types.Repository, t
 
 func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets []ApplyTarget) error {
 	if slices.ContainsFunc(targets, func(t ApplyTarget) bool { return t.Shell }) {
-		if err := s.captureShell(home); err != nil {
-			return err
-		}
+		s.captureShell(home)
 	}
 	if err := s.captureRecords(home, repo); err != nil {
 		return err
@@ -277,11 +263,17 @@ func (um *UndoManager) finishApply(home, id string, changed bool) error {
 	}
 	keep := map[string]bool{}
 	found := false
-	for _, op := range history.Operations {
+	operations := history.Operations
+	history.Operations = operations[:0]
+	for _, op := range operations {
 		if op.ID == id {
-			op.CanUndo, op.CannotUndo = changed, ""
 			found = true
+			if !changed {
+				continue
+			}
+			op.CannotUndo = ""
 		}
+		history.Operations = append(history.Operations, op)
 		if key, ok := op.Metadata[snapshotKey].(string); ok && op.Operation == configApply {
 			keep[fmt.Sprintf("%x.json", sha256.Sum256([]byte(key)))] = true
 		}
@@ -348,7 +340,16 @@ func (s *applySnapshot) complete(ctx context.Context, home string, repo types.Re
 		return false, err
 	}
 	err := configfiles.WithDestinations(dotfiles.ProtectedDirs(home), s.finishFiles)
-	return changed || len(s.Files) > 0 || slices.ContainsFunc(s.Records, func(r appliedRecord) bool { return checksum(r.Before) != r.After }), err
+	for _, change := range s.startup.Changes() {
+		shell := appliedShell{Change: change}
+		block, shellErr := shell.digest()
+		if shellErr != nil {
+			return false, errors.Join(err, shellErr)
+		}
+		shell.After = block
+		s.Shell = append(s.Shell, shell)
+	}
+	return changed || len(s.Files) > 0 || len(s.Shell) > 0 || slices.ContainsFunc(s.Records, func(r appliedRecord) bool { return checksum(r.Before) != r.After }), err
 }
 
 func (s *applySnapshot) finishFiles(d configfiles.Destinations) error {
@@ -360,13 +361,6 @@ func (s *applySnapshot) finishFiles(d configfiles.Destinations) error {
 		f.After = checksum(data)
 		if f.After == checksum(f.Before) {
 			delete(s.Files, path)
-			continue
-		}
-		if f.Shell != nil {
-			f.BlockAfter, err = f.shellDigest()
-			if err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -416,26 +410,54 @@ func (s *applySnapshot) findBackups(data, before []byte) error {
 	return nil
 }
 
-func (f appliedFile) shellDigest() (string, error) {
+// digest identifies the current DevEx block. A missing file and a file without
+// a block are the same, because undo leaves the user's own lines in place.
+func (a appliedShell) digest() (string, error) {
 	home, err := utils.GetHomeDir()
 	if err != nil {
 		return "", err
 	}
-	if f.Shell.Kind != setupundo.KindShellRC || !slices.Contains(setupundo.ShellRCPaths(home), f.Shell.Path) {
+	if a.Change.Kind != setupundo.KindShellRC || !slices.Contains(setupundo.ShellRCPaths(home), a.Change.Path) {
 		return "", errors.New("invalid startup file in config apply snapshot")
 	}
-	target, err := filepath.EvalSymlinks(f.Shell.Path)
+	target, err := filepath.EvalSymlinks(a.Change.Path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
 	}
 	if err != nil {
 		return "", err
 	}
-	if target != f.Shell.Target {
-		return "", changedSince(f.Shell.Path)
+	if target != a.Change.Target {
+		return "", changedSince(a.Change.Path)
 	}
-	_, entries, err := managed.Read(f.Shell.Path)
-	return digestJSON(entries), err
+	_, entries, err := managed.Read(a.Change.Path)
+	return blockDigest(entries), err
+}
+
+func blockDigest(entries []string) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	return digestJSON(entries)
+}
+
+func (a appliedShell) check(retry bool) error {
+	block, err := a.digest()
+	if err != nil {
+		return err
+	}
+	if block == a.After || retry && block == blockDigest(a.Change.Entries) {
+		return nil
+	}
+	return changedSince(a.Change.Path)
+}
+
+func (a appliedShell) restore(ctx context.Context) error {
+	if err := a.check(true); err != nil {
+		return err
+	}
+	_, err := restoreSetupChanges(ctx, []setupundo.Change{a.Change})
+	return err
 }
 
 func changedSince(path string) error {
@@ -453,12 +475,6 @@ func (s *applySnapshot) checkFiles(d configfiles.Destinations) error {
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
-		if f.Shell != nil {
-			if err := f.checkBlock(path, data, s.Restoring); err != nil {
-				return err
-			}
-			continue
-		}
 		if !f.accepts(data, s.Restoring) {
 			return changedSince(path)
 		}
@@ -470,17 +486,6 @@ func (s *applySnapshot) checkFiles(d configfiles.Destinations) error {
 		}
 	}
 	return nil
-}
-
-func (f appliedFile) checkBlock(path string, data []byte, retry bool) error {
-	block, err := f.shellDigest()
-	if err != nil {
-		return err
-	}
-	if block == f.BlockAfter || retry && (block == digestJSON(f.Shell.Entries) || checksum(data) == checksum(f.Before)) {
-		return nil
-	}
-	return changedSince(path)
 }
 
 func (s *applySnapshot) check(home string, repo types.Repository) error {
@@ -503,6 +508,11 @@ func (s *applySnapshot) check(home string, repo types.Repository) error {
 		data, err := r.read(home)
 		if err != nil || !r.accepts(data, s.Restoring) {
 			return changedSince(r.Name + " " + r.Kind + " record")
+		}
+	}
+	for _, shell := range s.Shell {
+		if err := shell.check(s.Restoring); err != nil {
+			return err
 		}
 	}
 	if s.Restoring {
@@ -566,7 +576,12 @@ func (s *applySnapshot) restore(home string, repo types.Repository, d configfile
 		}
 	}
 	for path, f := range s.Files {
-		if err := f.restore(ctx, path, d); err != nil {
+		if err := f.restore(path, d); err != nil {
+			return err
+		}
+	}
+	for _, shell := range s.Shell {
+		if err := shell.restore(ctx); err != nil {
 			return err
 		}
 	}
@@ -601,24 +616,13 @@ func (r appliedRecord) restore(home string) error {
 	return records.Save(home, dir, r.Name, json.RawMessage(r.Before))
 }
 
-func (f appliedFile) restore(ctx context.Context, path string, d configfiles.Destinations) error {
+func (f appliedFile) restore(path string, d configfiles.Destinations) error {
 	current, err := d.Read(path)
 	if err != nil || checksum(current) == checksum(f.Before) {
 		return err
 	}
-	if checksum(current) == f.After {
-		return d.Restore(path, f.Backup, f.Before, current)
-	}
-	if f.Shell == nil {
+	if checksum(current) != f.After {
 		return changedSince(path)
 	}
-	block, err := f.shellDigest()
-	if err != nil || block == digestJSON(f.Shell.Entries) {
-		return err
-	}
-	if block != f.BlockAfter {
-		return changedSince(path)
-	}
-	_, err = restoreSetupChanges(ctx, []setupundo.Change{*f.Shell})
-	return err
+	return d.Restore(path, f.Backup, f.Before, current)
 }
