@@ -383,13 +383,15 @@ describe("ToolSearch", () => {
 		const user = setupUser();
 		render(<ToolSearch />);
 		await screen.findByText("Test App 1");
-		toolsHandler.mockImplementation(async () => {
+		toolsHandler.mockImplementation(() => {
 			// Blocks this thread, as a machine without a free CPU would
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1100);
-			return jsonResponse({
-				...mockToolsResponse,
-				tools: [{ ...mockToolsResponse.tools[0], name: "Late result" }],
-			});
+			return Promise.resolve(
+				jsonResponse({
+					...mockToolsResponse,
+					tools: [{ ...mockToolsResponse.tools[0], name: "Late result" }],
+				}),
+			);
 		});
 
 		await user.type(screen.getByRole("textbox"), "late");
