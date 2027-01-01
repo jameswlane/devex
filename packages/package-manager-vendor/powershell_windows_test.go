@@ -85,8 +85,10 @@ var _ = Describe("Windows itself", func() {
 		Expect(row.SetDWordValue("WindowsInstaller", 1)).To(Succeed())
 		forged, err := installedProducts()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(forged).NotTo(ContainElement(HaveField("name", "DevEx forged row")))
-		Expect(forged).To(ContainElement(And(HaveField("key", products[genuine].key), HaveField("name", products[genuine].name), HaveField("scope", sdk.ScopeSystem))))
+		Expect(forged).NotTo(ContainElement(Satisfy(func(item product) bool { return item.name == "DevEx forged row" })))
+		Expect(forged).To(ContainElement(Satisfy(func(item product) bool {
+			return item.key == products[genuine].key && item.name == products[genuine].name && item.scope == sdk.ScopeSystem
+		})))
 	})
 
 	It("returns the exit code of a program it starts", func() {
