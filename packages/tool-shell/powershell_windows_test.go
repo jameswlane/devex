@@ -108,8 +108,10 @@ var _ = Describe("Windows PowerShell script execution and syntax", func() {
 		Expect(err).NotTo(HaveOccurred())
 
 		// Run all stub scenarios inside a single session per edition using isolated scriptblocks.
+		// Windows PowerShell has no profile path when the temporary home lacks a Documents folder.
 		combined := `
 $ErrorActionPreference = 'Stop'
+$PROFILE = [PSCustomObject]@{ CurrentUserCurrentHost = 'C:\Users\tester\Documents\PowerShell\Microsoft.PowerShell_profile.ps1' }
 & {
   function Get-PackageProvider { param([switch]$ListAvailable, $Name, $ErrorAction) [PSCustomObject]@{ Name = 'NuGet'; Version = '2.8.5.201' } }
   $saved = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\PowerShell\PowerShellGet'
