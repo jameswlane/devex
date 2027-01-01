@@ -12,7 +12,7 @@ The installer script downloads the latest release archive for your platform, ver
 curl -fsSL https://get.devex.sh/install | bash
 ```
 
-Prerequisites: `curl`, `git`, and `unzip`. On a fresh Mac, DevEx offers to install Git with `xcode-select --install` when a command needs it.
+Prerequisites: `curl`, `git`, and `unzip`. On a fresh Mac, DevEx offers to install Git with `xcode-select --install` when a command needs it, and offers Homebrew as its own item when a chosen application needs it (never without asking).
 
 To install without running interactive setup, pass `--no-setup`:
 

@@ -106,10 +106,10 @@ DevEx selects package managers through plugins based on your platform and channe
 - **apk**, **emerge**, **eopkg**, **xbps** - Alpine, Gentoo, Solus, and Void package managers
 - **deb**, **rpm** - Direct package files
 - **flatpak**, **snap**, **appimage** - Universal Linux desktop packages
-- **brew**, **nixpkgs**, **nixflake** - Homebrew on Linux and Nix
+- **brew**, **nixpkgs**, **nixflake** - Homebrew on Linux (offered when a chosen app needs it; asks first in a terminal) and Nix
 
 ### macOS
-- **brew** (Homebrew) - Primary package manager
+- **brew** (Homebrew) - Primary package manager (offered when a chosen app needs it; asks first in a terminal, never added without one)
 - **mas** (Mac App Store) - App Store applications
 - **macports** (MacPorts) - Alternative to Homebrew; install MacPorts yourself first
 - **vendor** - Verified downloads from the vendor (.dmg, .pkg)
@@ -402,6 +402,13 @@ installing anything (also with `--config`), and `applications: []` selects no
 applications from the list. To run a custom interactive setup workflow file, pass
 `--setup-config`. For lifecycle templates, `--non-interactive` retains its
 meaning of failing for missing input answers.
+
+Without a terminal, in scripts, or in CI, DevEx never adds Homebrew on its own.
+When a planned application uses `brew` and Homebrew is missing, `devex install`
+and `devex setup --non-interactive` stop before changing anything and name
+`devex install homebrew` and `https://brew.sh`. Name Homebrew explicitly
+(`devex install homebrew <app>`) or confirm the plan digest from
+`devex install --dry-run --format json` with `--expect-plan <digest>`.
 
 An application taken out of the `applications:` list stays installed. When run
 without names, `--categories`, or `--template`, `devex install`, `devex setup --non-interactive`,

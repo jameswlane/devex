@@ -58,6 +58,8 @@ DevEx uses the package managers available on your platform through plugins:
 - **Windows**: winget, chocolatey, scoop, vendor, windows-feature
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
+When a chosen application needs Homebrew and `brew` is missing, DevEx offers to install Homebrew in a terminal (explaining what it changes and asking first), and stops before changing anything without a terminal. On macOS, DevEx installs Homebrew's `.pkg` on Apple silicon with macOS 15 or later; on Linux, it runs Homebrew's official install script on `amd64` and `arm64` glibc systems. Elsewhere, install Homebrew yourself from https://brew.sh.
+
 ## Configuration
 
 ### Where are DevEx configurations stored?

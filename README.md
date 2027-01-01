@@ -61,7 +61,7 @@ Each plugin owns its own configuration schema — see
 - **macOS**: brew, mas, macports, and vendor downloads (`vendor`) (experimental)
 - **Windows**: winget, chocolatey, scoop, vendor downloads (`vendor`), and Windows features and WSL (`windows-feature`) (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
-- **Cross-platform**: brew (macOS/Linux), npm & pnpm (`stack.js-packages`, Linux, macOS, and Windows)
+- **Cross-platform**: brew (macOS/Linux; DevEx offers Homebrew as its own item when a chosen app needs it — see [Installing Homebrew](https://docs.devex.sh/platforms/macos#installing-homebrew)), npm & pnpm (`stack.js-packages`, Linux, macOS, and Windows)
 - **Nix**: nixpkgs, nixflake
 
 ### Desktop Environment Plugins

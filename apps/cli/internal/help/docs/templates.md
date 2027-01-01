@@ -117,6 +117,8 @@ A `depends_on` entry that names a step skipped by its own `if` condition counts 
 
 An `install` app step whose provider needs its own tool first, such as mise for `installer: mise` or Docker for `installer: docker`, waits for that tool, as `devex install` does. The tools come from the provider plugin's `requires`. A step that installs the tool counts: an `app` step for the catalog app (`ref: Docker`, `name: mise`) or the provider plugin's `ensure-installed` step. DevEx makes the app step depend on it, so you don't need to list it in `depends_on`. When the template has no such step, DevEx adds one named `requires-<tool>` that installs the tool from the catalog. It skips that step, and reports why in plan output, when the tool has no install option for the host, or when the tool's catalog entry sets `verify.binary` and that binary is already on `PATH`. When the template has its own step for the tool and that step's `if` leaves it out on this host, DevEx adds nothing. This lets a template leave Docker Desktop on macOS to the user.
 
+Homebrew is an exception: `devex install --template` and `devex maintain --template` stop before changing anything when a planned `app` step uses `brew` and Homebrew is missing, unless the template's own declared steps for that action include `Homebrew`. Under `--dry-run`, they print `This template would stop here: <reason>` to stderr without failing.
+
 ## Inputs
 
 Supported input types are `text`, `select`, `multiselect`, and `bool`.
