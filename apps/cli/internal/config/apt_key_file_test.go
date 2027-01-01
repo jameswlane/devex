@@ -82,9 +82,8 @@ install:
 
 	It("is absolute for a relative team folder", func() {
 		GinkgoT().Chdir(homeDir)
-		relative, err := filepath.Rel(homeDir, teamDir)
-		Expect(err).NotTo(HaveOccurred())
-		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", relative)
+		teamDir = filepath.Join(homeDir, "shared", "team")
+		GinkgoT().Setenv("DEVEX_TEAM_CONFIG_DIR", filepath.Join("shared", "team"))
 		writeConfigFile(filepath.Join(teamDir, "applications/development/team.yaml"), aptApp("team", "key_file: vendor.asc"))
 		Expect(source(load(), "team")).To(HaveKeyWithValue(types.AptKeyFileRootField, teamDir))
 	})
