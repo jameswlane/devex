@@ -246,8 +246,11 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 		}
 		return err
 	})
+	if ctx.Err() != nil {
+		return sdk.Result{}, fmt.Errorf("stopped during the download for %s, so nothing was changed: %w", item.name(), ctx.Err())
+	}
 	if err != nil {
-		return sdk.Result{}, err
+		return sdk.Result{}, fmt.Errorf("nothing was installed: the download for %s failed: %w", item.name(), err)
 	}
 	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s", item.name(), p.host.signedBy(item)), 0)
 	file, err := p.host.open(ctx, item, path, cmp.Or(verified.Checksum, checksum))
@@ -313,7 +316,7 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	record(item, pin)
 	result := sdk.Result{Status: sdk.StatusInstalled, Version: now.version, Changes: change(item, "installed", now.version, verified.Detail())}
 	if found != nil {
-		result.Status = sdk.StatusUpgraded
+		result.Status, result.Changes[0].Action = sdk.StatusUpgraded, "upgraded"
 	}
 	return withRestart(result, restart), nil
 }
