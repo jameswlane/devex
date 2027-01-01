@@ -605,7 +605,9 @@ func (s *applySnapshot) checkUnits() error {
 	return nil
 }
 
-func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
+// withSnapshot calls run with the snapshot of op once nothing it would put back
+// has changed since.
+func (um *UndoManager) withSnapshot(op *UndoOperation, run func(home string, repo types.Repository, s *applySnapshot, d configfiles.Destinations) error) error {
 	active := activeRepository.Load()
 	if active == nil || active.base != um.baseDir {
 		return errors.New("config apply undo requires the installation datastore")
@@ -616,8 +618,7 @@ func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
 	}
 	id, _ := op.Metadata[snapshotKey].(string)
 	var s applySnapshot
-	dir := records.Dir(home, configApply)
-	found, err := records.Load(home, dir, id, &s)
+	found, err := records.Load(home, records.Dir(home, configApply), id, &s)
 	if err != nil {
 		return err
 	}
@@ -631,12 +632,48 @@ func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
 		if err := s.checkFiles(d); err != nil {
 			return err
 		}
+		return run(home, active.repo, &s, d)
+	})
+}
+
+func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
+	return um.withSnapshot(op, func(home string, repo types.Repository, s *applySnapshot, d configfiles.Destinations) error {
 		s.Restoring = true
-		if err := records.Save(home, dir, id, s); err != nil {
+		id, _ := op.Metadata[snapshotKey].(string)
+		if err := records.Save(home, records.Dir(home, configApply), id, s); err != nil {
 			return err
 		}
-		return s.restore(home, active.repo, d)
+		return s.restore(home, repo, d)
 	})
+}
+
+// previewConfigApply lists what restoreConfigApply would put back, and fails
+// where that would refuse.
+func (um *UndoManager) previewConfigApply(op *UndoOperation) ([]string, error) {
+	var changes []string
+	err := um.withSnapshot(op, func(_ string, _ types.Repository, s *applySnapshot, _ configfiles.Destinations) error {
+		for path, f := range s.Files {
+			verb := "Put back "
+			if f.Before == nil {
+				verb = "Remove "
+			}
+			changes = append(changes, verb+path)
+		}
+		for _, shell := range s.Shell {
+			changes = append(changes, "Put back the DevEx block in "+shell.Change.Path)
+		}
+		for name, u := range s.Units {
+			if digestJSON(u.Before) != u.After {
+				changes = append(changes, "Put back the state of the systemd user units of "+name)
+			}
+		}
+		for name := range s.Definitions {
+			changes = append(changes, "Put back the saved configuration of "+name)
+		}
+		slices.Sort(changes)
+		return nil
+	})
+	return changes, err
 }
 
 func (s *applySnapshot) restore(home string, repo types.Repository, d configfiles.Destinations) error {

@@ -583,6 +583,25 @@ var _ = Describe("CacheManager", func() {
 			Expect(removed).To(BeFalse())
 		})
 	})
+
+	It("lists what clearing deletes without deleting it (#1695)", func() {
+		Expect(cacheManager.PreviewClear()).To(BeEmpty())
+		storeTwo("preview")
+		artifact := filepath.Join(devexpaths.ForHome(tempDir).Cache, "artifacts", strings.Repeat("a", 64))
+		Expect(os.MkdirAll(filepath.Dir(artifact), 0o750)).To(Succeed())
+		Expect(os.WriteFile(artifact, []byte("installer"), 0o600)).To(Succeed())
+		files, err := cacheManager.PreviewClear()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(len(files)).To(BeNumerically(">=", 3))
+		Expect(files).To(ContainElement(artifact))
+		for _, file := range files {
+			Expect(file).To(BeAnExistingFile())
+		}
+		Expect(cacheManager.ClearCache()).To(Succeed())
+		for _, file := range files {
+			Expect(file).NotTo(BeAnExistingFile())
+		}
+	})
 })
 
 // waitWallClockAfter blocks until the wall-clock time (matching JSON-marshaled

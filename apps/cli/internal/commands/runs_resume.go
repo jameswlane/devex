@@ -28,7 +28,7 @@ func newRunsResumeCmd(repo types.Repository, settings config.CrossPlatformSettin
 	var source string
 	var answers, answerFiles []string
 	cmd := &cobra.Command{Annotations: map[string]string{catalogAnnotation: catalogRequired}, Use: "resume <run-id>", Short: "Resume an interrupted installation with unchanged configuration", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if viper.GetBool("dry-run") {
+		if dryRunRequested() {
 			return fmt.Errorf("resume does not support --dry-run; inspect saved work with devex runs show %s", args[0])
 		}
 		store, err := openTemplateStateStore()

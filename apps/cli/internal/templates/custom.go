@@ -42,6 +42,8 @@ type CustomTemplateManager struct {
 	versionManager *version.VersionManager
 	backupManager  *backup.BackupManager
 	undoManager    *undo.UndoManager
+	// preview makes reading the registry write nothing, for a dry run.
+	preview bool
 }
 
 // CustomTemplateManifest represents a custom template's metadata
@@ -172,44 +174,30 @@ type CustomTemplateRegistry struct {
 
 // NewCustomTemplateManager creates a new custom template manager
 func NewCustomTemplateManager(baseDir, configDir string, versionManager *version.VersionManager, backupManager *backup.BackupManager, undoManager *undo.UndoManager) (*CustomTemplateManager, error) {
-	customDir := filepath.Join(configDir, "templates", "custom")
-	teamDir := filepath.Join(customDir, "team")
-	userDir := filepath.Join(customDir, "user")
-	registryFile := filepath.Join(customDir, customundo.RegistryFile)
-
-	// Create directories
-	dirs := []string{customDir, teamDir, userDir}
-	for _, dir := range dirs {
+	ctm := newCustomTemplateManager(configDir)
+	ctm.baseDir, ctm.versionManager, ctm.backupManager, ctm.undoManager = baseDir, versionManager, backupManager, undoManager
+	for _, dir := range []string{ctm.customDir, ctm.teamDir, ctm.userDir} {
 		if err := os.MkdirAll(dir, 0750); err != nil {
 			return nil, fmt.Errorf("failed to create custom templates directory %s: %w", dir, err)
 		}
 	}
+	return ctm, nil
+}
 
+func newCustomTemplateManager(configDir string) *CustomTemplateManager {
+	customDir := filepath.Join(configDir, "templates", "custom")
 	return &CustomTemplateManager{
-		baseDir:        baseDir,
-		configDir:      configDir,
-		customDir:      customDir,
-		teamDir:        teamDir,
-		userDir:        userDir,
-		registryFile:   registryFile,
-		versionManager: versionManager,
-		backupManager:  backupManager,
-		undoManager:    undoManager,
-	}, nil
+		configDir:    configDir,
+		customDir:    customDir,
+		teamDir:      filepath.Join(customDir, "team"),
+		userDir:      filepath.Join(customDir, "user"),
+		registryFile: filepath.Join(customDir, customundo.RegistryFile),
+	}
 }
 
 // CreateTemplate creates a new custom template from current configuration
 func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifest, sourceConfigDir string) error {
-	// Validate template ID
-	if err := ctm.validateTemplateID(manifest.ID); err != nil {
-		return fmt.Errorf("invalid template ID: %w", err)
-	}
-
-	// Validate version
-	if _, err := semver.NewVersion(manifest.Version); err != nil {
-		return fmt.Errorf("invalid version format: %w", err)
-	}
-	if _, err := ctm.templateDirectory(manifest); err != nil {
+	if err := ctm.checkNewTemplate(manifest); err != nil {
 		return err
 	}
 
@@ -267,6 +255,17 @@ func (ctm *CustomTemplateManager) CreateTemplate(manifest *CustomTemplateManifes
 			"version":     manifest.Version,
 		},
 	)
+}
+
+func (ctm *CustomTemplateManager) checkNewTemplate(manifest *CustomTemplateManifest) error {
+	if err := ctm.validateTemplateID(manifest.ID); err != nil {
+		return fmt.Errorf("invalid template ID: %w", err)
+	}
+	if _, err := semver.NewVersion(manifest.Version); err != nil {
+		return fmt.Errorf("invalid version format: %w", err)
+	}
+	_, err := ctm.templateDirectory(manifest)
+	return err
 }
 
 // finish registers a template whose files are in place and records how to undo
@@ -397,31 +396,11 @@ func (ctm *CustomTemplateManager) GetCustomTemplate(templateID string) (*CustomT
 
 // UpdateTemplate updates an existing custom template
 func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion string) error {
-	template, err := ctm.GetCustomTemplate(templateID)
+	template, templateDir, err := ctm.planUpdate(templateID, newVersion)
 	if err != nil {
 		return err
 	}
 	templateID = template.Reference()
-
-	// Validate new version
-	currentVer, err := semver.NewVersion(template.Version)
-	if err != nil {
-		return fmt.Errorf("invalid current version: %w", err)
-	}
-
-	newVer, err := semver.NewVersion(newVersion)
-	if err != nil {
-		return fmt.Errorf("invalid new version: %w", err)
-	}
-
-	if !newVer.GreaterThan(currentVer) {
-		return fmt.Errorf("new version %s must be greater than current version %s", newVersion, template.Version)
-	}
-
-	templateDir, err := ctm.installedDirectory(templateID, template)
-	if err != nil {
-		return err
-	}
 
 	// Create backup before making changes
 	backupMetadata, err := ctm.backupManager.CreateBackup(backup.BackupOptions{
@@ -466,6 +445,27 @@ func (ctm *CustomTemplateManager) UpdateTemplate(templateID string, newVersion s
 			"new_version": newVersion,
 		},
 	)
+}
+
+// planUpdate returns the template to update and its folder.
+func (ctm *CustomTemplateManager) planUpdate(templateID, newVersion string) (*CustomTemplateManifest, string, error) {
+	template, err := ctm.GetCustomTemplate(templateID)
+	if err != nil {
+		return nil, "", err
+	}
+	currentVer, err := semver.NewVersion(template.Version)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid current version: %w", err)
+	}
+	newVer, err := semver.NewVersion(newVersion)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid new version: %w", err)
+	}
+	if !newVer.GreaterThan(currentVer) {
+		return nil, "", fmt.Errorf("new version %s must be greater than current version %s", newVersion, template.Version)
+	}
+	dir, err := ctm.installedDirectory(template.Reference(), template)
+	return template, dir, err
 }
 
 // RemoveTemplate removes a custom template and the folder DevEx installed it in.
@@ -728,6 +728,9 @@ func (ctm *CustomTemplateManager) loadRegistry() (*CustomTemplateRegistry, error
 			UpdatedAt: time.Now(),
 			Templates: make(map[string]*CustomTemplateManifest),
 		}
+		if ctm.preview {
+			return registry, nil
+		}
 		if err := ctm.saveRegistry(registry); err != nil {
 			return nil, err
 		}
@@ -768,7 +771,7 @@ func (ctm *CustomTemplateManager) loadRegistry() (*CustomTemplateRegistry, error
 			hasStoredToken = true
 		}
 	}
-	if hasStoredToken {
+	if hasStoredToken && !ctm.preview {
 		if err := ctm.saveRegistry(&registry); err != nil {
 			return nil, fmt.Errorf("failed to scrub legacy template credentials: %w", err)
 		}
@@ -1195,18 +1198,30 @@ func (ctm *CustomTemplateManager) templateDirectory(manifest *CustomTemplateMani
 
 // stageTemplate validates a private snapshot before publishing through a confined root.
 func (ctm *CustomTemplateManager) stageTemplate(src string, manifest *CustomTemplateManifest) (string, error) {
+	stage, err := ctm.snapshotTemplate(src, manifest)
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(stage)
+	return ctm.publishTemplate(stage, manifest)
+}
+
+// snapshotTemplate returns a validated copy of src, which the caller removes.
+func (ctm *CustomTemplateManager) snapshotTemplate(src string, manifest *CustomTemplateManifest) (string, error) {
 	stage, err := os.MkdirTemp("", "devex-template-stage-*")
 	if err != nil {
 		return "", fmt.Errorf("failed to create template staging directory: %w", err)
 	}
-	defer os.RemoveAll(stage)
-	if err := ctm.copyDirectory(src, stage); err != nil {
-		return "", fmt.Errorf("failed to stage template: %w", err)
+	if err = ctm.copyDirectory(src, stage); err != nil {
+		err = fmt.Errorf("failed to stage template: %w", err)
+	} else {
+		err = ctm.validateTemplateStructure(stage, manifest)
 	}
-	if err := ctm.validateTemplateStructure(stage, manifest); err != nil {
+	if err != nil {
+		_ = os.RemoveAll(stage)
 		return "", err
 	}
-	return ctm.publishTemplate(stage, manifest)
+	return stage, nil
 }
 
 // publishTemplate puts the staged files in the template's folder. A folder that
@@ -1230,7 +1245,7 @@ func (ctm *CustomTemplateManager) publishTemplate(stage string, manifest *Custom
 		return "", fmt.Errorf("template target must stay inside %s", ctm.customDir)
 	}
 	if info, err := root.Lstat(rel); err == nil && !info.IsDir() {
-		return "", fmt.Errorf("%s is a link or a file, not a folder; move it away and try again", target)
+		return "", notAFolderError(target)
 	}
 	manifest.change, err = ctm.beginChange(manifest.Reference(), target, true)
 	if err != nil {
@@ -1240,6 +1255,10 @@ func (ctm *CustomTemplateManager) publishTemplate(stage string, manifest *Custom
 		return "", manifest.change.Cancel(fmt.Errorf("failed to publish template: %w", err))
 	}
 	return target, nil
+}
+
+func notAFolderError(target string) error {
+	return fmt.Errorf("%s is a link or a file, not a folder; move it away and try again", target)
 }
 
 func mkdirTemplateRoot(root *os.Root, path string) error {

@@ -462,6 +462,9 @@ func runInteractiveInit(ctx context.Context, settings config.CrossPlatformSettin
 	if err := saveInitConfig(ctx, config, settings, force); err != nil {
 		return fmt.Errorf("failed to save configuration: %w", err)
 	}
+	if dryRunRequested() {
+		return nil
+	}
 
 	fmt.Println(green("\n✅ Configuration created successfully!"))
 	fmt.Printf("Configuration saved to: %s\n", settings.GetConfigDir())
@@ -526,6 +529,9 @@ func initWithProfile(ctx context.Context, profileName string, settings config.Cr
 	// Save configuration
 	if err := saveInitConfig(ctx, config, settings, force); err != nil {
 		return fmt.Errorf("failed to save configuration: %w", err)
+	}
+	if dryRunRequested() {
+		return nil
 	}
 
 	green := color.New(color.FgGreen).SprintFunc()
@@ -627,6 +633,20 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 	if err := validateImportCandidate(context.Background(), settings, map[string]interface{}{"configurations": map[string]interface{}{"default": imported}}, force); err != nil {
 		return fmt.Errorf("import validation failed: %w", err)
 	}
+	if dryRunRequested() {
+		return previewTree(os.Stdout, configDir, func(dir string) error { return writeInitImport(dir, imported, force) })
+	}
+	if err := writeInitImport(configDir, imported, force); err != nil {
+		return err
+	}
+
+	green := color.New(color.FgGreen).SprintFunc()
+	fmt.Printf("%s Configuration imported successfully!\n", green("✅"))
+	fmt.Printf("Configuration saved to: %s\n", configDir)
+	return nil
+}
+
+func writeInitImport(configDir string, imported map[string]interface{}, force bool) error {
 	writeDefaults := config.WriteDefaultConfig
 	if force {
 		writeDefaults = config.OverwriteDefaultConfig
@@ -648,10 +668,6 @@ func importInitConfiguration(file string, settings config.CrossPlatformSettings,
 			return fmt.Errorf("failed to import %s: %w", section, err)
 		}
 	}
-
-	green := color.New(color.FgGreen).SprintFunc()
-	fmt.Printf("%s Configuration imported successfully!\n", green("✅"))
-	fmt.Printf("Configuration saved to: %s\n", configDir)
 	return nil
 }
 
@@ -865,6 +881,9 @@ func saveInitConfig(ctx context.Context, config InitConfig, settings config.Cros
 		return err
 	}
 	configDir := settings.GetConfigDir()
+	if dryRunRequested() {
+		return previewInit(config, settings, force)
+	}
 
 	// Create config directory if it doesn't exist
 	if err := homeowner.MkdirAll(configDir, 0750); err != nil {
@@ -898,20 +917,8 @@ func saveInitConfig(ctx context.Context, config InitConfig, settings config.Cros
 		fmt.Fprintf(os.Stderr, "Warning: Failed to record undo operation: %v\n", err)
 	}
 
-	// Create a metadata file with the init configuration
-	metadataPath := filepath.Join(configDir, "devex.yaml")
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal configuration: %w", err)
-	}
-
-	if err := os.WriteFile(metadataPath, data, 0600); err != nil {
-		return fmt.Errorf("failed to write configuration: %w", err)
-	}
-
-	// Create basic configuration files if they don't exist
-	if err := createDefaultConfigs(configDir, config, force); err != nil {
-		return fmt.Errorf("failed to create default configs: %w", err)
+	if err := writeInitFiles(configDir, config, force); err != nil {
+		return err
 	}
 
 	if !config.Stack.IsEmpty() {
@@ -944,6 +951,34 @@ func saveInitConfig(ctx context.Context, config InitConfig, settings config.Cros
 		}
 	}
 
+	return nil
+}
+
+// writeInitFiles writes the chosen configuration and the default files.
+func writeInitFiles(configDir string, config InitConfig, force bool) error {
+	data, err := yaml.Marshal(config)
+	if err != nil {
+		return fmt.Errorf("failed to marshal configuration: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "devex.yaml"), data, 0600); err != nil {
+		return fmt.Errorf("failed to write configuration: %w", err)
+	}
+	if err := createDefaultConfigs(configDir, config, force); err != nil {
+		return fmt.Errorf("failed to create default configs: %w", err)
+	}
+	return nil
+}
+
+func previewInit(config InitConfig, settings config.CrossPlatformSettings, force bool) error {
+	err := previewTree(os.Stdout, settings.GetConfigDir(), func(dir string) error { return writeInitFiles(dir, config, force) })
+	if err != nil {
+		return err
+	}
+	baseDir := devexpaths.ForHome(settings.HomeDir).Config
+	if !config.Stack.IsEmpty() {
+		fmt.Printf("Would save the profile's stack in %s\n", filepath.Join(baseDir, "config.yaml"))
+	}
+	fmt.Println("Would record a configuration version and its backup for 'devex undo'")
 	return nil
 }
 

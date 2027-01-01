@@ -29,6 +29,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -126,10 +127,20 @@ var _ = Describe("Config apply", func() {
 		Expect(configure(slug, dry)).To(Succeed(), out.String())
 		Expect(out.String()).To(ContainSubstring(updateLine + path(dest)))
 		Expect(snapshot()).To(Equal(original))
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "true")
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(out.String()).To(ContainSubstring("would update " + name))
+		Expect(snapshot()).To(Equal(original))
+		GinkgoT().Setenv("DEVEX_DRY_RUN", "")
 		Expect(configure()).To(Succeed(), out.String())
 		Expect(out.String()).To(ContainSubstring(updateLine + path(dest)))
 		Expect(read(dest)).To(Equal(after))
 		applied := snapshot()
+		var previewErr error
+		preview := sdktest.CaptureStdout(GinkgoT(), func() { previewErr = run("undo", dry) })
+		Expect(previewErr).NotTo(HaveOccurred())
+		Expect(preview).To(And(ContainSubstring("Would undo"), ContainSubstring("Put back "+path(dest))))
+		Expect(snapshot()).To(Equal(applied))
 		Expect(configure(name)).To(Succeed())
 		Expect(snapshot()).To(Equal(applied))
 		Expect(undoLast()).To(Succeed(), out.String())
@@ -683,6 +694,8 @@ var _ = Describe("Config apply", func() {
 		Expect(read(installed)).To(ContainSubstring("sleep 2"))
 		Expect(fake.State(unit)).To(Equal("enabled"))
 		fake.Set(GinkgoT(), "off", "")
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring("config_drift"), "nothing differs, also where no user systemd runs")
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(installed)).To(Equal(definition))
 		Expect(fake.State(unit)).To(Equal("enabled"))
@@ -832,7 +845,9 @@ var _ = Describe("Config apply", func() {
 			repo = &toggleFailSetRepo{MockRepository: mocks.NewMockRepository()}
 			settings.ApplicationOverrides = nil
 			for _, entry := range bundled {
-				if entry.IsSupported() {
+				// The units of an app are recorded only when it is installed.
+				hooks := entry.SelectedOption().Hooks
+				if entry.IsSupported() && len(systemduser.Units(slices.Concat(hooks.PreInstall, hooks.PostInstall))) == 0 {
 					track(entry)
 				}
 			}
@@ -865,6 +880,8 @@ var _ = Describe("Config apply", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(op).NotTo(BeNil())
 		write(dest, "mine")
+		_, err = manager.Preview(op.ID)
+		Expect(err).To(MatchError(ContainSubstring(dest)))
 		_, err = manager.UndoOperation(op.ID, true)
 		Expect(err).To(MatchError(ContainSubstring(dest)))
 		Expect(read(dest)).To(Equal("mine"))

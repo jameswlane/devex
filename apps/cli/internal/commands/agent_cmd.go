@@ -125,7 +125,9 @@ The JSON report is saved to the DevEx state directory for reuse by diagnostics.`
 				return fmt.Errorf("unsupported format %q: use table or json", format)
 			}
 			report := agentsandbox.Check(cmd.Context(), probe)
-			if _, err := agentsandbox.SaveReport(report); err != nil {
+			if dryRunRequested() {
+				cmd.PrintErrln("Dry run: the sandbox report is not recorded")
+			} else if _, err := agentsandbox.SaveReport(report); err != nil {
 				cmd.PrintErrf("Warning: could not record sandbox report: %v\n", err)
 			}
 			if format == "json" {

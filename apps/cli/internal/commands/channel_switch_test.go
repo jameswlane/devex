@@ -83,7 +83,13 @@ var _ = Describe("Safe channel switches", func() {
 	preview := func(app types.CrossPlatformApp) string {
 		GinkgoHelper()
 		out.Reset()
-		Expect(previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)).To(Succeed())
+		err := previewInstallationWithSettings(context.Background(), []types.CrossPlatformApp{app}, repo, settings, nil, &out, nil)
+		if strings.Contains(out.String(), "Would keep ") {
+			// The real run fails too.
+			Expect(err).To(MatchError("these applications would fail: " + app.Name))
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
 		return out.String()
 	}
 	kept := func(channel string) {
@@ -230,7 +236,7 @@ esac
 	It("checks organization policy separately for switches", func() {
 		denyProbe()
 		app := settings.ApplicationOverrides[0]
-		Expect(executeInstallWithOutputAndChannel(context.Background(), []string{probe}, nil, "script", false, true, repo, settings, &out, nil)).To(Succeed())
+		Expect(executeInstallWithOutputAndChannel(context.Background(), []string{probe}, nil, "script", false, true, repo, settings, &out, nil)).To(MatchError("these applications would fail: " + probe))
 		Expect(out.String()).To(ContainSubstring("Would keep probe on channel apt"))
 		Expect(run(context.Background(), false, app)).To(HaveOccurred())
 		Expect(out.String()).To(ContainSubstring("applications.deny"))

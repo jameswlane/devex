@@ -320,7 +320,7 @@ func newRunsAuditCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			store, err := state.OpenBoltStore(path, 0o600)
+			store, err := openStateStore(path)
 			if err != nil {
 				return err
 			}

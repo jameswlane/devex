@@ -133,6 +133,7 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 				},
 			},
 			wallpaperCommand,
+			featuresInfo,
 			{
 				Name:        "backup",
 				Description: "Backup system configuration",
@@ -161,6 +162,7 @@ func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("spotlight", p.handleSpotlight)
 	prov.Handle("iterm2", p.handleIterm2)
 	prov.Handle("wallpaper", p.handleWallpaper)
+	prov.Handle("features", p.handleFeatures)
 	prov.HandleDescribe(p.handleDescribe)
 	p.provider = prov
 }
@@ -209,6 +211,8 @@ func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandC
 		return p.describeIterm2(ctx, items, settings)
 	case "wallpaper":
 		return p.describeWallpaper(ctx, items, settings)
+	case "features":
+		return p.describeFeatures(ctx, cc, items, settings)
 	case "configure", "apply":
 		desc := sdk.Description{
 			SchemaVersion: sdk.DescriptionSchemaVersion,
@@ -993,7 +997,12 @@ func (p *SystemSetupPlugin) applyWindowsTerminal() error {
 
 func (p *SystemSetupPlugin) checkWSL() bool {
 	output, err := sdk.RunCommand("wsl", "--status")
-	return err == nil && strings.Contains(output, "Default Version:")
+	return err == nil && reportsWSL(output)
+}
+
+// reportsWSL reads the output of wsl.exe, which is UTF-16 when it is not a console.
+func reportsWSL(output string) bool {
+	return strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Default Version:")
 }
 
 func (p *SystemSetupPlugin) applyWSL() error {

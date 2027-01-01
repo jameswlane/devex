@@ -405,6 +405,16 @@ var _ = Describe("MCP executor", func() {
 		})
 	})
 
+	It("executes nothing in a dry run (#1695)", func() {
+		track("tool", types.InstallOption{Provider: "apt", Config: map[string]any{"packages": []string{"tool"}}})
+		viper.Set("dry-run", true)
+		_, err := executor.Install(ctx, agentapi.ExecutionSnapshot{})
+		Expect(err).To(MatchError(ContainSubstring("dry-run is set")))
+		_, err = executor.Uninstall(ctx, nil, mcpserver.UninstallOptions{})
+		Expect(err).To(MatchError(ContainSubstring("dry-run is set")))
+		Expect(calls()).To(BeEmpty())
+	})
+
 	Context("tracked applications only", func() {
 		It("refuses to plan an application that configuration defines but DevEx does not track", func() {
 			viper.Set("applications", []any{map[string]any{

@@ -89,7 +89,7 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
 					NonInteractive: nonInteractive,
-					DryRun:         false,
+					DryRun:         dryRunRequested(),
 					Format:         format,
 					Run:            runRef,
 				}, settings, getPluginBootstrap)
@@ -1424,7 +1424,10 @@ func containsCriticalIssue(issues []string) bool {
 // attemptFixes repairs the issues it knows how to and reports progress on
 // progress, which must not be stdout: that carries the results.
 func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig, appStatus *status.AppStatus) {
-	fmt.Fprintf(progress, "🔧 Attempting to fix issues for %s...\n", app.Name)
+	dryRun := dryRunRequested()
+	if !dryRun {
+		fmt.Fprintf(progress, "🔧 Attempting to fix issues for %s...\n", app.Name)
+	}
 	started := false
 
 	// Attempt to fix common issues
@@ -1438,7 +1441,10 @@ func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig,
 			p := platform.DetectPlatform()
 			if p.OS == "linux" {
 				serviceName := extractServiceName(issue)
-				if serviceName != "" {
+				if serviceName != "" && dryRun {
+					started = true
+					fmt.Fprintf(progress, "  Would start service: %s\n", serviceName)
+				} else if serviceName != "" {
 					fmt.Fprintf(progress, "  Attempting to start service: %s\n", serviceName)
 					if err := runPrivilegedStatusCommand(ctx, exec.CommandContext(ctx, "/usr/bin/systemctl", "start", serviceName)); err == nil {
 						started = true
@@ -1450,6 +1456,8 @@ func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig,
 			}
 		case runtime.GOOS == "windows" && strings.EqualFold(app.Name, "docker") && strings.Contains(issue, "Configuration validation failed"):
 			fmt.Fprintf(progress, "  To fix Docker on Windows: %s\n", windowsDockerFixAdvice())
+		case strings.Contains(issue, "User not in docker group") && dryRun:
+			fmt.Fprintf(progress, "  Would add user to docker group\n")
 		case strings.Contains(issue, "User not in docker group"):
 			fmt.Fprintf(progress, "  Attempting to add user to docker group...\n")
 			if err := addUserToDockerGroup(ctx); err == nil {

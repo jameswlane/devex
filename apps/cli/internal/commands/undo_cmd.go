@@ -232,8 +232,16 @@ func undoLastOperation(ctx context.Context, undoManager *undo.UndoManager, force
 }
 
 // confirmUndo undoes operation once the user has seen it and its risks and
-// agreed, or right away with force.
+// agreed, or right away with force. A dry run only says what that would change.
 func confirmUndo(ctx context.Context, undoManager *undo.UndoManager, operation *undo.UndoOperation, force bool) error {
+	if dryRunRequested() {
+		summary, err := undoManager.Preview(operation.ID) //nolint:contextcheck // as for the undo itself
+		if err != nil {
+			return fmt.Errorf("failed to undo operation: %w", err)
+		}
+		fmt.Println(summary)
+		return nil
+	}
 	if !force {
 		fmt.Printf("Undo operation: %s\n", operation.Description)
 		fmt.Printf("Target: %s\n", operation.Target)

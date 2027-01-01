@@ -28,8 +28,7 @@ func newConfigApplyCmd(repo types.Repository, settings config.CrossPlatformSetti
 	if repo != nil {
 		undo.RegisterConfigRepository(devexpaths.ForHome(settings.HomeDir).Config, repo)
 	}
-	var dry bool
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "apply [app...]",
 		Short: "Update configuration for applications installed by DevEx",
 		Long: `Apply changes to configuration files, startup lines, PATH entries, aliases
@@ -39,14 +38,13 @@ edited or deleted. It skips package installation and shell and copy hooks.
 With no names, check every tracked application still in your configuration.
 Use --dry-run to preview changes and devex undo to reverse the last apply.`,
 		Example:      "  devex config apply --dry-run\n  devex config apply neovim",
+		Args:         cobra.ArbitraryArgs,
 		SilenceUsage: true,
 		Annotations:  map[string]string{catalogAnnotation: catalogRequired},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return applyConfiguration(cmd.Context(), cmd.OutOrStdout(), repo, settings, args, dry)
+			return applyConfiguration(cmd.Context(), cmd.OutOrStdout(), repo, settings, args, dryRunRequested())
 		},
 	}
-	cmd.Flags().BoolVar(&dry, "dry-run", false, "Show changes without applying them")
-	return cmd
 }
 
 func applyConfiguration(ctx context.Context, out io.Writer, repo types.Repository, settings config.CrossPlatformSettings, args []string, dry bool) error {

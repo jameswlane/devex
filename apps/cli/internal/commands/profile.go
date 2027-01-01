@@ -70,9 +70,15 @@ override the shared configuration while the profile is active.`,
 				if info, err := os.Stat(source); err != nil || !info.IsDir() {
 					return fmt.Errorf("profile %s has no user configuration to copy at %s", from, source)
 				}
+				if dryRunRequested() {
+					return previewTree(cmd.OutOrStdout(), dir, func(dir string) error { return copyConfigurationTree(source, dir) })
+				}
 				if err := cloneProfile(name, source, dir); err != nil {
 					return err
 				}
+			} else if dryRunRequested() {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Would create profile %s at %s\n", name, dir)
+				return err
 			} else if err := createEmptyProfile(name, dir); err != nil {
 				return err
 			}

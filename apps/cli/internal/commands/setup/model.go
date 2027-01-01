@@ -52,6 +52,7 @@ type UISelections struct {
 	selectedDesktopApps map[string]bool
 	selectedAIAgents    map[string]bool
 	selectedChannels    map[string]string
+	dependencyChannels  map[string]bool
 	// stack starts as the configured stack; stackChanged means the Stack
 	// step changed it, so installation saves it to config.yaml.
 	stack         channels.Stack

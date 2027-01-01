@@ -304,29 +304,9 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 		return nil, err
 	}
 	defer release()
-	history, err := um.getHistory()
+	targetOp, err := um.findUndoable(operationID)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get history: %w", err)
-	}
-
-	// Find the operation
-	var targetOp *UndoOperation
-	for _, op := range history.Operations {
-		if op.ID == operationID {
-			targetOp = op
-			break
-		}
-	}
-
-	if targetOp == nil {
-		return nil, fmt.Errorf("operation not found: %s", operationID)
-	}
-
-	if !targetOp.CanUndo {
-		return nil, fmt.Errorf("operation cannot be undone: %s", operationID)
-	}
-	if reason := targetOp.blocker(); reason != "" {
-		return nil, fmt.Errorf("operation %s cannot be undone: %s", operationID, reason)
+		return nil, err
 	}
 
 	result := &UndoResult{
@@ -444,6 +424,26 @@ func (um *UndoManager) UndoOperation(operationID string, force bool) (*UndoResul
 
 	result.Success = true
 	return result, nil
+}
+
+func (um *UndoManager) findUndoable(operationID string) (*UndoOperation, error) {
+	history, err := um.getHistory()
+	if err != nil {
+		return nil, fmt.Errorf("failed to get history: %w", err)
+	}
+	for _, op := range history.Operations {
+		if op.ID != operationID {
+			continue
+		}
+		if !op.CanUndo {
+			return nil, fmt.Errorf("operation cannot be undone: %s", operationID)
+		}
+		if reason := op.blocker(); reason != "" {
+			return nil, fmt.Errorf("operation %s cannot be undone: %s", operationID, reason)
+		}
+		return op, nil
+	}
+	return nil, fmt.Errorf("operation not found: %s", operationID)
 }
 
 func (um *UndoManager) markOperationUndone(operationID string) error {
