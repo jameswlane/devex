@@ -40,7 +40,7 @@ func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 			})
 		}
 	}
-	if err := batch.err("gnome configuration"); err != nil {
+	if err := batch.err(ctx, "gnome configuration"); err != nil {
 		return nil, err
 	}
 
@@ -78,10 +78,21 @@ func (dm *DesktopManager) SetBackground(ctx context.Context, wallpaperPath strin
 	if err := setGSettingWithContext(ctx, "org.gnome.desktop.background", "picture-uri-dark", uri); err != nil {
 		fmt.Printf("Warning: Failed to set dark mode wallpaper: %v\n", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return nil
 }
+
+// dockExtensionHint says how to install Dash to Dock. install-extensions needs a
+// declaration file and the hash of its accepted plan, so it can't run alone.
+const dockExtensionHint = "To install it, declare it in extensions.json, review the plan from " +
+	"'devex plugin run desktop-gnome describe install-extensions --extensions=extensions.json', then run " +
+	"'devex plugin run desktop-gnome install-extensions --extensions=extensions.json --expected-plan=HASH'. " +
+	"The file format and the hash are explained at " +
+	"https://github.com/jameswlane/devex/tree/main/packages/desktop-gnome#shell-extension-management"
 
 // ConfigureDock configures the GNOME dock.
 func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, error) {
@@ -103,12 +114,15 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 		}
 	}
 
-	if err := batch.err("gnome dock configuration"); err != nil {
-		return nil, fmt.Errorf("%w; the Dash-to-dock extension may not be installed, run 'devex plugin run desktop-gnome install-extensions'", err)
+	if err := batch.err(ctx, "gnome dock configuration"); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w; the Dash to Dock extension may not be installed. %s", err, dockExtensionHint)
 	}
 	if batch.failed > 0 {
-		fmt.Println("Note: Some dock settings failed. Dash-to-dock extension may not be installed.")
-		fmt.Println("Run 'devex plugin run desktop-gnome install-extensions' to install recommended extensions.")
+		fmt.Println("Note: Some dock settings failed. The Dash to Dock extension may not be installed.")
+		fmt.Println(dockExtensionHint)
 	}
 
 	fmt.Println("Dock configuration complete!")

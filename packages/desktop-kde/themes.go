@@ -71,7 +71,7 @@ func (tm *ThemeManager) ApplyTheme(ctx context.Context, themeName string) error 
 		fmt.Printf("Note: '%s' may not be a widget style\n", themeName)
 	}
 
-	if err := batch.err("kde theme"); err != nil {
+	if err := batch.err(ctx, "kde theme"); err != nil {
 		return err
 	}
 
@@ -137,10 +137,10 @@ func (tm *ThemeManager) listColorSchemes() error {
 func (tm *ThemeManager) listApplicationStyles() error {
 	fmt.Println("\nApplication Styles:")
 	// These are typically provided by packages and registered with Qt
-	styles := tm.getKnownStyles()
-
-	for _, style := range styles {
-		fmt.Printf("  - %s\n", style)
+	for _, style := range tm.getKnownStyles() {
+		if widgetStyleInstalled(style) {
+			fmt.Printf("  - %s\n", style)
+		}
 	}
 
 	return nil
@@ -232,8 +232,12 @@ func (tm *ThemeManager) applyColorScheme(ctx context.Context, schemeName string)
 	return cmd.Run()
 }
 
-// applyWidgetStyle applies a widget style
+// applyWidgetStyle applies an installed widget style. kwriteconfig5 stores any
+// name, so a name that is no style must not count as applied.
 func (tm *ThemeManager) applyWidgetStyle(ctx context.Context, styleName string) error {
+	if !widgetStyleInstalled(styleName) {
+		return fmt.Errorf("no installed widget style is named %q", styleName)
+	}
 	cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle", styleName)
 	return cmd.Run()
 }
@@ -248,6 +252,33 @@ func (tm *ThemeManager) isIconTheme(themePath string) bool {
 func (tm *ThemeManager) readKDESetting(ctx context.Context, file, group, key string) ([]byte, error) {
 	cmd := sdk.NewCommandContext(ctx, "kreadconfig5", "--file", file, "--group", group, "--key", key)
 	return cmd.Output()
+}
+
+// widgetStyleInstalled reports whether Qt can load a widget style: Fusion and
+// Windows are built in, and the others are style plugins such as breeze6.so,
+// adwaita.so (which also provides Adwaita-Dark) or libkvantum.so. Qt ignores the
+// case of a style's name.
+func widgetStyleInstalled(name string) bool {
+	name = strings.ToLower(name)
+	if name == "fusion" || name == "windows" {
+		return true
+	}
+	name = strings.TrimSuffix(name, "-dark")
+	folders := filepath.SplitList(os.Getenv("QT_PLUGIN_PATH"))
+	for _, pattern := range []string{"/usr/lib*/qt*/plugins", "/usr/lib/*/qt*/plugins"} {
+		found, _ := filepath.Glob(pattern)
+		folders = append(folders, found...)
+	}
+	for _, folder := range folders {
+		entries, _ := os.ReadDir(filepath.Join(folder, "styles"))
+		for _, entry := range entries {
+			plugin, isPlugin := strings.CutSuffix(strings.ToLower(entry.Name()), ".so")
+			if isPlugin && strings.TrimRight(strings.TrimPrefix(plugin, "lib"), "0123456789") == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // getKnownStyles returns a list of commonly available Qt/KDE styles

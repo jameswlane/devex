@@ -68,7 +68,7 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sd
 			})
 		}
 	}
-	if err := batch.err("gnome font configuration"); err != nil {
+	if err := batch.err(ctx, "gnome font configuration"); err != nil {
 		return nil, err
 	}
 

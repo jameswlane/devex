@@ -106,7 +106,7 @@ devex plugin run desktop-kde configure-widget
 ### Wallpaper, Themes, and Fonts
 
 - `set-background` takes a local image path (or `--wallpaper=<path>`) and sets the wallpaper using `plasma-apply-wallpaperimage` (or `kwriteconfig5` fallback).
-- `apply-theme` takes a theme name (or `--theme=<name>`) and tries to apply it as Plasma desktop theme (`plasma-apply-desktoptheme` or `kwriteconfig5`), color scheme (`plasma-apply-colorscheme` or `kwriteconfig5`), and widget style (`kdeglobals`). It reports each one that fails, and fails itself when none of the three could be applied.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and tries to apply it as Plasma desktop theme (`plasma-apply-desktoptheme` or `kwriteconfig5`), color scheme (`plasma-apply-colorscheme` or `kwriteconfig5`), and widget style (`kdeglobals`, only when that style is installed). It reports each one that fails, and fails itself when none of the three could be applied.
 - `list-themes` lists installed Plasma themes, color schemes, known Qt/KDE application styles, icon themes, and current settings via `kreadconfig5`.
 - `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the font and KDE caches if `fc-cache` and `kbuildsycoca5` are available.
 - `configure-fonts` sets default `kdeglobals` fonts (`Noto Sans` 10/8, `JetBrains Mono` 10 for fixed width) and Xft rendering (`XftAntialias=true`, `XftHintStyle=hintslight`, `XftSubPixel=rgb`). Passing one font name overrides the fixed-width font.

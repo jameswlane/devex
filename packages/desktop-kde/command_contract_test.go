@@ -432,7 +432,8 @@ var _ = Describe("KDE command contracts", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(recorder.Calls("plasma-apply-desktoptheme")).To(Equal([]sdktest.Call{{Args: []string{"BreezeDark"}}}))
 				Expect(recorder.Calls("plasma-apply-colorscheme")).To(Equal([]sdktest.Call{{Args: []string{"BreezeDark"}}}))
-				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{kwrite("kdeglobals", "KDE", "widgetStyle", "BreezeDark")}))
+				// BreezeDark is a color scheme, not a widget style.
+				Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 
 				// Without the Plasma apply tools, both settings fall back to kwriteconfig5.
 				recorder.Reset()
@@ -443,7 +444,6 @@ var _ = Describe("KDE command contracts", func() {
 				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{
 					kwrite("plasmarc", "Theme", "name", "BreezeDark"),
 					kwrite("kdeglobals", "General", "ColorScheme", "BreezeDark"),
-					kwrite("kdeglobals", "KDE", "widgetStyle", "BreezeDark"),
 				}))
 			},
 			fails: func() {
@@ -456,7 +456,7 @@ var _ = Describe("KDE command contracts", func() {
 				})
 				Expect(output).To(ContainSubstring("Note: 'BreezeDark' may not be a color scheme"))
 				Expect(recorder.Calls("plasma-apply-desktoptheme")).To(HaveLen(1))
-				Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{kwrite("kdeglobals", "KDE", "widgetStyle", "BreezeDark")}))
+				Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
 			},
 		},
 		{
@@ -559,7 +559,7 @@ var _ = Describe("KDE command contracts", func() {
 					_, err := runKDE(plugin, "list-themes", nil)
 					Expect(err).NotTo(HaveOccurred())
 				})
-				for _, entry := range []string{"Fixture-Plasma", "FixtureScheme", "Fixture-Icons", "Breeze"} {
+				for _, entry := range []string{"Fixture-Plasma", "FixtureScheme", "Fixture-Icons", "Fusion"} {
 					Expect(output).To(ContainSubstring("  - " + entry + "\n"))
 				}
 				Expect(output).To(ContainSubstring("  Plasma Theme: Fixture-Plasma\n"))
@@ -1055,6 +1055,72 @@ var _ = Describe("KDE command contracts", func() {
 		Expect(NewThemeManager().ListThemes(ctx)).To(Succeed())
 		noNativeCalls()
 	})
+
+	// The rest of an operation's commands fail once it is cancelled, which must
+	// not pass for the partial success of a best-effort write.
+	DescribeTable("fails when cancelled after the first write",
+		func(command, success string, request func() sdk.Request) {
+			req := request()
+			ctx := recorder.CancelAfter("kwriteconfig5")
+			var err error
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(ctx, req, nil)
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("kwriteconfig5")).To(HaveLen(1))
+		},
+		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
+		Entry("configure-panel", "configure-panel", "complete!", func() sdk.Request { return sdk.NewRequest("configure-panel") }),
+		Entry("configure-fonts", "configure-fonts", "complete!", func() sdk.Request { return sdk.NewRequest("configure-fonts") }),
+	)
+
+	It("fails apply-theme when cancelled after the first part", func() {
+		ctx := recorder.CancelAfter("plasma-apply-desktoptheme")
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			err = NewThemeManager().ApplyTheme(ctx, "Fusion")
+		})
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(output).NotTo(ContainSubstring("applied successfully"))
+		Expect(recorder.Calls("plasma-apply-colorscheme")).To(BeEmpty())
+		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
+	})
+
+	It("fails apply-theme for an unknown name that kwriteconfig5 would store", func() {
+		for _, tool := range []string{"plasma-apply-desktoptheme", "plasma-apply-colorscheme"} {
+			recorder.Fallback(tool, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
+		}
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = runKDE(plugin, "apply-theme", &KDESettings{Theme: "BreezDark"})
+		})
+		Expect(err).To(MatchError(ContainSubstring("kde theme applied no settings")))
+		Expect(output).To(ContainSubstring("Note: 'BreezDark' may not be a widget style"))
+		Expect(recorder.Calls("kwriteconfig5")).To(BeEmpty())
+	})
+
+	DescribeTable("applies and lists only the widget styles that Qt can load",
+		func(name, plugin string) {
+			folder := GinkgoT().TempDir()
+			GinkgoT().Setenv("QT_PLUGIN_PATH", folder)
+			if plugin != "" {
+				Expect(widgetStyleInstalled(name)).To(BeFalse())
+				Expect(os.Mkdir(filepath.Join(folder, "styles"), 0o700)).To(Succeed())
+				Expect(os.WriteFile(filepath.Join(folder, "styles", plugin), nil, 0o600)).To(Succeed())
+			}
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				Expect(NewThemeManager().ApplyTheme(context.Background(), name)).To(Succeed())
+				Expect(NewThemeManager().listApplicationStyles()).To(Succeed())
+			})
+			Expect(recorder.Calls("kwriteconfig5")).To(Equal([]sdktest.Call{kwrite("kdeglobals", "KDE", "widgetStyle", name)}))
+			Expect(output).To(ContainSubstring("  - " + name + "\n"))
+			Expect(output).NotTo(ContainSubstring("  - QtCurve\n"))
+		},
+		Entry("built in", "Fusion", ""),
+		Entry("with a version in its file name", "Oxygen", "oxygen6.so"),
+		Entry("the dark variant of a plugin", "Adwaita-Dark", "libadwaita.so"),
+	)
 
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {

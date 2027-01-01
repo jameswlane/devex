@@ -254,7 +254,7 @@ func (p *XFCEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 			})
 		}
 	}
-	if err := batch.err("xfce configuration"); err != nil {
+	if err := batch.err(ctx, "xfce configuration"); err != nil {
 		return nil, err
 	}
 
@@ -304,6 +304,9 @@ func (p *XFCEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	}
 
 	_ = setXFCESetting(ctx, "xfce4-desktop", "/backdrop/screen0/monitor0/workspace0/image-style", "5", "int")
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return []sdk.Result{{
@@ -337,7 +340,7 @@ func (p *XFCEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandCo
 			})
 		}
 	}
-	if err := batch.err("xfce panel configuration"); err != nil {
+	if err := batch.err(ctx, "xfce panel configuration"); err != nil {
 		return nil, err
 	}
 
@@ -369,7 +372,7 @@ func (p *XFCEPlugin) handleConfigureWM(ctx context.Context, cc *sdk.CommandConte
 			})
 		}
 	}
-	if err := batch.err("xfce window manager configuration"); err != nil {
+	if err := batch.err(ctx, "xfce window manager configuration"); err != nil {
 		return nil, err
 	}
 
@@ -403,6 +406,9 @@ func (p *XFCEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 	}
 	if err := setXFCESetting(ctx, "xfwm4", "/general/theme", themeName, "string"); err != nil {
 		fmt.Printf("Note: Failed to set window manager theme. Theme may not be installed.\n")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)

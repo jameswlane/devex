@@ -257,7 +257,7 @@ func (p *PantheonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 			})
 		}
 	}
-	if err := batch.err("pantheon configuration"); err != nil {
+	if err := batch.err(ctx, "pantheon configuration"); err != nil {
 		return nil, err
 	}
 
@@ -298,6 +298,9 @@ func (p *PantheonPlugin) handleSetBackground(ctx context.Context, cc *sdk.Comman
 	if err := setGSetting(ctx, "org.gnome.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return []sdk.Result{{
@@ -332,7 +335,7 @@ func (p *PantheonPlugin) handleConfigureDock(ctx context.Context, cc *sdk.Comman
 		}
 	}
 
-	if err := batch.err("pantheon dock configuration"); err != nil {
+	if err := batch.err(ctx, "pantheon dock configuration"); err != nil {
 		return nil, fmt.Errorf("%w; Plank may not be installed or running, install it with: sudo apt install plank", err)
 	}
 	if batch.failed > 0 {
@@ -369,7 +372,7 @@ func (p *PantheonPlugin) handleConfigureWingpanel(ctx context.Context, cc *sdk.C
 		}
 	}
 
-	if err := batch.err("pantheon wingpanel configuration"); err != nil {
+	if err := batch.err(ctx, "pantheon wingpanel configuration"); err != nil {
 		return nil, fmt.Errorf("%w; the Wingpanel schemas may not be installed", err)
 	}
 	if batch.failed > 0 {
@@ -408,6 +411,9 @@ func (p *PantheonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 		if err := setGSetting(ctx, "org.gnome.desktop.interface", "cursor-theme", "elementary"); err != nil {
 			fmt.Printf("Note: Failed to set cursor theme.\n")
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
@@ -451,6 +457,9 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 
 		fmt.Fprintf(&allOutput, "\n%s%s\n", pantheonSchemaHeader, schema)
 		allOutput.Write(output)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("backup interrupted: %w", err)
 	}
 	if dumped.applied == 0 {
 		return nil, fmt.Errorf("failed to back up Pantheon settings: no schema could be dumped: %w", dumped.first)

@@ -198,8 +198,8 @@ var _ = Describe("GNOME command contracts", func() {
 					_, err := runGNOME(plugin, "configure-dock", nil)
 					Expect(err).NotTo(HaveOccurred())
 				})
-				Expect(output).To(ContainSubstring("Dash-to-dock extension may not be installed"))
-				Expect(output).To(ContainSubstring("devex plugin run desktop-gnome install-extensions"))
+				Expect(output).To(ContainSubstring("Dash to Dock extension may not be installed"))
+				Expect(output).To(ContainSubstring(dockExtensionHint))
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
 			},
 		},
@@ -557,7 +557,7 @@ var _ = Describe("GNOME command contracts", func() {
 			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
 			if command == "configure-dock" {
-				Expect(err).To(MatchError(ContainSubstring("devex plugin run desktop-gnome install-extensions")))
+				Expect(err).To(MatchError(ContainSubstring(dockExtensionHint)))
 			}
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(output).NotTo(ContainSubstring("configuration complete!"))
@@ -567,6 +567,42 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("configure-dock", "configure-dock", "gnome dock configuration", func() []sdktest.Call { return dockCalls }),
 		Entry("configure-fonts", "configure-fonts", "gnome font configuration", func() []sdktest.Call { return fontCalls("JetBrains Mono 10") }),
 	)
+
+	// The rest of an operation's commands fail once it is cancelled, which must
+	// not pass for the partial success of a best-effort write.
+	DescribeTable("fails when cancelled after the first write",
+		func(command, success string, request func() sdk.Request) {
+			req := request()
+			ctx := recorder.CancelAfter("gsettings")
+			var err error
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(ctx, req, nil)
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(1))
+		},
+		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
+		Entry("configure-dock", "configure-dock", "complete!", func() sdk.Request { return sdk.NewRequest("configure-dock") }),
+		Entry("configure-fonts", "configure-fonts", "complete!", func() sdk.Request { return sdk.NewRequest("configure-fonts") }),
+		Entry("apply-theme", "apply-theme", "applied successfully", func() sdk.Request {
+			return sdktest.NewRequest("apply-theme").Settings(map[string]any{"theme": "Arc-Dark"}).Build()
+		}),
+		Entry("set-background", "set-background", "✓ Wallpaper set to", func() sdk.Request {
+			return sdktest.NewRequest("set-background").Settings(map[string]any{"wallpaper": fixture("wall.png", "image")}).Build()
+		}),
+	)
+
+	It("explains a failed dock with install-extensions commands that have what they need", func() {
+		for _, text := range []string{
+			"describe install-extensions --extensions=extensions.json",
+			"install-extensions --extensions=extensions.json --expected-plan=HASH",
+			"/packages/desktop-gnome#shell-extension-management",
+		} {
+			Expect(dockExtensionHint).To(ContainSubstring(text))
+		}
+		Expect(os.ReadFile("README.md")).To(ContainSubstring("\n### Shell Extension Management\n"))
+	})
 
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {

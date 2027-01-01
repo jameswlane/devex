@@ -38,6 +38,14 @@ var _ = Describe("Recorder", func() {
 		Expect(err).To(HaveOccurred())
 	})
 
+	It("cancels a context once a command has been called", func() {
+		ctx := recorder.CancelAfter("manager")
+		Expect(ctx.Err()).NotTo(HaveOccurred())
+		_ = exec.CommandContext(ctx, "manager", "first").Run()
+		Expect(exec.CommandContext(ctx, "manager", "second").Run()).To(MatchError(context.Canceled))
+		Expect(recorder.Calls("manager")).To(Equal([]sdktest.Call{{Args: []string{"first"}}}))
+	})
+
 	It("isolates XDG directories, temporary files, and desktop session state", func() {
 		// Simulate a live desktop session and host XDG layout before isolating.
 		cleared := []string{

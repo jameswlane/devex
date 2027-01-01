@@ -225,7 +225,7 @@ func (p *CinnamonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 			})
 		}
 	}
-	if err := batch.err("cinnamon configuration"); err != nil {
+	if err := batch.err(ctx, "cinnamon configuration"); err != nil {
 		return nil, err
 	}
 
@@ -263,6 +263,9 @@ func (p *CinnamonPlugin) handleSetBackground(ctx context.Context, cc *sdk.Comman
 	if err := setGSetting(ctx, "org.cinnamon.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return []sdk.Result{{
@@ -296,7 +299,7 @@ func (p *CinnamonPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.Comma
 			})
 		}
 	}
-	if err := batch.err("cinnamon panel configuration"); err != nil {
+	if err := batch.err(ctx, "cinnamon panel configuration"); err != nil {
 		return nil, err
 	}
 
@@ -364,6 +367,9 @@ func (p *CinnamonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 	}
 	if err := setGSetting(ctx, "org.cinnamon.theme", "name", themeName); err != nil {
 		fmt.Printf("Note: Failed to set Cinnamon theme. Theme may not be installed.\n")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)

@@ -273,6 +273,39 @@ func (r *Recorder) Calls(command string) []Call {
 	return calls
 }
 
+// CancelAfter returns a context that is cancelled once command has been called,
+// as when the user presses Ctrl-C during a series of native commands.
+func (r *Recorder) CancelAfter(command string) context.Context {
+	r.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r.t.Cleanup(cancel)
+	return &cancelAfter{Context: ctx, cancel: cancel, log: filepath.Join(r.logDir, command)}
+}
+
+// cancelAfter looks at the call log whenever it is asked for its state, so the
+// command after the logged one never starts.
+type cancelAfter struct {
+	context.Context
+	cancel context.CancelFunc
+	log    string
+}
+
+func (c *cancelAfter) Done() <-chan struct{} {
+	c.update()
+	return c.Context.Done()
+}
+
+func (c *cancelAfter) Err() error {
+	c.update()
+	return c.Context.Err()
+}
+
+func (c *cancelAfter) update() {
+	if info, err := os.Stat(c.log); err == nil && info.Size() > 0 {
+		c.cancel()
+	}
+}
+
 // Reset removes all recorded invocations while retaining scripted responses.
 func (r *Recorder) Reset() {
 	r.t.Helper()

@@ -85,7 +85,7 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sd
 
 	// Configure font rendering
 	changes = append(changes, fm.configureFontRendering(ctx, &batch)...)
-	if err := batch.err("kde font configuration"); err != nil {
+	if err := batch.err(ctx, "kde font configuration"); err != nil {
 		return nil, err
 	}
 

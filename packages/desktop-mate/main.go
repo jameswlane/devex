@@ -235,7 +235,7 @@ func (p *MATEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 			})
 		}
 	}
-	if err := batch.err("mate configuration"); err != nil {
+	if err := batch.err(ctx, "mate configuration"); err != nil {
 		return nil, err
 	}
 
@@ -274,6 +274,9 @@ func (p *MATEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	}
 	if err := setGSetting(ctx, "org.mate.background", "draw-background", "true"); err != nil {
 		fmt.Printf("Warning: Failed to enable wallpaper: %v\n", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
@@ -320,7 +323,7 @@ func (p *MATEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandCo
 			Detail: map[string]any{"value": "default"},
 		})
 	}
-	if err := batch.err("mate panel configuration"); err != nil {
+	if err := batch.err(ctx, "mate panel configuration"); err != nil {
 		return nil, err
 	}
 
@@ -390,6 +393,9 @@ func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 	}
 	if err := setGSetting(ctx, "org.mate.Marco.general", "theme", themeName); err != nil {
 		fmt.Printf("Note: Failed to set Marco theme. Theme may not be installed.\n")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)

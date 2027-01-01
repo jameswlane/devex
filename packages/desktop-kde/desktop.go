@@ -48,7 +48,7 @@ func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 			})
 		}
 	}
-	if err := batch.err("kde configuration"); err != nil {
+	if err := batch.err(ctx, "kde configuration"); err != nil {
 		return nil, err
 	}
 
@@ -121,7 +121,7 @@ func (dm *DesktopManager) ConfigurePanel(ctx context.Context) ([]sdk.Change, err
 			})
 		}
 	}
-	if err := batch.err("kde panel configuration"); err != nil {
+	if err := batch.err(ctx, "kde panel configuration"); err != nil {
 		return nil, err
 	}
 

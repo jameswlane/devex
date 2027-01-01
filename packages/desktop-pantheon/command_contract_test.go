@@ -456,6 +456,39 @@ var _ = Describe("Pantheon command contracts", func() {
 		Entry("configure-wingpanel", "configure-wingpanel", "pantheon wingpanel configuration", func() []sdktest.Call { return wingpanelCalls }),
 	)
 
+	// The rest of an operation's commands fail once it is cancelled, which must
+	// not pass for the partial success of a best-effort write.
+	DescribeTable("fails when cancelled after the first write",
+		func(command, success string, request func() sdk.Request) {
+			req := request()
+			ctx := recorder.CancelAfter("gsettings")
+			var err error
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = plugin.ExecuteRequest(ctx, req, nil)
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(1))
+		},
+		Entry("configure", "configure", "complete!", func() sdk.Request { return sdk.NewRequest("configure") }),
+		Entry("configure-dock", "configure-dock", "complete!", func() sdk.Request { return sdk.NewRequest("configure-dock") }),
+		Entry("configure-wingpanel", "configure-wingpanel", "complete!", func() sdk.Request { return sdk.NewRequest("configure-wingpanel") }),
+		Entry("apply-theme", "apply-theme", "applied successfully", func() sdk.Request {
+			return sdktest.NewRequest("apply-theme").Settings(&PantheonSettings{Theme: "Arc-Dark"}).Build()
+		}),
+		Entry("set-background", "set-background", "✓ Wallpaper set to", func() sdk.Request {
+			return sdktest.NewRequest("set-background").Settings(&PantheonSettings{Wallpaper: fixture("wall.png", "image")}).Build()
+		}),
+	)
+
+	It("writes no backup when cancelled between two dumps", func() {
+		recorder.Fallback("dconf", sdktest.Response{Stdout: "[files/preferences]\ndefault-viewmode='list'\n"})
+		ctx := recorder.CancelAfter("dconf")
+		_, err := plugin.ExecuteRequest(ctx, sdktest.NewRequest("backup").Settings(&PantheonSettings{BackupDir: fixtures}).Build(), nil)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(filepath.Glob(filepath.Join(fixtures, "pantheon-settings-*"))).To(BeEmpty())
+	})
+
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {
 			all := calls()

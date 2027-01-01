@@ -229,7 +229,7 @@ func (p *BudgiePlugin) handleConfigure(ctx context.Context, cc *sdk.CommandConte
 			})
 		}
 	}
-	if err := batch.err("budgie configuration"); err != nil {
+	if err := batch.err(ctx, "budgie configuration"); err != nil {
 		return nil, err
 	}
 
@@ -270,6 +270,9 @@ func (p *BudgiePlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandC
 	if err := setGSetting(ctx, "org.gnome.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return []sdk.Result{{
@@ -303,7 +306,7 @@ func (p *BudgiePlugin) handleConfigurePanel(ctx context.Context, cc *sdk.Command
 			})
 		}
 	}
-	if err := batch.err("budgie panel configuration"); err != nil {
+	if err := batch.err(ctx, "budgie panel configuration"); err != nil {
 		return nil, err
 	}
 
@@ -378,6 +381,9 @@ func (p *BudgiePlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCont
 		if err := setGSetting(ctx, "com.solus-project.budgie-panel", "dark-theme", "false"); err != nil {
 			fmt.Printf("Note: Failed to set Budgie panel theme.\n")
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)

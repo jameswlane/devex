@@ -1,6 +1,9 @@
 package main
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 // settingsBatch tracks a configure operation's independent, best-effort writes.
 // A failed write is warned about and the remaining writes still run; the
@@ -26,8 +29,12 @@ func (b *settingsBatch) record(err error) error {
 	return err
 }
 
-// err reports the complete-failure case; partial success returns nil.
-func (b *settingsBatch) err(operation string) error {
+// err reports a cancelled operation or the complete-failure case; any other
+// partial success returns nil.
+func (b *settingsBatch) err(ctx context.Context, operation string) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s stopped after %d settings: %w", operation, b.applied, err)
+	}
 	if b.applied > 0 || b.failed == 0 {
 		return nil
 	}

@@ -65,6 +65,9 @@ func (tm *ThemeManager) ApplyTheme(ctx context.Context, themeName string) error 
 	if err := setGSettingWithContext(ctx, "org.gnome.shell.extensions.user-theme", "name", themeName); err != nil {
 		fmt.Printf("Note: Failed to set shell theme. User Theme extension may not be installed.\n")
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("theme was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
 	return nil
