@@ -28,7 +28,7 @@ var _ = Describe("Windows itself", func() {
 	})
 
 	It("looks for WSL without installing it", func() {
-		_, _, err := newWindows().wsl(context.Background())
+		_, _, _, err := newWindows().wsl(context.Background())
 		Expect(err).NotTo(HaveOccurred())
 	})
 

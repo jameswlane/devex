@@ -181,11 +181,14 @@ const (
 // readWSL reports whether WSL is there, its version, and the state of the
 // features it needs.
 func (w windowsOS) readWSL(ctx context.Context) (installed bool, version string, state windowsState, err error) {
-	installed, version, err = w.wsl(ctx)
+	installed, builtIn, version, err := w.wsl(ctx)
 	if err != nil {
 		return false, "", windowsState{}, err
 	}
 	state, err = w.read(ctx, []string{machinePlatform, linuxSubsystem})
+	if builtIn {
+		installed = slices.Contains(state.named(feature.on), linuxSubsystem)
+	}
 	if state.Build >= windows11 {
 		state.Features = slices.DeleteFunc(state.Features, func(f feature) bool { return f.Name == linuxSubsystem })
 	}
@@ -194,22 +197,23 @@ func (w windowsOS) readWSL(ctx context.Context) (installed bool, version string,
 
 var versionPattern = regexp.MustCompile(`[0-9]+(\.[0-9]+)+`)
 
-// wsl looks for WSL. Windows has a wsl.exe that only offers to install it.
-func (w windowsOS) wsl(ctx context.Context) (installed bool, version string, err error) {
+// wsl looks for WSL. Windows has a wsl.exe that only offers to install it. The
+// WSL built into older Windows versions is only there while its feature is on.
+func (w windowsOS) wsl(ctx context.Context) (installed, builtIn bool, version string, err error) {
 	output, code, err := w.run(ctx, wslProgram(), "--version")
 	switch {
 	case errors.Is(err, fs.ErrNotExist), errors.Is(err, exec.ErrNotFound):
-		return false, "", nil
+		return false, false, "", nil
 	case err != nil:
-		return false, "", fmt.Errorf("look for WSL: %w", err)
+		return false, false, "", fmt.Errorf("look for WSL: %w", err)
 	case code == 0:
 		first, _, _ := strings.Cut(output, "\n")
-		return true, versionPattern.FindString(first), nil
+		return true, false, versionPattern.FindString(first), nil
 	}
 	// Only an installed WSL names its error, such as Wsl/Service/0x8007274c. The
-	// WSL built into older Windows versions has no --version and exits with
-	// another code than 1.
-	return code != 1 || strings.Contains(output, "Wsl/"), "", nil
+	// built-in one has no --version and exits with another code than 1.
+	installed = strings.Contains(output, "Wsl/")
+	return installed, !installed && code != 1, "", nil
 }
 
 // elevatedScript starts one program with administrator rights. Windows shows
