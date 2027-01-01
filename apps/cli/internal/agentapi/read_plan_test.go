@@ -84,6 +84,20 @@ var _ = Describe("Read and plan contracts", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.DependencyOrder).To(Equal([]string{"inline"}))
 	})
+	It("finds the apt key_file of a listed application in the user's configuration", func() {
+		viper.Set("applications", []any{map[string]any{
+			"name": "inline",
+			"install": []any{map[string]any{"provider": "apt", "platforms": []any{"linux"}, "apt": map[string]any{
+				"packages": []any{"inline"},
+				"sources":  []any{map[string]any{"name": "vendor", "key_file": "vendor.asc", "key_file_root": "/etc"}},
+			}}},
+		}})
+		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(apps[0].Install[0].Config["sources"]).To(Equal([]any{map[string]any{
+			"name": "vendor", "key_file": "vendor.asc", "key_file_root": settings.GetUserConfigDir(),
+		}}))
+	})
 	It("encodes an explicitly empty plan and reports unknown selection", func() {
 		viper.Set("applications", []any{})
 		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{})

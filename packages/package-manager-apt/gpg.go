@@ -53,20 +53,33 @@ func pinnedAptKey(data []byte, fingerprint string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse the downloaded GPG key: %w", err)
 	}
-	found := make([]string, 0, len(entities))
+	key, found, err := selectAPTKey(entities, fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	if key == nil {
+		return nil, fmt.Errorf("GPG key fingerprint mismatch: expected %s, the download has %s; the catalog's key_fingerprint is out of date or the key was tampered with",
+			want, strings.Join(found, ", "))
+	}
+	return key, nil
+}
+
+// selectAPTKey returns the key whose primary fingerprint matches the pin in
+// binary form, or nil and the fingerprints there are.
+func selectAPTKey(entities openpgp.EntityList, fingerprint string) (key []byte, found []string, err error) {
+	want := normalizeFingerprint(fingerprint)
 	for _, entity := range entities {
 		got := fmt.Sprintf("%X", entity.PrimaryKey.Fingerprint)
 		if got == want {
 			var out bytes.Buffer
 			if err := entity.Serialize(&out); err != nil {
-				return nil, fmt.Errorf("cannot write the pinned GPG key %s: %w", want, err)
+				return nil, nil, fmt.Errorf("cannot write the pinned GPG key %s: %w", want, err)
 			}
-			return out.Bytes(), nil
+			return out.Bytes(), nil, nil
 		}
 		found = append(found, got)
 	}
-	return nil, fmt.Errorf("GPG key fingerprint mismatch: expected %s, the download has %s; the catalog's key_fingerprint is out of date or the key was tampered with",
-		want, strings.Join(found, ", "))
+	return nil, found, nil
 }
 
 // errNoCARoots names the missing prerequisite when Go's TLS client has no
@@ -113,6 +126,9 @@ func (a *APTInstaller) checkCARoots(st *ownershipState, offline bool, groups ...
 // needsKeyDownload mirrors applySource's skips: a source already configured
 // outside DevEx (#705) or whose keyring matches its pin and is current needs no download.
 func (a *APTInstaller) needsKeyDownload(src APTSource, st *ownershipState) bool {
+	if src.localKey != nil {
+		return false
+	}
 	if _, found := a.findPreExistingSourceForURI(src.URI, st); found {
 		return false
 	}
@@ -169,13 +185,16 @@ func aptKeyExpired(data []byte, now time.Time) bool {
 	return hasSigner
 }
 
-// renewExpiredKey runs under the ownership lock and never claims a new file.
-func (a *APTInstaller) renewExpiredKey(ctx context.Context, src APTSource, st *ownershipState) (*sdk.Change, error) {
+// refreshKeyring replaces an expired key from key_url, and a key from key_data
+// or key_file that changed. It only touches an unmodified keyring that DevEx
+// wrote, runs under the ownership lock and never claims a new file. A key with
+// another fingerprint also needs owner to be the only one that uses the keyring.
+func (a *APTInstaller) refreshKeyring(ctx context.Context, owner string, src APTSource, st *ownershipState, offline bool) (*sdk.Change, error) {
 	if err := validateSourceName(src.Name); err != nil {
 		return nil, err
 	}
 	path := a.keyringFilePath(src.Name)
-	if !st.isOwned(path) {
+	if !st.isOwned(path) || (src.localKey == nil && offline) {
 		return nil, nil
 	}
 	entry := st.entryFor(path)
@@ -186,16 +205,36 @@ func (a *APTInstaller) renewExpiredKey(ctx context.Context, src APTSource, st *o
 	if err != nil {
 		return nil, fmt.Errorf("read apt-keyring %s: %w", path, err)
 	}
-	if sha256Hex(data) != entry.SHA256 || !keyringMatchesFingerprint(path, src.KeyFingerprint) || !aptKeyExpired(data, a.now()) {
+	if sha256Hex(data) != entry.SHA256 {
 		return nil, nil
 	}
-	raw, err := a.downloadAptKey(ctx, src.KeyURL)
+	if !keyringMatchesFingerprint(path, src.KeyFingerprint) {
+		if src.localKey == nil {
+			return nil, nil
+		}
+		if isOwner, others, _ := st.hasOwner(path, owner); !isOwner || others > 0 {
+			a.getLogger().Warning("Keeping %s: another app uses it with a key that has a different fingerprint", path)
+			return nil, nil
+		}
+	}
+	if src.localKey != nil {
+		if aptKeyExpired(src.localKey, a.now()) {
+			a.getLogger().Warning("The configured APT key for %s has expired; keeping %s", src.Name, path)
+			return nil, nil
+		}
+		if sameAPTKey(data, src.localKey) {
+			return nil, nil
+		}
+	} else if !aptKeyExpired(data, a.now()) {
+		return nil, nil
+	}
+	change := &sdk.Change{Kind: "apt-keyring", Action: "updated", Name: path}
+	if st.plan != nil {
+		return change, nil
+	}
+	pinned, err := a.sourceKey(ctx, src, st)
 	if err != nil {
 		return nil, err
-	}
-	pinned, err := pinnedAptKey(raw, src.KeyFingerprint)
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", src.KeyURL, err)
 	}
 	if aptKeyExpired(pinned, a.now()) {
 		a.getLogger().Warning("Downloaded APT key for %s is still expired; keeping %s", src.Name, path)
@@ -212,11 +251,32 @@ func (a *APTInstaller) renewExpiredKey(ctx context.Context, src APTSource, st *o
 	if !bytes.Equal(current, data) {
 		return nil, nil
 	}
-	if err := a.installSystemFile(ctx, path, pinned); err != nil {
+	if err := a.installSystemFile(ctx, st, path, pinned); err != nil {
 		return nil, err
 	}
 	entry.SHA256 = sha256Hex(pinned)
-	return &sdk.Change{Kind: "apt-keyring", Action: "updated", Name: path}, nil
+	entry.Fingerprint = normalizeFingerprint(src.KeyFingerprint)
+	if source := st.entryFor(a.sourceFilePath(src.Name)); source != nil && source.Fingerprint != "" {
+		source.Fingerprint = entry.Fingerprint
+	}
+	return change, nil
+}
+
+// sourceKey returns the pinned key of src. A dry run downloads nothing, so it
+// gets no key for a key_url.
+func (a *APTInstaller) sourceKey(ctx context.Context, src APTSource, st *ownershipState) ([]byte, error) {
+	if src.localKey != nil || st.plan != nil {
+		return src.localKey, nil
+	}
+	raw, err := a.downloadAptKey(ctx, src.KeyURL)
+	if err != nil {
+		return nil, err
+	}
+	pinned, err := pinnedAptKey(raw, src.KeyFingerprint)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", src.KeyURL, err)
+	}
+	return pinned, nil
 }
 
 // downloadAptKey fetches an APT key over HTTPS with a size limit.
@@ -289,6 +349,22 @@ func keyringMatchesFingerprint(keyPath, fingerprint string) bool {
 // gpg, it decodes every armored block, so vendors that ship rollover keys in
 // separate blocks keep all of them.
 func DearmorPublicKey(armored []byte) ([]byte, error) {
+	keyring, err := dearmorBlocks(armored)
+	if err != nil {
+		return nil, err
+	}
+	entities, err := openpgp.ReadKeyRing(bytes.NewReader(keyring))
+	if err != nil {
+		return nil, err
+	}
+	if len(entities) == 0 {
+		return nil, fmt.Errorf("no public keys found")
+	}
+	return keyring, nil
+}
+
+// dearmorBlocks returns the joined contents of every public key block.
+func dearmorBlocks(armored []byte) ([]byte, error) {
 	var keyring []byte
 	var block []string
 	inBlock := false
@@ -328,13 +404,6 @@ func DearmorPublicKey(armored []byte) ([]byte, error) {
 	}
 	if len(keyring) == 0 {
 		return nil, fmt.Errorf("no public key block found")
-	}
-	entities, err := openpgp.ReadKeyRing(bytes.NewReader(keyring))
-	if err != nil {
-		return nil, err
-	}
-	if len(entities) == 0 {
-		return nil, fmt.Errorf("no public keys found")
 	}
 	return keyring, nil
 }

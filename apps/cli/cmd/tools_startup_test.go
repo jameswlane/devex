@@ -18,6 +18,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
 
 var _ = Describe("Tools a command needs before it starts", func() {
@@ -82,6 +83,19 @@ var _ = Describe("Tools a command needs before it starts", func() {
 	)
 })
 
+var _ = It("installs Git with the tool of this platform, and names it to the organization policy", func() {
+	switch runtime.GOOS {
+	case "darwin":
+		Expect(gitProvider()).To(BeAssignableToTypeOf(&utils.MacGit{}))
+		Expect(gitApplication().Install[0].Provider).To(Equal("xcode-select"))
+	case "windows":
+		Expect(gitProvider()).To(BeAssignableToTypeOf(&winprereq.Git{}))
+		Expect(gitApplication().Install[0].Provider).To(Equal("winget"))
+	default:
+		Expect(gitProvider()).To(BeNil())
+	}
+})
+
 var _ = Describe("Startup without Git", func() {
 	run := func(ctx context.Context, args ...string) (stdout, stderr string, home string, err error) {
 		GinkgoHelper()
@@ -112,7 +126,7 @@ var _ = Describe("Startup without Git", func() {
 
 	It("says in a dry run that a real one would stop, and writes no state", func(ctx SpecContext) {
 		if runtime.GOOS != "linux" {
-			Skip("macOS has /usr/bin/git, and an elevated terminal on Windows leaves user apps for another one")
+			Skip("macOS and Windows find Git outside PATH too; the specs of their providers cover it")
 		}
 		stdout, stderr, home, err := run(ctx, "install", "ripgrep", "--dry-run")
 		Expect(err).NotTo(HaveOccurred(), "%s%s", stdout, stderr)
@@ -121,8 +135,8 @@ var _ = Describe("Startup without Git", func() {
 	})
 
 	It("stops a real install before it writes state, and names the command in JSON output too", func(ctx SpecContext) {
-		if runtime.GOOS == "darwin" {
-			Skip("macOS has /usr/bin/git; the specs of GitSetup cover it")
+		if runtime.GOOS != "linux" {
+			Skip("macOS and Windows find Git outside PATH too; the specs of their providers cover it")
 		}
 		_, stderr, home, err := run(ctx, "install", "git")
 		Expect(err).To(HaveOccurred())

@@ -2,9 +2,12 @@ package utils
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -20,11 +23,14 @@ type InstallHookRunOptions struct {
 	OnCopy        func(source, destination string)
 	OnCopyError   func(source, destination string, err error) error
 	OnSleep       func(seconds int)
+	// OnUnit gets each thing that a systemd_user action did.
+	OnUnit func(line string)
 }
 
 // RunInstallHooks executes each install hook in order: context check, privilege
-// validation, declarative shell actions, shell execution, user file copy, and
-// context-aware sleep.
+// validation, declarative shell actions, shell execution, user file copy, systemd
+// user unit, and context-aware sleep. A host without user systemd doesn't stop
+// the hooks that follow, but it is an error in the end.
 func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts InstallHookRunOptions) error {
 	if len(commands) == 0 {
 		return nil
@@ -32,6 +38,7 @@ func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts 
 
 	var invokingUser sdk.UserIdentity
 	var hasUser bool
+	var unavailable error
 
 	for _, cmd := range commands {
 		if err := ctx.Err(); err != nil {
@@ -99,6 +106,19 @@ func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts 
 				return fmt.Errorf("failed to copy file from %s to %s: %w", source, destination, err)
 			}
 		}
+		if cmd.SystemdUser != nil {
+			steps, err := ApplySystemdUnit(ctx, opts.Policy.AppName, *cmd.SystemdUser, systemduser.Options{})
+			for _, step := range steps {
+				if opts.OnUnit != nil {
+					opts.OnUnit(strings.TrimSpace(step.Line(false)))
+				}
+			}
+			if errors.Is(err, systemduser.ErrUnavailable) {
+				unavailable = errors.Join(unavailable, err)
+			} else if err != nil {
+				return err
+			}
+		}
 		if cmd.Sleep > 0 {
 			if opts.OnSleep != nil {
 				opts.OnSleep(cmd.Sleep)
@@ -108,7 +128,7 @@ func RunInstallHooks(ctx context.Context, commands []types.InstallCommand, opts 
 			}
 		}
 	}
-	return nil
+	return unavailable
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) error {

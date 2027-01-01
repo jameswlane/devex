@@ -35,32 +35,18 @@ var installCommands = []struct{ binary, install string }{
 }
 
 // DependenciesHint tells the user how to install dependencies, naming the first
-// package manager found on PATH.
+// package manager found on PATH. A GitProvider names its own command.
 func DependenciesHint(dependencies []Dependency) string {
-	return dependenciesHint(runtime.GOOS, dependencies, exec.LookPath)
+	return dependenciesHint(dependencies, exec.LookPath)
 }
 
-func dependenciesHint(goos string, dependencies []Dependency, lookPath func(string) (string, error)) string {
+func dependenciesHint(dependencies []Dependency, lookPath func(string) (string, error)) string {
 	names := make([]string, 0, len(dependencies))
 	for _, dep := range dependencies {
 		names = append(names, dep.Name)
 	}
 	list := strings.Join(names, " ")
-	commands := installCommands
-	if goos == "windows" {
-		commands = []struct{ binary, install string }{
-			{"winget", "winget install Git.Git"},
-			{"choco", "choco install git"},
-			{"scoop", "scoop install git"},
-		}
-		for _, pm := range commands {
-			if _, err := lookPath(pm.binary); err == nil {
-				return fmt.Sprintf("install git with your package manager (for example: %s)", pm.install)
-			}
-		}
-		return "install git with winget, Chocolatey, or Scoop (for example: winget install Git.Git)"
-	}
-	for _, pm := range commands {
+	for _, pm := range installCommands {
 		if _, err := lookPath(pm.binary); err == nil {
 			return fmt.Sprintf("install %s with your package manager (for example: %s %s)", list, pm.install, list)
 		}

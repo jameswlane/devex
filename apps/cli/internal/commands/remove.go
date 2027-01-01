@@ -623,6 +623,7 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 		fmt.Fprintf(out, "Skipping dependent app '%s': it isn't installed, but your config file still defines it\n", name)
 	}
 	if opts.dryRun {
+		previewed := map[string]bool{}
 		for _, app := range order {
 			if named[normalizeInstallLookup(app.name)] {
 				fmt.Fprintf(out, "Would remove application '%s'\n", app.name)
@@ -637,6 +638,12 @@ func removeApplications(cmd *cobra.Command, names []string, settings config.Cros
 			}
 			if dependents := otherDependents(app.name); len(dependents) > 0 && !opts.cascade {
 				fmt.Fprintf(out, "Warning: Required by %s; removal requires --force or --cascade\n", strings.Join(dependents, ", "))
+			}
+			if app.inline != nil {
+				if err := previewUserFiles(cmd.Context(), repo, settings, app.inline.ToLegacyAppConfig(), previewed, false, out); err != nil {
+					return fmt.Errorf("%s: %w", app.name, err)
+				}
+				previewed[strings.ToLower(app.name)] = true
 			}
 		}
 		return nil

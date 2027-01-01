@@ -160,9 +160,13 @@ func findInlineApplication(cmd *cobra.Command, name string, settings config.Cros
 
 // removeInlineApplication uninstalls app and clears its tracking records.
 func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, settings config.CrossPlatformSettings, repo types.Repository) error {
+	units, err := stopUserUnits(cmd.Context(), app.Name, nil, cmd.OutOrStdout())
+	if err != nil {
+		return err
+	}
 	resp, err := uninstallApplication(cmd, app, settings, repo)
 	if err != nil {
-		return fmt.Errorf("failed to remove %s: %w", app.Name, err)
+		return fmt.Errorf("failed to remove %s: %w", app.Name, joinRestart(cmd.Context(), app.Name, units, err))
 	}
 	if err := undoUserFiles(cmd.Context(), repo, settings, app.ToLegacyAppConfig(), cmd.OutOrStdout()); err != nil {
 		return fmt.Errorf("%s is uninstalled, but its files were not cleaned up; fix the problem, then run the command again: %w", app.Name, err)

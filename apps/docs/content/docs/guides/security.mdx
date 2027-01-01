@@ -447,7 +447,8 @@ Policies can allow or deny application names, installation methods, plugin
 names, and source prefixes. A source is any value a plugin's config schema marks
 `x-devex-source`: a URL, repository, tap, remote, image, flake, tool or signing
 key, such as `apt.sources[*].uri` and `key_url`, a Homebrew `tap.name`, or a
-mise tool that names a repository. A plugin's item schema can also declare
+mise tool that names a repository. An APT key in `key_data` or `key_file` names no
+remote place, so only the `uri` of such a source is checked. A plugin's item schema can also declare
 `x-devex-operand-sources`, mapping specific commands to a source kind (for
 example Docker's `install`, `ensure-installed`, `pull`, and `upgrade` to
 `image`, `build` to `context`, and mise's `install`, `ensure-installed`, and
@@ -582,7 +583,7 @@ selections, `devex setup --dry-run` checks only applications that are not
 already installed; with an `applications` list it checks every listed
 application, like `devex install --dry-run`. For already-installed DevEx
 applications, a denying policy fails the update when there are `config_files`,
-`shell_init`, `alias`, or `path` changes to apply, but still skips an application with
+`shell_init`, `alias`, `path`, or `systemd_user` changes to apply, but still skips an application with
 no changes (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On Windows, the
 `devex setup --dry-run` prerequisite preflight also checks each missing
 prerequisite application against the policy and marks denied items as `Cannot`

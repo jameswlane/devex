@@ -160,6 +160,8 @@ type InstallCommand struct {
 	Path      []string          `mapstructure:"path" yaml:"path,omitempty"`
 	// Alias maps the names of shell aliases to what they stand for.
 	Alias map[string]string `mapstructure:"alias" yaml:"alias,omitempty" json:"Alias,omitempty"`
+	// SystemdUser sets up a unit of the user's own systemd.
+	SystemdUser *SystemdUserUnit `mapstructure:"systemd_user" yaml:"systemd_user,omitempty" json:"SystemdUser,omitempty"`
 	// Scope defaults to user; system explicitly requests the SDK elevation policy.
 	Scope string       `mapstructure:"scope" yaml:"scope,omitempty"`
 	Shell string       `mapstructure:"shell" yaml:"shell,omitempty"`

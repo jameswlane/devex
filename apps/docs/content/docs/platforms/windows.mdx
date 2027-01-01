@@ -34,6 +34,57 @@ Windows 11. Set up these prerequisites on a fresh machine before running DevEx:
   packages. Set `HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem\LongPathsEnabled`
   to `1` from an elevated shell.
 
+Git isn't on this list: DevEx offers to install it when a command needs it.
+
+### Git on a fresh PC
+
+Commands that run Git check for it before they start: `setup`, `install`,
+`upgrade`, `update`, `maintain`, `runs resume`, `rollback`, `dotfiles sync`,
+`config team sync`, `agent skills add` and `update`, `template custom install
+--git`, and `plugin run` for a plugin that uses Git. Help, `status`, `list` and
+the others work without it.
+
+DevEx uses the Git on your `PATH`, whoever installed it. If there is none, it
+looks where new terminals would find it and where Git for Windows records its
+folder. So a Git that you install while a terminal is open works there at once.
+
+When Git is missing:
+
+- **In a terminal**, DevEx asks first. After `y`, it runs winget, waits for the
+  result, checks that the new Git runs, and only then goes on.
+- **Without prompts** (`--non-interactive`, CI, piped input, JSON output), DevEx
+  stops with an error that names this command:
+
+  ```powershell
+  winget install --id Git.Git --exact --source winget
+  ```
+
+  With `--install-git`, `DEVEX_INSTALL_GIT=1` or `install-git: true` in
+  `config.yaml`, DevEx runs the install without asking.
+- **In a dry run**, DevEx says what it would do and changes nothing. A preview
+  that itself runs Git, such as `dotfiles sync --dry-run`, still stops.
+- **Without winget**, DevEx can't install Git. Install **App Installer** from the
+  Microsoft Store, or download Git from
+  [git-scm.com](https://git-scm.com/downloads/win). Windows versions before
+  Windows 10 1809 have no winget. If Chocolatey or Scoop is there, DevEx names its
+  command instead.
+
+Your yes, or the flag, also accepts winget's source and package agreements. An
+[organization policy](/guides/security) that denies `git`, denies `winget` or
+requires approved plans also applies to this install. With `--offline`, DevEx only
+names the command.
+
+The Git installer can ask for administrator rights. That needs a person, so start
+runs without prompts from a terminal opened with **Run as administrator**. If you
+decline the request or the install fails, DevEx shows winget's own error and exit
+code and stops. Run the command again, or install Git by hand and then run the
+command again.
+
+The catalog has no `git` application for Windows. DevEx couldn't tell there that a
+Git from Scoop or a portable one is already in use, and would add a second one that
+Windows finds first. DevEx therefore still skips `git` in a configuration or
+template on Windows. To update Git for Windows, run `winget upgrade --id Git.Git`.
+
 ### Prerequisite checks in `devex setup`
 
 On Windows, `devex setup` checks Developer Mode, Win32 long paths, PowerShell 7
@@ -66,7 +117,6 @@ Related work is tracked in open issues:
 
 - [PowerShell configuration #135](https://github.com/jameswlane/devex/issues/135)
 - [Windows Terminal profiles #136](https://github.com/jameswlane/devex/issues/136)
-- [Git for Windows bootstrap #139](https://github.com/jameswlane/devex/issues/139)
 
 ## Develop DevEx on Windows
 

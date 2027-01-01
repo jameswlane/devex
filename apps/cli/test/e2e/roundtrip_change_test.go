@@ -17,6 +17,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 const (
@@ -47,6 +49,15 @@ type changeState struct {
 	Shfmt      string              // version the user's shell runs
 	Files      map[string][]string // file -> contents; the backups of a file share one key
 	ShellLines []string            // DevEx block in ~/.bashrc, PATH entries as "PATH <dir>"
+	Units      map[string]changeUnit
+}
+
+// changeUnit is a unit of the user's systemd. The containers have none, so a
+// fake systemctl stands in for it.
+type changeUnit struct {
+	File    string // content of its file in ~/.config/systemd/user
+	Enabled bool
+	Active  bool
 }
 
 func (s changeState) clone() changeState {
@@ -57,6 +68,7 @@ func (s changeState) clone() changeState {
 		s.Files[key] = slices.Clone(contents)
 	}
 	s.ShellLines = slices.Clone(s.ShellLines)
+	s.Units = maps.Clone(s.Units)
 	return s
 }
 
@@ -95,6 +107,10 @@ var (
 	changeDroppedRe     = regexp.MustCompile(`(?m)^(\S+) is no longer in (\S+)\. It stays installed\. To uninstall it: devex uninstall --app (\S+)$`)
 	changeOriginalRe    = regexp.MustCompile(`^The original is still at (\S+)$`)
 	changeRestoreFileRe = regexp.MustCompile(`^Would restore configuration: (\S+) from (\S+)$`)
+	changeUnitFileRe    = regexp.MustCompile(`^Post-install systemd_user: (install|update) (\S+) from (\S+)$`)
+	changeUnitRe        = regexp.MustCompile(`^(?:Post-install systemd_user:|Would) (enable|disable|start|stop|restart) (change-\S+\.service)$`)
+	changeUnitRemoveRe  = regexp.MustCompile(`^Would remove (\S+/change-\S+\.service)$`)
+	changeUnitReloadRe  = regexp.MustCompile(`^(?:Post-install systemd_user:|Would) reload the unit files of the user's systemd$`)
 	changeNoteRe        = regexp.MustCompile(`^(?:🔍 Checking for conflicts\.\.\.|Dependents were not checked: .+|Would clear installation records for .+|Package status, plugin-specific commands and privileges are unavailable .+)$`)
 	changeUpgradeRe     = regexp.MustCompile(`^Plugin invocation: devex-plugin-package-manager-\S+ "upgrade"((?: "[^"]+")+)$`)
 	changeRefusedRe     = regexp.MustCompile(`(?m)(\S+): manager "pacman" does not support safe upgrade through this CLI$`)
@@ -130,6 +146,8 @@ func readBelow(dir, name string) []byte {
 	Expect(err).NotTo(HaveOccurred())
 	return data
 }
+
+func changeUnitDir(home string) string { return filepath.Join(home, ".config/systemd/user") }
 
 // changeFixture returns DevEx's copy of a file, such as stay/edited.conf, in one
 // version.
@@ -226,6 +244,33 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			}
 		} else if m := changeOriginalRe.FindStringSubmatch(line); m != nil {
 			Expect(m[1]).To(BeARegularFile())
+		} else if m := changeUnitFileRe.FindStringSubmatch(line); m != nil {
+			name := filepath.Base(m[2])
+			have, known := next.Units[name]
+			Expect(m[2]).To(Equal(filepath.Join(changeUnitDir(home), name)))
+			Expect(m[3]).To(HaveSuffix(filepath.Join("/roundtrip-change", version, name)))
+			Expect(known).To(Equal(m[1] == "update"), line)
+			have.File = changeFixture(version, name)
+			next.Units[name] = have
+		} else if m := changeUnitRe.FindStringSubmatch(line); m != nil {
+			have, known := next.Units[m[2]]
+			Expect(known).To(BeTrue(), "the dry run has a unit that isn't there: %s", line)
+			switch m[1] {
+			case "enable", "disable":
+				Expect(have.Enabled).To(Equal(m[1] == "disable"), line)
+				have.Enabled = !have.Enabled
+			case "restart":
+				Expect(have.Active).To(BeTrue(), line)
+			default:
+				Expect(have.Active).To(Equal(m[1] == "stop"), line)
+				have.Active = !have.Active
+			}
+			next.Units[m[2]] = have
+		} else if m := changeUnitRemoveRe.FindStringSubmatch(line); m != nil {
+			Expect(next.Units[filepath.Base(m[1])]).To(Equal(changeUnit{File: s.Units[filepath.Base(m[1])].File}), "the dry run removes a unit that still runs")
+			delete(next.Units, filepath.Base(m[1]))
+		} else if changeUnitReloadRe.MatchString(line) {
+			continue
 		} else if m := changeKeepCopyRe.FindStringSubmatch(line); m != nil {
 			Expect(s.Files).To(HaveKey(changeFileKey(home, m[1])), "the dry run keeps a file that isn't there")
 		} else if m := changeDroppedRe.FindStringSubmatch(line); m != nil {
@@ -235,6 +280,17 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 		}
 	}
 	return next.sorted()
+}
+
+// changeUnits returns the units of apps as an install of version leaves them.
+func changeUnits(version string, apps ...string) map[string]changeUnit {
+	GinkgoHelper()
+	units := map[string]changeUnit{}
+	for _, app := range apps {
+		name := "change-" + app + ".service"
+		units[name] = changeUnit{File: changeFixture(version, name), Enabled: true, Active: true}
+	}
+	return units
 }
 
 type changeAppStatus struct {
@@ -262,6 +318,7 @@ var _ = Describe("Changed configuration round trip", func() {
 					userBashrc           string
 					userContents         []string // what the user wrote into edited.conf files
 					undoIDs              []string
+					systemctl            testhelper.Systemctl
 					blockBeforeLastSetup []string
 					current              changeState                // from the last readState
 					lastStatus           map[string]changeAppStatus // likewise
@@ -325,7 +382,7 @@ var _ = Describe("Changed configuration round trip", func() {
 
 				readState := func() changeState {
 					GinkgoHelper()
-					state := changeState{Apps: map[string]string{}, Files: map[string][]string{}}
+					state := changeState{Apps: map[string]string{}, Files: map[string][]string{}, Units: map[string]changeUnit{}}
 					lastStatus = status()
 					for name, app := range lastStatus {
 						state.Apps[name] = app.Channel
@@ -367,6 +424,21 @@ var _ = Describe("Changed configuration round trip", func() {
 						}
 						return nil
 					})).To(Succeed())
+
+					units, err := os.ReadDir(changeUnitDir(home))
+					if !os.IsNotExist(err) {
+						Expect(err).NotTo(HaveOccurred())
+					}
+					for _, file := range units {
+						name := file.Name()
+						running := strings.Fields(systemctl.State(name))
+						state.Units[name] = changeUnit{
+							File:    string(readBelow(changeUnitDir(home), name)),
+							Enabled: slices.Contains(running, "enabled"),
+							Active:  slices.Contains(running, "active"),
+						}
+						assertModeOwned(filepath.Join(changeUnitDir(home), name), 0644, testerUID, testerGID)
+					}
 
 					data := readBelow(home, ".bashrc")
 					outside, entries := splitDevexBlock(string(data))
@@ -468,7 +540,9 @@ var _ = Describe("Changed configuration round trip", func() {
 					if useSudo {
 						root = snapshotRoot(home)
 					}
+					systemctl.Calls()
 					stdout, stderr, err = run(append(args, "--dry-run")...)
+					Expect(systemctl.Calls()).To(BeEmpty(), "the dry run changed systemd user units")
 					Expect(installedPackages(home)).To(Equal(packages), "the dry run changed packages")
 					Expect(releaseSum()).To(Equal(release), "the dry run changed %s", changeRelease)
 					Expect(changedFiles(files, snapshotHomeExcept(home, cache))).To(BeEmpty(), "the dry run changed files")
@@ -519,6 +593,18 @@ var _ = Describe("Changed configuration round trip", func() {
 					absBinary, err = exec.LookPath(sandbox.binary)
 					Expect(err).NotTo(HaveOccurred(), "resolve devex binary path")
 					testerUID, testerGID = uint32(os.Getuid()), uint32(os.Getgid())
+
+					systemctl = testhelper.FakeSystemctl(GinkgoT())
+					if useSudo {
+						// sudo sets a PATH of its own, so the fake goes into its first folder.
+						output, err := sandbox.run(sandbox.work, "sudo", time.Minute, nil, "sh", "-c",
+							`link=${PATH%%:*}/systemctl; [ ! -e "$link" ] && ln -s "$1" "$link" && printf %s "$link"`, "sh", systemctl.Path("bin/systemctl"))
+						Expect(err).NotTo(HaveOccurred(), "%s", output)
+						DeferCleanup(func() {
+							output, err := sandbox.run(sandbox.work, "sudo", time.Minute, nil, "rm", "-f", "--", output)
+							Expect(err).NotTo(HaveOccurred(), "%s", output)
+						})
+					}
 
 					// Relative config_files sources resolve from the CLI's working directory.
 					staged := filepath.Join(sandbox.work, "roundtrip-change")
@@ -588,6 +674,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v1", "PATH .local/share/change/"+app+"-v1"))
 					}
 					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v1"'`))
+					Expect(after.Units).To(Equal(changeUnits("v1", "stay", "drop", "move", "pin")))
 					if command == "setup" {
 						undoIDs = append(undoIDs, changeUndoIDRe.FindStringSubmatch(combined)[1])
 					}
@@ -641,6 +728,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.Apps).NotTo(HaveKey("change-move"))
 						Expect(after.Files).To(HaveKeyWithValue("move/edited.conf", []string{"move edited by the user\n"}))
 						Expect(after.Files).NotTo(HaveKey("move/settings.conf"))
+						Expect(after.Units).NotTo(HaveKey("change-move.service"))
 						blockBeforeLastSetup = after.ShellLines
 					})
 				}
@@ -677,6 +765,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(lost.Apps).NotTo(HaveKey("change-move"))
 						Expect(lost.Packages).NotTo(ContainElement("git-lfs"))
 						Expect(lost.Release).To(BeEmpty())
+						Expect(lost.Units["change-move.service"].Active).To(BeFalse(), "the unit of a program that is gone runs")
 						assertUserContents(lost)
 
 						back := changeBringBackRe.FindStringSubmatch(stdout + stderr)
@@ -688,6 +777,7 @@ var _ = Describe("Changed configuration round trip", func() {
 						Expect(after.Packages).To(Equal(before.Packages))
 						Expect(after.Release).To(BeEmpty())
 						Expect(after.ShellLines).To(Equal(before.ShellLines))
+						Expect(after.Units).To(Equal(before.Units))
 						assertUserContents(after)
 						assertOwnership()
 						useVersion("v2")
@@ -712,6 +802,9 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
 					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
 					Expect(after.Release).To(Equal(changeReleaseVersion))
+					units := changeUnits("v2", "stay", "move", "add")
+					maps.Copy(units, changeUnits("v1", "drop"))
+					Expect(after.Units).To(Equal(units))
 					// change-stay stays installed, so only its files and lines change.
 					Expect(after.Apps).To(HaveKeyWithValue("change-stay", nativeMethod()))
 					Expect(after.Packages).To(ContainElement("tree"))
@@ -755,7 +848,9 @@ var _ = Describe("Changed configuration round trip", func() {
 				It("5. changes nothing when version 2 runs again", func() {
 					before := current.clone()
 					packages, files, release := installedPackages(home), snapshotHomeForRepeat(home), releaseSum()
+					systemctl.Calls()
 					_, combined := succeed(command, "--non-interactive")
+					Expect(systemctl.Calls()).To(BeEmpty(), "the units were changed")
 					Expect(installedPackages(home)).To(Equal(packages))
 					Expect(releaseSum()).To(Equal(release))
 					changed := changedFiles(files, snapshotHomeForRepeat(home))
@@ -824,6 +919,10 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.Packages).To(BeEmpty())
 					Expect(after.Release).To(BeEmpty())
 					Expect(after.Shfmt).To(BeEmpty())
+					Expect(after.Units).To(BeEmpty())
+					for _, app := range []string{"stay", "drop", "move", "pin", "add"} {
+						Expect(systemctl.State("change-" + app + ".service")).To(BeEmpty())
+					}
 
 					for key, contents := range before.Files {
 						if strings.HasSuffix(key, ".devex-bak") {

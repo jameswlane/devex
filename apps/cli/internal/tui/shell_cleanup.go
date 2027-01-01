@@ -40,7 +40,7 @@ func configShellActions(cfg types.AppConfig) shellrc.Actions {
 // RemoveOldStartupLines removes startup lines that the installed apps' earlier
 // installs added and their saved definitions no longer declare. Run it once
 // after all installs in a run have settled; lines declared by any tracked app
-// stay and are handed over to it.
+// stay and are handed over to it. It does the same with systemd user units.
 func RemoveOldStartupLines(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, emit func(string)) error {
 	if len(apps) == 0 {
 		return nil
@@ -67,6 +67,13 @@ func RemoveOldStartupLines(ctx context.Context, repo types.Repository, settings 
 	}
 	var failures []error
 	for _, app := range apps {
+		steps, err := retireOldUnits(ctx, app, &HookPreview{}, false)
+		for _, step := range steps {
+			dedupEmit(redact(step.unitStep().Line(false)))
+		}
+		if err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+		}
 		recorded, err := shellrc.Current(app.Name)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
@@ -113,6 +120,17 @@ func PreviewOldStartupLines(ctx context.Context, repo types.Repository, settings
 	byApp := map[string][]HookStep{}
 	var warnings []string
 	for _, app := range apps {
+		units, err := retireOldUnits(ctx, app, preview, true)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("Warning: old systemd user units of %s could not be previewed: %v", app.Name, err))
+		}
+		for _, step := range units {
+			step.Stage, step.Scope = postInstallStage, string(sdk.ScopeUser)
+			byApp[app.Name] = append(byApp[app.Name], step)
+			if emit != nil {
+				emit(redact(step.Lines()[0]))
+			}
+		}
 		recorded, err := shellrc.RecordedForPreview(app.Name, savedDeclaredShellLines(repo, app.Name))
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("Warning: old startup lines of %s could not be previewed: %v", app.Name, err))

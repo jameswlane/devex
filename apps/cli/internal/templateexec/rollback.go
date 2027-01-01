@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/redact"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -460,7 +461,10 @@ func (e PluginStepExecutor) Compensate(ctx context.Context, c Compensation) erro
 		Env:        maps.Clone(c.Request.Env),
 		WorkingDir: c.Request.WorkingDir,
 	}
-	if _, err := e.PluginExecutor.RunPlugin(ctx, c.Request.Plugin, req, opts); err != nil {
+	if err := systemduser.Uninstall(ctx, c.AppName, func() error {
+		_, err := e.PluginExecutor.RunPlugin(ctx, c.Request.Plugin, req, opts)
+		return err
+	}); err != nil {
 		return err
 	}
 	if e.Repository != nil && c.AppName != "" {

@@ -45,7 +45,7 @@ func (m *MacGit) Check(ctx context.Context) GitStatus {
 		// Homebrew's Git or another one the user chose.
 		return GitStatus{Path: found}
 	}
-	selected, selectErr := runNative(ctx, m.xcodeSelect, "-p")
+	selected, selectErr := RunNative(ctx, m.xcodeSelect, "-p")
 	switch {
 	case selectErr != nil:
 		return m.missing("git is missing, because Apple's Command Line Tools aren't installed")
@@ -62,7 +62,7 @@ func (m *MacGit) Check(ctx context.Context) GitStatus {
 	if err != nil {
 		return GitStatus{Reason: "git isn't on PATH", Fix: fmt.Sprintf("add %s to PATH", filepath.Dir(m.placeholder))}
 	}
-	if _, err := runNative(ctx, found, "--version"); err != nil {
+	if _, err := RunNative(ctx, found, "--version"); err != nil {
 		fix := "run 'git --version' and fix what it reports"
 		if strings.Contains(strings.ToLower(err.Error()), "license") {
 			fix = "run 'sudo xcodebuild -license accept'"
@@ -84,7 +84,7 @@ func (m *MacGit) missing(reason string) GitStatus {
 // does the rest in a window, so an attended run waits until Git runs, and an
 // unattended one reports that the install is pending.
 func (m *MacGit) Install(ctx context.Context, out io.Writer, attended bool) error {
-	if _, err := runNative(ctx, m.xcodeSelect, "--install"); err != nil {
+	if _, err := RunNative(ctx, m.xcodeSelect, "--install"); err != nil {
 		return fmt.Errorf("the Command Line Tools install didn't start: %w", err)
 	}
 	const finish = "finish it in the window on this Mac's screen, then run this command again"
