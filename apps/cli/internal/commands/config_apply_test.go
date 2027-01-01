@@ -34,6 +34,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -609,6 +610,139 @@ var _ = Describe("Config apply", func() {
 		Expect(read(rc)).To(ContainSubstring("EDITOR=new"))
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(path(rc)).NotTo(BeAnExistingFile())
+	})
+	Describe("for PowerShell", func() {
+		const (
+			own     = "# own line\r\n"
+			line    = "$env:EDITOR_MODE = 'one'"
+			newer   = "$env:EDITOR_MODE = 'two'"
+			alias   = "ll"
+			psLabel = "PowerShell 7"
+		)
+		var editions []powershell.Edition
+		var queryErr error
+		profile := func(folder string) string { return filepath.Join(home, folder, shellrc.ProfileName) }
+		content := func(file string) string {
+			GinkgoHelper()
+			data, err := os.ReadFile(file)
+			Expect(err).NotTo(HaveOccurred())
+			return string(data)
+		}
+		declare := func(entry, value string) {
+			settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{shellrc.PowerShell: entry}, Alias: map[string]string{alias: value}, Path: []string{"~/tools/editor"}}}
+		}
+		BeforeEach(func() {
+			DeferCleanup(shellrc.PinWindowsForTesting(true))
+			GinkgoT().Setenv("SHELL", "")
+			queryErr = nil
+			editions = []powershell.Edition{{Name: psLabel, Core: true, Profile: profile("Core")}, {Name: "Windows PowerShell 5.1", Profile: profile("Desktop")}}
+			DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) { return editions, queryErr }))
+			Expect(os.MkdirAll(filepath.Dir(editions[0].Profile), 0o700)).To(Succeed())
+			Expect(os.WriteFile(editions[0].Profile, []byte(own), 0o600)).To(Succeed())
+			declare(line, "Get-ChildItem")
+		})
+		It("writes, updates and undoes the lines in both profiles", func() {
+			original := snapshot()
+			Expect(configure(dry)).To(Succeed(), out.String())
+			for _, e := range editions {
+				Expect(out.String()).To(ContainSubstring(e.Profile))
+			}
+			Expect(snapshot()).To(Equal(original))
+
+			Expect(configure()).To(Succeed(), out.String())
+			first := content(editions[0].Profile)
+			Expect(first).To(HavePrefix(own))
+			for _, e := range editions {
+				Expect(content(e.Profile)).To(And(ContainSubstring(line), ContainSubstring("Get-ChildItem"), ContainSubstring(`tools\editor`)))
+			}
+			declare(newer, "Get-Item")
+			Expect(configure()).To(Succeed(), out.String())
+			for _, e := range editions {
+				Expect(content(e.Profile)).To(And(ContainSubstring(newer), ContainSubstring("Get-Item"), Not(ContainSubstring(line)), Not(ContainSubstring("Get-ChildItem"))))
+			}
+			var previewErr error
+			preview := sdktest.CaptureStdout(GinkgoT(), func() { previewErr = run("undo", dry) })
+			Expect(previewErr).NotTo(HaveOccurred())
+			for _, e := range editions {
+				Expect(preview).To(ContainSubstring("Put back the DevEx block in " + e.Profile))
+			}
+			Expect(undoLast()).To(Succeed(), out.String())
+			for _, e := range editions {
+				Expect(content(e.Profile)).To(And(ContainSubstring(line), Not(ContainSubstring(newer))))
+			}
+			Expect(content(editions[0].Profile)).To(Equal(first))
+			Expect(undoLast()).To(Succeed(), out.String())
+			Expect(content(editions[0].Profile)).To(Equal(own))
+			Expect(editions[1].Profile).NotTo(BeAnExistingFile())
+		})
+		It("undoes a line that a run from bash took out of both profiles", func() {
+			Expect(configure()).To(Succeed(), out.String())
+			GinkgoT().Setenv("SHELL", "/bin/bash")
+			settings.ApplicationOverrides[0].Hooks.PostInstall = nil
+			Expect(configure()).To(Succeed(), out.String())
+			for _, e := range editions {
+				Expect(content(e.Profile)).NotTo(ContainSubstring(line))
+			}
+			Expect(undoLast()).To(Succeed(), out.String())
+			for _, e := range editions {
+				Expect(content(e.Profile)).To(ContainSubstring(line))
+			}
+		})
+		It("undoes the lines in the old profiles after the Documents folder moved", func() {
+			Expect(configure()).To(Succeed(), out.String())
+			old := editions[0].Profile
+			editions = []powershell.Edition{{Name: psLabel, Core: true, Profile: profile("OneDrive")}}
+			Expect(undoLast()).To(Succeed(), out.String())
+			Expect(content(old)).To(Equal(own))
+			Expect(profile("OneDrive")).NotTo(BeAnExistingFile())
+		})
+		It("reports lines that are gone or edited in one profile", func() {
+			Expect(configure()).To(Succeed(), out.String())
+			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+			Expect(out.String()).NotTo(Or(ContainSubstring(missing), ContainSubstring(edited), ContainSubstring(unknown)))
+			desktop := editions[1].Profile
+			without := strings.ReplaceAll(strings.ReplaceAll(content(desktop), line, "$env:OTHER = 'x'"), "Get-ChildItem", "Get-Process")
+			Expect(os.WriteFile(desktop, []byte(without), 0o600)).To(Succeed())
+			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring(missing), ContainSubstring(edited)))
+			quoted, err := json.Marshal(editions[0].Profile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out.String()).NotTo(Or(ContainSubstring(string(quoted)), ContainSubstring("PATH ~/tools/editor")))
+			for _, e := range editions {
+				Expect(os.WriteFile(e.Profile, []byte(own), 0o600)).To(Succeed())
+			}
+			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+			Expect(strings.Count(out.String(), "PATH ~/tools/editor")).To(Equal(len(editions)))
+			queryErr = io.ErrUnexpectedEOF
+			DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) { return nil, queryErr }))
+			Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring(unknown), ContainSubstring(queryErr.Error()), Not(ContainSubstring("PATH ~/tools/editor"))))
+		})
+		It("changes nothing and fails when a profile is blocked", func() {
+			editions[1].Blocked = "the Restricted execution policy blocks profiles"
+			original := snapshot()
+			Expect(configure()).NotTo(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("Restricted execution policy"), ContainSubstring("1 failed")))
+			Expect(snapshot()).To(Equal(original))
+		})
+		It("undoes nothing while PowerShell doesn't answer", func() {
+			Expect(configure()).To(Succeed(), out.String())
+			applied := content(editions[0].Profile)
+			restore := powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) { return nil, io.ErrUnexpectedEOF })
+			Expect(undoLast()).To(MatchError(ContainSubstring("find PowerShell profiles")))
+			restore()
+			Expect(content(editions[0].Profile)).To(Equal(applied))
+			Expect(undoLast()).To(Succeed(), out.String())
+			Expect(content(editions[0].Profile)).To(Equal(own))
+		})
+		It("records nothing and changes nothing when the profiles can't be saved for undo", func() {
+			Expect(configure()).To(Succeed(), out.String())
+			DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) { return nil, io.ErrUnexpectedEOF }))
+			applied := snapshot()
+			_, err := manager.BeginConfigApply(context.Background(), repo, []undo.ApplyTarget{{Name: name, Shell: true}})
+			Expect(err).To(MatchError(ContainSubstring("snapshot PowerShell profiles")))
+			Expect(snapshot()).To(Equal(applied))
+		})
 	})
 	It("leaves no undo entry or snapshot when nothing changed after all", func() {
 		finish, err := manager.BeginConfigApply(context.Background(), repo, []undo.ApplyTarget{{Name: name, Paths: []string{path(dest)}, Shell: true}})

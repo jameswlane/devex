@@ -117,7 +117,7 @@ func (m *SetupModel) installSelectedApps() {
 	ctx = tui.WithOutcomeRecorder(ctx, m.installation.outcomeRecorder())
 	// Snapshot before install hooks can write shell rc files, and record the
 	// undo operation however this run ends.
-	m.beginSystemUndo()
+	m.beginSystemUndo(ctx)
 	defer m.finishSystemUndo()
 	// Bubble Tea redraws the terminal after installation. Keep the handoff
 	// commands for the completion report printed outside the wizard.
@@ -208,8 +208,8 @@ func (m *SetupModel) handleShellConfiguration(ctx context.Context, pluginBootstr
 	manager := pluginBootstrap.GetManager()
 	installedPlugins := manager.ListPluginsWithContext(ctx)
 
-	_, exists := installedPlugins["tool-shell"]
-	if !exists {
+	_, exists := installedPlugins[shellPlugin]
+	if !exists && selectedShell != shellrc.PowerShell {
 		return fmt.Errorf("tool-shell plugin is not installed; rerun 'devex setup' to install required plugins, then retry shell configuration")
 	}
 

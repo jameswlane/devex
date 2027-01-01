@@ -205,6 +205,7 @@ hooks:
     - shell_init:
         bash: 'eval "$(my-tool init bash)"'
         zsh: 'eval "$(my-tool init zsh)"'
+        powershell: 'Invoke-Expression (& my-tool init powershell | Out-String)'
       alias:
         mt: my-tool
       path:

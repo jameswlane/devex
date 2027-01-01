@@ -79,6 +79,8 @@ type BackupEntry struct {
 	Shells       []string           `json:"shells"`
 	// Startup holds the lines the uninstall takes out, by shell.
 	Startup map[string][]string `json:"startup,omitempty"`
+	// Profiles keeps distinct entries even though both editions use the same filename.
+	Profiles []shellrc.Removed `json:"profiles,omitempty"`
 	// Units holds the systemd user units of the application as they were.
 	Units  []systemduser.Stopped `json:"systemd_user_units,omitempty"`
 	legacy bool
@@ -392,17 +394,12 @@ func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, a
 	removed, err := shellrc.RemoveActions(ctx, actions, shellrc.Actions{}, true)
 	b.Startup = map[string][]string{}
 	for _, item := range removed {
-		shell := ""
-		switch filepath.Base(item.Path) {
-		case ".bashrc":
-			shell = "bash"
-		case ".zshrc":
-			shell = "zsh"
-		case "config.fish":
-			shell = "fish"
+		if item.Shell == shellrc.PowerShell {
+			b.Profiles = append(b.Profiles, item)
+			continue
 		}
-		b.Shells = append(b.Shells, shell)
-		b.Startup[shell] = item.Entries
+		b.Shells = append(b.Shells, item.Shell)
+		b.Startup[item.Shell] = item.Entries
 	}
 	return err
 }
