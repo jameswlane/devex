@@ -39,7 +39,7 @@ func joinRestart(ctx context.Context, name string, stopped []systemduser.Stopped
 
 // restartUserUnits undoes stopUserUnits, also when ctx was cancelled.
 func restartUserUnits(ctx context.Context, name string, stopped []systemduser.Stopped) error {
-	if err := systemduser.Reactivate(context.WithoutCancel(ctx), name, stopped); err != nil {
+	if err := systemduser.Reactivate(ctx, name, stopped); err != nil {
 		return fmt.Errorf("start the systemd user units of %s again: %w", name, err)
 	}
 	return nil

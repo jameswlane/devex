@@ -34,10 +34,11 @@ show)
   type=$(sed -n 's/^Type=//p' "$file" 2>/dev/null)
   printf 'LoadState=%s\nActiveState=%s\nSubState=\nUnitFileState=%s\nType=%s\nResult=%s\n' $load $active "$enabled" "${type:-simple}" $result ;;
 is-enabled) need; [ -e "$state/enabled/$unit" ] && echo enabled || { echo disabled; exit 1; } ;;
-enable) need; touch "$state/enabled/$unit" ;;
+enable) need; [ -e "$state/refuse-enable" ] && { echo "Access denied" >&2; exit 1; }; touch "$state/enabled/$unit"; [ -e "$state/interrupt" ] && exec sleep 30 ;;
 disable) need; rm -f "$state/enabled/$unit" ;;
 start|restart)
-  need; [ -e "$state/refuse-$verb" ] && { echo "Job for $unit failed" >&2; exit 1; }
+  need; [ -e "$state/hang" ] && exec sleep 30
+  [ -e "$state/refuse-$verb" ] && { echo "Job for $unit failed" >&2; exit 1; }
   if grep -q '^ExecStart=/bin/false' "$file"; then echo failed
   elif grep -q '^Type=oneshot' "$file"; then echo inactive
   else echo active; fi > "$state/active/$unit" ;;
@@ -75,7 +76,8 @@ func must(t ginkgo.FullGinkgoTInterface, err error) {
 }
 
 // Path returns the path of a file of the fake: "off" turns the user's systemd
-// off, "refuse-start" and "refuse-stop" make that verb fail, "packaged/<unit>"
+// off, "refuse-start", "refuse-stop" and "refuse-enable" make that verb fail,
+// "hang" makes a start take long and "interrupt" an enable, after it is done, "packaged/<unit>"
 // is a unit that a package brought.
 func (s Systemctl) Path(name string) string { return filepath.Join(s.dir, filepath.FromSlash(name)) }
 

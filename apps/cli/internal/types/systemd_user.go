@@ -28,7 +28,7 @@ func (u SystemdUserUnit) Enabled() bool { return u.Enable == nil || *u.Enable }
 func (u SystemdUserUnit) Started() bool { return u.Now == nil || *u.Now }
 
 // systemdUnitName is a unit that systemctl takes as it is: no option, no path
-// and no pattern. The second group is the instance of a template.
+// and no pattern. The first group is the instance of a template.
 var systemdUnitName = regexp.MustCompile(`^[A-Za-z0-9:_][A-Za-z0-9:_.\\-]*(@[A-Za-z0-9:_.\\-]*)?\.(service|socket|timer|path|target)$`)
 
 // Validate checks the name of the unit and that the action does something.

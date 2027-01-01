@@ -472,7 +472,11 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 	}
 	if config {
 		hookErr = b.restoreStartup(ctx, app)
-		if len(b.Units) > 0 {
+		switch {
+		case len(b.Units) == 0:
+		case fileErr != nil:
+			hookErr = errors.Join(hookErr, fmt.Errorf("the systemd user units of %s were not started, because not all files were restored", app.Name))
+		default:
 			hookErr = errors.Join(hookErr, systemduser.Reactivate(ctx, app.Name, b.Units))
 		}
 	}
