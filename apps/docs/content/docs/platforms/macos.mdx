@@ -134,7 +134,10 @@ What DevEx installs depends on the system:
   `/etc/paths.d/homebrew` so new terminals find `brew`, and asks for an
   administrator's password once. Homebrew's package sets it up for the account
   that is logged in on the Mac's own screen. When that is another account, or
-  nobody, as can happen over SSH, DevEx says so and doesn't install it. It also
+  nobody, as can happen over SSH, DevEx says so and doesn't install it. macOS
+  can't ask for an administrator over SSH either, so DevEx stops there before the
+  download. Once you agree to the prompt, stopping DevEx with Ctrl+C doesn't stop
+  Apple's installer, so Homebrew can still be installed. DevEx also
   stops when macOS still lists the package after `brew` was deleted by hand, and
   names the command that clears the entry.
 - **Linux:** Homebrew's official install script

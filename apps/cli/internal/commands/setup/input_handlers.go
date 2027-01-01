@@ -61,6 +61,7 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 			return m, nil
 		}
 		if err := m.validatePlanChannels(); err != nil {
+			m.showQuestion()
 			return m, nil
 		}
 		m.step = StepInstalling

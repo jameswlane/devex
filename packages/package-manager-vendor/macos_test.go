@@ -25,6 +25,7 @@ echo "$(basename "$0") $*" >> "$MAC/log"
 for last; do :; done
 case "$(basename "$0")" in
 sudo)
+  [ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
   while [ "$1" != "--" ]; do shift; done
   shift
   exec "$@" ;;
@@ -62,6 +63,7 @@ shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
 stat) cat "$MAC/screen" ;;
+launchctl) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
 installer) [ ! -e "$MAC/chosen" ] || cp -p "$MAC/chosen" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
@@ -93,7 +95,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		state, apps = GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "Applications")
 		Expect(os.Mkdir(apps, 0o755)).To(Succeed())
 		bin := GinkgoT().TempDir()
-		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv", "stat"} {
+		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv", "stat", "launchctl"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte(fakeMac), 0o755)).To(Succeed())
 		}
 		GinkgoT().Setenv("PATH", bin+":/usr/bin:/bin")
@@ -180,7 +182,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 	It("asks for an administrator once when the account can't write to Applications", func() {
 		readOnly = true
 		install()
-		Expect(strings.Count(log(), "sudo ")).To(Equal(1))
+		Expect(strings.Count(log(), "sudo ")-strings.Count(log(), "/bin/sh -c :\n")).To(Equal(1))
 		onlyApp("Tool.app")
 	})
 
@@ -554,8 +556,10 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(install()).To(MatchError(ContainSubstring("set itself up for another account than " + accountName())))
 			flag("screen", accountName()+"\n")
 			flag("chosen", "")
-			Expect(install()).To(MatchError(ContainSubstring("or that " + tool.AccountFile + " names")))
+			requested := len(site.requested)
+			Expect(install()).To(MatchError(ContainSubstring(tool.AccountFile + " already chooses an account")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+			Expect(site.requested).To(HaveLen(requested), "before the download")
 			Expect(os.Remove(tool.AccountFile)).To(Succeed())
 			Expect(install()).To(Succeed())
 			Expect(log()).To(ContainSubstring("installer -pkg /"))
@@ -566,6 +570,18 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 			Expect(tool.AccountFile).NotTo(BeAnExistingFile())
 		})
+
+		DescribeTable("stops before the download when nobody can be asked for an administrator", func(unattended, file, content, message string) {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", unattended)
+			GinkgoT().Setenv("CI", "")
+			flag(file, content)
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(site.requested).To(BeEmpty())
+		},
+			Entry("over ssh", "", "session", "Background\n", "can't ask for one in this session"),
+			Entry("unattended, when sudo needs a password", "1", "no-sudo", "", "this run can't ask for one"),
+		)
 
 		DescribeTable("refuses another signature", func(old, replacement string) {
 			flag("signature", strings.Replace(signed, old, replacement, 1))

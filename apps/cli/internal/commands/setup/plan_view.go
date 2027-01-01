@@ -226,9 +226,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	var summary strings.Builder
 	switch {
 	case m.backendUnanswered():
-		summary.WriteString("Choose how Docker runs containers, or not to install it, before starting. ")
+		summary.WriteString("Choose how Docker runs containers, or not to install it, before starting. Enter shows the question. ")
 	case m.homebrewUnanswered():
-		summary.WriteString("Choose whether to install Homebrew before starting. ")
+		summary.WriteString("Choose whether to install Homebrew before starting. Enter shows the question. ")
 	case m.selections.conflicts.err != nil:
 		summary.WriteString("Resolve application conflicts before starting. ")
 	}

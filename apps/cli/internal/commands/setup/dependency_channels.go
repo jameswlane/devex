@@ -80,6 +80,24 @@ func (m *SetupModel) restoreConfirmationCursor(plan []planItem, previous planIte
 	}
 }
 
+// showQuestion highlights the question that still needs an answer.
+func (m *SetupModel) showQuestion() {
+	group := planHomebrew
+	switch {
+	case m.backendUnanswered():
+		group = planBackend
+	case !m.homebrewUnanswered():
+		return
+	}
+	for i, row := range m.confirmationRows(m.installPlan()) {
+		if row.group == group {
+			m.cursor = i
+			m.scroll.showCursor()
+			return
+		}
+	}
+}
+
 func (m *SetupModel) refreshAt(row planItem) tea.Cmd {
 	cmd := m.refreshConfirmation()
 	m.restoreConfirmationCursor(m.installPlan(), row)

@@ -86,7 +86,7 @@ func (m *SetupModel) hostPreview() string {
 		return ""
 	}
 	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
-		return fmt.Sprintf("  • %s: not set up, because %s needs Homebrew\n", name, displayText(strings.Join(missing, ", ")))
+		return fmt.Sprintf("  • %s: not set up, because Homebrew is needed for %s\n", name, displayText(strings.Join(missing, ", ")))
 	}
 	auth := "auth (sign in if needed)"
 	if m.git.automated || !hostTerminal(m.ctx) {
@@ -122,7 +122,7 @@ func (m *SetupModel) configureVCSHost(ctx context.Context, plugins configuration
 		return fmt.Errorf("no vcs-host plugin provides %q", name)
 	}
 	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
-		m.git.hostHints = append(m.git.hostHints, fmt.Sprintf("%s isn't set up, because %s needs Homebrew. Run 'devex setup' again to change that.", name, displayText(strings.Join(missing, ", "))))
+		m.git.hostHints = append(m.git.hostHints, fmt.Sprintf("%s isn't set up, because Homebrew is needed for %s. Run 'devex setup' again to change that.", name, displayText(strings.Join(missing, ", "))))
 		return nil
 	}
 	defer homebrewOnPath()()

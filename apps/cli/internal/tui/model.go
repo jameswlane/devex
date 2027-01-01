@@ -541,6 +541,7 @@ func estimateAppSize(app types.CrossPlatformApp) string {
 	// Use simple heuristics similar to the performance analyzer's known sizes
 	knownSizes := map[string]string{
 		"docker":         "~450MB",
+		"homebrew":       "~160MB",
 		"docker-compose": "~50MB",
 		"node":           "~80MB",
 		"nodejs":         "~80MB",

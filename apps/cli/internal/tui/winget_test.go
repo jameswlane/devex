@@ -207,6 +207,22 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		Expect(out.String()).To(Equal("Notice: Restart Windows to finish changes to Git.Git.\n"))
 	})
 
+	DescribeTable("says that a change can still finish after DevEx stopped", func(line string, kept bool) {
+		si := &StreamingInstaller{}
+		_, stderr, finish := si.openLogStreams()
+		_, err := stderr.Write([]byte(line + "\n"))
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+		var out bytes.Buffer
+		si.printRestartNotices(&out)
+		Expect(strings.Contains(out.String(), "that change can still finish")).To(Equal(kept))
+	},
+		Entry("Apple's installer", "macOS asks for an administrator to install homebrew. Once you agree, stopping DevEx doesn't stop Apple's installer.", true),
+		Entry("a Windows feature", "Windows asks for administrator rights to install WSL. Once you agree, stopping DevEx doesn't stop it.", true),
+		Entry("an installer on Windows", "Windows asks for administrator rights for Docker Desktop. If you stop DevEx after you agree, it can stop halfway or go on without DevEx.", true),
+		Entry("anything else", "Installing Homebrew", false),
+	)
+
 	It("finds the shipped Chrome through winget, whose google-chrome executable Windows never has", func() {
 		pin("windows")
 		chrome := shippedApp("browsers/google-chrome.yaml")

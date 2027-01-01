@@ -106,7 +106,7 @@ func performShellSwitch(ctx context.Context, targetShell, shellPath string, verb
 	currentUser := targetUser.Username
 
 	// Check current shell
-	currentShell, err := utils.GetUserShell(currentUser)
+	currentShell, err := utils.GetUserShell(ctx, currentUser)
 	switch {
 	case err != nil:
 		log.Warn("Could not detect current shell", "error", err, "user", currentUser)

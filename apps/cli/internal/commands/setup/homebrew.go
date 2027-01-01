@@ -131,4 +131,7 @@ func (m *SetupModel) renderHomebrew(b *strings.Builder, highlighted planItem) {
 		}
 		fmt.Fprintf(b, "    [%s] %s\n", mark, option.text)
 	}
+	if highlighted.group == planHomebrew {
+		b.WriteString(cursorEnd)
+	}
 }

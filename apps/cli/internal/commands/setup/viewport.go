@@ -67,7 +67,7 @@ func (s *scrollState) handleKey(key string) bool {
 // the step's last paragraph, which is its key help. Before the terminal size is
 // known the text stays as it is.
 func (s *scrollState) fit(step, content, footer string, width, height int) string {
-	return strings.ReplaceAll(s.layout(step, content, footer, width, height), cursorMark, "")
+	return strings.NewReplacer(cursorMark, "", cursorEnd, "").Replace(s.layout(step, content, footer, width, height))
 }
 
 func (s *scrollState) layout(step, content, footer string, width, height int) string {
@@ -114,7 +114,8 @@ func (s *scrollState) layout(step, content, footer string, width, height int) st
 	}
 
 	if s.followCursor && s.cursorLine >= 0 {
-		s.offset = min(max(s.offset, s.cursorLine-s.page+1), s.cursorLine)
+		last := max(s.cursorLine, markedLine(body, cursorEnd)-1)
+		s.offset = min(max(s.offset, last-s.page+1), s.cursorLine)
 	}
 	s.offset = max(0, min(s.offset, len(body)-s.page))
 	end := min(len(body), s.offset+s.page)
@@ -146,10 +147,16 @@ func scrollHint(above, below, width int) string {
 // mistaken for the highlighted item.
 const cursorMark = "\x1f"
 
+// cursorEnd comes after a highlighted item of more than one line, so that the
+// whole item scrolls into view. fit removes it too.
+const cursorEnd = "\x1e"
+
 // cursorLine finds the highlighted item.
-func cursorLine(lines []string) int {
+func cursorLine(lines []string) int { return markedLine(lines, cursorMark) }
+
+func markedLine(lines []string, mark string) int {
 	for i, line := range lines {
-		if strings.Contains(line, cursorMark) {
+		if strings.Contains(line, mark) {
 			return i
 		}
 	}

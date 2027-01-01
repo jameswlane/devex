@@ -488,6 +488,9 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 			if err := item.removable(); err != nil {
 				return sdk.Description{}, err
 			}
+			if left, err := leftAlone(item, found); err == nil && left != "" {
+				changes.Note(fmt.Sprintf("DevEx did not install %s. This removes the copy that is there.", item.name()))
+			}
 			detail = "remove"
 		default:
 			return sdk.Description{}, sdk.ErrDescribeUnsupported

@@ -134,7 +134,13 @@ func exists(path string) bool {
 
 // ready refuses to replace or remove an application that runs, or one that
 // somebody else signed.
-func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, _ sdk.OperationScope) error {
+func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) error {
+	if item.AccountFile != "" && exists(item.AccountFile) {
+		return fmt.Errorf("%s already chooses an account for %s's package, so DevEx doesn't install it; ask this Mac's administrator", item.AccountFile, item.name())
+	}
+	if err := canAsk(ctx, item, scope); err != nil {
+		return err
+	}
 	if item.App == "" {
 		return nil
 	}
@@ -160,6 +166,27 @@ func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, _ sd
 		return fmt.Errorf("%s is not signed by Apple team %s, so DevEx leaves it alone", path, item.Publisher)
 	}
 	return nil
+}
+
+// canAsk refuses a change that needs an administrator where nobody can be asked.
+// macOS shows its prompt only to an account that is logged in on the screen, and
+// an unattended run needs a sudo that asks for nothing.
+func canAsk(ctx context.Context, item VendorItem, scope sdk.OperationScope) error {
+	if scope != sdk.ScopeSystem || sdk.NewPrivilegeResolver().Elevated {
+		return nil
+	}
+	if sdk.IsUnattended(ctx) {
+		err := run(ctx, scope, "/bin/sh", "-c", ":")
+		if err != nil && ctx.Err() == nil {
+			return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
+		}
+		return ctx.Err()
+	}
+	out, _, err := sdk.RunQuery(ctx, "launchctl", "managername")
+	if session := strings.TrimSpace(out); err == nil && session != "" && session != "Aqua" {
+		return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and macOS can't ask for one in this session, such as one over ssh; run the command in Terminal on the Mac itself", nil)
+	}
+	return ctx.Err()
 }
 
 // notarizedBy is a code signing requirement: signed by team with an Apple
@@ -372,7 +399,14 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile, accountChoice(item.AccountKey))
+		if !sdk.IsUnattended(ctx) {
+			fmt.Fprintf(os.Stderr, "macOS asks for an administrator to install %s. Once you agree, stopping DevEx doesn't stop Apple's installer.\n", item.name())
+		}
+		err := m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile, accountChoice(item.AccountKey))
+		if ctx.Err() != nil {
+			err = fmt.Errorf("stopped waiting for Apple's installer, which can still finish: %w", ctx.Err())
+		}
+		return false, err
 	}
 	replaces, version := "no", ""
 	if file.replaces != nil {

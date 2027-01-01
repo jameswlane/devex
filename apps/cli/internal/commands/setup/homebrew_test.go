@@ -83,6 +83,17 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		Expect(model.validatePlanChannels()).To(Succeed())
 		Expect(names()).To(Equal([]string{"Store"}))
 	})
+	It("shows the whole question on Enter, and after a choice", func() {
+		model.width, model.height = 100, 30
+		_ = model.View()
+		Expect(model.cursor).To(BeZero())
+		model.handleEnter()
+		Expect(model.step).To(Equal(StepConfirmation))
+		Expect(model.confirmationRow(model.installPlan()).group).To(Equal(planHomebrew))
+		Expect(model.View().Content).To(And(ContainSubstring("> "+homebrewQuestion), ContainSubstring("[ ] Yes."), ContainSubstring("[ ] No.")))
+		model.handleSpace()
+		Expect(model.View().Content).To(And(ContainSubstring("[x] Yes."), ContainSubstring("[ ] No."), Not(ContainSubstring(cursorEnd))))
+	})
 	It("names everything that a no leaves out, and asks again for other applications", func() {
 		Expect(model.renderInstallPlan()).To(ContainSubstring("No. Leave out Fd, Finder."))
 		press()
@@ -105,9 +116,9 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		press()
 		press()
 		Expect(names()).To(Equal([]string{"Store"}))
-		Expect(model.hostPreview()).To(ContainSubstring("github: not set up, because GitHub CLI needs Homebrew"))
+		Expect(model.hostPreview()).To(ContainSubstring("github: not set up, because Homebrew is needed for GitHub CLI"))
 		Expect(model.configureVCSHost(context.Background(), nil)).To(Succeed())
-		Expect(model.git.hostHints).To(ConsistOf(ContainSubstring("github isn't set up, because GitHub CLI needs Homebrew.")))
+		Expect(model.git.hostHints).To(ConsistOf(ContainSubstring("github isn't set up, because Homebrew is needed for GitHub CLI.")))
 
 		before := os.Getenv("PATH")
 		DeferCleanup(homebrew.SetForTesting("/homebrew-of-the-specs/bin", ""))

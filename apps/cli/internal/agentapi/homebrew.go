@@ -139,7 +139,11 @@ func (n HomebrewNeed) Refusal() error {
 	case n.Planned:
 		return fmt.Errorf("Homebrew isn't installed, and this plan needs it for %s, so nothing was changed. Install it first with 'devex install homebrew', or as %s describes", nameList(n.Apps), homebrew.Website) //nolint:staticcheck // Starts with a name.
 	}
-	return fmt.Errorf("%s needs Homebrew, which isn't installed: %s. Leave it out, or choose another channel with --channel", nameList(n.Apps), n.Problem)
+	needs, them, have := "needs", "it", "it has"
+	if len(n.Apps) > 1 {
+		needs, them, have = "need", "them", "they have"
+	}
+	return fmt.Errorf("%s %s Homebrew, which isn't installed: %s. Leave %s out, or choose another channel with --channel if %s one", nameList(n.Apps), needs, n.Problem, them, have)
 }
 
 func nameList(names []string) string {

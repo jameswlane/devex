@@ -65,6 +65,7 @@ type StreamingInstaller struct {
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
 	restartNotices      []string
+	outlivesStop        bool // the running command said that stopping DevEx doesn't stop it
 	inBatch             bool
 	registered          []types.CrossPlatformApp
 	batch               batchRunState         // Shared batch state across apps in one run
@@ -1039,6 +1040,9 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
+	si.postInstallMutex.Lock()
+	si.outlivesStop = false // it ended by itself
+	si.postInstallMutex.Unlock()
 	if runtime.GOOS != "windows" && cmdErr != nil && types.CommandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
@@ -1126,6 +1130,12 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 		if source == "STDERR" && strings.HasPrefix(line, "Notice: Restart Windows ") {
 			si.postInstallMutex.Lock()
 			si.restartNotices = append(si.restartNotices, line)
+			si.postInstallMutex.Unlock()
+		}
+
+		if source == "STDERR" && outlivesStop.MatchString(line) {
+			si.postInstallMutex.Lock()
+			si.outlivesStop = true
 			si.postInstallMutex.Unlock()
 		}
 
@@ -1431,7 +1441,14 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	})
 }
 
+// outlivesStop matches what a plugin says before a change that goes on when
+// DevEx stops, because an administrator approved it.
+var outlivesStop = regexp.MustCompile(`stopping DevEx doesn't stop|stop DevEx after you agree`)
+
 func (si *StreamingInstaller) printRestartNotices(out io.Writer) {
+	if si.outlivesStop {
+		fmt.Fprintln(out, "Notice: DevEx stopped, but if you gave administrator rights, that change can still finish. Check in a minute with 'devex status'.")
+	}
 	for _, notice := range si.restartNotices {
 		fmt.Fprintln(out, notice)
 	}
