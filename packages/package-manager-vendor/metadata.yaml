@@ -1,0 +1,42 @@
+name: package-manager-vendor
+type: package-manager
+description: Install macOS and Windows applications from the vendor's own verified download
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-vendor
+platforms:
+  darwin:
+    distros: []
+    architectures: [amd64, arm64]
+  windows:
+    distros: []
+    architectures: [amd64, arm64]
+sdk_version: "1.0.0"
+api_version: 2
+provides: [vendor]
+roles: [desktop-apps]
+requires: []
+schemas: [item, settings]
+dependencies: []
+conflicts: []
+supports:
+  install: true
+  uninstall: true
+  update: false
+  upgrade: true
+  search: false
+  list: false
+priority: 10
+tags: [package-manager, vendor, macos, windows]
+# Without setup_platforms, setup never picks this provider as a default.
+catalog:
+  values: ["--scope"]
+  choices: {"--scope": ["user", "system"]}
+  scope_option: "--scope"
+  require_url: true
+  refresh_pin: true
+  maintenance: ["upgrade"]
+  upgrade_item: true
+  container_exclusion: "vendor download for macOS or Windows"

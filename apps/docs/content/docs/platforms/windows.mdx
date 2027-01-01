@@ -1,6 +1,6 @@
 ---
 title: Windows Support
-description: Native Windows support through winget, Chocolatey, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
+description: Native Windows support through winget, Chocolatey, vendor downloads, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
@@ -10,6 +10,8 @@ Native Windows package management is **experimental** through the
 the
 [Chocolatey plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey),
 the
+[vendor plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
+for verified vendor installers, the
 [windows-feature plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
 for Windows optional features and WSL, and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
@@ -509,6 +511,62 @@ install:
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-chocolatey)
 for every operation, exit code and smoke test.
+
+## Vendor downloads: experimental
+
+The `package-manager-vendor` plugin installs, checks, upgrades and removes
+Windows `.exe` and `.msi` applications from the vendor's own HTTPS download.
+Applications use it when their entry names `provider: vendor`:
+
+```yaml
+# applications/utilities/example-app.yaml
+name: Example App
+description: Example desktop application
+category: Utilities
+role: desktop-apps
+install:
+  - provider: vendor
+    platforms: [windows]
+    scope: system
+    vendor:
+      url: https://downloads.example.com/win/ExampleSetup.exe
+      publisher: Example Inc
+      product: Example App
+      install_args: [install, --quiet]
+      uninstall_args: [uninstall, --quiet]
+      verification:
+        policy: required
+        checksum_url: https://downloads.example.com/win/SHA256SUMS
+```
+
+- **Checksum and signature checks.** DevEx checks the vendor's checksum when
+  `verification` is set, and always checks that the download has a valid
+  Authenticode signature whose certificate organization (`O=`) matches
+  `publisher`. It locks the downloaded file until the installer exits. A
+  mismatch installs nothing.
+- **Administrator rights.** The default `scope: user` installs for your account
+  without a prompt and refuses an administrator terminal. With `scope: system`,
+  an administrator terminal runs without a prompt, an interactive regular
+  terminal opens one Windows UAC prompt for that installer only, and an
+  unattended regular terminal stops before downloading and asks for a terminal
+  opened with **Run as administrator**.
+- **License terms.** DevEx never passes arguments that accept a vendor's license
+  terms. Arguments such as `--accept-license`, `/AcceptEula` or `ACCEPT_EULA=1`
+  are refused. DevEx can't see what an installer treats as acceptance, so check
+  the vendor's documentation of its quiet mode before you add an entry.
+- **Upgrade and uninstall.** `devex upgrade` only upgrades applications this
+  plugin installed (never apps from winget or installed by hand) and never goes
+  to an older version. `devex uninstall` runs `msiexec /x` for `.msi` packages.
+  For `.exe` apps, it needs a quiet uninstall command in the registry or
+  `uninstall_args`, and an uninstaller signed by `publisher`; otherwise it asks
+  you to remove the app in **Settings > Apps > Installed apps**.
+- **Restart and exit codes.** Exit codes `3010` and `1641` count as done, print
+  a restart notice without restarting Windows, and report `restart_required`.
+  Exit code `1602` (canceled) and a declined UAC prompt (`1223`) fail.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
+for every field, how to find `publisher` and every exit code.
 
 ## Windows features and WSL: experimental
 
