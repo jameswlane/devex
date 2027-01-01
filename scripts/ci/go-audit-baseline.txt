@@ -96,22 +96,13 @@ apps/cli/internal/tui/installer.go: deadcode (tests only): func NewStreamingInst
 apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).applySelectedTheme - result 0 (error) is always nil
 apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).handleThemeSelection - ctx is unused
 apps/cli/internal/tui/installer.go: unparam: (*StreamingInstaller).recordFailedInstallation - err is unused
-packages/desktop-gnome/backup.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-gnome/backup.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
 packages/desktop-gnome/backup.go: unparam: (*BackupManager).ListBackups - result 0 (error) is always nil
-packages/desktop-gnome/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
 packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listGTKThemes - result 0 (error) is always nil
 packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listIconThemes - result 0 (error) is always nil
 packages/desktop-gnome/themes.go: unparam: (*ThemeManager).listShellThemes - result 0 (error) is always nil
 packages/desktop-gnome/themes.go: unparam: (*ThemeManager).ListThemes - result 0 (error) is always nil
 packages/desktop-gnome/themes.go: unparam: (*ThemeManager).showCurrentThemes - result 0 (error) is always nil
 packages/desktop-kde/backup.go: unparam: (*BackupManager).ListBackups - result 0 (error) is always nil
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
-packages/desktop-kde/themes.go: noctx: os/exec.Command must not be called. use os/exec.CommandContext
 packages/desktop-kde/themes.go: unparam: (*ThemeManager).listApplicationStyles - result 0 (error) is always nil
 packages/desktop-kde/themes.go: unparam: (*ThemeManager).listColorSchemes - result 0 (error) is always nil
 packages/desktop-kde/themes.go: unparam: (*ThemeManager).listIconThemes - result 0 (error) is always nil
