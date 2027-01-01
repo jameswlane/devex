@@ -25,6 +25,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
@@ -299,13 +300,18 @@ func sourceRegistry(directory string) *httptest.Server {
 	entries, err := os.ReadDir(directory)
 	Expect(err).NotTo(HaveOccurred(), "DEVEX_E2E_PLUGINS must hold the plugins built from source")
 	platform := runtime.GOOS + "-" + runtime.GOARCH
+	manifests, err := providers.ReadMetadataDir("../../../../packages")
+	Expect(err).NotTo(HaveOccurred())
 	built, files := map[string]sdk.PluginMetadata{}, map[string]string{}
 	for _, entry := range entries {
 		path := filepath.Join(directory, entry.Name())
 		output, err := exec.Command(path, "--plugin-info").Output()
 		Expect(err).NotTo(HaveOccurred(), "read metadata of %s", path)
-		var info sdk.PluginMetadata
-		Expect(json.Unmarshal(output, &info)).To(Succeed())
+		var plugin sdk.PluginInfo
+		Expect(json.Unmarshal(output, &plugin)).To(Succeed())
+		Expect(manifests).To(HaveKey(plugin.Name))
+		info := manifests[plugin.Name]
+		info.PluginInfo = plugin
 		stat, err := entry.Info()
 		Expect(err).NotTo(HaveOccurred())
 		info.Binaries = map[string]sdk.PlatformBinary{platform: {Checksum: checksum(path), Size: stat.Size(), OS: runtime.GOOS, Arch: runtime.GOARCH}}
@@ -356,9 +362,11 @@ func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetada
 	}
 	data, _ := index["data"].(map[string]any)
 	plugins, _ := data["plugins"].([]any)
+	unpublished := maps.Clone(built)
 	for _, entry := range plugins {
 		plugin, _ := entry.(map[string]any)
 		name, _ := plugin["name"].(string)
+		delete(unpublished, name)
 		if info := built[name]; info.Catalog != nil {
 			supports, _ := plugin["supports"].(map[string]any)
 			if supports == nil {
@@ -368,6 +376,11 @@ func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetada
 			plugin["supports"] = supports
 		}
 	}
+	// Plugins under test may not have a release in the public index yet.
+	for _, name := range slices.Sorted(maps.Keys(unpublished)) {
+		plugins = append(plugins, unpublished[name])
+	}
+	data["plugins"] = plugins
 	body, err := json.Marshal(index)
 	if err != nil {
 		return err

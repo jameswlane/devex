@@ -502,6 +502,19 @@ devex install --config /path/to/config.yaml --dry-run
       Studio Installer.
     - See [Visual Studio workloads and components](/platforms/windows#visual-studio-workloads-and-components)
       for details.
+
+    **Chocolatey Issues:**
+    - If `choco` is missing from `PATH`, install Chocolatey CLI 2 or later from
+      [chocolatey.org/install](https://chocolatey.org/install) in an
+      administrator terminal, then open a new terminal.
+    - If DevEx stops with an administrator error or refuses `scope: user`, open
+      a terminal with **Run as administrator** and use `scope: system`. DevEx
+      never opens a UAC prompt for Chocolatey.
+    - If DevEx reports Chocolatey CLI 1.x, upgrade to Chocolatey CLI 2 or later
+      so local package checks do not return remote matches.
+    - Exit codes `3010` and `1641` count as done with a restart notice. Exit
+      codes `350` and `1604` mean a restart is already pending: restart Windows
+      first and retry.
   </Tab>
   
   <Tab value="PowerShell Execution">

@@ -136,6 +136,11 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: withsignature2}]}}
+  - name: sourced
+    description: Its package comes from another source
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: othersource}]}}
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -220,6 +225,10 @@ case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-insta
 actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
 case "$request" in *credentials*)
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append https://me:hunter22@private.example/x?token=hunter33\"}";;
+esac
+case "$request" in *othersource*)
+ actions="$actions,{\"kind\":\"repository\",\"target\":\"https://me:hunter66@packages.example/api/v2/?key=hunter77\",\"scope\":\"system\",\"detail\":\"package source for tool\"}"
+ actions="$actions,{\"kind\":\"repository\",\"target\":\"/etc/apt/sources.list.d/tool.sources\",\"scope\":\"system\",\"detail\":\"Write source\"}";;
 esac
 downloads=
 case "$request" in *checksummed*)
@@ -361,6 +370,15 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(apps["signed2"].Signatures).To(Equal([]string{signature}))
 		Expect(apps["js"].Signatures).To(BeEmpty())
 		Expect(out.String()).NotTo(ContainSubstring("hunter"))
+	})
+
+	It("names the package source that a plugin reports", func() {
+		text := run("sourced", "js")
+		Expect(strings.Count(text, "Would use package source for tool: https://packages.example/api/v2/\n")).To(Equal(1), text)
+		Expect(strings.Count(text, "Would use ")).To(Equal(1), "a source file is no address: %s", text)
+		_, apps := runJSON("sourced", "js")
+		Expect(apps["sourced"].Changes).To(ContainElement(HaveField("Target", "https://packages.example/api/v2/")))
+		Expect(text + out.String()).NotTo(ContainSubstring("hunter"))
 	})
 
 	It("leaves out what is already there", func() {
