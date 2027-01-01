@@ -918,6 +918,54 @@ var _ = Describe("Config apply", func() {
 		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("contains the copy installed by " + name))
 	})
+	It("records what another command changed while it waited for the lock", func() {
+		hooks := []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=waited"}}}
+		settings.ApplicationOverrides[0].Hooks.PostInstall = hooks
+		Expect(configure()).To(Succeed(), out.String())
+		saved, err := repo.Get(key)
+		Expect(err).NotTo(HaveOccurred())
+		write(source, "third copy")
+
+		release, err := manager.LockConfiguration()
+		Expect(err).NotTo(HaveOccurred())
+		done := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			done <- configure()
+		}()
+		Consistently(done, "1s").ShouldNot(Receive(), "it waits for the other command")
+		// What undoing the earlier apply leaves behind.
+		Expect(os.Remove(path(rc))).To(Succeed())
+		Expect(shellrc.Forget(name)).To(Succeed())
+		Expect(repo.Set(key, strings.ReplaceAll(saved, "export EDITOR=waited", ""))).To(Succeed())
+		release()
+		Eventually(done, "30s").Should(Receive(BeNil()))
+		Expect(read(rc)).To(ContainSubstring("EDITOR=waited"))
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(dest)).To(Equal(after))
+		Expect(path(rc)).NotTo(BeAnExistingFile())
+	})
+	It("says that it couldn't compare when the saved choices can't be read", func() {
+		viper.Set("conflict_choices", "broken")
+		tracked, err := repo.ListApps()
+		Expect(err).NotTo(HaveOccurred())
+		findings := agentapi.ConfigDrift(context.Background(), settings, repo, tracked)
+		Expect(findings[name]).To(ConsistOf(And(HaveField("Kind", unknown), HaveField("Detail", ContainSubstring("conflict_choices")))))
+	})
+	It("still compares a copy whose mapping left the configuration", func() {
+		app.ConfigFiles = nil
+		app.Hooks.PostInstall = []types.InstallCommand{{Shell: "true"}}
+		settings.ApplicationOverrides[0] = app
+		// A reinstall saves the new definition and leaves the copy.
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set(key, string(data))).To(Succeed())
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring("config_drift"))
+		write(dest, "mine")
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(edited))
+	})
 	It("refuses undo after an edit, even with force", func() {
 		Expect(configure()).To(Succeed())
 		op, err := manager.Last()

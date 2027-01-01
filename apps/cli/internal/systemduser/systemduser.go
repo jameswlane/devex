@@ -610,17 +610,19 @@ func (s *session) disableOffline(ctx context.Context, e entry, own bool) (bool, 
 	return true, s.keep(e.reset())
 }
 
-// enableOffline enables what disableOffline disabled. A unit that ran can't
-// start without a user systemd, so that returns unavailable.
+// enableOffline enables what disableOffline disabled. It returns unavailable
+// after all units if one of them still has to start, or to be enabled, because
+// that one needs a user systemd.
 func (s *session) enableOffline(ctx context.Context, stopped []Stopped, unavailable error) error {
 	_, missing := exec.LookPath("systemctl")
-	for _, unit := range stopped {
-		if unit.Stopped || (unit.Disabled && (missing != nil || runtime.GOOS != "linux")) {
-			return unavailable
-		}
-	}
+	possible := missing == nil && runtime.GOOS == "linux"
+	blocked := false
 	var failures []error
 	for _, unit := range stopped {
+		if unit.Disabled && !possible {
+			blocked = true
+			continue
+		}
 		var err error
 		if unit.Disabled {
 			err = systemctlDo(ctx, offline, OpEnable, unit.Unit)
@@ -628,7 +630,11 @@ func (s *session) enableOffline(ctx context.Context, stopped []Stopped, unavaila
 		if err == nil {
 			err = s.keep(unit.Before)
 		}
+		blocked = blocked || unit.Stopped
 		failures = append(failures, err)
+	}
+	if blocked {
+		failures = append(failures, unavailable)
 	}
 	return errors.Join(failures...)
 }

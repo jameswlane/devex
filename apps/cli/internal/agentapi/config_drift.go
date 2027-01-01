@@ -39,13 +39,18 @@ func ConfigDrift(ctx context.Context, settings config.CrossPlatformSettings, rea
 	if !ok || len(requested) == 0 {
 		return nil
 	}
-	selection, err := SelectConfig(repo, settings, nil)
-	if err != nil {
-		return nil
-	}
 	wanted := map[string]bool{}
 	for _, app := range requested {
 		wanted[app.Name] = true
+	}
+	selection, err := SelectConfig(repo, settings, nil)
+	if err != nil {
+		// No finding would read as no difference.
+		failed := map[string][]status.ConfigDrift{}
+		for name := range wanted {
+			failed[name] = []status.ConfigDrift{{Kind: ConfigUnknown, Detail: "Cannot compare configuration: " + err.Error()}}
+		}
+		return failed
 	}
 	apps, saved := selection.driftApps(repo, wanted)
 	owners := map[string]string{}
@@ -70,7 +75,9 @@ func (selection ConfigSelection) driftApps(repo types.Repository, wanted map[str
 			continue
 		}
 		old, _ := inventory.RecordedDefinition(repo, app.Name)
-		if hasConfiguration(old) || hasConfiguration(app) {
+		// A copy stays after its mapping left the configuration.
+		copied, err := configfiles.ReadResult(app.Name)
+		if hasConfiguration(old) || hasConfiguration(app) || err != nil || len(copied.Files) > 0 {
 			apps = append(apps, app)
 			saved[app.Name] = old
 		}

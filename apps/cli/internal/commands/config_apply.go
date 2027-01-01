@@ -118,20 +118,19 @@ func applyError(r tui.InstalledUpdate) error {
 	return r.Err
 }
 
-// applyPending returns no results when it fails before the first change.
-func applyPending(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, results []tui.InstalledUpdate) ([]tui.InstalledUpdate, error) {
-	var pending []types.CrossPlatformApp
-	var targets []undo.ApplyTarget
+func pendingUpdates(results []tui.InstalledUpdate) []int {
 	var indices []int
 	for i, r := range results {
-		if r.Err != nil || !r.Pending() {
-			continue
+		if r.Err == nil && r.Pending() {
+			indices = append(indices, i)
 		}
-		indices = append(indices, i)
-		pending = append(pending, apps[i])
-		targets = append(targets, applyTarget(r))
 	}
-	if len(pending) == 0 {
+	return indices
+}
+
+// applyPending returns no results when it fails before the first change.
+func applyPending(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, results []tui.InstalledUpdate) ([]tui.InstalledUpdate, error) {
+	if len(pendingUpdates(results)) == 0 {
 		return results, nil
 	}
 	manager := undo.NewUndoManager(devexpaths.ForHome(settings.HomeDir).Config)
@@ -140,6 +139,21 @@ func applyPending(ctx context.Context, repo types.Repository, settings config.Cr
 		return nil, err
 	}
 	defer release()
+	// Another command may have changed something while this one waited.
+	results = tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	indices := pendingUpdates(results)
+	if len(indices) == 0 {
+		return results, nil
+	}
+	var pending []types.CrossPlatformApp
+	var targets []undo.ApplyTarget
+	for _, i := range indices {
+		pending = append(pending, apps[i])
+		targets = append(targets, applyTarget(results[i]))
+	}
 	finished, err := undo.FinishInterruptedCopies(targets)
 	var finish func() error
 	if err == nil {
