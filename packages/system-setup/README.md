@@ -439,19 +439,22 @@ terminal:
   unpackaged versions of Windows Terminal. Portable and Canary versions are not
   covered. Open Windows Terminal once first so `settings.json` exists.
 - A profile is found by `guid`, or else by `name` (add `source` or `guid` when
-  several profiles share a name). A missing profile is added. Without a
-  `guid` of its own it gets a fixed one derived from its name. A color scheme is
-  found by `name`, and a new scheme needs all 16 ANSI colors.
+  several profiles share a name). Two entries can't be about the same profile. A
+  missing profile is added. Without a `guid` of its own it gets a fixed one
+  derived from its name and `source`. A color scheme is found by `name`, and a
+  new scheme needs all 16 ANSI colors.
 - Nested objects such as `font` are merged key by key. Lists and single values
   are replaced. Comments, key order, and unconfigured settings stay as they
   are; if replacing a value would lose a comment inside it, DevEx stops without
   changing any file.
 - Unknown keys, values of the wrong type, empty values, and invalid colors are
   refused before any file changes (`null` is allowed where Windows Terminal
-  accepts it). Put hex colors in quotes in YAML so `#` does not start a
-  comment.
+  accepts it, except for `source`). Put hex colors in quotes in YAML so `#`
+  does not start a comment.
 - Preview without `--apply` and the dry-run switches work the same as for
-  `features`. No administrator rights are needed.
+  `features`. No administrator rights are needed. The output hides the values
+  of `environment` variables, because they can be passwords or tokens. The
+  backup and the record do contain them.
 - If any settings file cannot be read or is not valid JSON, nothing changes in
   any of them. A read-only file is reported as failed and left alone.
 - Before changing a file, DevEx saves `settings.json.devex-backup-<time>` next

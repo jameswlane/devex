@@ -207,7 +207,7 @@ var utf8Mark = []byte("\xef\xbb\xbf")
 // load reads the file and edits its content in memory. It returns false when
 // there is no file.
 func (f *terminalFile) load(edit func(*terminalFile, *hujson.Object, jsonStyle) error) (bool, error) {
-	content, err := os.ReadFile(f.path)
+	content, err := fs.ReadFile(os.DirFS(filepath.Dir(f.path)), filepath.Base(f.path))
 	if errors.Is(err, fs.ErrNotExist) {
 		// Windows also reports a folder that is in fact a file this way.
 		if info, statErr := os.Stat(filepath.Dir(f.path)); statErr == nil && !info.IsDir() {
@@ -249,6 +249,8 @@ func (f *terminalFile) load(edit func(*terminalFile, *hujson.Object, jsonStyle) 
 type terminalEditor struct {
 	jsonStyle
 	file *terminalFile
+	// merged holds the profiles that an entry of the configuration changed or added.
+	merged []*hujson.Object
 }
 
 func (e *terminalEditor) merge(root *hujson.Object, cfg TerminalConfig) error {
@@ -394,6 +396,10 @@ func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any)
 	case len(found) > 1:
 		return fmt.Errorf("it has %d profiles called %s; add the guid of the one you mean", len(found), cmp.Or(name, guid))
 	case len(found) == 1:
+		if slices.Contains(e.merged, found[0]) {
+			return fmt.Errorf("two entries of the configuration are about its profile %s; make them one", cmp.Or(name, guid))
+		}
+		e.merged = append(e.merged, found[0])
 		at := terminalChange{Section: "profiles", GUID: jsonText(found[0], "guid"), Name: jsonText(found[0], "name")}
 		if at.GUID == "" {
 			at.Source = jsonText(found[0], "source")
@@ -404,9 +410,14 @@ func (e *terminalEditor) mergeProfile(list *hujson.Array, wanted map[string]any)
 	}
 	if guid == "" {
 		wanted = maps.Clone(wanted)
-		wanted["guid"] = newProfileGUID(name)
+		wanted["guid"] = newProfileGUID(name, textOf(wanted, "source"))
 	}
-	return e.add(list, wanted, terminalChange{Section: "profiles", GUID: textOf(wanted, "guid"), Name: name}, e.unit+e.unit)
+	if err := e.add(list, wanted, terminalChange{Section: "profiles", GUID: textOf(wanted, "guid"), Name: name}, e.unit+e.unit); err != nil {
+		return err
+	}
+	added, _ := list.Elements[len(list.Elements)-1].Value.(*hujson.Object)
+	e.merged = append(e.merged, added)
+	return nil
 }
 
 func (e *terminalEditor) mergeScheme(schemes *hujson.Array, wanted map[string]any) error {
@@ -494,9 +505,9 @@ func (p terminalPlan) print() {
 }
 
 func (c terminalChange) describe() string {
-	old, next := "(not set)", oneLine(c.New)
+	old, next := "(not set)", c.shown(c.New)
 	if c.Old != nil {
-		old = oneLine(*c.Old)
+		old = c.shown(*c.Old)
 	}
 	if len(c.Key) == 0 && c.Old == nil {
 		return "add " + next
@@ -507,13 +518,32 @@ func (c terminalChange) describe() string {
 	return old + " → " + next
 }
 
-func oneLine(raw string) string {
+// shown returns the value on one line. The values of environment variables are
+// hidden, because they can be passwords or tokens.
+func (c terminalChange) shown(raw string) string {
 	value, err := hujson.Parse([]byte(raw))
 	if err != nil {
 		return raw
 	}
 	value.Minimize()
+	if slices.Contains(c.Key, "environment") {
+		hideValues(&value)
+	} else if item, ok := value.Value.(*hujson.Object); ok {
+		if environment := jsonMember(item, "environment"); environment != nil {
+			hideValues(environment)
+		}
+	}
 	return value.String()
+}
+
+func hideValues(value *hujson.Value) {
+	if object, ok := value.Value.(*hujson.Object); ok {
+		for i := range object.Members {
+			hideValues(&object.Members[i].Value)
+		}
+		return
+	}
+	value.Value = hujson.String("(hidden)")
 }
 
 func (p terminalPlan) results() []sdk.Result {

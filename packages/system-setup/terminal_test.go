@@ -165,6 +165,12 @@ var _ = Describe("Windows Terminal settings", func() {
 		Entry("a number that JSON doesn't have", "  defaults: {opacity: .nan}\n", "not a number"),
 		Entry("a guid without braces", "  profiles: [{guid: 61c54bbd}]\n", "guid must look like"),
 		Entry("a profile listed twice", "  profiles: [{name: a}, {name: a}]\n", "a is listed twice"),
+		Entry("a profile listed with and without its source", "  profiles: [{name: a, source: x}, {name: a}]\n", "a is listed twice"),
+		Entry("a profile listed twice with its source", "  profiles: [{name: a, source: x}, {name: a, source: x}]\n", "a is listed twice"),
+		Entry("a source that is taken away", "  profiles: [{name: a, source: null}]\n", "source must be text"),
+		Entry("an empty source", "  profiles: [{name: a, source: ''}]\n", "source must not be empty"),
+		Entry("two entries about one profile", "  profiles: [{name: PowerShell}, {guid: '{574E775E-4f2a-5b96-ac1e-a2962a402336}'}]\n", "two entries of the configuration are about its profile"),
+		Entry("two entries about one new profile", "  profiles: [{guid: '{00000000-0000-0000-0000-000000000001}', name: New}, {name: New}]\n", "two entries of the configuration are about its profile New"),
 		Entry("a scheme listed twice", "  schemes: [{name: a}, {name: a}]\n", "a is listed twice"),
 		Entry("a scheme without a name", "  schemes: [{red: '#FF0000'}]\n", "needs a name"),
 		Entry("a color that isn't one", "  schemes: [{name: a, red: red}]\n", "red must be a color"),
@@ -182,7 +188,7 @@ var _ = Describe("Windows Terminal settings", func() {
 			ContainSubstring("defaults › opacity: 90 → 80"),
 			ContainSubstring(`defaults › font › face: "Consolas" → "Cascadia Code"`),
 			ContainSubstring(`profiles › PowerShell › startingDirectory: (not set) → "C:\\Code"`),
-			ContainSubstring(`profiles › Dev: add {"guid":"`+newProfileGUID("Dev")+`","name":"Dev"`),
+			ContainSubstring(`profiles › Dev: add {"guid":"`+newProfileGUID("Dev", "")+`","name":"Dev"`),
 			ContainSubstring(`schemes › Mine › background: "#000000" → "#101010"`),
 			ContainSubstring("schemes › Night: add"),
 			ContainSubstring("run: devex plugin run system-setup terminal --apply"),
@@ -203,7 +209,7 @@ var _ = Describe("Windows Terminal settings", func() {
 		response, output, err := apply()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(statusOf(response, "Windows Terminal")).To(Equal(sdk.StatusInstalled))
-		guid := newProfileGUID("Dev")
+		guid := newProfileGUID("Dev", "")
 		want := strings.NewReplacer(
 			`"Consolas"`, `"Cascadia Code"`, `"opacity": 90`, `"opacity": 80`, `"#000000"`, `"#101010"`,
 			`"Windows.Terminal.PowershellCore"`, `"Windows.Terminal.PowershellCore",
@@ -305,6 +311,48 @@ var _ = Describe("Windows Terminal settings", func() {
 		Expect(read(store)).To(Equal(original))
 	})
 
+	It("tells profiles with one name apart by their source", func() {
+		original := `{"profiles": {"list": [{"name": "Work", "source": "A"}, {"name": "Work", "source": "B"}]}}`
+		write(store, original)
+		host.writeConfig("terminal:\n  profiles:\n" +
+			"    - {name: Work, source: A, opacity: 70}\n    - {name: Work, source: B, opacity: 80}\n" +
+			"    - {name: New, source: A}\n    - {name: New, source: B}\n")
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(MatchJSON(`{"profiles": {"list": [
+			{"name": "Work", "source": "A", "opacity": 70}, {"name": "Work", "source": "B", "opacity": 80},
+			{"name": "New", "source": "A", "guid": "` + newProfileGUID("New", "A") + `"},
+			{"name": "New", "source": "B", "guid": "` + newProfileGUID("New", "B") + `"}]}}`))
+		Expect(newProfileGUID("New", "A")).NotTo(Equal(newProfileGUID("New", "B")))
+		_, output, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(output).To(ContainSubstring("Nothing to change"))
+		_, _, err = restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(Equal(original))
+	})
+
+	It("does not print the values of environment variables", func() {
+		write(store, `{"profiles": {"list": [{"name": "Old", "environment": {"TOKEN": "secret-1"}}, {"name": "Odd", "environment": "secret-2"}]}}`)
+		host.writeConfig("terminal:\n  defaults: {environment: {TOKEN: secret-3}}\n  profiles:\n" +
+			"    - {name: Old, environment: {TOKEN: secret-4, MORE: secret-5}}\n" +
+			"    - {name: Odd, environment: {TOKEN: secret-6}}\n" +
+			"    - {name: New, environment: {TOKEN: secret-7}}\n")
+		_, preview, err := host.run(terminalCommand, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview).To(ContainSubstring(`profiles › Old › environment › TOKEN: "(hidden)" → "(hidden)"`))
+		Expect(preview).To(ContainSubstring(`"environment":{"TOKEN":"(hidden)"}`))
+		_, applied, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		for _, secret := range []string{"secret-3", "secret-4", "secret-5", "secret-6", "secret-7"} {
+			Expect(read(store)).To(ContainSubstring(secret))
+		}
+		_, restored, err := restore()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(read(store)).To(ContainSubstring("secret-1"))
+		Expect(preview + applied + restored).NotTo(ContainSubstring("secret-"))
+	})
+
 	DescribeTable("keeps an added profile that was edited since", func(old, changed string) {
 		write(store, storeSettings)
 		host.writeConfig("terminal:\n  profiles: [{name: Dev, commandline: cmd.exe}]\n")
@@ -375,7 +423,7 @@ var _ = Describe("Windows Terminal settings", func() {
 		host.writeConfig("terminal:\n  defaults: {opacity: 80}\n  profiles: [{name: Dev}]\n")
 		_, _, err := apply()
 		Expect(err).NotTo(HaveOccurred())
-		Expect(read(unpackaged)).To(MatchJSON(`{"profiles":{"defaults":{"opacity":80},"list":[{"name":"Dev","guid":"` + newProfileGUID("Dev") + `"}]}}`))
+		Expect(read(unpackaged)).To(MatchJSON(`{"profiles":{"defaults":{"opacity":80},"list":[{"name":"Dev","guid":"` + newProfileGUID("Dev", "") + `"}]}}`))
 	})
 
 	It("changes every installed version, and none when one can't be read", func() {

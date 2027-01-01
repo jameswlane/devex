@@ -76,13 +76,13 @@ var (
 		},
 		"text": {
 			"antialiasingMode", "commandline", "connectionType", "dragDropDelimiter", "fontFace", "guid", "name",
-			"pathTranslationStyle", "scrollbarState",
+			"pathTranslationStyle", "scrollbarState", "source",
 		},
 		"text, list, null": {
 			"bellSound",
 		},
 		"text, null": {
-			"answerbackMessage", "icon", "source", "startingDirectory", "tabColor", "tabTitle",
+			"answerbackMessage", "icon", "startingDirectory", "tabColor", "tabTitle",
 		},
 		"text, true or false": {
 			"closeOnExit",
@@ -202,7 +202,7 @@ func (c TerminalConfig) check() error {
 			return fmt.Errorf("defaults can't set %s, which belongs to one profile", key)
 		}
 	}
-	seen := map[string]bool{}
+	sources := map[string][]string{}
 	for i, profile := range c.Profiles {
 		where := fmt.Sprintf("profiles entry %d", i+1)
 		if err := checkTerminalKeys(where, profile, terminalProfileKeys); err != nil {
@@ -212,12 +212,17 @@ func (c TerminalConfig) check() error {
 		if err != nil {
 			return err
 		}
-		if seen[id] {
-			return fmt.Errorf("%s: %s is listed twice", where, id)
+		source := ""
+		if textOf(profile, "guid") == "" {
+			source = textOf(profile, "source")
 		}
-		seen[id] = true
+		// An entry without a source is about every source.
+		if slices.ContainsFunc(sources[id], func(other string) bool { return other == source || other == "" || source == "" }) {
+			return fmt.Errorf("%s: %s is listed twice; give each one its own source or guid", where, id)
+		}
+		sources[id] = append(sources[id], source)
 	}
-	clear(seen)
+	seen := map[string]bool{}
 	for i, scheme := range c.Schemes {
 		where := fmt.Sprintf("schemes entry %d", i+1)
 		if err := checkScheme(where, scheme); err != nil {
@@ -235,6 +240,9 @@ func (c TerminalConfig) check() error {
 // profileID returns what the profile is found by: its guid, or else its name.
 func profileID(where string, profile map[string]any) (string, error) {
 	guid, name := textOf(profile, "guid"), textOf(profile, "name")
+	if _, ok := profile["source"]; ok && textOf(profile, "source") == "" {
+		return "", fmt.Errorf("%s: source must not be empty", where)
+	}
 	if _, ok := profile["guid"]; ok && !terminalGUID.MatchString(guid) {
 		return "", fmt.Errorf("%s: guid must look like {01234567-89ab-cdef-0123-456789abcdef}", where)
 	}
@@ -335,9 +343,12 @@ func checkTerminalValue(value any) error {
 	return nil
 }
 
-// newProfileGUID derives the guid of an added profile from its name, so that
-// every computer and every preview gets the same one.
-func newProfileGUID(name string) string {
+// newProfileGUID derives the guid of an added profile from its name and source,
+// so that every computer and every preview gets the same one.
+func newProfileGUID(name, source string) string {
+	if source != "" {
+		name += "\x00" + source
+	}
 	sum := sha256.Sum256([]byte("devex/windows-terminal/" + name))
 	sum[6], sum[8] = sum[6]&0x0f|0x80, sum[8]&0x3f|0x80 // UUID version 8
 	return fmt.Sprintf("{%x-%x-%x-%x-%x}", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
