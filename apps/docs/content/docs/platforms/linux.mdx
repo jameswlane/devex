@@ -38,9 +38,9 @@ OpenPGP key pinning, debconf preseeding, and multi-app batching:
   second before validation, deduplication, conflict checks, rendering, index
   checks, and `describe` output), `components` (required unless every suite ends
   in `/` for a flat repository, in which case `components` must be empty),
-  optional `arch` (defaults to host dpkg architecture), `key_url`,
-  `key_fingerprint`, and optional `pin`. The plugin downloads the key over
-  HTTPS, verifies its primary fingerprint, writes a binary keyring to
+  optional `arch` (defaults to host dpkg architecture), one of `key_url`,
+  `key_data` and `key_file`, `key_fingerprint`, and optional `pin`. The plugin
+  downloads the key over HTTPS or reads it from your configuration, verifies its primary fingerprint, writes a binary keyring to
   `/etc/apt/keyrings/<name>.gpg`, writes a deb822
   `/etc/apt/sources.list.d/<name>.sources` file, and (when `pin` is set) writes
   `/etc/apt/preferences.d/<name>.pref`. The key download checks the server

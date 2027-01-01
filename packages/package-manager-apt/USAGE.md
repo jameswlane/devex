@@ -60,10 +60,66 @@ Field rules:
 - `sources[*].suites`: required non-empty list of suites (flat repositories end every suite in `/`, such as `["./"]`, and must leave `components` empty; cannot mix flat and non-flat suites). Suites support the `{codename}` token, which the plugin resolves from `/etc/os-release` (with `/usr/lib/os-release` fallback) using `UBUNTU_CODENAME` first and `VERSION_CODENAME` second, before validation, deduplication, overlap checks, rendering, index verification, and `describe` output. If neither field is set, the source fails with an error naming the file.
 - `sources[*].components`: required list of components (e.g. `[main]`) for non-flat suites; must be empty when suites specify a flat repository ending in `/`.
 - `sources[*].arch`: optional list of dpkg architectures; when omitted, defaults to the host's `dpkg --print-architecture`.
-- `sources[*].key_url`: required `https://` signing key URL without userinfo, control characters, or whitespace (`x-devex-source: key`; query strings such as keyserver `op=get&search=...` are accepted).
-- `sources[*].key_fingerprint`: required 40-hex-char primary OpenPGP fingerprint. Downloaded keys (armored or binary, up to 1 MiB) are filtered so only the key matching `key_fingerprint` is written as a binary keyring (`0644`).
+- `sources[*].key_url`, `key_data`, `key_file`: the signing key. Exactly one of the three is required; see [Keys in the configuration](#keys-in-the-configuration) for the last two.
+- `sources[*].key_url`: `https://` signing key URL without userinfo, control characters, or whitespace (`x-devex-source: key`; query strings such as keyserver `op=get&search=...` are accepted).
+- `sources[*].key_fingerprint`: required 40-hex-char primary OpenPGP fingerprint, also for `key_data` and `key_file`. Keys (armored or binary, up to 1 MiB) are filtered so only the key matching `key_fingerprint` is written as a binary keyring (`0644`).
 - `sources[*].pin`: optional `{ origin, priority }` or `{ package, release, priority }` object written to `/etc/apt/preferences.d/<name>.pref`.
 - `debconf`: optional list of `owner question type value` lines applied with `debconf-set-selections` before installation. `type` must be one that `debconf-set-selections` accepts (`string`, `boolean`, `select`, `multiselect`, `note`, `text`, `password`, `title`, or the `seen` flag), and `boolean`/`seen` take exactly `true` or `false`. An invalid line fails that app before any of its sources are written.
+
+### Keys in the configuration
+
+Some vendors publish no address for their key and only ship it inside their package. Put such a key in the configuration:
+
+```yaml
+name: Claude Desktop
+description: Desktop app for Claude
+category: Optional Apps
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [claude-desktop]
+      sources:
+        - name: claude-desktop
+          uri: https://downloads.claude.ai/claude-desktop/apt/stable
+          suites: [stable]
+          components: [main]
+          key_file: files/keys/claude-desktop.asc
+          key_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+```
+
+```yaml
+name: ChatGPT
+description: Desktop app for ChatGPT
+category: Optional Apps
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [chatgpt]
+      sources:
+        - name: chatgpt # the package adds its own repository unless chatgpt.sources exists
+          uri: https://persistent.oaistatic.com/codex-app-prod/linux/deb
+          suites: [stable]
+          components: [main]
+          key_data: |
+            -----BEGIN PGP PUBLIC KEY BLOCK-----
+
+            mQINBGpypFUBEACi1Vvzq9pIpA6lj7chbqELuxJtVuzUzxrasa6ZU0yF4yhq7jf8
+            # … the rest of the key
+            -----END PGP PUBLIC KEY BLOCK-----
+          key_fingerprint: 3BFA0E4AE8B8CC16A2D9BA684A3B4A566C4660E4
+```
+
+Both complete keys are in [`testdata/keys`](testdata/keys). Get a key from a place you trust, and compare its fingerprint with one the vendor publishes before you pin it: `gpg --show-keys <file>`.
+
+- `key_data` holds the armored public key. Use a YAML block (`|`), so that its lines stay as they are.
+- `key_file` names an armored or binary public key file, up to 1 MiB. The path is relative to the configuration that defines the application: the shipped, team or user configuration folder (`~/.config/devex/config`), also for an application of a profile. It must not be absolute or lead outside that folder, not through a link either. DevEx passes the folder to the plugin as `key_file_root`; a value for it in the configuration is ignored.
+- A private key is refused, and the error does not show it.
+- The key is checked before anything is written. If it is missing, unreadable or has another fingerprint, the item fails.
+- When the key changes, the next `install`, `add-repository` or `upgrade` replaces the keyring, but only if DevEx wrote it and nobody changed it since. If the new key has expired, the plugin warns and keeps the old one. Apps that share a source by `name` should use the same key.
 
 ## Plugin Settings
 

@@ -75,7 +75,7 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 // names in the applications list are not looked up. catalogApps answer the
 // other names a configuration refers to.
 func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	entries, _, listErrs := listedEntries()
+	entries, _, listErrs := listedEntries(settings)
 	malformed := len(listErrs) > 0
 	if !malformed {
 		listErrs = []error{rejectMissingApplications()}
