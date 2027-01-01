@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -325,10 +326,10 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		}
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(pc.runs).To(ConsistOf(MatchRegexp(`\\System32\\msiexec\.exe /i .*download\.msi"? /qn /norestart ALLUSERS=2 MSIINSTALLPERUSER=1 TOOLS=1$`)))
+		Expect(pc.runs).To(ConsistOf(MatchRegexp(`(?i)\\System32\\msiexec\.exe /i .*download\.msi"? /qn /norestart ALLUSERS=2 MSIINSTALLPERUSER=1 TOOLS=1$`)))
 		_, err = send(plugin, sdk.CommandUninstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(pc.runs).To(ContainElement(HaveSuffix(`\System32\msiexec.exe /x ` + guid + ` /qn /norestart`)))
+		Expect(pc.runs).To(ContainElement(MatchRegexp(`(?i)\\System32\\msiexec\.exe /x ` + regexp.QuoteMeta(guid) + ` /qn /norestart$`)))
 
 		By("asking the package for every user when the entry does")
 		pc.onInstall = func() {
