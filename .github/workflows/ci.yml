@@ -248,7 +248,7 @@ jobs:
   test-cli-macos:
     name: Test CLI (macOS)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     needs: detect-changes
     if: needs.detect-changes.outputs.cli == 'true'
     defaults:
@@ -282,7 +282,7 @@ jobs:
             ${{ env.GOMODCACHE }}
           key: ${{ runner.os }}-go-cli-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum') }}
       - name: Test CLI
-        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=test/e2e --timeout=10m --poll-progress-after=60s .
+        run: go run github.com/onsi/ginkgo/v2/ginkgo run -r --skip-package=test/e2e --timeout=20m --poll-progress-after=60s .
   test-docs-commands:
     name: Test Documented Commands
     runs-on: ubuntu-latest

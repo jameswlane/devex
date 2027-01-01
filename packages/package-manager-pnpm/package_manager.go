@@ -18,7 +18,7 @@ import (
 	"strings"
 
 	"github.com/Masterminds/semver/v3"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )

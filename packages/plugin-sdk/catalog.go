@@ -1,6 +1,6 @@
 package sdk
 
-import "go.yaml.in/yaml/v3"
+import "go.yaml.in/yaml/v4"
 
 // CatalogPolicy describes how to parse and plan an install option even when
 // the provider cannot run on the machine editing the catalog. All fields are

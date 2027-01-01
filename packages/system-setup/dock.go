@@ -16,7 +16,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 	"howett.net/plist"
 )
 
