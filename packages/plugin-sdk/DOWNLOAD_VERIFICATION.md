@@ -19,8 +19,9 @@ install:
 ```
 
 `policy` accepts `optional` (the default) or `required`. Required needs at least
-a SHA256 digest or a detached signature URL. Every supplied digest and signature
-must verify, even with optional policy. Missing required metadata, malformed
+a SHA256 digest, a checksum file (`checksum_url`) or a detached signature URL.
+Every supplied digest, checksum file and signature must verify, even with
+optional policy. Missing required metadata, malformed
 metadata, a mismatched digest, an untrusted signer, and an unavailable signature
 fail installation. SHA256 accepts a bare hex digest or a `sha256:` prefix.
 A signature requires an explicitly configured **local** public key; the verifier
@@ -30,10 +31,64 @@ A signature may be ASCII armored or binary OpenPGP, either a detached signature
 or a signed message (`gpg --sign`). A signed message verifies only when its signed
 content is byte-for-byte the downloaded artifact.
 
+## Checksum files
+
+`checksum_url` is the address of a checksum the vendor publishes with the
+download. DevEx fetches it at install time, so a URL that always serves the
+latest release can be checked without a new `sha256` for every release:
+
+```yaml
+install:
+  - provider: curlpipe
+    platforms: [linux/amd64]
+    curlpipe:
+      url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/lazygit_0.66.3_linux_x86_64.tar.gz
+      destination: /usr/local/bin
+      installed_binary: lazygit
+      verification:
+        policy: required
+        checksum_url: https://github.com/jesseduffield/lazygit/releases/download/v0.66.3/checksums.txt
+```
+
+A checksum from the same server shows that the download is complete and is the
+file the vendor lists. It does not show who made it: whoever can replace the
+download can replace its checksum too. Use `signature_url` with a key you got
+another way to check who made it, or `sha256` to accept only one file you have
+checked before. `policy: required` accepts a checksum file, so an organization
+that needs to know the maker has to ask for a signature.
+
+DevEx reads three kinds of file:
+
+| File | Content |
+| --- | --- |
+| Next to the download, such as `<url>.sha256` | One SHA256 digest, alone or followed by the file name |
+| A list, such as `SHA256SUMS` or `checksums.txt` | `sha256sum` lines: a digest, then the file name (`*name` and `./name` are read too) |
+| `latest-linux.yml` of electron-builder (any address whose path ends in `.yml` or `.yaml`) | The base64 SHA-512 of each file |
+
+The entry must have exactly the name of the file in `url`: the last part of its
+path, without the query. A redirect does not change that name. A digest without a
+name is accepted only when it is all the file holds.
+
+The install stops before anything is changed when:
+
+- the file has no entry for the name, or has more than one
+- the checksum is not a SHA256 digest (SHA-512 for electron-builder), or does not
+  match the download
+- the address, or any redirect, is not HTTPS or points to this machine or a
+  private network
+- the file is larger than 1 MiB, or can't be fetched
+- `sha256` is also set and either one doesn't match
+
+The checksum file is fetched before the download. It can't be fetched with
+`--offline`, so an item with `checksum_url` needs a connection even when the
+artifact is in the cache.
+
+## Built-in keys
+
 DevEx also compiles in a few vendor release keys. When `public_key` is omitted
 and `fingerprint` exactly matches a built-in key, that key is used; a configured
 `public_key` always takes precedence, and any other fingerprint still needs a
-local key. Built-in keys:
+local key:
 
 | Vendor | Fingerprint | Source |
 | --- | --- | --- |
@@ -46,13 +101,15 @@ script checks the mise binary against the checksums it embeds. If mise.run and
 the latest GitHub release briefly disagree during a mise release, the bootstrap
 fails closed; retry a few minutes later.
 
+## How plugins receive the metadata
+
 Verification metadata travels in a request item's structured `verification`
-field or as underscore keys (`verification_policy`, `sha256`, `signature_url`,
-`public_key`, `signer_fingerprint`) in its `options` map.
-`ArtifactVerification.Arguments()` encodes the metadata as five inline
-`--key=value` flags (`--verification-policy=`, `--sha256=`, `--signature-url=`,
-`--public-key=`, and `--signer-fingerprint=`) for callers that build plugin
-args, and `sdk.VerificationFromOptions` merges the `options` keys over the
+field or as underscore keys (`verification_policy`, `sha256`, `checksum_url`,
+`signature_url`, `public_key`, `signer_fingerprint`) in its `options` map.
+`ArtifactVerification.Arguments()` encodes the metadata as six inline
+`--key=value` flags (`--verification-policy=`, `--sha256=`, `--checksum-url=`,
+`--signature-url=`, `--public-key=`, and `--signer-fingerprint=`) for callers
+that build plugin args, and `sdk.VerificationFromOptions` merges the `options` keys over the
 structured `verification` field. Catalog installs pass the structured
 `verification` block directly; AppImage rejects these flags on
 `devex plugin run` and in template args because its settings are only `cli`,
@@ -105,8 +162,8 @@ installers) are deferred; this change does not introduce their metadata contract
 Plugins download artifacts with `sdk.FetchArtifact`, which verifies the exact
 downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
 (or `/var/cache/devex/artifacts` when running as root, which `sudo devex cache clear` clears without touching other files, folders, or `/var/lib/devex/artifacts`). `FetchArtifact` honours
-`--offline` (requires a cached SHA256-pinned artifact; signature checks cannot
-run offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
+`--offline` (requires a cached SHA256-pinned artifact; signature checks and
+checksum files cannot be used offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
 (skips the cache).
 
 Plugins record the pin an item was installed from (`url`, `sha256` and

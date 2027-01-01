@@ -815,8 +815,9 @@ type rollbackPreviewKey struct{}
 type plannedInstall struct {
 	agentapi.PlannedApp
 
-	Changes []sdk.PlannedAction `json:"changes,omitempty"`
-	Hooks   []tui.HookStep      `json:"hooks,omitempty"`
+	Changes       []sdk.PlannedAction `json:"changes,omitempty"`
+	ChecksumFiles []string            `json:"checksum_files,omitempty"`
+	Hooks         []tui.HookStep      `json:"hooks,omitempty"`
 }
 
 // describePlannedInstalls adds the changes, hook steps and installed state of
@@ -873,6 +874,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		}
 		if err == nil {
 			planned[i].Changes = changes.actions
+			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].UnknownEffects = false
 			planned[i].Privileges = string(sdk.ScopeUser)
 			if changes.system {

@@ -53,7 +53,7 @@ var _ = Describe("Artifact integrity", func() {
 		Expect(err).To(HaveOccurred())
 	})
 	It("round trips plugin metadata flags and rejects an unknown policy", func() {
-		expected := ArtifactVerification{Policy: "required", SHA256: "digest", SignatureURL: "url", PublicKeyPath: "key", Fingerprint: "fingerprint"}
+		expected := ArtifactVerification{Policy: "required", SHA256: "digest", ChecksumURL: "https://vendor.test/SHA256SUMS", SignatureURL: "url", PublicKeyPath: "key", Fingerprint: "fingerprint"}
 		options, rest, _ := ParseFlagArgs(append(expected.Arguments(), "artifact"))
 		actual, err := VerificationFromOptions(ArtifactVerification{}, options)
 		Expect(err).NotTo(HaveOccurred())

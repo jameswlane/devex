@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,6 +51,13 @@ func buildArchive(files map[string]string) (string, string) {
 	Expect(os.WriteFile(archive, buf.Bytes(), 0o600)).To(Succeed())
 	sum := sha256.Sum256(buf.Bytes())
 	return archive, hex.EncodeToString(sum[:])
+}
+
+// checksumServer answers every request with the text body returns.
+type checksumServer func() string
+
+func (body checksumServer) RoundTrip(r *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body())), Request: r}, nil
 }
 
 var _ = Describe("curlpipe release archives", func() {
@@ -133,6 +142,49 @@ var _ = Describe("curlpipe release archives", func() {
 		Expect(destination).NotTo(BeADirectory())
 	})
 
+	Context("with a checksum file (#852)", func() {
+		const url = "https://github.com/example/tool/releases/latest/download/tool.tar.gz"
+		const sums = "https://github.com/example/tool/releases/latest/download/SHA256SUMS"
+		var served string
+
+		BeforeEach(func() {
+			previous := http.DefaultTransport
+			DeferCleanup(func() { http.DefaultTransport = previous })
+			http.DefaultTransport = checksumServer(func() string { return served })
+		})
+		checked := func() CurlpipeItem {
+			it := item(url, "")
+			it.Verification = sdk.ArtifactVerification{Policy: "required", ChecksumURL: sums}
+			return it
+		}
+
+		It("installs an archive that matches", func() {
+			archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "x"})
+			fixtures[url], served = archive, digest+"  tool.tar.gz\n"
+			_, err := run(sdk.CommandInstall, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(filepath.Join(destination, "devex-fixture-tool")).To(BeAnExistingFile())
+		})
+
+		DescribeTable("installs nothing when the check fails", func(name, message string) {
+			archive, _ := buildArchive(map[string]string{"devex-fixture-tool": "x"})
+			fixtures[url], served = archive, strings.Repeat("0", 64)+"  "+name+"\n"
+			_, err := run(sdk.CommandInstall, checked())
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(destination).NotTo(BeADirectory())
+		},
+			Entry("missing entry", "other.tar.gz", "has no entry"),
+			Entry("mismatch", "tool.tar.gz", "checksum mismatch"),
+		)
+
+		It("names the checksum file in the plan", func() {
+			plan, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(checked()).DryRun(true).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.Downloads[0].Verification.ChecksumURL).To(Equal(sums))
+			Expect(downloads).To(BeEmpty())
+		})
+	})
+
 	It("refuses an archive whose signature cannot be verified", func() {
 		archive, _ := buildArchive(map[string]string{"devex-fixture-tool": "x"})
 		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
@@ -148,7 +200,7 @@ var _ = Describe("curlpipe release archives", func() {
 	It("refuses unpinned archives, untrusted hosts and relative destinations before downloading", func() {
 		url := "https://github.com/example/tool/releases/download/v1/tool.tar.gz"
 		_, err := run(sdk.CommandInstall, item(url, ""))
-		Expect(err).To(MatchError(ContainSubstring("needs verification.sha256 or verification.signature_url")))
+		Expect(err).To(MatchError(ContainSubstring("needs verification.sha256, verification.checksum_url or verification.signature_url")))
 
 		_, err = run(sdk.CommandInstall, item("https://example.com/tool.tar.gz", hex.EncodeToString(make([]byte, 32))))
 		Expect(err).To(MatchError(ContainSubstring("is not trusted")))

@@ -749,6 +749,7 @@ func redactDescription(desc *sdk.Description, r *redact.Redactor) {
 	}
 	for i := range desc.Downloads {
 		desc.Downloads[i].URL = r.Redact(desc.Downloads[i].URL)
+		desc.Downloads[i].Verification.ChecksumURL = r.Redact(desc.Downloads[i].Verification.ChecksumURL)
 		desc.Downloads[i].Verification.SHA256 = r.Redact(desc.Downloads[i].Verification.SHA256)
 		desc.Downloads[i].Verification.Fingerprint = r.Redact(desc.Downloads[i].Verification.Fingerprint)
 	}

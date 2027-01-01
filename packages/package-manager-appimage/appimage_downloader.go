@@ -7,12 +7,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
-	"net/netip"
 	"os"
 	"path/filepath"
-	"syscall"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -34,6 +31,17 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 	default:
 		installDir = filepath.Join(homeDir, "Applications")
 	}
+
+	// A failed install takes the folders it created away again. Remove keeps a
+	// folder that has files in it.
+	created := missingFolders(installDir)
+	defer func() {
+		if err != nil {
+			for _, dir := range created {
+				_ = os.Remove(dir)
+			}
+		}
+	}()
 
 	// Create installation directory if it doesn't exist
 	if err := os.MkdirAll(installDir, 0o755); err != nil { // #nosec G703 -- a file in the user's own Applications or .local/bin folder; the binary name is validated
@@ -91,6 +99,22 @@ func (p *AppimagePlugin) installAppImage(ctx context.Context, downloadURL, binar
 	}
 
 	return true, nil
+}
+
+// missingFolders lists dir and its parents that don't exist, deepest first.
+func missingFolders(dir string) []string {
+	var missing []string
+	for {
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) { // #nosec G703 -- only checks that the user's own Applications or .local/bin folder exists
+			return missing
+		}
+		missing = append(missing, dir)
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return missing
+		}
+		dir = parent
+	}
 }
 
 // sameContent reports whether installed exists and holds the same bytes as
@@ -165,7 +189,7 @@ func (p *AppimagePlugin) downloadFile(ctx context.Context, url, filepath string)
 
 // urlClient applies the same URL policy to probes, downloads, and every redirect.
 func (p *AppimagePlugin) urlClient(timeout time.Duration) *http.Client {
-	return &http.Client{Transport: downloadTransport{},
+	return &http.Client{Transport: sdk.ArtifactTransport{},
 		Timeout: timeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
@@ -209,42 +233,4 @@ func (p *AppimagePlugin) validateURLAccessibility(ctx context.Context, downloadU
 		return fmt.Errorf("URL returned status %d: %s (hint: check if the download link is valid)", resp.StatusCode, resp.Status)
 	}
 	return nil
-}
-
-// Select the proxy independently for each redirect. Freeze that choice on
-// the clone so a proxy exception can never carry over to a direct hop.
-type downloadTransport struct{}
-
-func (downloadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	base, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return http.DefaultTransport.RoundTrip(req)
-	}
-	transport := base.Clone()
-	transport.DisableKeepAlives = true
-	if transport.Proxy != nil {
-		proxy, err := transport.Proxy(req)
-		if err != nil {
-			return nil, err
-		}
-		transport.Proxy = http.ProxyURL(proxy)
-		if proxy != nil {
-			// With a fixed proxy the transport dials only that proxy.
-			return transport.RoundTrip(req)
-		}
-	}
-	dialer := net.Dialer{Timeout: 30 * time.Second, Control: func(_, address string, _ syscall.RawConn) error {
-		addr, err := netip.ParseAddrPort(address)
-		if err != nil {
-			return err
-		}
-		if privateAddress(addr.Addr()) {
-			return fmt.Errorf("access to private IP address %s is not allowed", addr.Addr())
-		}
-		return nil
-	}}
-	transport.DialTLS = nil //nolint:staticcheck // A legacy TLS hook would bypass the guarded dialer.
-	transport.DialTLSContext = nil
-	transport.DialContext = dialer.DialContext
-	return transport.RoundTrip(req)
 }

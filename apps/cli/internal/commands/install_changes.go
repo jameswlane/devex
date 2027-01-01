@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"errors"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -67,9 +68,12 @@ type installChanges struct {
 	// actions are the changes no earlier app in the plan already makes, with
 	// sensitive values redacted.
 	actions []sdk.PlannedAction
-	// sideLines describe the actions beside the app itself.
+	// sideLines describe the actions beside the app itself, and the checksum
+	// files its downloads are checked against.
 	sideLines []string
-	plugin    sdk.PluginInfo
+	// checksumFiles are the addresses of those files.
+	checksumFiles []string
+	plugin        sdk.PluginInfo
 }
 
 // describe returns the changes that installing app makes. The plugin is set
@@ -108,6 +112,13 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		Option  types.InstallOption
 		Plugins map[string]map[string]any
 	}{app.SelectedOption(), d.settings})
+	for _, download := range description.Downloads {
+		if checksums := download.Verification.ChecksumURL; checksums != "" {
+			checksums = shownURL(checksums, redact)
+			changes.checksumFiles = append(changes.checksumFiles, checksums)
+			changes.sideLines = append(changes.sideLines, "Would check "+shownURL(download.URL, redact)+" against checksum file "+checksums)
+		}
+	}
 	for _, action := range description.Actions {
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem
 		if d.listed[action] {
@@ -159,6 +170,16 @@ func sideChangeLine(change sdk.PlannedAction, installsForUser bool) string {
 		return "Would change " + target
 	}
 	return ""
+}
+
+// shownURL returns address without its user, query and fragment, which can carry
+// credentials, and with the known secrets in its path redacted.
+func shownURL(address string, redact func(string) string) string {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return redact(address)
+	}
+	return terminalText(parsed.Scheme + "://" + parsed.Host + redact(parsed.EscapedPath()))
 }
 
 // terminalText keeps text from a plugin on one line, without escape sequences.

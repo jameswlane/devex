@@ -347,6 +347,9 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 	}
 	if r.dryRun {
 		p.logger.Printf("[DRY RUN] Would install %s from: %s%s\n", r.id, r.url, r.envSuffix())
+		if r.verification.ChecksumURL != "" {
+			p.logger.Printf("[DRY RUN] Would check it against checksum file: %s\n", sdk.ShownURL(r.verification.ChecksumURL))
+		}
 		return sdk.Result{Item: r.id, Status: sdk.StatusPlanned}, nil
 	}
 	kind, action := "script", "executed"
