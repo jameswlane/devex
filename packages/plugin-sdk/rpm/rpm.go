@@ -1,11 +1,15 @@
-// Package rpm holds what the DNF and YUM plugins share.
+// Package rpm holds what the plugins for RPM-based systems share.
 package rpm
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var (
@@ -18,6 +22,11 @@ var (
 	// from. DNF 5 writes "From repository", older versions "From repo". An ID in
 	// angle brackets is "<unknown>", for a package that rpm installed.
 	installedFrom = regexp.MustCompile(`(?m)^From repo(?:sitory)?\s*:\s*([^\s<]\S*)`)
+
+	// onlyNoMatch matches the messages of "info" when it read every repository
+	// and the package is in none of them. DNF 5 says so after its progress.
+	onlyNoMatch = regexp.MustCompile(`^(?:Updating and loading repositories:\s+Repositories loaded\.\s+)?` +
+		`(?:Error: No matching Packages to list|No matches found\.)\s*$`)
 
 	// officialRepository matches the repository IDs of Fedora, CentOS, RHEL, its
 	// rebuilds, Oracle Linux and Amazon Linux. Packages of an OS image name the
@@ -57,4 +66,53 @@ func RepositoryIssues(name, info string) []string {
 		}
 	}
 	return nil
+}
+
+// RepositoryStatus runs "dnf info" or "yum info", given as command, and says
+// when the package came from a repository that isn't the distribution's.
+func RepositoryStatus(ctx context.Context, name, command string, args ...string) ([]string, error) {
+	info, stderr, err := sdk.RunQuery(ctx, command, append(args, "info", name)...)
+	if sdk.ExitStatus(err) == 1 && onlyNoMatch.MatchString(strings.TrimSpace(stderr)) {
+		return []string{fmt.Sprintf("Package %s is not installed and not in an enabled repository", name)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return RepositoryIssues(name, info), nil
+}
+
+// PackageInfo returns what RPM records about an installed package.
+func PackageInfo(ctx context.Context, name string) ([]string, error) {
+	info, _, err := sdk.RunQuery(ctx, "rpm", "-qi", name)
+	if err != nil {
+		return nil, err
+	}
+	return []string{info}, nil
+}
+
+// Dependents returns the installed packages that require name, according to
+// RPM. It is for when the package manager could not say, which cause explains.
+func Dependents(ctx context.Context, name string, cause error) ([]string, error) {
+	output, _, err := sdk.RunQuery(ctx, "rpm", "-q", "--whatrequires", name, "--qf", `%{NAME}\n`)
+	none := strings.Contains(output, "no package requires")
+	if err != nil && !none {
+		return nil, errors.Join(cause, err)
+	}
+	if none {
+		return nil, nil
+	}
+	return UniqueLines(output), nil
+}
+
+// UniqueLines returns each line of output once, without blank ones.
+func UniqueLines(output string) []string {
+	var lines []string
+	seen := make(map[string]bool)
+	for line := range strings.Lines(output) {
+		if line = strings.TrimSpace(line); line != "" && !seen[line] {
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }

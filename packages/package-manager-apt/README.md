@@ -105,7 +105,7 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. When an APT query fails, `security-updates` and `repository-status` report a `Failed to check ...` issue instead of reporting no updates. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. A query fails, with APT's own message, when one of its commands fails. If `repository-status` finds a problem with the source but can't check for updates, or the other way round, the failed result still holds what it found. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
 
 `repository-status` looks at the sources of the installed version. A package from a PPA or a vendor is reported even when Debian or Ubuntu also has a version of it.
 

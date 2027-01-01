@@ -125,4 +125,4 @@ Arch release. It has not been executed in environments without a Docker engine.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. The separate `autoremove` command runs system orphan cleanup only when requested.
+Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. `repository-status` asks with `pacman -Si` which repository has the installed package, and reports packages that are in none, such as AUR packages, or only in one that isn't Arch Linux's. A query fails, with Pacman's own message, when one of its commands fails, for example because the package databases were never downloaded. No updates and no orphans are answers, not failures. The separate `autoremove` command runs system orphan cleanup only when requested.

@@ -116,7 +116,7 @@ func (p *DnfPlugin) handleImportKey(ctx context.Context, cc *sdk.CommandContext,
 }
 
 func dnfMajorVersion(ctx context.Context) (string, error) {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "dnf", "--version")
+	output, _, err := sdk.RunQuery(ctx, "dnf", "--version")
 	if err != nil {
 		return "", fmt.Errorf("detect DNF version: %w", err)
 	}

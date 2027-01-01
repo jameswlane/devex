@@ -11,9 +11,14 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// exitNotFound is ZYPPER_EXIT_INF_CAP_NOT_FOUND, which search returns when
-// nothing matches.
-const exitNotFound = 104
+const (
+	// exitNotFound is ZYPPER_EXIT_INF_CAP_NOT_FOUND, which search and info
+	// return when nothing matches.
+	exitNotFound = 104
+	// exitReposSkipped is ZYPPER_EXIT_INF_REPOS_SKIPPED: zypper could not read a
+	// repository and answered from the others.
+	exitReposSkipped = 106
+)
 
 func (p *ZypperPlugin) isResolvableInstalled(ctx context.Context, privilege sdk.OperationPrivilege, kind, name string) (bool, error) {
 	var stderr bytes.Buffer

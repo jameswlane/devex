@@ -1,90 +1,93 @@
 package main
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
+	"regexp"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// officialRepository matches Arch Linux's own repositories.
+var officialRepository = regexp.MustCompile(`^(?:core|extra|community|multilib)(?:-testing|-staging)?$|^testing$`)
+
+// byName runs query for the requested package without its repository or version
+// relation.
+func byName(query func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
+	return func(ctx context.Context, pkg string) ([]string, error) {
+		return query(ctx, bareName(pkg))
+	}
+}
+
+// repositoryStatus says when the installed package is not in one of Arch
+// Linux's repositories. Pacman does not record where a package came from, so
+// this asks which repository has it now.
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
-	cmd := sdk.NewCommandContext(ctx, "pacman", "-Qi", packageName)
-	output, err := cmd.Output()
+	installed, _, err := sdk.RunQuery(ctx, "pacman", "-Qi", packageName)
 	if err != nil {
-		cmd = sdk.NewCommandContext(ctx, "yay", "-Qi", packageName)
-		_, err = cmd.Output()
-		if err == nil {
-			issues = append(issues, fmt.Sprintf("Package %s installed from AUR (user repository)", packageName))
-		} else {
-			issues = append(issues, fmt.Sprintf("Failed to check repository status for %s", packageName))
-		}
-		return issues, nil
+		return nil, err
 	}
+	// The request can be something that the installed package provides.
+	name := cmp.Or(infoField(installed, "Name"), packageName)
+	info, stderr, err := sdk.RunQuery(ctx, "pacman", "-Si", name)
+	// A missing package database gives the same message, after a warning.
+	if sdk.ExitStatus(err) == 1 && strings.TrimSpace(stderr) == fmt.Sprintf("error: package '%s' was not found", name) {
+		return []string{fmt.Sprintf("Package %s is not in a configured repository (AUR or manual install)", packageName)}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if repository := infoField(info, "Repository"); !officialRepository.MatchString(repository) {
+		return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, nil
+	}
+	return nil, nil
+}
 
-	outputStr := string(output)
-	if strings.Contains(outputStr, "Repository") {
-		if !strings.Contains(outputStr, "core") &&
-			!strings.Contains(outputStr, "extra") &&
-			!strings.Contains(outputStr, "community") &&
-			!strings.Contains(outputStr, "multilib") {
-			issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))
+// infoField returns a field of the first package in "pacman -Qi" or "-Si"
+// output.
+func infoField(info, field string) string {
+	for line := range strings.Lines(info) {
+		if label, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(label) == field {
+			return strings.TrimSpace(value)
 		}
 	}
-
-	return issues, nil
+	return ""
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
-	cmd := sdk.NewCommandContext(ctx, "pacman", "-Qu", packageName)
-	output, err := cmd.Output()
+	output, stderr, err := sdk.RunQuery(ctx, "pacman", "-Qu", packageName)
+	if sdk.ExitStatus(err) == 1 && strings.TrimSpace(stderr) == "" {
+		return nil, nil // no updates
+	}
 	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || strings.TrimSpace(string(exitErr.Stderr)) != "" {
-			issues = append(issues, fmt.Sprintf("Failed to check updates for %s", packageName))
-		}
-		return issues, nil
+		return nil, err
 	}
-	if strings.TrimSpace(string(output)) != "" {
-		issues = append(issues, fmt.Sprintf("Updates available for %s", packageName))
+	if strings.TrimSpace(output) != "" {
+		return []string{fmt.Sprintf("Updates available for %s", packageName)}, nil
 	}
-
-	return issues, nil
+	return nil, nil
 }
 
 func packageInfo(ctx context.Context, name string) ([]string, error) {
-	out, err := sdk.NewCommandContext(ctx, "pacman", "-Qi", name).Output()
-	return []string{string(out)}, err
+	info, _, err := sdk.RunQuery(ctx, "pacman", "-Qi", name)
+	if err != nil {
+		return nil, err
+	}
+	return []string{info}, nil
 }
 
 func getPacmanDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "pacman", "-Qi", packageName)
-	output, err := cmd.Output()
+	info, _, err := sdk.RunQuery(ctx, "pacman", "-Qi", packageName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get Pacman info: %w", err)
+		return nil, err
 	}
-
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		if strings.HasPrefix(line, "Required By") {
-			parts := strings.SplitN(line, ":", 2)
-			if len(parts) == 2 {
-				deps := strings.TrimSpace(parts[1])
-				if deps == "None" {
-					return []string{}, nil
-				}
-				return strings.Fields(deps), nil
-			}
-		}
+	names := infoField(info, "Required By")
+	if names == "None" {
+		return nil, nil
 	}
-
-	return []string{}, nil
+	return strings.Fields(names), nil
 }
 
 func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []PacmanItem, _ PacmanSettings) ([]sdk.Result, error) {
@@ -94,11 +97,12 @@ func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []Pacma
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusPlanned}}, nil
 	}
-	output, err := sdk.NewCommandContext(ctx, "pacman", "-Qtdq").Output()
-	if err != nil && sdk.ExitStatus(err) != 1 {
+	output, stderr, err := sdk.RunQuery(ctx, "pacman", "-Qtdq")
+	// Pacman exits 1 without a message when there are no orphans.
+	if err != nil && (sdk.ExitStatus(err) != 1 || strings.TrimSpace(stderr) != "") {
 		return nil, err
 	}
-	orphans := strings.Fields(string(output))
+	orphans := strings.Fields(output)
 	if len(orphans) == 0 {
 		return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusNotInstalled}}, nil
 	}

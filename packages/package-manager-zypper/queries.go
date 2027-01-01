@@ -1,15 +1,14 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 // handleRepositoryStatus reports problems with where one package or pattern
@@ -30,15 +29,8 @@ func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []
 	if err != nil {
 		return nil, err
 	}
-	issues := repositoryStatus(ctx, sel.kind, bareName(name))
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	data, err := json.Marshal(issues)
-	if err != nil {
-		return nil, err
-	}
-	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
+	issues, err := repositoryStatus(ctx, sel.kind, bareName(name))
+	return sdk.QueryResult(name, issues, err)
 }
 
 // byName runs query for the requested package without its version relation.
@@ -48,62 +40,63 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 	}
 }
 
-func repositoryStatus(ctx context.Context, kind, packageName string) []string {
-	issues := []string{}
-
+// repositoryStatus says when the package or pattern does not come from SUSE.
+// Zypper skips a repository that it can't read, and then still describes what
+// it found elsewhere, so a finding can come with an error.
+func repositoryStatus(ctx context.Context, kind, packageName string) ([]string, error) {
 	args := []string{"info"}
 	if kind == kindPattern { // zypper looks for packages unless told otherwise
 		args = append(args, "--type", kind)
 	}
-	cmd := sdk.NewCommandContext(ctx, "zypper", append(args, packageName)...)
-	output, err := cmd.Output()
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Zypper repository status for %s", packageName))
-		return issues
+	output, _, err := sdk.RunQuery(ctx, "zypper", append(args, packageName)...)
+	switch sdk.ExitStatus(err) {
+	case 0, exitReposSkipped:
+	case exitNotFound:
+		return []string{fmt.Sprintf("Package %s is not installed and not in an enabled repository", packageName)}, nil
+	default:
+		return nil, err
 	}
+	if officialSource(output, err != nil) {
+		return nil, err
+	}
+	return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, err
+}
 
-	outputStr := string(output)
-	if strings.Contains(outputStr, "Repository") {
-		if !strings.Contains(outputStr, "openSUSE") &&
-			!strings.Contains(outputStr, "repo-oss") &&
-			!strings.Contains(outputStr, "repo-non-oss") &&
-			!strings.Contains(outputStr, "repo-update") {
-			issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))
+// officialSource reads the vendor in "zypper info" output, or the repository
+// when it names no vendor. Output without either, and a package whose own
+// repository may be among the skipped ones, give no reason for a warning.
+func officialSource(info string, skipped bool) bool {
+	if vendor := strings.ToLower(infoField(info, "Vendor")); vendor != "" {
+		return strings.HasPrefix(vendor, "opensuse") || strings.HasPrefix(vendor, "suse")
+	}
+	repository := strings.ToLower(infoField(info, "Repository"))
+	return repository == "" || (skipped && repository == "@system") ||
+		slices.ContainsFunc([]string{"opensuse", "repo-oss", "repo-non-oss", "repo-update"}, func(name string) bool {
+			return strings.Contains(repository, name)
+		})
+}
+
+// infoField returns a field of "zypper info" output printed in English.
+func infoField(info, field string) string {
+	for line := range strings.Lines(info) {
+		if label, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(label) == field {
+			return strings.TrimSpace(value)
 		}
 	}
-
-	return issues
+	return ""
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
-	cmd := sdk.NewCommandContext(ctx, "zypper", "list-patches", "--category", "security")
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C") // the load error below is translated
-	var stderr bytes.Buffer
-	if cmd.Stderr == nil {
-		cmd.Stderr = &stderr
-	} else {
-		cmd.Stderr = io.MultiWriter(cmd.Stderr, &stderr)
+	output, stderr, err := sdk.RunQuery(ctx, "zypper", "list-patches", "--category", "security")
+	if err == nil && strings.Contains(stderr, "Problem loading data from") {
+		err = fmt.Errorf("zypper list-patches could not read every repository: %s", strings.Join(strings.Fields(stderr), " "))
 	}
-	output, err := cmd.Output()
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
-	}
-	affected, err := anyPatchFor(ctx, tableNames(string(output)), packageName)
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
-	}
+	affected, searchErr := anyPatchFor(ctx, tableNames(output), packageName)
+	err = cmp.Or(err, searchErr)
 	if affected {
-		issues = append(issues, fmt.Sprintf("Security patches available for %s", packageName))
-		return issues, nil
+		return []string{fmt.Sprintf("Security patches available for %s", packageName)}, err
 	}
-	if strings.Contains(stderr.String(), "Problem loading data from") {
-		issues = append(issues, fmt.Sprintf("Failed to check Zypper security updates for %s", packageName))
-	}
-	return issues, nil
+	return nil, err
 }
 
 // anyPatchFor reports whether one of the needed patches updates the package.
@@ -113,18 +106,13 @@ func anyPatchFor(ctx context.Context, needed []string, packageName string) (bool
 	if len(needed) == 0 {
 		return false, nil
 	}
-	cmd := sdk.NewCommandContext(ctx, "zypper", "--no-refresh", "search", "--type", "patch", "--match-exact", "--conflicts", packageName)
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
-	output, err := cmd.Output()
+	output, _, err := sdk.RunQuery(ctx, "zypper", "--no-refresh", "search", "--type", "patch", "--match-exact", "--conflicts", packageName)
 	if sdk.ExitStatus(err) == exitNotFound {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(tableNames(string(output)), func(patch string) bool {
+	return slices.ContainsFunc(tableNames(output), func(patch string) bool {
 		return slices.Contains(needed, patch)
-	}), nil
+	}), err
 }
 
 // tableNames returns the Name column of a zypper table printed in English.
@@ -145,21 +133,14 @@ func tableNames(output string) []string {
 	return names
 }
 
-func packageInfo(ctx context.Context, name string) ([]string, error) {
-	out, err := sdk.NewCommandContext(ctx, "rpm", "-qi", name).Output()
-	return []string{string(out)}, err
-}
-
 func getZypperDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "zypper", "search", "--installed-only", "--match-exact", "--requires", packageName)
-	output, err := cmd.Output()
+	output, _, err := sdk.RunQuery(ctx, "zypper", "search", "--installed-only", "--match-exact", "--requires", packageName)
 	if err != nil {
-		// Try rpm as fallback
-		return getRpmDependents(ctx, packageName)
+		return rpm.Dependents(ctx, packageName, err)
 	}
 
 	var dependents []string
-	lines := strings.Split(string(output), "\n")
+	lines := strings.Split(output, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "Loading") || strings.Contains(line, "---") {
@@ -178,28 +159,9 @@ func getZypperDependents(ctx context.Context, packageName string) ([]string, err
 	return dependents, nil
 }
 
-func getRpmDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName, "--qf", `%{NAME}\n`)
-	output, err := cmd.Output()
-	if err != nil {
-		if strings.Contains(string(output), "no package requires") {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("failed to get RPM dependents: %w", err)
-	}
-
-	var dependents []string
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.Contains(line, "no package requires") {
-			dependents = append(dependents, line)
-		}
-	}
-
-	return dependents, nil
-}
-
+// handleAutoremove removes what "zypper packages" calls unneeded: packages
+// that were installed for another one, which is gone. "zypper remove" can't
+// look for those itself.
 func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []ZypperItem, _ ZypperSettings) ([]sdk.Result, error) {
 	if len(items) > 0 {
 		return nil, fmt.Errorf("autoremove accepts no packages")
@@ -207,7 +169,15 @@ func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []Zyppe
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusPlanned}}, nil
 	}
-	args := []string{"remove", "--clean-deps", "-y"}
+	output, _, err := sdk.RunQuery(ctx, "zypper", "--no-refresh", "packages", "--unneeded")
+	if err != nil {
+		return nil, err
+	}
+	unneeded := tableNames(output)
+	if len(unneeded) == 0 {
+		return []sdk.Result{{Item: sdk.CommandAutoremove, Status: sdk.StatusNotInstalled}}, nil
+	}
+	args := append([]string{"remove", "--clean-deps", "-y", "--"}, unneeded...)
 	if err := sdk.ExecOperationWithContext(ctx, sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, "zypper", args...); err != nil {
 		return nil, err
 	}

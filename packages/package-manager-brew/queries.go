@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -27,15 +28,11 @@ func (p *BrewPlugin) handleRepositoryStatus(ctx context.Context, _ *sdk.CommandC
 	if err != nil {
 		return nil, err
 	}
-	issues := repositoryStatus(ctx, selector, name)
-	if err := ctx.Err(); err != nil {
+	if err := p.ensureBrew(); err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(issues)
-	if err != nil {
-		return nil, err
-	}
-	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
+	issues, err := p.repositoryStatus(ctx, selector, name)
+	return sdk.QueryResult(name, issues, err)
 }
 
 // brewInfo is the part of `brew info --json=v2` that names a package's tap.
@@ -49,16 +46,21 @@ type brewInfo struct {
 	} `json:"casks"`
 }
 
-func repositoryStatus(ctx context.Context, selector, packageName string) []string {
-	failed := []string{fmt.Sprintf("Failed to check Homebrew repository status for %s", packageName)}
+// unavailable matches Homebrew's answer for a package that no tap has.
+var unavailable = regexp.MustCompile(`(?m)^Error: (?:No available formula|No available formula or cask) with the name |: No Cask with this name exists\.`)
 
-	output, err := sdk.NewCommandContext(ctx, "brew", selectionArgs("info", selector, []string{"--json=v2", packageName})...).Output()
+func (p *BrewPlugin) repositoryStatus(ctx context.Context, selector, packageName string) ([]string, error) {
+	args := selectionArgs("info", selector, []string{"--json=v2", packageName})
+	output, stderr, err := sdk.RunQuery(ctx, p.brew, args...)
 	if err != nil {
-		return failed
+		if sdk.ExitStatus(err) == 1 && unavailable.MatchString(stderr) {
+			return []string{fmt.Sprintf("Package %s is not in an installed tap", packageName)}, nil
+		}
+		return nil, err
 	}
 	var info brewInfo
-	if err := json.Unmarshal(output, &info); err != nil {
-		return failed
+	if err := json.Unmarshal([]byte(output), &info); err != nil {
+		return nil, fmt.Errorf("brew info %s: %w", packageName, err)
 	}
 	var taps []string
 	for _, formula := range info.Formulae {
@@ -68,14 +70,14 @@ func repositoryStatus(ctx context.Context, selector, packageName string) []strin
 		taps = append(taps, cask.Tap)
 	}
 	if len(taps) == 0 {
-		return failed
+		return nil, fmt.Errorf("brew info %s: no formula or cask in the output", packageName)
 	}
 	for _, tap := range taps {
 		switch normalizeTapName(tap) {
 		case "", "homebrew/core", "homebrew/cask":
 		default:
-			return []string{fmt.Sprintf("Package %s installed from third-party tap", packageName)}
+			return []string{fmt.Sprintf("Package %s installed from third-party tap", packageName)}, nil
 		}
 	}
-	return []string{}
+	return nil, nil
 }

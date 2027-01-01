@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var version = "dev" // Set by goreleaser
@@ -122,7 +123,7 @@ func (p *ZypperPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
 	prov.Handle(sdk.CommandRepositoryStatus, handleRepositoryStatus)
 	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
-	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(rpm.PackageInfo))
 	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getZypperDependents))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -133,21 +132,40 @@ var _ = Describe("Operand and offline regressions", func() {
 		Expect(resp.Results).To(ConsistOf(HaveField("Item", "web"), HaveField("Item", "server")))
 	}, Entry("search", "search"), Entry("list", "list"))
 
-	DescribeTable("reports a failed upgradable query once", func(command, message string, args []string) {
+	// Every query must return the error of a command that fails, with what APT
+	// said about it (#1666).
+	DescribeTable("fails when its command does", func(command, tool, reason string) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache", "dpkg")
+		rec.Fallback(tool, sdktest.Response{ExitCode: 100, Stderr: "E: The list of sources\nis malformed\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(And(
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Error", reason+": exit status 100: E: The list of sources is malformed"),
+		)))
+	},
+		Entry("the source of a package", sdk.CommandRepositoryStatus, "apt-cache", "apt-cache policy git"),
+		Entry("its updates", sdk.CommandRepositoryStatus, "apt", "apt list --upgradable git"),
+		Entry("its security updates", sdk.CommandSecurityUpdates, "apt", "apt list --upgradable git"),
+		Entry("its details", sdk.CommandPackageInfo, "dpkg", "dpkg -l git"),
+		Entry("its dependents", sdk.CommandDependents, "apt-cache", "apt-cache rdepends --installed --no-recommends --no-suggests --no-breaks --no-conflicts --no-replaces --no-enhances git"),
+	)
+
+	DescribeTable("keeps what one check found when the other fails", func(failing, finding string) {
 		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
-		if args == nil {
-			rec.Fallback("apt", sdktest.Response{ExitCode: 100})
-		} else {
-			rec.Script("apt", args, sdktest.Response{ExitCode: 100})
-		}
-		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build()
-		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(strings.Count(string(resp.Results[0].Data), message+" for git")).To(Equal(1))
-	}, Entry("policy", sdk.CommandRepositoryStatus, "Failed to check available updates", []string{"list", "--upgradable", "git"}),
-		Entry("security", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable", "git"}),
-		Entry("both security queries", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string(nil)),
-		Entry("security fallback", sdk.CommandSecurityUpdates, "Failed to check APT security updates", []string{"list", "--upgradable"}))
+		rec.Script("apt-cache", []string{"policy", "git"}, sdktest.Response{Stdout: "git:\n *** 2.60 500\n        500 https://ppa.launchpadcontent.net/x\n"})
+		rec.Script("apt", []string{"list", "--upgradable", "git"}, sdktest.Response{Stdout: "git/stable 2.61 amd64 [upgradable from: 2.60]\n"})
+		args := map[string][]string{"apt-cache": {"policy", "git"}, "apt": {"list", "--upgradable", "git"}}[failing]
+		rec.Script(failing, args, sdktest.Response{ExitCode: 100, Stderr: "E: broken\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(MatchError(ContainSubstring("E: broken")))
+		Expect(resp.Results).To(HaveLen(1))
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+		Expect(resp.Results[0].Data).To(MatchJSON(finding))
+	},
+		Entry("a failed source check", "apt-cache", `["Package git has available updates"]`),
+		Entry("a failed update check", "apt", `["Package git installed from PPA (third-party repository)"]`),
+	)
 	It("reports whether the packages info shows are installed (#1551)", func() {
 		rec := sdktest.NewRecorder(GinkgoT(), "apt", "dpkg-query")
 		dpkg := func(name string) []string { return []string{"-W", "-f=${Status}\t${Version}\n", name} }
@@ -267,20 +285,11 @@ var _ = Describe("Operand and offline regressions", func() {
 })
 
 var _ = Describe("Available updates", func() {
-	// apt list --upgradable on Ubuntu 24.04, where bc 1.07.1-3ubuntu4 is current.
-	const upgradableList = `Listing...
-dpkg/noble-updates,noble-security 1.22.6ubuntu6.7 amd64 [upgradable from: 1.22.6ubuntu6.6]
-libc-bin/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]
-libc6/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]
-login/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 amd64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
-passwd/noble-updates,noble-security 1:4.13+dfsg1-4ubuntu3.4 amd64 [upgradable from: 1:4.13+dfsg1-4ubuntu3.2]
-`
 	const libc6 = "Listing...\nlibc6/noble-updates,noble-security 2.39-0ubuntu8.14 amd64 [upgradable from: 2.39-0ubuntu8.13]\n"
 
 	DescribeTable("matches the whole package name", func(command, request, name, listed, expected string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
 		recorder.Script("apt", []string{"list", "--upgradable", name}, sdktest.Response{Stdout: listed})
-		recorder.Script("apt", []string{"list", "--upgradable"}, sdktest.Response{Stdout: upgradableList})
 		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: request, Packages: []string{request}}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())

@@ -305,6 +305,14 @@ var _ = Describe("Flatpak installation", func() {
 		Expect(desc.Actions).To(HaveExactElements(HaveField("Scope", sdk.ScopeSystem)))
 	})
 
+	It("gives Flatpak's reason when it can't read the invoking user's app under sudo", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"info", exampleApp}, sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"})
+		elevateUnderSudo("alice")
+		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest(sdk.CommandRepositoryStatus).Build())
+		Expect(err).To(MatchError(ContainSubstring("error: not installed")))
+	})
+
 	It("lists the invoking user's apps under sudo, not root's", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		elevateUnderSudo("alice")
