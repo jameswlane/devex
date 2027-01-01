@@ -665,6 +665,12 @@ devex install --config /path/to/config.yaml --dry-run
   </Tab>
 </Tabs>
 
+### Trial container issues (`devex try`)
+
+- No usable container engine found: install or start local Docker or Podman, and clear remote settings such as a non-`unix://` `DOCKER_HOST`, `CONTAINER_HOST`, or `CONTAINER_CONNECTION`. Use `devex try --dry-run` if you only want to inspect the image and file list without an engine.
+- Permission denied accessing Docker or Podman: `devex try` never runs `sudo` on this computer to talk to the container engine, so fix your user's permissions for Docker or Podman (or use rootless Podman or Docker).
+- "Not tried" results (exit code `3`): steps that need systemd, Docker, Snap, Flatpak, a desktop session, credentials, or files outside DevEx's config folders cannot run inside the container, and unverified steps never count as a pass. Pass `--allow-file <path>` for a needed regular file, inspect `~/.local/state/devex/try/output.log` and `result.json`, and see [`devex try`](/docs/cli-reference/try) for the full list.
+
 ### Programming Language Issues
 
 **Node.js via mise:**

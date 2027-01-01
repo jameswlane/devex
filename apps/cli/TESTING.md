@@ -141,6 +141,16 @@ Label destructive lifecycle specs with `destructive` and `pm:<method>`, and skip
 
 Local runs write JUnit XML, logs, and captured CLI state under `artifacts/e2e/` in `apps/cli`. CI runs the full suite in all distribution/desktop matrix jobs with destructive specs enabled, uploads that directory even after failures, and includes each job's JUnit test, failure, error, skip, and pending counts in the job summary.
 
+## Trial container suite (`devex try`)
+
+`test/e2e-try` tests `internal/trybox` against every usable local Docker or Podman engine on this computer. It uses the `e2e` build tag so normal `task test` runs exclude it, and skips when no local engine is available:
+
+```bash
+go test -tags=e2e ./test/e2e-try/...
+```
+
+The suite verifies container isolation against planted fake keys, proxy passwords, and hostile Docker and Podman configs, checks passwordless `sudo` on `fedora:44` when that image is already pulled, checks `--keep` and `RemoveLeftovers` behavior, and sends `SIGKILL` and `SIGINT` across pull, prepare, copy, run, and close stages to confirm no labeled container is left behind. It also includes `test/e2e-try/testdata/trial.yaml` for end-to-end `devex try` checks on a host with a local container engine.
+
 ## Native macOS and Windows suite
 
 `test/e2e-native/native_test.go` applies one configuration (`test/e2e-native/testdata/native/config.yaml`) to a real macOS (Homebrew) or Windows (winget) account, running `devex install` and then `devex setup`. It checks that `--dry-run` makes no changes and matches the real run, installs `hexyl` and `pastel` in dependency order, verifies config files and backups, checks the startup line and `PATH` in a new interactive shell, checks `devex status`, confirms a repeat run changes nothing, and verifies `devex uninstall` restores the original files. On macOS, a pre-install hook runs as part of that pass; on Windows, a separate `Windows hooks` spec checks that a machine package with a user hook is refused and that a system hook shows up in the preview and runs, and another spec installs, upgrades and removes `which` with Chocolatey.

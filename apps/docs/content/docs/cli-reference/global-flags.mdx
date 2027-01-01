@@ -93,6 +93,9 @@ command itself is sure to fail. These details are worth knowing:
   So do the install and uninstall tools of `mcp serve`.
 - `plugin run` passes the dry run to the plugin. It can't replace a plugin that
   is too old for this DevEx, so it stops and names the update command.
+- [`devex try --dry-run`](/docs/cli-reference/try) prints the target image,
+  files to copy, and upfront skips without starting a container, writing files,
+  or needing Docker or Podman.
 
 Use `--non-interactive` for automation; see the [non-interactive reference](/docs/cli-reference/non-interactive).
 Background release notifications can also be disabled with `DEVEX_NO_UPDATE_CHECK=1`
@@ -363,7 +366,7 @@ devex completion <shell> [flags]
   <Step>
     **Argument Completion**
 
-    Commands with fixed arguments also complete them on `<TAB>`: `devex list` completes `available`, `categories`, and `installed`, and `devex completion` completes `bash`, `fish`, `powershell`, and `zsh`.
+    Commands with fixed arguments also complete them on `<TAB>`: `devex list` completes `available`, `categories`, and `installed`, `devex completion` completes `bash`, `fish`, `powershell`, and `zsh`, and `devex try` completes application names from the bundled catalog.
   </Step>
 </Steps>
 

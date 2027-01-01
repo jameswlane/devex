@@ -48,7 +48,7 @@ The setup command includes:
 | `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
 | `--windows-prerequisites` | | `strings` | | On Windows, fix these prerequisites without asking: `developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all` (config key `setup.windows.prerequisites`) |
 
-Global flags such as `--dry-run` and `--config` also apply (see [Global Flags](/docs/cli-reference/global-flags)).
+Global flags such as `--dry-run` and `--config` also apply (see [Global Flags](/docs/cli-reference/global-flags)). On Linux with local Docker or Podman, run [`devex try`](/docs/cli-reference/try) to test what automated setup would install on a fresh system before changing this computer.
 
 ## Interactive Setup Flow
 
@@ -621,6 +621,7 @@ Local SSH files and installed apps remain in place.
 ## Related Commands
 
 - [`devex install`](/docs/cli-reference/install) - Install configured or named applications
+- [`devex try`](/docs/cli-reference/try) - Try automated Linux setup in a throwaway container
 - [`devex config`](/docs/cli-reference/config) - Manage configuration files
 - [`devex status`](/docs/cli-reference/status-list#devex-status) - Check installation status
 - [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add individual applications later

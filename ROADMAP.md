@@ -231,7 +231,7 @@ A comprehensive configuration management system that empowers users to create, c
 ### Security & Safety
 - [ ] **Privilege Escalation Control** - Clear separation of operations requiring sudo vs user permissions ([#125](https://github.com/jameswlane/devex/issues/125))
 - [ ] **Download Verification** - Verify checksums/signatures for downloaded packages ([#145](https://github.com/jameswlane/devex/issues/145))
-- [ ] **Sandbox Mode** - Run installations in isolated environments first ([#181](https://github.com/jameswlane/devex/issues/181))
+- [x] **Sandbox Mode** - Try Linux configurations on a fresh system in a throwaway local Docker or Podman container with `devex try` ([#181](https://github.com/jameswlane/devex/issues/181))
 
 ### Performance & Reliability
 - [ ] **Parallel Installation** - Install independent packages concurrently ([#146](https://github.com/jameswlane/devex/issues/146))

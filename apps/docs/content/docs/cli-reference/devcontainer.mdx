@@ -36,7 +36,7 @@ The base image is `mcr.microsoft.com/devcontainers/base:ubuntu-24.04`; choose an
 
 ## Local versus container setup
 
-`devex install` and `devex setup` configure your machine. The dev container is a separate, disposable environment for one project: nothing from your machine is copied or mounted into it. No SSH keys, credentials, Git configuration or home directory files are added; use your editor's credential forwarding or add `mounts` yourself if a project needs them.
+`devex install` and `devex setup` configure your machine. The dev container is a separate, disposable environment for one project: nothing from your machine is copied or mounted into it. No SSH keys, credentials, Git configuration or home directory files are added; use your editor's credential forwarding or add `mounts` yourself if a project needs them. To test your Linux configuration on a fresh system inside a throwaway container instead of generating project files, see [`devex try`](/cli-reference/try).
 
 <Callout type="warn" title="Secrets">
 Do not bake secrets into the Dockerfile; the image layers keep them. Pass them at run time instead, for example with your editor's secret forwarding or `--env-file`.

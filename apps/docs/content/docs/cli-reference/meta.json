@@ -4,6 +4,7 @@
 		"index",
 		"setup",
 		"install",
+		"try",
 		"remote",
 		"non-interactive",
 		"config",
