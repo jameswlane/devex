@@ -196,12 +196,14 @@ func (m ViewerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		m.helpManager.SetWidth(msg.Width - 4) // Account for padding
+		// The topic box is 2 columns narrower and 6 rows shorter than the screen.
+		// Its border and padding take 4 more of each.
+		m.helpManager.SetWidth(msg.Width - 6)
 
 		// Update component sizes
 		m.topicList.SetSize(msg.Width-4, msg.Height-6)
-		m.viewport.SetWidth(msg.Width - 4)
-		m.viewport.SetHeight(msg.Height - 8)
+		m.viewport.SetWidth(msg.Width - 6)
+		m.viewport.SetHeight(msg.Height - 10)
 		m.searchInput.SetWidth(msg.Width - 7) // prompt, cursor, padding and border
 
 	case tea.BackgroundColorMsg:
