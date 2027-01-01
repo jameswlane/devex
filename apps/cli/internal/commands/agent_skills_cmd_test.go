@@ -23,8 +23,7 @@ import (
 )
 
 func runFixtureGitCmd(dir string, args ...string) string {
-	cmd := exec.CommandContext(context.Background(), "git", args...)
-	cmd.Dir = dir
+	cmd := exec.CommandContext(context.Background(), "git", testhelper.GitArgs(dir, args...)...)
 	cmd.Env = append(os.Environ(),
 		"GIT_AUTHOR_NAME=DevEx Test",
 		"GIT_AUTHOR_EMAIL=test@devex.sh",
