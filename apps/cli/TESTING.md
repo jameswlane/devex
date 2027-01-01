@@ -143,13 +143,24 @@ Local runs write JUnit XML, logs, and captured CLI state under `artifacts/e2e/` 
 
 ## Trial container suite (`devex try`)
 
-`test/e2e-try` tests `internal/trybox` against every usable local Docker or Podman engine on this computer. It uses the `e2e` build tag so normal `task test` runs exclude it, and skips when no local engine is available:
+`test/e2e-try` runs on real engines. It uses every local Docker and Podman engine that works, and skips when there is none. The `e2e` build tag keeps it out of `task test`.
 
 ```bash
-go test -tags=e2e ./test/e2e-try/...
+cd apps/cli
+go build -o /tmp/devex ./cmd
+DEVEX_E2E_BINARY=/tmp/devex go test -tags e2e -timeout 20m ./test/e2e-try
 ```
 
-The suite verifies container isolation against planted fake keys, proxy passwords, and hostile Docker and Podman configs, checks passwordless `sudo` on `fedora:44` when that image is already pulled, checks `--keep` and `RemoveLeftovers` behavior, and sends `SIGKILL` and `SIGINT` across pull, prepare, copy, run, and close stages to confirm no labeled container is left behind. It also includes `test/e2e-try/testdata/trial.yaml` for end-to-end `devex try` checks on a host with a local container engine.
+| Label | What it checks |
+| --- | --- |
+| `engine` | `internal/trybox` alone: isolation against planted keys, proxy passwords and hostile engine settings, `--keep`, leftovers, and a kill or cancel at every stage. |
+| `command` | The `devex` binary: no container stays after Ctrl+C, a stop signal, a closed terminal or `kill -9`. |
+| `command` and `system` | `testdata/trial.yaml`, with one step of every kind. Each step must end up as worked, failed or not tried, and a hook in the container looks for anything of the host. |
+| `command` and `vendor` | The real Tailscale script, which skips its service and still exits `0`, is never counted as worked. |
+
+The `command` specs skip without `DEVEX_E2E_BINARY`. Set `DEVEX_E2E_ENGINES="docker podman"` to fail instead of skip when one of them is missing.
+
+In CI, `.github/workflows/try-e2e.yml` (`Container trial`) runs the `system` spec once for every image in `internal/trybox/images.go`, with Docker and with Podman, and the other specs in one more job. `devex try` picks the image that matches the computer, so each job first replaces the runner's `/etc/os-release` with the one of the image. `test/e2e-native` checks the message and the exit code on macOS and Windows.
 
 ## Native macOS and Windows suite
 

@@ -338,7 +338,10 @@ func randomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// availableEngines lists the usable local engines. DEVEX_E2E_ENGINES names the
+// ones that must be there, so that CI fails instead of skipping.
 func availableEngines() []string {
+	GinkgoHelper()
 	var found []string
 	if path, err := exec.LookPath("docker"); err == nil {
 		out, verErr := exec.Command(path, "--version").CombinedOutput()
@@ -353,6 +356,9 @@ func availableEngines() []string {
 		if infoErr == nil && strings.TrimSpace(string(out)) == "false" {
 			found = append(found, "podman")
 		}
+	}
+	for _, name := range strings.Fields(os.Getenv("DEVEX_E2E_ENGINES")) {
+		Expect(found).To(ContainElement(name), "DEVEX_E2E_ENGINES names an engine that doesn't work here")
 	}
 	return found
 }

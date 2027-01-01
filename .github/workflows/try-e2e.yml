@@ -1,0 +1,95 @@
+name: Container trial
+on:
+  pull_request:
+    paths:
+      - 'apps/cli/**'
+      - 'packages/plugin-sdk/**'
+      - '.mise.toml'
+      - '.github/workflows/try-e2e.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'apps/cli/**'
+      - 'packages/plugin-sdk/**'
+      - '.mise.toml'
+      - '.github/workflows/try-e2e.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: try-e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    name: Build devex and the suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
+        with:
+          install_args: go
+          cache: true
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        working-directory: apps/cli
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p "$RUNNER_TEMP/try"
+          go build -trimpath -o "$RUNNER_TEMP/try/devex" ./cmd
+          go test -tags e2e -c -o "$RUNNER_TEMP/try/suite" ./test/e2e-try
+          cp -R test/e2e-try/testdata "$RUNNER_TEMP/try/"
+          # Artifacts don't keep file modes.
+          tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/try.tar.gz" try
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: try-suite
+          path: ${{ runner.temp }}/try.tar.gz
+          retention-days: 1
+  trial:
+    name: ${{ matrix.image || 'Isolation and cleanup' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          # Empty: the specs that don't depend on the system.
+          - ''
+          - ubuntu:24.04
+          - ubuntu:26.04
+          - debian:12
+          - debian:13
+          - fedora:44
+          - fedora:45
+          - quay.io/centos/centos:stream9
+          - quay.io/centos/centos:stream10
+          - opensuse/leap:16.0
+          - opensuse/leap:16.1
+          - opensuse/tumbleweed:latest
+          - archlinux:base
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: try-suite
+      # devex try picks the image that matches this computer, so the runner takes the
+      # identity of the system under test. Only the file that names it changes.
+      - name: Look like the system under test
+        if: matrix.image != ''
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run --rm "$IMAGE" cat /etc/os-release > os-release
+          sudo mount --bind os-release "$(readlink -f /etc/os-release)"
+          cat /etc/os-release
+      - name: Run devex try with Docker and with Podman
+        env:
+          LABELS: ${{ matrix.image == '' && '!system' || 'system' }}
+          DEVEX_E2E_ENGINES: docker podman
+        run: |
+          tar -xzf try.tar.gz
+          cd try
+          DEVEX_E2E_BINARY="$PWD/devex" ./suite -test.timeout=18m -test.v -ginkgo.label-filter="$LABELS" -ginkgo.fail-on-empty

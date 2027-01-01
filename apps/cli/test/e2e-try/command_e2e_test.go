@@ -77,7 +77,7 @@ var _ = Describe("The devex try command", Label("command"), func() {
 		}
 	})
 
-	It("tells what worked, failed and was not tried, and takes nothing of this computer along", func() {
+	It("tells what worked, failed and was not tried, and takes nothing of this computer along", Label("system"), func() {
 		for _, engine := range engines {
 			By("trying the configuration with " + engine)
 			cmd, home, out := tryCommand(engine, "--config", filepath.Join("testdata", "trial.yaml"))
