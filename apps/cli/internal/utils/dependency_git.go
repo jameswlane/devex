@@ -136,9 +136,9 @@ func upperFirst(text string) string {
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
-// runNative runs a platform tool and returns what it printed. The error keeps
+// RunNative runs a platform tool and returns what it printed. The error keeps
 // the exit status and everything the tool said.
-func runNative(ctx context.Context, name string, args ...string) (string, error) {
+func RunNative(ctx context.Context, name string, args ...string) (string, error) {
 	var output, all strings.Builder
 	cmd := sdk.NewCommandContext(ctx, name, args...)
 	cmd.Stdout = io.MultiWriter(&output, &all)

@@ -8,7 +8,7 @@ import (
 
 // RequiredDependenciesHintWith is DependenciesHint for everything goos requires.
 func RequiredDependenciesHintWith(goos string, lookPath func(string) (string, error)) string {
-	return dependenciesHint(goos, requiredDependencies(goos), lookPath)
+	return dependenciesHint(requiredDependencies(goos), lookPath)
 }
 
 // MacGitForTest is a MacGit that runs the fake xcode-select on PATH, treats the
