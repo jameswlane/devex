@@ -157,9 +157,12 @@ func LoadTierApplicationsFromSnapshot(dir string, files map[string][]byte) ([]ty
 
 // IsTierAppPath reports whether a slash-separated path relative to a tier root
 // can define applications (consolidated root file, applications/, or
-// environments/{programming-languages,shell}/).
+// environments/{programming-languages,shell}/), there or in a machine's folder.
 func IsTierAppPath(rel string) bool {
 	slash := filepath.ToSlash(rel)
+	if _, inMachine, ok := SplitMachinePath(slash); ok {
+		slash = inMachine
+	}
 	if !isYamlFile(slash) {
 		return false
 	}

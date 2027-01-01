@@ -24,7 +24,7 @@ CLI settings (such as `stack` and `channels`) live in `~/.config/devex/config.ya
 
 ### `devex config show`
 
-Display status, sizes, modification times, and validation status for your DevEx configuration files, and count and list backups created by `devex config backup create` by ID.
+Display status, sizes, modification times, and validation status for your DevEx configuration files, and count and list backups created by `devex config backup create` by ID. It also shows the machine name that DevEx looks for, and the tier that each application comes from.
 
 ```bash
 devex config show [flags]
@@ -183,8 +183,8 @@ devex config export [flags]
       --bundle              Create a bundled archive
       --compress            Compress the output (with bundle)
       --exclude strings     Config types to exclude
-  -f, --format string       Export format (yaml, json; use --bundle for an archive) (default "yaml")
-      --include strings     Config types to include (applications, environment, system, desktop)
+  -f, --format string       Export format (yaml, json, bundle, archive) (default "yaml")
+      --include strings     Config types to include (applications, environment, system, desktop, or machines for the folders of all machines)
       --no-tui              Disable TUI progress display
   -o, --output string       Output file (defaults to a dated file in the current directory)
 ```
@@ -202,6 +202,9 @@ devex config export --no-tui --bundle --compress --output devex-config.tar.gz
 
 # Export only specific config types
 devex config export --no-tui --include applications,environment
+
+# Leave out the folders for single machines
+devex config export --no-tui --exclude machines
 ```
 
 ### `devex config import`
@@ -337,9 +340,26 @@ Rollback removes files that a newer version recorded or that DevEx shipped uncha
 
 - `devex config effective` - Show allowlisted effective application settings and precedence (`--format json`)
 - `devex config environment` (alias `env`) - Manage environment-specific overrides (`init`, `list`, `status`)
-- `devex config inheritance` - Display how defaults, team, user, and environment tiers merge
+- `devex config inheritance` - Display how default, team, user, environment, and machine tiers merge, which tier each application comes from, and the machine name that DevEx looks for
 - `devex config team` - Manage shared team configurations (`init`, `status`, `sync`)
 - `devex config undo` - Inspect and roll back recent configuration operations (`last`, `list`, `operation`, `status`)
+
+### Settings for One Machine
+
+Put what belongs to one machine, such as a graphics driver, in `$DEVEX_CONFIG_DIR/config/machines/<hostname>/`. It can hold the same files as your user configuration, and loads last. The name is the host name up to the first dot, in any letter case. On macOS it is the local host name (`scutil --get LocalHostName`), which is the same on every network. Folders for other machines change nothing, but `devex config validate` checks them. Backups, exports, and imports include them all.
+
+```yaml
+# $DEVEX_CONFIG_DIR/config/machines/tower/applications/drivers/nvidia-driver.yaml
+name: nvidia-driver
+description: NVIDIA graphics driver
+category: drivers
+default: true
+install:
+  - provider: apt
+    platforms: [ubuntu]
+    apt:
+      packages: [nvidia-driver-580-open]
+```
 
 ## Configuration File Structure
 

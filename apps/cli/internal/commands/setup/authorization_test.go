@@ -152,6 +152,7 @@ esac
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(lastStdout).To(ContainSubstring("already installed, will skip"))
 		Expect(lastStdout).To(ContainSubstring("Total: 0 apps to install, 1 already installed"))
+		Expect(lastStdout).To(ContainSubstring("Applications by configuration tier:\n  catalog: git\nMachine name: "))
 		Expect(schemaCache).NotTo(BeAnExistingFile())
 	})
 	It("still requires sudo preflight when another elevated app is not installed", func() {

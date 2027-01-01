@@ -279,7 +279,7 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			Expect(s.Files).To(HaveKey(changeFileKey(home, m[1])), "the dry run keeps a file that isn't there")
 		} else if m := changeDroppedRe.FindStringSubmatch(line); m != nil {
 			Expect(s.Apps).To(HaveKey(m[1]), "the dry run says %s stays installed, devex status doesn't know it", m[1])
-		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
+		} else if !changeKeepFileRe.MatchString(line) && !changeNoteRe.MatchString(line) && !dryRunOriginRe.MatchString(line) && !dryRunScopeRe.MatchString(line) {
 			Fail(fmt.Sprintf("the dry run has a line that this test doesn't know: %q\n%s", line, dryRun))
 		}
 	}

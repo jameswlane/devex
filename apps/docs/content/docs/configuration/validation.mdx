@@ -13,9 +13,14 @@ devex config validate --strict --format json
 
 Loading, init, add, import and `config validate` use the same semantic validator.
 Validation reads the runtime precedence stream: defaults, environment defaults,
-team, team environment, user, and user environment. `DEVEX_ENV` selects the
-active environment. Later application definitions replace earlier ones by name.
+team, team environment, user, user environment, and the
+[folder for this machine](/configuration#settings-for-one-machine). `DEVEX_ENV`
+selects the active environment. Later application definitions replace earlier ones by name.
 Optional absent tiers are valid.
+
+`config validate` also checks the folders for other machines in `machines/`, each
+as on its own machine. A problem in one of them is an error here too, but doesn't
+stop other commands on this machine.
 
 ## Modes and severity
 

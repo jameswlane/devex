@@ -341,7 +341,15 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
 	if viper.GetBool("dry-run") {
-		return errors.Join(installpreview.Result(refused), model.ohMyZshRefusal())
+		names := make([]string, 0, len(plan))
+		for _, app := range planApps(plan) {
+			names = append(names, app.Name)
+		}
+		lines, err := config.OriginLines(settings, names)
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return errors.Join(err, installpreview.Result(refused), model.ohMyZshRefusal())
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())

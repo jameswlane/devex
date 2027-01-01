@@ -2,11 +2,13 @@ package commands
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -64,6 +66,26 @@ type ConfigSummary struct {
 	// Plugins is the `plugins:` section as configured, with every value a
 	// plugin marked x-devex-secret replaced.
 	Plugins map[string]any `yaml:"plugins,omitempty" json:"plugins,omitempty"`
+	// Machine says which folder in machines/ DevEx looks for.
+	Machine config.MachineReport `yaml:"machine" json:"machine"`
+	// ApplicationTiers lists the applications by the tier they come from, in
+	// loading order.
+	ApplicationTiers []ApplicationTier `yaml:"application_tiers" json:"application_tiers"`
+}
+
+// ApplicationTier holds the applications whose definition DevEx takes from one
+// tier.
+type ApplicationTier struct {
+	Tier         string            `yaml:"tier" json:"tier"`
+	Name         string            `yaml:"name" json:"name"`
+	Applications []TierApplication `yaml:"applications" json:"applications"`
+}
+
+// TierApplication is an application, with the tiers it overrides.
+type TierApplication struct {
+	Name      string   `yaml:"name" json:"name"`
+	Overrides []string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
+	described string
 }
 
 // NewConfigCmdWithPluginProvider creates the config command. The plugin system
@@ -136,7 +158,10 @@ func newConfigShowCmd(settings config.CrossPlatformSettings, getPluginBootstrap 
 		Long: `Display information about your DevEx configuration files.
 
 Shows file status, sizes, modification times, and validation status
-for all configuration files in your DevEx setup.`,
+for all configuration files in your DevEx setup, the configuration tier that
+each application comes from, and the machine name that DevEx looks for in
+$DEVEX_CONFIG_DIR/config/machines/. --detailed also names the applications of
+the default tier.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			summary, err := buildConfigSummary(settings)
 			if err != nil {
@@ -145,6 +170,7 @@ for all configuration files in your DevEx setup.`,
 			// Plugin settings are shown redacted: a value a plugin marked
 			// x-devex-secret never reaches the terminal.
 			summary.Plugins = redactedPluginSettings(cmd.Context(), settings, getPluginBootstrap)
+			summarizeTiers(settings, summary)
 			backups, err := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config).ListBackups("", 0)
 			if err != nil {
 				return fmt.Errorf("failed to list backups: %w", err)
@@ -384,6 +410,57 @@ func buildConfigSummary(settings config.CrossPlatformSettings) (*ConfigSummary, 
 	return summary, nil
 }
 
+// summarizeTiers adds the machine name and where the applications come from.
+func summarizeTiers(settings config.CrossPlatformSettings, summary *ConfigSummary) {
+	summary.Machine = settings.MachineReport()
+	if err := settings.Machine().Err; err != nil {
+		summary.ValidationErrors = append(summary.ValidationErrors, err.Error())
+	}
+	origins, err := config.LoadAppOrigins(settings)
+	if err != nil {
+		reported := slices.ContainsFunc(summary.ValidationErrors, func(problem string) bool {
+			file, _, _ := strings.Cut(problem, ": ")
+			return filepath.IsAbs(file) && strings.Contains(err.Error(), file)
+		})
+		if !reported {
+			summary.ValidationErrors = append(summary.ValidationErrors, err.Error())
+		}
+		return
+	}
+	summary.ApplicationTiers = applicationTiers(origins)
+}
+
+func applicationTiers(origins *config.AppOrigins) []ApplicationTier {
+	tiers := []ApplicationTier{}
+	byTier := origins.ByTier()
+	for _, key := range origins.Tiers() {
+		if len(byTier[key]) == 0 {
+			continue
+		}
+		tier := ApplicationTier{Tier: key, Name: origins.TierName(key)}
+		for _, app := range byTier[key] {
+			tier.Applications = append(tier.Applications, TierApplication{
+				Name: app, Overrides: origins.Of(app).Overrides, described: origins.Describe(app),
+			})
+		}
+		tiers = append(tiers, tier)
+	}
+	return tiers
+}
+
+// line names the applications of the tier, or only counts the many of the
+// default tier.
+func (t ApplicationTier) line(detailed bool) string {
+	if t.Tier == config.TierDefault && !detailed {
+		return fmt.Sprintf("%s: %d application(s)", t.Name, len(t.Applications))
+	}
+	names := make([]string, 0, len(t.Applications))
+	for _, app := range t.Applications {
+		names = append(names, app.described)
+	}
+	return fmt.Sprintf("%s: %s", t.Name, strings.Join(names, ", "))
+}
+
 func inspectConfigPath(path string, info *ConfigInfo) ([]string, error) {
 	stat, err := os.Stat(path)
 	if os.IsNotExist(err) {
@@ -498,6 +575,20 @@ func outputConfigTable(summary *ConfigSummary, detailed bool) error {
 		fmt.Printf("%s Plugin Settings:\n", cyan("🔌"))
 		for _, plugin := range slices.Sorted(maps.Keys(summary.Plugins)) {
 			fmt.Printf("  %s: %v\n", plugin, summary.Plugins[plugin])
+		}
+		fmt.Println()
+	}
+
+	fmt.Printf("%s Machine:\n", cyan("💻"))
+	for _, line := range summary.Machine.Lines() {
+		fmt.Printf("  %s\n", line)
+	}
+	fmt.Println()
+
+	if len(summary.ApplicationTiers) > 0 {
+		fmt.Printf("%s Applications by Tier:\n", cyan("📦"))
+		for _, tier := range summary.ApplicationTiers {
+			fmt.Printf("  %s\n", tier.line(detailed))
 		}
 		fmt.Println()
 	}
@@ -1112,7 +1203,14 @@ This shows the environment-aware configuration inheritance system where:
 - Team environment configs from $DEVEX_CONFIG_DIR/team/environments/{env}/
 - User configs are applied from $DEVEX_CONFIG_DIR/config/
 - User environment configs from $DEVEX_CONFIG_DIR/config/environments/{env}/
-- Each tier overrides the previous with environment-specific configs having higher priority`,
+- Machine configs from $DEVEX_CONFIG_DIR/config/machines/{host name}/
+- Each tier overrides the previous one
+
+The machine tier is the folder with the name of this machine: its host name up
+to the first dot, in any letter case. On macOS that is the local host name
+('scutil --get LocalHostName'), which is the same on every network. The output
+shows the name that DevEx looks for, the folders for other machines, which it
+doesn't use, and the tier that each application comes from.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return showConfigInheritance(settings)
 		},
@@ -1154,32 +1252,67 @@ func showConfigInheritance(settings config.CrossPlatformSettings) error {
 	fmt.Printf("   📂 %s\n", userDir)
 	showConfigTier(userDir, "👤", true)
 
-	fmt.Printf("\n6. User Environment Configs (%s - highest priority):\n", currentEnv)
+	fmt.Printf("\n6. User Environment Configs (%s):\n", currentEnv)
 	fmt.Printf("   📂 %s\n", envDirs["user"])
 	showConfigTier(envDirs["user"], "👤🌍", true)
+
+	machine := settings.MachineReport()
+	fmt.Printf("\n7. Machine Configs (%s - highest priority):\n", cmp.Or(machine.Name, "unknown name"))
+	for _, line := range machine.Lines() {
+		fmt.Printf("   💻 %s\n", line)
+	}
+	if machine.Used {
+		showConfigTier(machine.Folder, "💻", true)
+	}
+
+	fmt.Printf("\n📦 Applications by Tier:\n")
+	if origins, err := config.LoadAppOrigins(settings); err != nil {
+		fmt.Printf("   ⚠️  %v\n", err)
+	} else {
+		for _, tier := range applicationTiers(origins) {
+			fmt.Printf("   %s\n", tier.line(false))
+		}
+		for _, line := range origins.TurnedOffLines() {
+			fmt.Printf("   %s\n", line)
+		}
+	}
 
 	fmt.Printf("\n💡 Tips:\n")
 	fmt.Printf("• Set DEVEX_ENV, ENVIRONMENT, or NODE_ENV to change environment (current: %s)\n", currentEnv)
 	fmt.Printf("• Create environment-specific configs in environments/{env}/ subdirectories\n")
 	fmt.Printf("• Environment configs override base configs in the same tier\n")
+	fmt.Printf("• Put what belongs to one machine in machines/{host name}/ of your user configs\n")
 	fmt.Printf("• Set DEVEX_TEAM_CONFIG_DIR to use a shared team configuration location\n")
 	fmt.Printf("• Use 'devex config diff' to compare your user configs with a backup\n")
 
 	return nil
 }
 
-// showConfigTier displays configuration files for a specific tier
+// showConfigTier displays the configuration files that a tier loads. The default
+// tier, without showEmpty, has hundreds: its folders are only counted.
 func showConfigTier(dir, icon string, showEmpty bool) {
-	if entries, err := os.ReadDir(dir); err == nil {
-		hasConfigs := false
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yaml") {
-				hasConfigs = true
-				info, _ := entry.Info()
-				fmt.Printf("   %s %s (%s)\n", icon, entry.Name(), formatSize(info.Size()))
-			}
+	if _, err := os.Stat(dir); err == nil {
+		files, err := config.TierFiles(dir)
+		if err != nil {
+			fmt.Printf("   ⚠️  %v\n", err)
+			return
 		}
-		if !hasConfigs && showEmpty {
+		inFolder := map[string]int{}
+		for _, file := range files {
+			if folder, _, nested := strings.Cut(file, "/"); nested && !showEmpty {
+				inFolder[folder]++
+				continue
+			}
+			size := "unreadable"
+			if info, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				size = formatSize(info.Size())
+			}
+			fmt.Printf("   %s %s (%s)\n", icon, file, size)
+		}
+		for _, folder := range slices.Sorted(maps.Keys(inFolder)) {
+			fmt.Printf("   %s %s/ (%d files)\n", icon, folder, inFolder[folder])
+		}
+		if len(files) == 0 && showEmpty {
 			fmt.Printf("   📭 No configs found\n")
 		}
 	} else {
@@ -1694,24 +1827,19 @@ func listEnvironmentConfigs(settings config.CrossPlatformSettings) error {
 		envPath := filepath.Join(tier.path, "environments")
 		if entries, err := os.ReadDir(envPath); err == nil {
 			for _, entry := range entries {
-				if entry.IsDir() {
+				// DevEx keeps languages, shells and fonts here too.
+				if entry.IsDir() && !config.IsReservedProfile(entry.Name()) {
 					envName := entry.Name()
 					if envMap[envName] == nil {
 						envMap[envName] = make(map[string]bool)
 					}
 
 					// Check if this environment has any config files
-					envDir := filepath.Join(envPath, envName)
-					if envEntries, err := os.ReadDir(envDir); err == nil {
-						hasConfigs := false
-						for _, envEntry := range envEntries {
-							if !envEntry.IsDir() && strings.HasSuffix(envEntry.Name(), ".yaml") {
-								hasConfigs = true
-								break
-							}
-						}
-						envMap[envName][tier.name] = hasConfigs
+					files, err := config.TierFiles(filepath.Join(envPath, envName))
+					if err != nil {
+						return err
 					}
+					envMap[envName][tier.name] = len(files) > 0
 				}
 			}
 		}
@@ -1730,7 +1858,7 @@ func listEnvironmentConfigs(settings config.CrossPlatformSettings) error {
 	fmt.Printf("%-12s %-8s %-8s %-8s %s\n", "ENVIRONMENT", "DEFAULT", "TEAM", "USER", "STATUS")
 	fmt.Println(strings.Repeat("─", 50))
 
-	for env := range envMap {
+	for _, env := range slices.Sorted(maps.Keys(envMap)) {
 		status := ""
 		if env == currentEnv {
 			status = green("(current)")
@@ -1795,7 +1923,13 @@ Examples:
   devex config export --bundle --compress --output devex-config.tar.gz
 
   # Export only specific configs
-  devex config export --include applications,environment`,
+  devex config export --include applications,environment
+
+  # Export without the folders for single machines
+  devex config export --exclude machines
+
+The folders in machines/ are part of the user tier, and keep their names: after
+an import, each one still counts only on its own machine.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return exportConfiguration(cmd.Context(), settings, format, output, include, exclude, bundle, compress)
 		},
@@ -1803,7 +1937,7 @@ Examples:
 
 	cmd.Flags().StringVarP(&format, "format", "f", "yaml", "Export format (yaml, json, bundle, archive)")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Output file/directory (defaults to current directory)")
-	cmd.Flags().StringSliceVar(&include, "include", []string{}, "Config types to include (applications, environment, system, desktop)")
+	cmd.Flags().StringSliceVar(&include, "include", []string{}, "Config types to include (applications, environment, system, desktop, or machines for the folders of all machines)")
 	cmd.Flags().StringSliceVar(&exclude, "exclude", []string{}, "Config types to exclude")
 	cmd.Flags().BoolVar(&bundle, "bundle", false, "Create a bundled archive")
 	cmd.Flags().BoolVar(&compress, "compress", false, "Compress the output (with bundle)")
@@ -1925,7 +2059,12 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 	for _, tier := range tiers {
 		tierConfigs := make(map[string]interface{})
 
-		configFiles, err := config.ConfigurationFiles(tier.path)
+		listFiles := config.ConfigurationFiles
+		if tier.key == config.TierUser && !slices.Contains(exclude, config.MachinesDirectory) {
+			// With the folder of every machine, each under its own name.
+			listFiles = config.UserConfigurationFiles
+		}
+		configFiles, err := listFiles(tier.path)
 		if err != nil {
 			return err
 		}
@@ -1933,17 +2072,18 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 			if !includeConfiguration(configFile, include, exclude) {
 				continue
 			}
-			configPath := filepath.Join(tier.path, configFile)
-			if data, err := os.ReadFile(configPath); err == nil {
-				var configData interface{}
-				if err := yaml.Unmarshal(data, &configData); err == nil {
-					configType := strings.TrimSuffix(filepath.ToSlash(configFile), filepath.Ext(configFile))
-					tierConfigs[configType] = configData
-					fmt.Printf("  ✓ Collected %s/%s\n", tier.name, configFile)
-				} else {
-					fmt.Printf("  ⚠ Warning: Failed to parse %s/%s: %v\n", tier.name, configFile, err)
-				}
+			data, err := fs.ReadFile(os.DirFS(tier.path), filepath.ToSlash(configFile))
+			if err != nil {
+				return fmt.Errorf("export %s configuration: %w", tier.key, err)
 			}
+			var configData interface{}
+			if err := yaml.Unmarshal(data, &configData); err != nil {
+				fmt.Printf("  ⚠ Warning: Failed to parse %s/%s: %v\n", tier.name, configFile, err)
+				continue
+			}
+			configType := strings.TrimSuffix(filepath.ToSlash(configFile), filepath.Ext(configFile))
+			tierConfigs[configType] = configData
+			fmt.Printf("  ✓ Collected %s/%s\n", tier.name, configFile)
 		}
 
 		if len(tierConfigs) > 0 {
@@ -1954,7 +2094,8 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 	exportData["configurations"] = configurations
 
 	// Handle output format and location
-	if bundle {
+	if bundle || format == "bundle" || format == "archive" {
+		compress = compress || format == "archive"
 		return exportAsBundle(ctx, exportData, output, compress)
 	}
 
@@ -2168,7 +2309,7 @@ func importFromBundle(ctx context.Context, bundlePath string) (map[string]interf
 		}
 
 		tierConfigs := make(map[string]interface{})
-		configFiles, err := config.ConfigurationFiles(tierDir)
+		configFiles, err := config.UserConfigurationFiles(tierDir)
 		if err != nil {
 			return nil, err
 		}
@@ -2247,9 +2388,22 @@ func validateImportData(data map[string]interface{}) error {
 		"default_env": true, "team_env": true, "user_env": true,
 	}
 
-	for tier := range configurations {
+	for tier, value := range configurations {
 		if !validTiers[tier] {
 			return fmt.Errorf("invalid tier: %s", tier)
+		}
+		entries, _ := value.(map[string]interface{})
+		machines := map[string]string{}
+		for _, key := range importKeys(entries) {
+			if folder, _, ok := config.SplitMachinePath(key); ok {
+				if first, seen := machines[strings.ToLower(folder)]; seen && first != folder {
+					return fmt.Errorf("%s and %s are folders for the same machine: keep one", first, folder)
+				}
+				machines[strings.ToLower(folder)] = folder
+			}
+			if tier != config.TierUser && (key == config.MachinesDirectory || strings.HasPrefix(key, config.MachinesDirectory+"/")) {
+				return fmt.Errorf("%s: only the user tier has a folder for a machine, not %s", key, tier)
+			}
 		}
 	}
 

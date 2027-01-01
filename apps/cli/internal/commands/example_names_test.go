@@ -38,6 +38,7 @@ var (
 		"cli-reference/non-interactive.mdx": {"jq"},                       // defined in the page's devex.yaml
 		"guides/automation.mdx":             {"non-existent-application"}, // tests the error
 		"guides/plugin-authoring.mdx":       {"sample-widget"},            // defined in the page's config
+		"guides/customization.mdx":          {"nvidia-driver"},            // defined in the page's example
 		"guides/troubleshooting.mdx":        {"problematic-app", "app"},   // placeholders
 	}
 )
