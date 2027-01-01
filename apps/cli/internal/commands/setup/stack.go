@@ -124,17 +124,27 @@ func (m *SetupModel) saveChoices(plan []planItem) error {
 		stack = &m.selections.stack
 	}
 	dependencies := m.dependencyChoices(plan)
-	path, _ := channels.ChoicesPath(m.settings.HomeDir)
+	path, label := m.choicesPath()
 	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies); err != nil {
 		return fmt.Errorf("save choices to %s: %w", path, err)
 	}
 	if stack != nil {
-		m.installation.addChange("Stack saved to " + path)
+		m.installation.addChange("Stack saved to " + label)
 	}
 	if len(dependencies) > 0 {
-		m.installation.addChange("Dependency channels saved to " + path)
+		m.installation.addChange("Dependency channels saved to " + label)
 	}
 	return nil
+}
+
+// choicesPath returns the file that choices are saved in and how to name it: a
+// config file in another format stays as it is, so runs with it miss them.
+func (m *SetupModel) choicesPath() (path, label string) {
+	path, readNext := channels.ChoicesPath(m.settings.HomeDir)
+	if readNext {
+		return path, path
+	}
+	return path, fmt.Sprintf("%s (runs with %s don't read it)", path, viper.ConfigFileUsed())
 }
 
 // stackChoiceLabel describes a selector on the Stack step.

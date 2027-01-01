@@ -133,18 +133,20 @@ func setChannels(root *yaml.Node, path string, apps []types.CrossPlatformApp) er
 		channel := app.SelectedChannel()
 		// Match the command that lookupAppChannel sees before resolution.
 		app.SelectedOptionID = ""
-		setChannel(entries, app.Name, appChannelKeys(app), channel)
+		setChannel(root, entries, app, channel)
 	}
 	return nil
 }
 
 // setChannel updates every spelling of the app that lookupAppChannel accepts,
-// so none of them overrides the choice, and adds name when there is none.
-func setChannel(entries *yaml.Node, name string, spellings []string, channel string) {
+// so none of them overrides the choice, and adds its name when there is none.
+func setChannel(root, entries *yaml.Node, app types.CrossPlatformApp, channel string) {
+	spellings := appChannelKeys(app)
 	found := false
 	for i := 0; i+1 < len(entries.Content); i += 2 {
 		if slices.Contains(spellings, normalizeAppKey(entries.Content[i].Value)) {
 			value := entries.Content[i+1]
+			expandAliases(root, value)
 			value.Kind, value.Tag, value.Value = yaml.ScalarNode, "!!str", channel
 			value.Content, value.Alias = nil, nil
 			found = true
@@ -152,8 +154,28 @@ func setChannel(entries *yaml.Node, name string, spellings []string, channel str
 	}
 	if !found {
 		entries.Content = append(entries.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name},
+			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: app.Name},
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: channel})
+	}
+}
+
+// expandAliases gives every alias of target its own copy, so that changing
+// target changes nothing else in the file.
+func expandAliases(node, target *yaml.Node) {
+	if target.Anchor == "" {
+		return
+	}
+	replaceAliases(node, target)
+	target.Anchor = ""
+}
+
+func replaceAliases(node, target *yaml.Node) {
+	for i, child := range node.Content {
+		if child.Kind == yaml.AliasNode && child.Alias == target {
+			node.Content[i] = copyNode(target)
+			continue
+		}
+		replaceAliases(child, target)
 	}
 }
 
@@ -167,6 +189,7 @@ func configSection(root *yaml.Node, name string) *yaml.Node {
 			if value := root.Content[i+1]; value.Kind == yaml.AliasNode {
 				root.Content[i+1] = copyNode(value.Alias)
 			}
+			expandAliases(root, root.Content[i+1])
 			return root.Content[i+1]
 		}
 	}

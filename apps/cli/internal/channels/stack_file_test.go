@@ -76,6 +76,13 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 		Entry("alias", "base: {channels: &ch {other: apt, Text Search: apt}}\nchannels: *ch\n"),
 		Entry("merge key", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: *b\n"),
 		Entry("list of merged mappings", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: [{verbose: true}, *b]\n"))
+	DescribeTable("changes nothing that shares an anchor with the entry", func(data, want string) {
+		Expect(os.WriteFile(path, []byte(data), 0o600)).To(Succeed())
+		Expect(save()).To(Succeed())
+		Expect(read()).To(MatchYAML(want))
+	},
+		Entry("its value", "channels: {Text Search: &c apt, other: *c}\n", "channels: {Text Search: snap, other: apt}"),
+		Entry("all channels", "channels: &all {Text Search: apt}\ncopy: *all\n", "channels: {Text Search: snap}\ncopy: {Text Search: apt}"))
 	DescribeTable("saves in the config file in use only when DevEx can write it", func(file string, used bool) {
 		DeferCleanup(viper.Reset)
 		if file != "" {

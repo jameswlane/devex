@@ -203,6 +203,15 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		Expect(savedAtStart).To(MatchYAML("stack: {default: [apt]}\nchannels: {search-tool: snap}"))
 		Expect(channels.UserConfigPath(home)).NotTo(BeAnExistingFile())
 	})
+	It("says when runs with the config file in use won't read the choice", func() {
+		viper.SetConfigFile(filepath.Join(home, "project.json"))
+		key(tea.KeyDown)
+		key('c')
+		Expect(strings.Join(strings.Fields(stripTestANSI(model.renderInstallPlan())), " ")).To(ContainSubstring("don't read it"))
+		model.installSelectedApps()
+		Expect(channels.UserConfigPath(home)).To(BeAnExistingFile())
+		Expect(filepath.Join(home, "project.json")).NotTo(BeAnExistingFile())
+	})
 	DescribeTable("leaves the file alone when leaving confirmation", func(msg tea.KeyPressMsg) {
 		key('d')
 		key('c')

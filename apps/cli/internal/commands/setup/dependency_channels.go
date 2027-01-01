@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/viper"
 
-	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -114,8 +113,8 @@ func (m *SetupModel) renderDependencyChoices(b *strings.Builder, plan []planItem
 	if viper.GetBool("dry-run") {
 		return
 	}
-	path, _ := channels.ChoicesPath(m.settings.HomeDir)
+	_, label := m.choicesPath()
 	for _, app := range m.dependencyChoices(plan) {
-		fmt.Fprintf(b, "  • Save %s = %s to %s\n", displayText(app.Name), displayText(app.SelectedChannel()), displayText(path))
+		fmt.Fprintf(b, "  • Save %s = %s to %s\n", displayText(app.Name), displayText(app.SelectedChannel()), displayText(label))
 	}
 }
