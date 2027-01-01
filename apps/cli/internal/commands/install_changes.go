@@ -116,7 +116,8 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			showCheck(line)
 		}
 	}
-	for _, action := range description.Actions {
+	actions, refusal := moduleRefusal(description, redact)
+	for _, action := range actions {
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem
 		if d.listed[action] {
 			continue
@@ -129,11 +130,32 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 		action.Detail = redact(action.Detail)
 		changes.actions = append(changes.actions, action)
-		if line := sideChangeLine(req.Command, action, installsForUser); line != "" {
+		if line := sideChangeLine(description.Command, action, installsForUser); line != "" {
 			changes.sideLines = append(changes.sideLines, line)
 		}
 	}
-	return changes, nil
+	return changes, refusal
+}
+
+// moduleRefusal returns the changes a description makes, and the error of the
+// PowerShell modules among them that would fail. The others still change.
+func moduleRefusal(description sdk.Description, redact func(string) string) ([]sdk.PlannedAction, error) {
+	if description.Command != powerShellModulesCommand {
+		return description.Actions, nil
+	}
+	var actions []sdk.PlannedAction
+	var reasons []string
+	for _, action := range description.Actions {
+		if reason, ok := strings.CutPrefix(action.Detail, "fail: "); ok {
+			reasons = append(reasons, terminalText(redact(reason)))
+		} else {
+			actions = append(actions, action)
+		}
+	}
+	if len(reasons) == 0 {
+		return actions, nil
+	}
+	return actions, &installpreview.RefusedError{Reason: strings.Join(reasons, "; ")}
 }
 
 // refusedReason returns why an app's plugin refuses to install it, or "" when
