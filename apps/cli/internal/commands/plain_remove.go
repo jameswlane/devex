@@ -7,7 +7,6 @@ import (
 	"slices"
 
 	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -82,7 +81,7 @@ func checkInlineRemoval(ctx context.Context, app types.CrossPlatformApp, setting
 // inlineDefinitions returns the apps that the config file defines inline. Its
 // entries that only name an app aren't definitions.
 func inlineDefinitions() ([]types.CrossPlatformApp, error) {
-	data, err := yaml.Marshal(viper.Get("applications"))
+	data, err := yaml.Marshal(config.ApplicationsList())
 	if err != nil {
 		return nil, fmt.Errorf("invalid applications: %w", err)
 	}

@@ -208,6 +208,21 @@ var _ = Describe("ValidateConfig", func() {
 			Expect(result.Diagnostics).To(BeEmpty())
 		})
 
+		It("keeps the names of aliases as written, and the positions in the file (#849)", func() {
+			const aliases = "applications:\n  - name: my-tool\n    description: d\n    install: [{provider: script, platforms: [linux], script: {options: {command: 'true'}}}]\n    hooks:\n      post_install:\n        - alias: {ll: ls -l, LL: ls -la, gS: git status}\n"
+			load(aliases)
+			result, err := agentapi.ValidateConfig(context.Background(), settings, true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Diagnostics).To(BeEmpty())
+			apps, _, _, err := agentapi.ConfiguredApplications(context.Background(), settings)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(apps[0].Hooks.PostInstall[0].Alias).To(Equal(map[string]string{"ll": "ls -l", "LL": "ls -la", "gS": "git status"}))
+
+			load(aliases + "        - nonsense: true\n")
+			_, _, _, err = agentapi.ConfiguredApplications(context.Background(), settings)
+			Expect(err).To(MatchError(ContainSubstring("line 8")))
+		})
+
 		Describe("error positions for malformed inline applications (#1539)", func() {
 			const issueFixture = "# one\n# two\n# three\nstack: {}\n\napplications:\n  - git\n  - name: my-tool\n    install:\n      - provider: apt\n        nonsense: true\n        apt:\n          packages: [my-tool]\n"
 

@@ -25,6 +25,9 @@ applications:
       post_install:
         - shell_init:
             bash: export DEVEX_CHANGE_STAY=v2
+          alias:
+            change-Dir: cd ..
+            change-say: echo 'it is' "stay v2"
           path:
             - ~/.local/share/change/stay-v2
     config_files:

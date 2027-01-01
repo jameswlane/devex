@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -77,18 +79,20 @@ func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []typ
 	return result
 }
 
+const aliasAction = "alias"
+
 // HookStep is one thing an install hook does, with sensitive values redacted.
 type HookStep struct {
 	// Stage is pre_install or post_install.
 	Stage string `json:"stage"`
-	// Action is shell, shell_init, path, copy or sleep.
+	// Action is shell, shell_init, alias, path, copy or sleep.
 	Action string `json:"action"`
 	Scope  string `json:"scope"`
 	// Elevate is whether the command needs sudo.
 	Elevate bool `json:"elevate,omitempty"`
 	// Command is the script of a shell action.
 	Command string `json:"command,omitempty"`
-	// Line is the shell_init line or PATH directory that goes into File.
+	// Line is the shell_init or alias line or PATH directory that goes into File.
 	Line string `json:"line,omitempty"`
 	File string `json:"file,omitempty"`
 	// Unchanged means the shell already has Line, so File keeps its content.
@@ -210,22 +214,29 @@ func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.Ins
 }
 
 func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallCommand) []HookStep {
-	if len(hook.ShellInit) == 0 && len(hook.Path) == 0 {
+	if !hook.HasShellActions() {
 		return nil
 	}
-	preview, err := shellrc.PreviewActions(ctx, hook.ShellInit, hook.Path)
+	preview, err := shellrc.PreviewHook(ctx, hook)
 	if err != nil {
-		action := "shell_init"
-		if len(hook.ShellInit) == 0 {
-			action = "path"
+		step := HookStep{Action: "shell_init", Line: strings.Join(hook.Path, ", "), Error: err.Error()}
+		switch {
+		case len(hook.ShellInit) > 0:
+		case len(hook.Alias) > 0:
+			step.Action, step.Line = aliasAction, strings.Join(slices.Sorted(maps.Keys(hook.Alias)), ", ")
+		default:
+			step.Action = "path"
 		}
-		return []HookStep{{Action: action, Line: strings.Join(hook.Path, ", "), Error: err.Error()}}
+		return []HookStep{step}
 	}
 	steps := make([]HookStep, 0, len(preview.Actions))
 	for _, action := range preview.Actions {
 		step := HookStep{Action: "shell_init", Line: action.Entry, File: preview.File, Unchanged: action.Present}
 		if action.Dir != "" {
 			step.Action, step.Line = "path", action.Dir
+		}
+		if action.Alias != "" {
+			step.Action = aliasAction
 		}
 		// An earlier hook of this run may add the same line.
 		if key := lineKey(preview.File, action.Entry); !action.Present || p.removed[key] {

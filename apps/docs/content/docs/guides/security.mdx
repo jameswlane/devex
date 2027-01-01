@@ -525,7 +525,7 @@ offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything
 not denied. Additional rules can limit hooks to user privileges, set a minimum
 command-security level, disable user security overrides, and deny shell
-commands, including `shell_init` lines, with regular expressions. User
+commands, including `shell_init` lines and `alias` values, with regular expressions. User
 configuration may be stricter, but DevEx warns and clamps it when it would
 weaken the policy.
 
@@ -575,7 +575,7 @@ selections, `devex setup --dry-run` checks only applications that are not
 already installed; with an `applications` list it checks every listed
 application, like `devex install --dry-run`. For already-installed DevEx
 applications, a denying policy fails the update when there are `config_files`,
-`shell_init`, or `path` changes to apply, but still skips an application with
+`shell_init`, `alias`, or `path` changes to apply, but still skips an application with
 no changes (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On Windows, the
 `devex setup --dry-run` prerequisite preflight also checks each missing
 prerequisite application against the policy and marks denied items as `Cannot`

@@ -183,6 +183,18 @@ var _ = Describe("Organization policy", func() {
 			Expect(policy.CheckApp(ctx, script("", command("echo ok")))).To(MatchError(ContainSubstring("install_methods.deny")))
 		})
 
+		It("applies command rules to what an alias stands for", func() {
+			policy := &OrgPolicy{Version: "1", Security: OrgSecurityPolicy{DenyCommands: []string{`^forbidden`}}}
+			appWith := func(value string) types.CrossPlatformApp {
+				return types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{
+					Provider: "apt",
+					Hooks:    types.Hooks{PostInstall: []types.InstallCommand{{Alias: map[string]string{"x": value}}}},
+				}}}
+			}
+			Expect(policy.CheckApp(ctx, appWith(" forbidden --now"))).To(MatchError(ContainSubstring("security.deny_commands")))
+			Expect(policy.CheckApp(ctx, appWith("git status"))).To(Succeed())
+		})
+
 		It("applies command rules to the shell_init lines of a hook", func() {
 			policy := &OrgPolicy{Version: "1", Security: OrgSecurityPolicy{DenyCommands: []string{`forbidden`}}}
 			appWith := func(line string) types.CrossPlatformApp {

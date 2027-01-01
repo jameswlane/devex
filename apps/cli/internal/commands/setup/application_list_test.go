@@ -56,7 +56,7 @@ var _ = Describe("Automated setup with an applications list", func() {
 	}
 	addStartupLine := func(ctx context.Context) {
 		GinkgoHelper()
-		_, err := shellrc.ApplyActions(ctx, map[string]string{"bash": "export DEMO=1"}, nil)
+		_, err := shellrc.ApplyHook(ctx, types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=1"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(os.ReadFile(bashrc)).To(ContainSubstring("export DEMO=1"))
 	}

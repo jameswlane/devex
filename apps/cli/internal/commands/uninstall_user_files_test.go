@@ -300,7 +300,7 @@ var _ = Describe("Undoing an install's changes to the user's files", func() {
 		})
 
 		It("keeps a line that was in the block before the first install", func() {
-			_, err := shellrc.ApplyActions(context.Background(), demoHook.ShellInit, nil)
+			_, err := shellrc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: demoHook.ShellInit})
 			Expect(err).NotTo(HaveOccurred())
 			install("demo", demoHook, nil)
 			install("demo", laterHook, nil)

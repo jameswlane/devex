@@ -183,6 +183,30 @@ terminal_applications:
 		})
 	})
 
+	It("keeps the names of aliases as written (#849)", func() {
+		aliased := `
+terminal_applications:
+  development:
+    - name: old-file
+      hooks: {post_install: [{alias: {LL: ls -la, ll: ls -l}}]}
+`
+		Expect(os.WriteFile(filepath.Join(overrideConfigDir, "terminal.yaml"), []byte(aliased), 0o600)).To(Succeed())
+		app := "name: own-file\ndescription: d\ninstall: [{provider: script, script: {options: {command: 'true'}}}]\nhooks: {post_install: [{alias: {LL: ls -la, ll: ls -l}}]}\n"
+		dir := filepath.Join(overrideConfigDir, "applications", "development")
+		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "own-file.yaml"), []byte(app), 0o600)).To(Succeed())
+
+		settings := loadWithMinimalDefaults()
+		found := map[string]map[string]string{}
+		for _, app := range settings.GetAllApps() {
+			if len(app.Hooks.PostInstall) > 0 {
+				found[app.Name] = app.Hooks.PostInstall[0].Alias
+			}
+		}
+		expected := map[string]string{"LL": "ls -la", "ll": "ls -l"}
+		Expect(found).To(And(HaveKeyWithValue("old-file", expected), HaveKeyWithValue("own-file", expected)))
+	})
+
 	Context("Real-world Integration Tests", func() {
 		It("mimics actual DevEx configuration override workflow", func() {
 			// Create realistic default terminal applications config

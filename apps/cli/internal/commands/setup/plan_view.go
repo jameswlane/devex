@@ -317,7 +317,7 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	}
 	for _, hooks := range [][]types.InstallCommand{opt.Hooks.PreInstall, opt.Hooks.PostInstall} {
 		for _, hook := range hooks {
-			// Show only the selected shell, matching ApplyActions.
+			// Show only the selected shell, matching shellrc.ApplyHook.
 			if hook.ShellInit != nil {
 				init := map[string]string{}
 				if line := hook.ShellInit[m.getSelectedShell()]; line != "" {

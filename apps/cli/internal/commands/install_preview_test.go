@@ -343,7 +343,7 @@ var _ = Describe("Install dry run parity", func() {
 		Expect(inventory.Record(context.Background(), repo, old, inventory.RecordOptions{
 			Query: func(context.Context, string, string) (bool, string, error) { return true, "1.0.0", nil },
 		})).To(Succeed())
-		_, err = shellrc.ApplyActions(context.Background(), init, dirs)
+		_, err = shellrc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: init, Path: dirs})
 		Expect(err).NotTo(HaveOccurred())
 		before, err := os.ReadFile(bashrc)
 		Expect(err).NotTo(HaveOccurred())

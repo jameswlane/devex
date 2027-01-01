@@ -122,6 +122,9 @@ func checkDefinition(app *types.AppConfig, inputs map[string]TemplateInput) erro
 			for key, value := range hook.ShellInit {
 				shellText[name] = append(shellText[name], key, value)
 			}
+			for key, value := range hook.Alias {
+				shellText[name] = append(shellText[name], key, value)
+			}
 		}
 	}
 	if app.InstallMethod == "script" {

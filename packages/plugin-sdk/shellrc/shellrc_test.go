@@ -55,6 +55,29 @@ var _ = Describe("Managed shell rc", func() {
 		Expect(restored).To(Equal(entries))
 		Expect(read()).To(HavePrefix("export EDITOR=vim\n"))
 	})
+	It("keeps aliases apart whose values differ only in spacing, and other lines together", func() {
+		Expect(rc.Key(" alias x='a  b' ")).To(Equal("alias x='a  b'"))
+		Expect(rc.Key(`abbr -a -g -- x 'cat "~/a"'`)).NotTo(Equal(rc.Key(`abbr -a -g -- x 'cat "$HOME/a"'`)))
+		Expect(rc.Key("export  A=~/b")).To(Equal(rc.Key("export A=${HOME}/b")))
+
+		_, err := rc.Merge(path, []string{"alias x='a  b'", "alias x='a b'"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rc.RemoveEntries(path, []string{"alias x='a  b'"}, nil, false)).To(Equal([]string{"alias x='a  b'"}))
+		Expect(read()).To(ContainSubstring("\nalias x='a b'\n"))
+	})
+	It("lets the user's own alias or abbreviation win by its name", func() {
+		for own, entry := range map[string]string{
+			"alias ..='cd ..'":      "alias ..='cd .. && ls'",
+			"alias -- ..='cd ..'":   "alias ..='cd .. && ls'",
+			"alias '..'='cd ..'":    "alias ..='cd .. && ls'",
+			"abbr --add .. cd ..":   "abbr -a -g -- .. 'cd .. && ls'",
+			"abbr -ag -- .. 'cd x'": "abbr -a -g -- .. 'cd .. && ls'",
+			"alias .. 'cd ..'":      "abbr -a -g -- .. 'cd .. && ls'",
+		} {
+			Expect(rc.Conflicts(own+"\n", entry)).To(BeTrue(), own)
+		}
+		Expect(rc.Conflicts("alias -- -='cd -'\nalias ll='ls'\nabbr -e ..\n", "alias -- ..='cd ..'")).To(BeFalse())
+	})
 	It("is byte identical on repeat, replaces entries, preserves mode and backs up only once", func() {
 		original := "# user content\nexport EDITOR=vim\n"
 		Expect(os.WriteFile(path, []byte(original), 0600)).To(Succeed())
