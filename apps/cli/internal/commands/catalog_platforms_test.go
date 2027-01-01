@@ -43,6 +43,7 @@ var packageManagerPlatforms = map[string][]string{
 	"pip":      {"linux", "macos", "windows"},
 	"plugin":   {"linux", "macos", "windows"},
 	"pnpm":     {"linux", "macos", "windows"},
+	"vendor":   {"macos", "windows"},
 }
 
 // packageManagerExistsOn reports whether every host that claimed matches has

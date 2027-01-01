@@ -1,12 +1,12 @@
 ---
 title: macOS Support
-description: Experimental Homebrew, Mac App Store (mas) and MacPorts integration on macOS.
+description: Experimental Homebrew, Mac App Store (mas), MacPorts and vendor download integration on macOS.
 ---
 
 # macOS Support
 
-macOS integration is **experimental**. Homebrew, Mac App Store and MacPorts plugins
-exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
+macOS integration is **experimental**. Homebrew, Mac App Store, MacPorts and vendor
+download plugins exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
 checks do not validate native macOS behavior.
 
 ## Git on a fresh Mac
@@ -193,6 +193,52 @@ See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-macports)
 for every operation, its limits and a macOS smoke procedure.
 
+## Vendor downloads: experimental
+
+The `package-manager-vendor` plugin installs, checks, upgrades and removes
+macOS `.dmg` and `.pkg` applications from the vendor's own HTTPS download.
+Applications use it when their entry names `provider: vendor`:
+
+```yaml
+# applications/utilities/example-app.yaml
+name: Example App
+description: Example desktop application
+category: Utilities
+role: desktop-apps
+install:
+  - provider: vendor
+    platforms: [macos]
+    vendor:
+      url: https://downloads.example.com/mac/Example.dmg
+      publisher: ABCDE12345
+      app: Example.app
+      verification:
+        policy: required
+        checksum_url: https://downloads.example.com/mac/SHA256SUMS
+```
+
+- **Checksum and signature checks.** DevEx checks the vendor's checksum when
+  `verification` is set, and always checks the Apple Team ID (`publisher`) and
+  Apple's notarization before installing. A mismatch installs nothing.
+- **Administrator rights.** A `.dmg` copies into `/Applications` without
+  administrator rights when your account can write there. DevEx asks once when
+  your account cannot write to `/Applications` (or does not own an existing
+  copy), when `scope: system` is set, or for any `.pkg` file. If macOS blocks
+  changing an app, allow your terminal in
+  **System Settings > Privacy & Security > App Management**.
+- **Licenses and running apps.** Disk images that ask you to accept a license
+  stop instead of being accepted. A running `.app` is not replaced or removed;
+  quit it and run the command again.
+- **Upgrade and uninstall.** `devex upgrade` only upgrades applications this
+  plugin installed (never apps from Homebrew or installed by hand) and never
+  goes to an older version. `devex uninstall` removes `.dmg` bundles, refuses
+  apps installed by Homebrew (printing `brew uninstall --cask <cask>`), and
+  cannot uninstall a `.pkg` (macOS has no uninstaller for `.pkg` receipts).
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
+for every field, how to find `publisher` and `.pkg` options.
+
 ## Sleep during installs
 
 A Mac does not go to sleep by itself while DevEx installs something. This covers
@@ -220,9 +266,22 @@ effect on Linux and Windows, where DevEx does not change when the computer sleep
 
 ## Docker Desktop
 
-On macOS, `devex install docker` installs Docker Desktop through Homebrew Cask
-(`docker-desktop`). Linux installs Docker Engine instead (see the
+On macOS, `devex install docker` installs Docker Desktop from Docker's own
+download through the `vendor` provider:
+
+- Apple silicon: `https://desktop.docker.com/mac/main/arm64/Docker.dmg`
+- Intel: `https://desktop.docker.com/mac/main/amd64/Docker.dmg`
+
+Homebrew is not required for Docker. Linux installs Docker Engine (see the
 [Linux guide](/platforms/linux)).
+
+The download always carries the newest release. Before installing, DevEx checks
+the file against Docker's `checksums.txt` beside it, Apple Team ID
+`9BNSXJN65R`, and Apple's notarization. A mismatch installs nothing.
+
+In a dry run (`devex install docker --dry-run`), DevEx prints
+`Would download <address>, which must have <signer>` and, when administrator
+rights are needed, `<app> needs administrator rights: <reason>.`.
 
 Before installing Docker Desktop, DevEx checks two prerequisites:
 
@@ -233,15 +292,26 @@ If a prerequisite is missing, DevEx stops the Docker install and says how to fix
 it without changing system settings. A check that cannot run
 (`Could not check <name>.`) only warns and does not block installation.
 
-Homebrew and the first start of Docker Desktop can ask for an administrator
-password. DevEx says so before the install.
+When your account can write to `/Applications`, DevEx installs Docker Desktop
+without an administrator password. Otherwise DevEx asks once, and the plan says
+why.
+
+Homebrew Cask (`docker-desktop`) is selectable with `--channel brew` or under
+`channels:` in your configuration. It repackages the same download, is not
+marked official, and is never chosen by default. Only with the `brew` channel
+does DevEx warn beforehand that Homebrew and the first start of Docker Desktop
+can ask for an administrator password.
 
 An existing Docker Desktop installation, or any existing `docker` command, is
-left alone.
+left alone. A Docker Desktop installed with Homebrew keeps the `brew` channel
+for upgrade and uninstall. `devex upgrade` upgrades only a Docker Desktop that
+DevEx installed from Docker's download, and never installs an older version than
+the app updated itself to.
 
-DevEx never accepts Docker's terms. After installation, open Docker Desktop once
-and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
-If you install container applications while Docker Desktop is starting, DevEx prints
+DevEx never accepts Docker's terms and never opens Docker Desktop. After
+installation, open Docker Desktop once and accept its terms if asked
+(`Open Docker Desktop and accept its terms if asked.`). If you install container
+applications while Docker Desktop is starting, DevEx prints
 `Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
 seconds for `docker info` to succeed. Until `docker info` succeeds, container
 applications (and apps that depend on them) are left to do, printed under

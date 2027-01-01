@@ -217,8 +217,8 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Entry("Ubuntu: the apt provider installs Docker Engine", "linux", ubuntu, "apt"),
 		Entry("Debian: the apt provider installs Docker Engine", "linux", platform.DetectionResult{OS: "linux", Distribution: "debian", Architecture: "amd64"}, "apt"),
 		Entry("Fedora: the Docker plugin installs Docker Engine", "linux", platform.DetectionResult{OS: "linux", Distribution: "fedora", Architecture: "amd64"}, "plugin"),
-		Entry("macOS: Docker Desktop through brew", "darwin", macos, "brew"),
-		Entry("Windows: Docker Desktop through winget", "windows", windows, "winget"),
+		Entry("macOS: Docker Desktop from Docker's own download", "darwin", macos, "vendor"),
+		Entry("Windows: Docker Desktop from Docker's own download", "windows", windows, "vendor"),
 	)
 
 	It("plans Flatpak before Zen Browser on Ubuntu with Flathub pre_install hook", func() {

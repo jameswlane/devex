@@ -423,6 +423,8 @@ importers:
 
   packages/package-manager-snap: {}
 
+  packages/package-manager-vendor: {}
+
   packages/package-manager-winget: {}
 
   packages/package-manager-xbps: {}

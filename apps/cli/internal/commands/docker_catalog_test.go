@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -194,21 +195,51 @@ var _ = Describe("Docker application catalog", func() {
 		Entry("Manjaro", "manjaro", []string{"arch"}, "pacman", pacmanUpgrade),
 	)
 
-	It("uses Docker Desktop on macOS and Windows", func() {
-		macOpt, hasMac := docker.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin", Architecture: "arm64"})
-		Expect(hasMac).To(BeTrue())
-		Expect(macOpt.Provider).To(Equal("brew"))
-		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
-		Expect(macOpt.Packages()).To(Equal([]string{"docker-desktop"}))
-		Expect(macOpt.SystemRequirements.DockerDesktop).To(BeTrue())
-		Expect(macOpt.UninstallCommand()).To(BeEmpty())
-		winOpt, hasWin := docker.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-		Expect(hasWin).To(BeTrue())
-		Expect(winOpt.SystemRequirements.DockerDesktop).To(BeTrue())
-		Expect(winOpt.Config).To(HaveKeyWithValue("leave_terms", true))
-		Expect(winOpt.Provider).To(Equal("winget"))
-		Expect(winOpt.InstallCommand()).To(Equal("Docker.DockerDesktop"))
+	DescribeTable("installs Docker Desktop from Docker's own verified download",
+		func(goos, arch, url, publisher string) {
+			opt, ok := docker.SelectedOptionForPlatform(goos, platform.DetectionResult{OS: goos, Architecture: arch})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("vendor"))
+			Expect(opt.Official).To(BeTrue())
+			Expect(opt.SystemRequirements.DockerDesktop).To(BeTrue())
+			Expect(opt.DownloadURL()).To(Equal("https://desktop.docker.com/" + url))
+			Expect(opt.Config).To(HaveKeyWithValue("publisher", publisher))
+			Expect(opt.Config).To(HaveKeyWithValue("verification", And(
+				HaveKeyWithValue("policy", "required"),
+				HaveKeyWithValue("checksum_url", "https://desktop.docker.com/"+path.Dir(url)+"/checksums.txt"),
+			)))
+		},
+		Entry("Apple silicon", "darwin", "arm64", "mac/main/arm64/Docker.dmg", "9BNSXJN65R"),
+		Entry("Intel Mac", "darwin", "amd64", "mac/main/amd64/Docker.dmg", "9BNSXJN65R"),
+		Entry("Windows", "windows", "amd64", "win/main/amd64/Docker%20Desktop%20Installer.exe", "Docker Inc"),
+		Entry("Windows on Arm", "windows", "arm64", "win/main/arm64/Docker%20Desktop%20Installer.exe", "Docker Inc"),
+	)
+
+	DescribeTable("keeps Docker Desktop from a package manager selectable, but not as Docker's own channel",
+		func(goos, provider, key string, value any) {
+			detected := platform.DetectionResult{OS: goos, Architecture: "amd64"}
+			DeferCleanup(types.PinCatalogOSForTesting(goos))
+			DeferCleanup(types.PinCatalogPlatformForTesting(detected))
+			app, err := docker.WithChannel(provider)
+			Expect(err).NotTo(HaveOccurred())
+			opt := app.SelectedOption()
+			Expect(opt.Provider).To(Equal(provider))
+			Expect(opt.Official).To(BeFalse())
+			Expect(opt.SystemRequirements.DockerDesktop).To(BeTrue())
+			Expect(opt.Config).To(HaveKeyWithValue(key, value))
+		},
+		Entry("Homebrew", "darwin", "brew", "cask", true),
+		Entry("winget", "windows", "winget", "leave_terms", true),
+	)
+
+	It("leaves Docker's terms to the user in every install option", func() {
+		for _, opt := range docker.Install {
+			data, err := yaml.Marshal(opt.Config)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(data)).NotTo(ContainSubstring("accept"), opt.OptionID())
+		}
 	})
+
 	DescribeTable("keeps apt for existing catalog applications on Debian/Ubuntu derivative distros", func(name string, linuxFallback bool) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "development", name+".yaml"))
 		Expect(err).NotTo(HaveOccurred())
@@ -621,6 +652,46 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(cmd.ExecuteContext(context.Background())).To(Succeed())
 		Expect(warnings.String()).To(ContainSubstring("--remove-docker-data has no effect"))
 	})
+
+	DescribeTable("keeps Docker Desktop on Windows while its uninstaller would delete data", func(method, folder string, agreed bool) {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		local := GinkgoT().TempDir()
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		GinkgoT().Setenv("ProgramData", local)
+		GinkgoT().Setenv("APPDATA", local)
+		if folder != "" {
+			Expect(os.MkdirAll(filepath.Join(local, "Docker", folder), 0o700)).To(Succeed())
+		}
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: method, InstallCommand: "Docker"})).To(Succeed())
+		useRecordingInstaller(&recordingInstaller{})
+		var out, warnings bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetErr(&warnings)
+		viper.Set("dry-run", true)
+		DeferCleanup(func() { viper.Set("dry-run", false) })
+		args := []string{"--app", "Docker"}
+		if agreed {
+			args = append(args, "--remove-docker-data")
+		}
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(context.Background())
+		refused := folder != "" && !agreed
+		if refused {
+			Expect(err).To(MatchError(ContainSubstring("add --remove-docker-data")))
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(strings.Contains(out.String(), "Would not remove Docker: ")).To(Equal(refused), out.String())
+		Expect(warnings.String()).NotTo(ContainSubstring("has no effect"))
+	},
+		Entry("Docker VMM", "vendor", "vm-data", false),
+		Entry("WSL 2", "vendor", "wsl", false),
+		Entry("from winget", "winget", "vm-data", false),
+		Entry("after agreeing", "vendor", "vm-data", true),
+		Entry("without data", "vendor", "", false),
+	)
 
 	DescribeTable("requires evidence of Docker Engine removal", func(method, present string, resp sdk.Response, wantCleanup bool) {
 		if runtime.GOOS != "linux" {

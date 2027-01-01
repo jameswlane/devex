@@ -62,8 +62,8 @@ Each plugin owns its own configuration schema — see
 
 ### Package Manager Plugins
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
-- **macOS**: brew, mas and macports (experimental)
-- **Windows**: winget, chocolatey and scoop (experimental), curlpipe (PowerShell scripts), mise
+- **macOS**: brew, mas, macports, and vendor downloads (`vendor`) (experimental)
+- **Windows**: winget, chocolatey, scoop, and vendor downloads (`vendor`) (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
 - **Cross-platform**: brew (macOS/Linux), npm & pnpm (`stack.js-packages`, Linux, macOS, and Windows)
 - **Nix**: nixpkgs, nixflake
@@ -537,12 +537,12 @@ git commit -m "feat!: redesign configuration system"
 ### Operating Systems
 - **Linux**: Ubuntu, Debian, Fedora, CentOS, Arch, openSUSE, Gentoo, Void, Alpine
 - **macOS**: Intel and Apple Silicon support (experimental)
-- **Windows**: Experimental native support (`winget`, `chocolatey`, `scoop`, PowerShell `curlpipe` scripts, `mise`)
+- **Windows**: Experimental native support (`winget`, `chocolatey`, `scoop`, `vendor`, PowerShell `curlpipe` scripts, `mise`)
 
 ### Package Managers
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk
-- **macOS**: brew, mas and macports (experimental)
-- **Windows**: winget, chocolatey and scoop (experimental)
+- **macOS**: brew, mas, macports, and vendor (experimental)
+- **Windows**: winget, chocolatey, scoop, and vendor (experimental)
 - **Universal**: flatpak, snap, appimage, docker, pip, mise, npm, pnpm
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake

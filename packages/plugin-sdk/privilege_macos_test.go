@@ -85,6 +85,19 @@ var _ = Describe("macOS authorization adapter", func() {
 		Entry("Authorization Services cancellation", -60006),
 	)
 
+	It("says when macOS can't show its prompt instead of blaming the password", func() {
+		adapter := macOSAuthorizationAdapter{execute: func(context.Context, []string, io.Reader) ([]byte, []byte, error) {
+			return []byte(macOSAuthorizationResultPrefix + "-60007\nThe administrator user name or password was incorrect."), nil, nil
+		}}
+
+		err := adapter.Run(context.Background(), plan, streams)
+		var authorization *AuthorizationError
+		Expect(errors.As(err, &authorization)).To(BeTrue())
+		Expect(authorization.Kind).To(Equal(AuthorizationRequired))
+		Expect(err).To(MatchError(And(ContainSubstring("over ssh"), Not(ContainSubstring("password")))))
+		Expect(stderr.String()).To(BeEmpty())
+	})
+
 	It("does not infer denial from osascript process stderr", func() {
 		native := processExit(1)
 		adapter := macOSAuthorizationAdapter{execute: func(context.Context, []string, io.Reader) ([]byte, []byte, error) {

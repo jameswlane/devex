@@ -86,7 +86,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	})
 	checkOne := func(name string) Check {
 		GinkgoHelper()
-		for _, result := range p.check(context.Background()) {
+		for _, result := range p.check(context.Background(), "winget") {
 			if result.Name == name {
 				return result
 			}
@@ -95,7 +95,7 @@ var _ = Describe("Desktop prerequisites", func() {
 		return Check{}
 	}
 	It("passes with a hypervisor that masks the firmware flag", func() {
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).To(HaveLen(7))
 		Expect(results[:6]).To(HaveEach(HaveField("Outcome", Passed)))
 		Expect(results[6]).To(Equal(Check{"administrator", Warning, "Windows asks for administrator approval during the install."}))
@@ -111,7 +111,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	It("avoids cascading feature errors when WSL is missing", func() {
 		wslErr = exec.ErrNotFound
 		facts.Platform = 2
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).To(ContainElement(Check{"WSL 2", Failed, installWSL}))
 		Expect(results).NotTo(ContainElement(HaveField("Name", "Virtual Machine Platform")))
 	})
@@ -125,7 +125,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	}, Entry("exit 1", 1), Entry("another exit code", 3))
 	It("warns rather than blocking when queries fail", func() {
 		wslErr, cimErr = context.DeadlineExceeded, context.DeadlineExceeded
-		results := p.check(context.Background())
+		results := p.check(context.Background(), "winget")
 		Expect(results).NotTo(ContainElement(HaveField("Outcome", Failed)))
 		Expect(results).To(ContainElements(HaveField("Name", "WSL 2"), HaveField("Name", "pending restart")))
 		for _, r := range results {
@@ -170,8 +170,14 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(checkOne("macOS").Outcome).To(Equal(outcome))
 		Expect(checkOne("administrator").Message).To(ContainSubstring("administrator password"))
 	}, Entry("old", "13.6", Failed), Entry("minimum", "14.0", Passed), Entry("unreadable", "", Warning))
+	It("leaves administrator rights to the vendor plugin, which knows whether this account needs them", func() {
+		Expect(p.check(context.Background(), "vendor")).NotTo(ContainElement(HaveField("Name", "administrator")))
+		p.os = darwin
+		p.run = func(context.Context, string, ...string) ([]byte, error) { return []byte("15.1\n"), nil }
+		Expect(p.check(context.Background(), "vendor")).To(HaveExactElements(HaveField("Name", "macOS"), HaveField("Name", "architecture")))
+	})
 	It("runs no probes on Linux", func() {
-		Expect((probes{os: "linux"}).check(context.Background())).To(BeEmpty())
+		Expect((probes{os: "linux"}).check(context.Background(), "vendor")).To(BeEmpty())
 	})
 })
 
@@ -265,6 +271,44 @@ var _ = Describe("Docker readiness", func() {
 		}
 		_, err = runProbe(context.Background(), "sh")
 		Expect(err).To(MatchError(ContainSubstring("not a Docker Desktop check")))
+	})
+	It("finds the data that the Windows uninstaller deletes, also after it moved", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		local, roaming, moved := GinkgoT().TempDir(), GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "docker")
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		GinkgoT().Setenv("APPDATA", roaming)
+		GinkgoT().Setenv("ProgramData", GinkgoT().TempDir())
+		Expect(Data()).To(BeEmpty())
+		for _, variable := range []string{"LOCALAPPDATA", "APPDATA", "ProgramData"} {
+			value := os.Getenv(variable)
+			Expect(os.Setenv(variable, "")).To(Succeed())
+			Expect(Data()).To(ContainSubstring(variable + " isn't set"))
+			Expect(os.Setenv(variable, value)).To(Succeed())
+		}
+		store := filepath.Join(roaming, "Docker", "settings-store.json")
+		Expect(os.MkdirAll(filepath.Dir(store), 0o700)).To(Succeed())
+		settings, err := json.Marshal(map[string]any{"CustomWslDistroDir": moved})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(store, settings, 0o600)).To(Succeed())
+		Expect(Data()).To(BeEmpty(), "the folder isn't there")
+		Expect(os.Mkdir(moved, 0o700)).To(Succeed())
+		Expect(Data()).To(Equal(moved))
+
+		By("reading the file that Docker Desktop before 4.35 has")
+		older := filepath.Join(filepath.Dir(store), "settings.json")
+		Expect(os.Rename(store, older)).To(Succeed())
+		Expect(Data()).To(Equal(moved))
+		Expect(os.Rename(older, store)).To(Succeed())
+
+		By("not taking a place it can't read for an empty one")
+		Expect(os.WriteFile(store, []byte("{"), 0o600)).To(Succeed())
+		Expect(Data()).To(ContainSubstring("can't read Docker Desktop's settings"))
+		if runtime.GOOS != "windows" {
+			Expect(os.Remove(store)).To(Succeed())
+			// A file in place of the folder is an error for root too.
+			Expect(os.WriteFile(filepath.Join(local, "Docker"), nil, 0o600)).To(Succeed())
+			Expect(Data()).To(ContainSubstring("vm-data"))
+		}
 	})
 	It("returns the cancellation instead of a failed check", func() {
 		ctx, cancel := context.WithCancel(context.Background())

@@ -193,13 +193,12 @@ upgrade, and uninstall always use the ID in `packages`, so DevEx never
 installs, upgrades, or removes a copy under another ID.
 
 A `winget` section can also set `leave_terms: true` beside `packages` (used by
-the shipped Docker entry):
+the optional `winget` channel of the shipped Docker entry):
 
 ```yaml
 install:
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Docker.DockerDesktop]
       leave_terms: true

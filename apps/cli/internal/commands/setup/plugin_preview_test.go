@@ -120,6 +120,26 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("vswhere failed")))
 	})
 
+	It("says why a vendor's installer needs an administrator", func() {
+		original := describeVendor
+		DeferCleanup(func() { describeVendor = original })
+		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error { return nil }
+		DeferCleanup(types.PinCatalogOSForTesting("macos"))
+		app := types.CrossPlatformApp{Name: "Docker", Install: []types.InstallOption{{Provider: types.InstallMethodVendor, Scope: "user", Config: map[string]any{"url": "https://vendor.test/Docker.dmg", "publisher": "9BNSXJN65R"}}}}
+		item := planItem{app: app}
+		describeVendor = func(_ context.Context, _ *bootstrap.PluginBootstrap, req sdk.Request) (sdk.Description, error) {
+			Expect(req.Options.Scope).To(Equal("user"))
+			return sdk.Description{Notes: []string{"Docker needs administrator rights: you can't write to /Applications."}}, nil
+		}
+		model.selections.pluginPreviews = computePluginPreviews(context.Background(), &bootstrap.PluginBootstrap{}, "", []planItem{item}, nil, nil)
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("you can't write to /Applications")))
+		describeVendor = func(context.Context, *bootstrap.PluginBootstrap, sdk.Request) (sdk.Description, error) {
+			return sdk.Description{}, errors.New("no answer")
+		}
+		model.selections.pluginPreviews = computePluginPreviews(context.Background(), &bootstrap.PluginBootstrap{}, "", []planItem{item}, nil, nil)
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("couldn't check whether this needs administrator rights: no answer")))
+	})
+
 	It("blocks malformed plugin commands at setup preflight", func() {
 		app := types.CrossPlatformApp{Name: "broken-tool", Install: []types.InstallOption{{
 			Provider: "plugin", Config: types.ProviderConfig(nil, map[string]any{"command": `tool-demo install "unfinished`}),
