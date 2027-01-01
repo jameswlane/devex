@@ -1,0 +1,79 @@
+package shellrc_test
+
+import (
+	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
+
+	rc "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+const (
+	psShell     = "powershell"
+	homeBin     = `~/.tool/bin`
+	listCommand = "ls -Force"
+)
+
+var _ = Describe("PowerShell startup lines", func() {
+	dialect := rc.ForPath(profileName)
+	It("recognises existing aliases, scoped functions and environment variables only in profiles", func() {
+		alias, err := rc.PowerShellAlias("ls", listCommand)
+		Expect(err).NotTo(HaveOccurred())
+		for _, own := range []string{`Function GLOBAL:Ls { }`, `function script:ls() {}`, `function ls{}`, `sal LS Get-Item`, `Set-Alias -Name 'LS' -Value dir`, `New-Alias "ls" dir`, `nal -Value dir -Name ls`} {
+			Expect(dialect.Conflicts(own, alias)).To(BeTrue(), own)
+			Expect(rc.Conflicts(own, alias)).To(BeFalse())
+		}
+		Expect(dialect.Conflicts("# function ls\nfunction lsd {}", alias)).To(BeFalse())
+		Expect(dialect.Conflicts("$ENV:foo=2", firstEntry)).To(BeTrue())
+		for _, name := range []string{"Path", "PSModulePath"} {
+			Expect(dialect.Conflicts("$env:"+name+"=2", "$env:"+name+"=3")).To(BeFalse())
+		}
+	})
+	It("keeps alias values distinct through apply, conflict detection and removal", func() {
+		one, err := rc.PowerShellAlias("demo", "echo 'a  b'")
+		Expect(err).NotTo(HaveOccurred())
+		two, err := rc.PowerShellAlias("demo", "echo 'a b'")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dialect.Key(one)).NotTo(Equal(dialect.Key(two)))
+		Expect(dialect.Conflicts(one, two)).To(BeTrue())
+		path := filepath.Join(GinkgoT().TempDir(), profileName)
+		Expect(rc.Apply(path, []string{one})).To(BeTrue())
+		Expect(rc.RemoveEntries(path, []string{two}, nil, false)).To(BeEmpty())
+		Expect(rc.RemoveEntries(path, []string{one}, nil, false)).To(Equal([]string{one}))
+	})
+	It("rejects uncallable names without excluding command-like names", func() {
+		for _, name := range strings.Fields("1 1kb 0x1f 1e3 5d .5 1,2 @at begin process end data filter trap throw try class enum using from define var dynamicparam clean workflow parallel sequence configuration do exit return switch x;echo") {
+			_, err := rc.PowerShellAlias(name, "echo hello")
+			Expect(err).To(MatchError(ContainSubstring("cannot call")), name)
+		}
+		for _, name := range strings.Fields("a:b %a a% a@b 7z .. ... g.s gp x+y catch param in default hidden static until elseif finally 2x") {
+			_, err := rc.PowerShellAlias(name, "echo hello")
+			Expect(err).NotTo(HaveOccurred(), name)
+		}
+	})
+	It("quotes paths and guards the same directory regardless of the home spelling", func() {
+		const want = `if (($env:PATH -split ';') -notcontains ($env:USERPROFILE + '\.tool\bin')) { $env:PATH = $env:USERPROFILE + '\.tool\bin;' + $env:PATH }`
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		for _, dir := range []string{homeBin, `$HOME/.tool/bin`, `${HOME}/.tool/bin`, `$env:USERPROFILE\.tool\bin`} {
+			Expect(rc.PathEntry(psShell, dir)).To(Equal(want))
+			line := `$ENV:Path = "` + strings.ToUpper(dir) + `;$env:PATH"`
+			Expect(dialect.HasPath(line, homeBin)).To(BeTrue(), dir)
+			Expect(dialect.Conflicts(line, want)).To(BeTrue(), dir)
+			Expect(dialect.HasPath(line, filepath.Join(home, ".tool", "bin"))).To(BeTrue(), dir)
+		}
+		Expect(dialect.HasPath(`$env:Path = $HOME + '\.tool\bin;' + $env:Path`, homeBin)).To(BeTrue())
+		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin-extra"`, homeBin)).To(BeFalse())
+		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin extra"`, homeBin)).To(BeFalse())
+		Expect(dialect.HasPath(wide(`$env:Path = "$HOME\.tool\bin"`, binary.LittleEndian), homeBin)).To(BeTrue())
+		Expect(dialect.HasPath(rc.Start+"\n"+`$env:Path = "$HOME\.tool\bin"`+"\n"+rc.End, homeBin)).To(BeFalse())
+		Expect(rc.PathEntry(psShell, "C:/It's ’me")).To(ContainSubstring(`'C:\It''s ’’me'`))
+		for _, dir := range []string{"a;b", "a\nb", "a\rb"} {
+			_, err := rc.PathEntry(psShell, dir)
+			Expect(err).To(HaveOccurred())
+		}
+	})
+})

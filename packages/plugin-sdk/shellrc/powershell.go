@@ -1,0 +1,201 @@
+package shellrc
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
+)
+
+// Dialect selects the startup file's quoting and conflict rules.
+type Dialect struct{ ps bool }
+
+// ForPath selects PowerShell only for .ps1 startup files.
+func ForPath(path string) Dialect { return Dialect{ps: strings.EqualFold(filepath.Ext(path), ".ps1")} }
+
+var (
+	psFunction = regexp.MustCompile(`(?i)^function\s+(?:(?:global|script|local|private):)?([^\s{(]+)`)
+	psAlias    = regexp.MustCompile(`(?i)^(?:set-alias|new-alias|sal|nal)\s+(?:.*?-name(?:\s+|:))?['"]?([^\s'";]+)`)
+	psEnv      = regexp.MustCompile(`(?i)^\$env:([\w-]+)\s*\+?=`)
+	psHome     = regexp.MustCompile(`(?i)^(?:~|\$home|\$\{home\}|\$env:userprofile)(?:\\|$)`)
+	psName     = regexp.MustCompile(`^[a-zA-Z0-9_.:%][a-zA-Z0-9_.:@%+-]*$`)
+	psNumber   = regexp.MustCompile(`(?i)^(?:0x[\da-f]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:u?[ysln]?|d|un)?(?:[kmgtp]b)?$`)
+	psReserved = strings.Fields(`. : begin break class clean configuration continue data define do dynamicparam else end enum exit filter for foreach from function if parallel process return sequence switch throw trap try using var while workflow`)
+)
+
+const guardPrefix = `if (($env:PATH -split ';') -notcontains (`
+
+// A previous alias can itself be named Remove-Item, Test-Path or Get-Item.
+const management = `Microsoft.PowerShell.Management\`
+const removeAlias = management + "Remove-Item -LiteralPath 'Alias:"
+const checkAlias = "if (" + management + "Test-Path -LiteralPath 'Alias:"
+
+func psAliasName(line string) string {
+	if strings.HasPrefix(line, removeAlias) || strings.HasPrefix(line, checkAlias) {
+		_, line, _ = strings.Cut(line, " -Force -ErrorAction Ignore; ")
+	}
+	for _, pattern := range []*regexp.Regexp{psFunction, psAlias} {
+		if m := pattern.FindStringSubmatch(line); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// Key preserves significant spaces and literal paths in PowerShell aliases.
+func (d Dialect) Key(line string) string {
+	if !d.ps {
+		return Key(line)
+	}
+	line = strings.TrimSpace(line)
+	if psAliasName(line) != "" || strings.HasPrefix(line, guardPrefix) {
+		return line
+	}
+	return strings.Join(strings.Fields(line), " ")
+}
+
+func setting(line string) string {
+	match := psEnv.FindStringSubmatch(line)
+	if match == nil || strings.EqualFold(match[1], "path") || strings.EqualFold(match[1], "psmodulepath") {
+		return ""
+	}
+	return strings.ToLower(match[1])
+}
+
+// Conflicts reports existing user definitions in the selected dialect.
+func (d Dialect) Conflicts(outside, entry string) bool {
+	if !d.ps {
+		return Conflicts(outside, entry)
+	}
+	entry = strings.TrimSpace(entry)
+	if dir, ok := guardDir(entry); ok && d.HasPath(outside, dir) {
+		return true
+	}
+	name, variable, key := psAliasName(entry), setting(entry), d.Key(entry)
+	for _, line := range strings.Split(outside, "\n") {
+		line = strings.TrimSpace(line)
+		if d.Key(line) == key || (variable != "" && setting(line) == variable) || (name != "" && strings.EqualFold(psAliasName(line), name)) {
+			return true
+		}
+	}
+	return false
+}
+
+func psDir(dir string) (string, bool) {
+	dir = strings.ReplaceAll(dir, "/", `\`)
+	if len(dir) > 1 && !strings.HasSuffix(dir, `:\`) {
+		dir = strings.TrimSuffix(dir, `\`)
+	}
+	if psHome.MatchString(dir) {
+		return `\` + psHome.ReplaceAllString(dir, ""), true
+	}
+	return dir, false
+}
+
+func pathGuard(dir string) (string, error) {
+	if strings.Contains(dir, ";") {
+		return "", fmt.Errorf("PowerShell PATH directory cannot contain a semicolon")
+	}
+	literal, home := psDir(dir)
+	prefix := ""
+	if home {
+		prefix = `$env:USERPROFILE + `
+	}
+	return guardPrefix + prefix + powershell.Quote(literal) + `)) { $env:PATH = ` + prefix + powershell.Quote(literal+";") + ` + $env:PATH }`, nil
+}
+
+func guardDir(line string) (string, bool) {
+	rest, ok := strings.CutPrefix(line, guardPrefix)
+	if !ok {
+		return "", false
+	}
+	literal, ok := strings.CutPrefix(rest, `$env:USERPROFILE + `)
+	prefix := ""
+	if ok {
+		prefix = "~"
+	}
+	part, _, ok := strings.Cut(literal, `')) { $env:PATH = `)
+	return prefix + unquote(strings.TrimPrefix(part, "'")), ok
+}
+
+func unquote(text string) string {
+	for _, q := range []string{"'", "‘", "’", "‚", "‛"} {
+		text = strings.ReplaceAll(text, q+q, q)
+	}
+	return text
+}
+
+var homeInLine = regexp.MustCompile(`(?i)(?:\$home|\$\{home\}|\$env:userprofile|~)(?:\s*\+\s*['"])?\\`)
+
+// HasPath matches whole directories in PATH assignments outside the managed block.
+func (d Dialect) HasPath(content, dir string) bool {
+	if !d.ps {
+		return HasPath(content, dir)
+	}
+	// Preview callers can pass the bytes they read from disk directly.
+	if strings.HasPrefix(content, utf16LE) || strings.HasPrefix(content, utf16BE) || strings.HasPrefix(content, utf8BOM) {
+		f := rcFile{text: content, original: []byte(content)}
+		if f.decode() != nil {
+			return false
+		}
+		content = f.text
+	}
+	outside, _, err := split(content, nil)
+	if err != nil {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	home = strings.ReplaceAll(home, "/", `\`)
+	dir, relative := psDir(dir)
+	if relative {
+		dir = home + dir
+	}
+	pattern := regexp.MustCompile(`(?i)(?:^|[;'"=]\s*)` + regexp.QuoteMeta(dir) + `\\?(?:\s*$|[;'"])`)
+	for _, line := range strings.Split(outside, "\n") {
+		line = strings.TrimSpace(line)
+		match := psEnv.FindStringSubmatch(line)
+		if match == nil || !strings.EqualFold(match[1], "PATH") {
+			continue
+		}
+		line = strings.ReplaceAll(unquote(line), "/", `\`)
+		line = homeInLine.ReplaceAllStringFunc(line, func(string) string { return home + `\` })
+		if pattern.MatchString(line) {
+			return true
+		}
+	}
+	return false
+}
+
+// PowerShellAlias defers parsing the configured command until invocation.
+func PowerShellAlias(name, value string) (string, error) {
+	if !psName.MatchString(name) || psNumber.MatchString(name) || slices.Contains(psReserved, strings.ToLower(name)) {
+		return "", fmt.Errorf("PowerShell cannot call alias %q", name)
+	}
+	if strings.TrimSpace(value) == "" || strings.ContainsAny(value, "\r\n\x00") {
+		return "", fmt.Errorf("alias %q needs a single-line command", name)
+	}
+	value = strings.TrimSpace(value)
+	var setup string
+	if strings.Trim(name, ".") != "" {
+		setup = removeAlias + name + "' -Force -ErrorAction Ignore; "
+	}
+	word := strings.Fields(value)[0]
+	if strings.EqualFold(word, name) {
+		// Keep the builtin's target across repeated loads, after removing the alias.
+		target := powershell.Quote(name)
+		if setup != "" {
+			variable := "DevExAlias_" + name
+			ref := "${global:" + variable + "}"
+			setup = checkAlias + name + "') { " + ref + " = (" + management + "Get-Item -LiteralPath 'Alias:" + name + "').Definition } " +
+				"elseif (!(" + management + "Test-Path -LiteralPath 'Variable:" + variable + "')) { " + ref + " = '" + name + "' }; " + setup
+			target = ref
+		}
+		// Get-Command misses a shadowed, not-yet-imported cmdlet in both editions.
+		value = "& ($ExecutionContext.SessionState.InvokeCommand.GetCommand(" + target + ", 'Application,Cmdlet,ExternalScript'))" + value[len(word):]
+	}
+	return setup + "function " + name + " { & ([scriptblock]::Create(" + powershell.Quote(value+" @args") + ")) @args }", nil
+}
