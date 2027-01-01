@@ -25,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -463,6 +464,9 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 	}
 	if config {
 		hookErr = b.restoreStartup(ctx, app)
+		if len(b.Units) > 0 {
+			hookErr = errors.Join(hookErr, systemduser.Reactivate(ctx, app.Name, b.Units))
+		}
 	}
 	return errors.Join(planErr, fileErr, b.restoreRecord(src), hookErr)
 }

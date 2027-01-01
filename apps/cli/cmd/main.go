@@ -31,6 +31,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/selfupdate"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -54,6 +55,12 @@ func main() {
 		return
 	}
 	if handled, err := shellrc.RunActionsHelper(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
+		if err != nil {
+			Exit(1)
+		}
+		return
+	}
+	if handled, err := systemduser.RunHelper(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); handled {
 		if err != nil {
 			Exit(1)
 		}

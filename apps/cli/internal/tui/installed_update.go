@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -61,6 +62,7 @@ type installedChange struct {
 	saved          types.CrossPlatformApp
 	earlier        shellrc.Actions
 	startupChanged bool
+	unitsChanged   bool
 	redact         func(string) string
 }
 
@@ -189,9 +191,45 @@ func (c *installedChange) compare(ctx context.Context, repo types.Repository, se
 			return err
 		}
 	}
-	if c.Updated || c.needsSave {
-		c.saved = updatedDefinition(saved, next.Hooks, files.Mappings(next.ConfigFiles), c.startupChanged)
+	if err := c.changeUnits(ctx, old.Hooks, next.Hooks, preview, dry); err != nil {
+		return err
 	}
+	if c.Updated || c.needsSave {
+		c.saved = updatedDefinition(saved, next.Hooks, files.Mappings(next.ConfigFiles), c.startupChanged || c.unitsChanged)
+	}
+	return nil
+}
+
+// changeUnits brings the declared systemd user units up to date. finish retires
+// those that only the saved definition has.
+func (c *installedChange) changeUnits(ctx context.Context, old, next types.Hooks, preview *HookPreview, dry bool) error {
+	for i, hooks := range [][]types.InstallCommand{next.PreInstall, next.PostInstall} {
+		stage := []string{"pre_install", postInstallStage}[i]
+		for _, hook := range hooks {
+			// The dry run comes first in a real run too: it fails before the
+			// first change, and its lines are in the form of the preview.
+			if err := c.describeStage(stage, preview.unitSteps(ctx, c.Name, hook)); err != nil {
+				return err
+			}
+			if dry || hook.SystemdUser == nil {
+				continue
+			}
+			if _, err := utils.ApplySystemdUnit(ctx, c.Name, *hook.SystemdUser, systemduser.Options{}); err != nil {
+				return err
+			}
+		}
+	}
+	units := func(hooks types.Hooks) []types.SystemdUserUnit {
+		var units []types.SystemdUserUnit
+		for _, hook := range slices.Concat(hooks.PreInstall, hooks.PostInstall) {
+			if hook.SystemdUser != nil {
+				units = append(units, *hook.SystemdUser)
+			}
+		}
+		return units
+	}
+	c.unitsChanged = !reflect.DeepEqual(units(old), units(next))
+	c.needsSave = c.needsSave || c.unitsChanged
 	return nil
 }
 
@@ -273,6 +311,16 @@ func (c *installedChange) finish(ctx context.Context, repo types.Repository, res
 			return err
 		}
 	}
+	if c.unitsChanged {
+		steps, err := retireOldUnits(ctx, c.saved, preview, dry)
+		for _, step := range steps {
+			c.Updated = true
+			c.emit(step.unitStep().Line(dry))
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if dry {
 		return nil
 	}
@@ -351,14 +399,14 @@ func updatedDefinition(saved types.CrossPlatformApp, next types.Hooks, files []t
 func mergeStartup(old, next []types.InstallCommand) []types.InstallCommand {
 	var merged []types.InstallCommand
 	for _, hook := range old {
-		hook.ShellInit, hook.Path, hook.Alias = nil, nil, nil
+		hook.ShellInit, hook.Path, hook.Alias, hook.SystemdUser = nil, nil, nil, nil
 		if hook.Shell != "" || hook.Copy != nil || hook.Sleep != 0 {
 			merged = append(merged, hook)
 		}
 	}
 	for _, hook := range next {
-		if hook.HasShellActions() {
-			merged = append(merged, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path, Alias: hook.Alias})
+		if hook.HasShellActions() || hook.SystemdUser != nil {
+			merged = append(merged, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path, Alias: hook.Alias, SystemdUser: hook.SystemdUser})
 		}
 	}
 	return merged

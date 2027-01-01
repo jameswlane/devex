@@ -56,7 +56,7 @@ Two different things are involved:
   or inline entries under `applications:` in a `--config` file) with `name`,
   `description`, `category`, optional `role`, `depends_on`, `verify`,
   `config_files`, and `hooks` (`pre_install`/`post_install` with `shell`,
-  `shell_init`, `alias`, or `path` actions), plus an ordered `install` list. Each
+  `shell_init`, `alias`, `path`, or `systemd_user` actions), plus an ordered `install` list. Each
   `install` entry declares `provider`, optional `platforms`, and a section named
   after that provider. They describe *what* to install.
 - **Plugins** are separate executables (`package-manager-apt`,

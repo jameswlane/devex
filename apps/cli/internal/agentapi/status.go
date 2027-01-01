@@ -21,7 +21,8 @@ type StatusRequest struct {
 	Diagnose StatusDiagnose
 }
 
-// StatusDiagnose inspects an installed application and records its issues.
+// StatusDiagnose inspects an installed application and records its issues. It
+// also gets one whose installed state can't be checked, with Installed unset.
 // It receives the settings with --config applications merged in.
 type StatusDiagnose func(context.Context, config.CrossPlatformSettings, types.AppConfig, *status.AppStatus)
 type StatusReader interface {
@@ -251,6 +252,9 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 					failed = true
 				}
 				result.Issues = append(result.Issues, category)
+				if category == "unsupported" && r.Diagnose != nil {
+					r.Diagnose(ctx, s, app, &result)
+				}
 			} else {
 				result.Installed = installed
 				if installed {

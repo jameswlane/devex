@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/execinputs"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
-
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -40,8 +43,8 @@ func InstallHookPrivilege(command types.InstallCommand) (sdk.OperationPrivilege,
 	if scope != sdk.ScopeUser && scope != sdk.ScopeSystem {
 		return sdk.OperationPrivilege{}, fmt.Errorf("invalid install hook scope %q: use user or system", command.Scope)
 	}
-	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Sleep != 0 || command.HasShellActions()) {
-		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, shell actions or delays")
+	if scope == sdk.ScopeSystem && (command.Shell == "" || command.Copy != nil || command.Sleep != 0 || command.SystemdUser != nil || command.HasShellActions()) {
+		return sdk.OperationPrivilege{}, fmt.Errorf("system install hooks require a shell command only; use separate user hooks for copies, shell actions, systemd_user or delays")
 	}
 	return sdk.OperationPrivilege{Scope: scope}, nil
 }
@@ -182,11 +185,12 @@ func ExecInstallHookWithContext(ctx context.Context, command types.InstallComman
 }
 
 // IsHookRejection reports whether err is a policy, scope, or protected-copy
-// rejection, which must fail the app even when the hook is optional.
+// rejection, or a systemd_user action on a host without user systemd, which must
+// fail the app even when the hook is optional.
 func IsHookRejection(err error) bool {
 	var policyErr *HookPolicyError
 	var scopeErr *HookScopeError
-	return errors.As(err, &policyErr) || errors.As(err, &scopeErr) || errors.Is(err, types.ErrProtectedCopy) || errors.Is(err, ErrWindowsSudoUnsupported)
+	return errors.As(err, &policyErr) || errors.As(err, &scopeErr) || errors.Is(err, types.ErrProtectedCopy) || errors.Is(err, ErrWindowsSudoUnsupported) || errors.Is(err, systemduser.ErrUnavailable)
 }
 
 // NonInteractiveSudoShell prevents catalog shell hooks and pipelines from prompting
@@ -205,4 +209,43 @@ func ApplyShellActions(ctx context.Context, appName string, command types.Instal
 		return nil
 	}
 	return shellrc.InstallHook(ctx, appName, command)
+}
+
+// SystemdUnitSource returns the unit file that the configuration names, with ~ and
+// variables meaning the user the unit belongs to.
+func SystemdUnitSource(unit types.SystemdUserUnit, user sdk.UserIdentity) string {
+	source := unit.Source
+	if rest, ok := strings.CutPrefix(source, "~/"); ok {
+		source = "$HOME/" + rest
+	}
+	return ExpandUserPlaceholders(source, user)
+}
+
+// ApplySystemdUnit sets up a unit of the user's own systemd for appName as far as
+// that is still to do, and returns what it did or, in a dry run, would do.
+func ApplySystemdUnit(ctx context.Context, appName string, unit types.SystemdUserUnit, options systemduser.Options) ([]systemduser.Step, error) {
+	if err := unit.Validate(); err != nil {
+		return nil, err
+	}
+	want := systemduser.Wanted{Unit: unit.Unit, Enable: unit.Enabled(), Now: unit.Started()}
+	if unit.Source != "" {
+		plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
+		if err != nil {
+			return nil, err
+		}
+		source := SystemdUnitSource(unit, *plan.IntendedUser)
+		if inputs, ok := execinputs.Pinned(ctx); ok {
+			if want.Digest = inputs.Files[source]; want.Digest == "" {
+				want.Digest = execinputs.Missing
+			}
+		}
+		if want.Source, err = filepath.Abs(source); err != nil {
+			return nil, err
+		}
+	}
+	steps, err := systemduser.Apply(ctx, appName, want, options)
+	if err != nil {
+		return steps, fmt.Errorf("systemd user unit %s: %w", unit.Unit, err)
+	}
+	return steps, nil
 }

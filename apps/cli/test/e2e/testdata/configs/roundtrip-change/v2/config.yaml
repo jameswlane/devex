@@ -30,6 +30,9 @@ applications:
             change-say: echo 'it is' "stay v2"
           path:
             - ~/.local/share/change/stay-v2
+        - systemd_user:
+            unit: change-stay.service
+            source: roundtrip-change/v2/change-stay.service
     config_files:
       - source: roundtrip-change/v2/stay-settings.conf
         destination: ~/.config/change/stay/settings.conf
@@ -74,6 +77,9 @@ applications:
             bash: export DEVEX_CHANGE_MOVE=v2
           path:
             - ~/.local/share/change/move-v2
+        - systemd_user:
+            unit: change-move.service
+            source: roundtrip-change/v2/change-move.service
     config_files:
       - source: roundtrip-change/v2/move-settings.conf
         destination: ~/.config/change/move/settings.conf
@@ -127,6 +133,9 @@ applications:
             bash: export DEVEX_CHANGE_ADD=v2
           path:
             - ~/.local/share/change/add-v2
+        - systemd_user:
+            unit: change-add.service
+            source: roundtrip-change/v2/change-add.service
     config_files:
       - source: roundtrip-change/v2/add-settings.conf
         destination: ~/.config/change/add/settings.conf

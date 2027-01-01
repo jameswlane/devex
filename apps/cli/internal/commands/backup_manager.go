@@ -25,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -78,7 +79,9 @@ type BackupEntry struct {
 	Shells       []string           `json:"shells"`
 	// Startup holds the lines the uninstall takes out, by shell.
 	Startup map[string][]string `json:"startup,omitempty"`
-	legacy  bool
+	// Units holds the systemd user units of the application as they were.
+	Units  []systemduser.Stopped `json:"systemd_user_units,omitempty"`
+	legacy bool
 	// damaged says why the manifest can't be used.
 	damaged error
 }
@@ -377,6 +380,11 @@ func (b *BackupEntry) captureState(ctx context.Context, repo types.Repository, a
 			return err
 		}
 	}
+	_, units, err := systemduser.Deactivate(ctx, app.Name, systemduser.RetireOptions{}, systemduser.Options{Dry: true})
+	if err != nil {
+		return err
+	}
+	b.Units = units
 	actions, err := installedShellActions(*app)
 	if err != nil {
 		return err
@@ -403,7 +411,9 @@ func (b *BackupEntry) copyFiles(ctx context.Context, dst *os.Root, app *types.Ap
 	record, err := configfiles.ReadResult(app.Name)
 	b.Record = record
 	configs, data, pathErr := backupPaths(app, record)
-	return errors.Join(err, pathErr,
+	unitFiles, unitErr := systemduser.Files(app.Name)
+	configs = append(configs, unitFiles...)
+	return errors.Join(err, pathErr, unitErr,
 		b.copyPaths(ctx, dst, configKind, configs, &b.ConfigFiles),
 		b.copyPaths(ctx, dst, dataKind, data, &b.DataFiles))
 }

@@ -23,9 +23,11 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -357,6 +359,23 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(savedContent(filepath.Join(home, ".bashrc"))).NotTo(ContainSubstring("LL"))
 		Expect(run(true, false)).To(Succeed())
 		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("alias LL='ls -la'\n"))
+	})
+	It("puts back the systemd user units as they were (#848)", func() {
+		fake := testhelper.FakeSystemctl(GinkgoT())
+		source, installed := filepath.Join(home, "demo.service"), filepath.Join(home, ".config", "systemd", "user", "demo.service")
+		write(source, "[Service]\nExecStart=/bin/true\n[Install]\n")
+		app.Hooks.PostInstall = []types.InstallCommand{{SystemdUser: &types.SystemdUserUnit{Unit: "demo.service", Source: source}}}
+		_, err := utils.ApplySystemdUnit(ctx, app.Name, *app.Hooks.PostInstall[0].SystemdUser, systemduser.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(installed).NotTo(BeAnExistingFile())
+		Expect(fake.State("demo.service")).To(BeEmpty())
+		Expect(run(true, false)).To(Succeed())
+		Expect(installed).To(BeAnExistingFile())
+		Expect(fake.State("demo.service")).To(Equal("enabled active"))
+		Expect(uninstall(false)).To(Succeed())
+		Expect(installed).NotTo(BeAnExistingFile())
+		Expect(fake.State("demo.service")).To(BeEmpty())
 	})
 	DescribeTable("reinstates tracking from the saved definition and receipt", func(changed bool) {
 		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())

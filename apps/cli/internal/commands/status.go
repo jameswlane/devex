@@ -495,6 +495,7 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
 		appStatus.Issues = append(appStatus.Issues, unchecked.Message)
+		addUserUnitStatus(ctx, &appStatus)
 		return appStatus
 	}
 	if errors.As(err, &unchecked) && unchecked.Category == "plugin_unavailable" {
@@ -535,6 +536,10 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 // result to warning or error; an earlier note such as channel drift does not.
 func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagnose {
 	return func(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig, appStatus *status.AppStatus) {
+		if !appStatus.Installed { // it can't be checked, but its units can
+			addUserUnitStatus(ctx, appStatus)
+			return
+		}
 		before := len(appStatus.Issues)
 		diagnoseInstalledApp(ctx, &app, repo, settings, verbose, appStatus)
 		found := appStatus.Issues[before:]
@@ -654,6 +659,8 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 	for _, service := range appStatus.Services {
 		appStatus.Issues = append(appStatus.Issues, status.AnalyzeSystemdLogs(ctx, service.Name)...)
 	}
+
+	addUserUnitStatus(ctx, appStatus)
 
 	// Checks that can't run for the same reason say so once.
 	var issues []string

@@ -934,6 +934,7 @@ func (si *StreamingInstaller) executeCommands(ctx context.Context, commands []ty
 		OnCopy: func(source, destination string) {
 			si.sendLog("INFO", fmt.Sprintf("Copying %s to %s", source, destination))
 		},
+		OnUnit: func(line string) { si.sendLog("INFO", line) },
 		OnSleep: func(seconds int) {
 			si.sendLog("INFO", fmt.Sprintf("Sleeping for %d seconds", seconds))
 		},

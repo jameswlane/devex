@@ -412,9 +412,10 @@ Applications and install options support `hooks.pre_install` and `hooks.post_ins
 - `shell_init`: mapping of `bash`, `zsh`, or `fish` to a single startup line
 - `alias`: mapping of alias names to the command each one stands for (see [Aliases](#aliases))
 - `path`: list of directories added to `PATH` through managed shell rc edits
+- `systemd_user`: a unit of your own systemd to install, enable and start (see [systemd user units](#systemd-user-units))
 - `sleep`: integer number of seconds to wait
 
-Any other key in `hooks`, a hook entry, or a `copy` mapping is an error.
+Any other key in `hooks`, a hook entry, or a `copy` or `systemd_user` mapping is an error.
 
 Treat application YAML and any referenced scripts as trusted executable code: command validation is a pattern-based policy, not a shell sandbox. Both interactive and noninteractive installation validate the original script with the configured security level, global overrides, and the application's `app_overrides` before execution. Validation parses the script as Bash and checks each command on its own, so an override covers only the command (or named pipeline stages) its pattern matches and commands inside `$(...)` need their own overrides. A rejection names the application and points to `~/.config/devex/security.yaml`; review the hook first and use a narrowly scoped override only for code you trust.
 
@@ -441,7 +442,7 @@ Each `shell` script is passed intact as one argument to `bash -c`. Quotes, pipes
 
 Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with `sudo` on Linux or macOS). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a `shell` script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. On Linux and macOS, DevEx reads each `shell` hook as Bash does to find the `sudo` calls in it, including quoted forms, `bash -c` and `eval` scripts, here-documents fed to a shell, and a variable such as `SUDO="sudo"` that is used as the command. It asks for `sudo` authorization before the install starts and runs `sudo` in the hook without a password prompt (`sudo -n`). A script that the hook starts with another shell, such as `sh -c`, or that calls `sudo` by its full path uses `sudo` as it is. The word `sudo` in plain text, such as an `echo`, does not count.
 
-On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, `alias`, and `path` hooks work in both regular and elevated terminals without `bash`:
+On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, `alias`, and `path` hooks work in both regular and elevated terminals without `bash`. Windows has no `systemd_user`:
 
 - **`sudo` is refused:** Any `shell` hook that invokes `sudo` is refused during planning and execution with `sudo is not supported on Windows. Open a terminal with Run as administrator for system operations`. Use `scope: system` in an elevated terminal instead.
 - **`bash` on `PATH`:** `shell` hooks require `bash` on `PATH` (for example from Git Bash). Without `bash`, DevEx refuses the application before installing anything.
@@ -485,11 +486,36 @@ Write each alias once, for all shells. bash and zsh get `alias ..='cd ..'`. fish
 - As with an alias you write by hand, bash and zsh apply it to the lines that follow it in the startup file. Avoid naming one after a command that those lines run.
 - An [organization policy](/docs/guides/security#organization-installation-policies) with `deny_commands` checks the values.
 
+### systemd user units
+
+`systemd_user` installs a unit into `~/.config/systemd/user/`, reloads the user's systemd, and enables and starts the unit:
+
+```yaml
+hooks:
+  post_install:
+    - systemd_user:
+        unit: syncthing.service
+        source: files/systemd/syncthing.service
+```
+
+- **`unit`** (required): the full name of a service, socket, timer, path or target.
+- **`source`**: the unit file to install. `$HOME` and `~` work, and a relative path starts at the folder you run `devex` in. Without `source`, the unit must come from somewhere else, such as the application's package. An instance of a template, such as `sync@home.service`, can't have a `source`.
+- **`enable`** (default `true`): start the unit at every login. The unit needs an `[Install]` section for it.
+- **`now`** (default `true`): start the unit during the install.
+
+A second run changes nothing. That includes a unit that you stopped or disabled since. When the source changes, the next `devex install` or `devex setup` replaces the file and restarts the unit if it runs. DevEx never overwrites a unit file that it didn't install, or one that you edited: it prints `Keep <path>: changed since DevEx installed it`.
+
+DevEx records what it did per application under `systemd-units/` in the state directory. When the unit leaves the configuration, and when you uninstall the application, DevEx stops and disables the unit and removes its file. It leaves a unit as it was if the unit was enabled or running before the install, and it keeps a unit that another installed application uses too. With `--keep-config`, the uninstall stops and disables the unit but keeps its file. `devex uninstall --backup` saves the units, and `devex rollback --restore-config` puts them back.
+
+`devex status` lists the units of an application, and reports one that failed, isn't running or isn't enabled.
+
+Without a user systemd, as in a container, in WSL without systemd, on macOS and on Windows, the remaining hooks still run, but the install of the application fails with `no user systemd is running here`. Use `platforms` on an install option to leave the action out there. Under `sudo`, the unit belongs to the user who called `sudo`, not to root. That user needs a running login session, or [lingering](https://www.freedesktop.org/software/systemd/man/latest/loginctl.html) turned on.
+
 ### Order and dry run
 
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 
-`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init`, `alias` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
+`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init`, `alias` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), each change to a systemd user unit, and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
 
 ## Overrides
 
@@ -542,7 +568,7 @@ For an existing plain Neovim configuration (`init.lua` or `init.vim`), DevEx may
 
 ## Updating already-installed applications
 
-`devex install` and `devex setup` apply changed `config_files`, `shell_init`, `alias`, and `path` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
+`devex install` and `devex setup` apply changed `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
 
 This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. Other already-installed applications are skipped.
 
@@ -561,11 +587,15 @@ This applies when DevEx installed the application, the install is complete, a sa
 
 New `shell_init`, `alias` and `path` entries are added to the DevEx block, and dropped entries are removed under the ownership and unavailable-definition rules in [Shell startup lines](#shell-startup-lines). An entry that was already in the saved definition is not added again if you deleted it from the startup file.
 
+### systemd user units on update
+
+A new unit is installed, enabled and started, a changed unit file is replaced, and a dropped unit is taken back, as described in [systemd user units](#systemd-user-units).
+
 ### Output, dry runs, rollback, and policy
 
 - **Output:** An updated application prints `updated <app> (already installed)`. Plain installs end with `installed N of M applications, updated K` when `K > 0`, and `devex setup` lists updated applications under **Updated** in its summary. An application with nothing to change prints `skipped <app> (already installed)`. When every selected application is already installed and has no changes, DevEx writes no run journal or audit record. A canceled run prints `canceled <app>` for installed applications that it didn't get to.
-- **Dry run and confirmed plans:** In `--dry-run` (and on the `devex setup` Confirmation screen), planned file and startup-line changes are listed below `Already installed: <app>` (showing `Back up <path>` for a new destination that would back up an existing file). In `--dry-run --format json` and MCP `prepare_install`, `installed_changes` (a list of strings) appears next to `already_installed: true`. The plan `digest` covers these fields, so `--expect-plan` and MCP `install_apps` refuse to run if they changed.
-- **Rollback runs:** `--rollback-on-failure` installs every application again, which applies its file and startup-line changes as part of the reinstall.
+- **Dry run and confirmed plans:** In `--dry-run` (and on the `devex setup` Confirmation screen), planned file, startup-line and systemd unit changes are listed below `Already installed: <app>` (showing `Back up <path>` for a new destination that would back up an existing file). In `--dry-run --format json` and MCP `prepare_install`, `installed_changes` (a list of strings) appears next to `already_installed: true`. The plan `digest` covers these fields, so `--expect-plan` and MCP `install_apps` refuse to run if they changed.
+- **Rollback runs:** `--rollback-on-failure` installs every application again, which applies its file, startup-line and systemd unit changes as part of the reinstall.
 - **Organization policy:** An [organization policy](/docs/guides/security#organization-installation-policies) that denies an application fails the update when the application has changes to apply, but still skips an already-installed application that has no changes.
 
 ## Applications removed from configuration
@@ -597,7 +627,7 @@ post-install hooks. Already-installed applications must not be reinstalled;
 report skips and any file or startup-line updates.
 
 Post-install hooks must stay within the selected application's scope. Use
-`post_install` declarative `shell_init`, `alias` and `path` actions for shell integration,
+`post_install` declarative `shell_init`, `alias` and `path` actions for shell integration, `systemd_user` for user services,
 so DevEx targets the selected shell and backs up its managed changes. Raw
 `>> ~/.zshrc` (and other shell rc appends) fail config validation. Do not use
 other redirects, scripts, or commands to bypass that rule or change unrelated

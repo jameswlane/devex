@@ -60,6 +60,10 @@ type UninstallTarget struct {
 	// declares, redacted. Removing configuration also removes them from the
 	// DevEx block, except those another installed application needs.
 	ShellEntries []string `json:"shell_entries"`
+	// SystemdUnits are the units of the user's own systemd that the uninstall
+	// stops and disables. Removing configuration also removes their files, if
+	// DevEx put them there. A unit that another application uses stays.
+	SystemdUnits []string `json:"systemd_user_units"`
 	// Definition is a SHA-256 digest of everything the uninstall uses: the
 	// resolved definition, the tracking record and the managed-file record.
 	// The executor refuses an application whose definition no longer matches.

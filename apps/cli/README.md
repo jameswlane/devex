@@ -92,6 +92,7 @@ Under `sudo` on Linux or macOS, DevEx uses the invoking user's (`SUDO_USER`)
 config, data, state, and cache directories, and everything it creates in them
 belongs to that user. `~` and `$HOME` in `config_files` and dotfiles mean that
 user's home, and `devex undo` restores that user's files. Install hooks'
+`systemd_user` units belong to that user too, and
 `shell_init`, `alias` and `path` entries go into the startup file of that user's login
 shell, which is also the default for `devex setup`. On uninstall, DevEx also
 restores that user's backed-up configuration files and removes the app's

@@ -28,6 +28,9 @@ applications:
             change-say: echo 'it is' "stay v1"
           path:
             - ~/.local/share/change/stay-v1
+        - systemd_user:
+            unit: change-stay.service
+            source: roundtrip-change/v1/change-stay.service
     config_files:
       - source: roundtrip-change/v1/stay-settings.conf
         destination: ~/.config/change/stay/settings.conf
@@ -59,6 +62,9 @@ applications:
             bash: export DEVEX_CHANGE_DROP=v1
           path:
             - ~/.local/share/change/drop-v1
+        - systemd_user:
+            unit: change-drop.service
+            source: roundtrip-change/v1/change-drop.service
     config_files:
       - source: roundtrip-change/v1/drop-settings.conf
         destination: ~/.config/change/drop/settings.conf
@@ -103,6 +109,9 @@ applications:
             bash: export DEVEX_CHANGE_MOVE=v1
           path:
             - ~/.local/share/change/move-v1
+        - systemd_user:
+            unit: change-move.service
+            source: roundtrip-change/v1/change-move.service
     config_files:
       - source: roundtrip-change/v1/move-settings.conf
         destination: ~/.config/change/move/settings.conf
@@ -125,6 +134,9 @@ applications:
             bash: export DEVEX_CHANGE_PIN=v1
           path:
             - ~/.local/share/change/pin-v1
+        - systemd_user:
+            unit: change-pin.service
+            source: roundtrip-change/v1/change-pin.service
     config_files:
       - source: roundtrip-change/v1/pin-settings.conf
         destination: ~/.config/change/pin/settings.conf
