@@ -468,6 +468,9 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 		planErr = b.loadLegacy(src, app, config, data, dry, out)
 	}
 	files := b.selectFiles(config, data, dry, out)
+	if dry && config {
+		planErr = errors.Join(planErr, b.restoreStartup(ctx, app, true, out))
+	}
 	if dry {
 		if planErr != nil {
 			fmt.Fprintf(out, "  Cannot restore: %v\n", planErr)
@@ -483,7 +486,7 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 		}
 	}
 	if config {
-		hookErr = b.restoreStartup(ctx, app)
+		hookErr = b.restoreStartup(ctx, app, false, out)
 		switch {
 		case len(b.Units) == 0:
 		case fileErr != nil:
@@ -495,8 +498,14 @@ func (b *BackupEntry) restore(ctx context.Context, app *types.AppConfig, config,
 	return errors.Join(planErr, fileErr, b.restoreRecord(src), hookErr)
 }
 
-func (b *BackupEntry) restoreStartup(ctx context.Context, app *types.AppConfig) error {
+func (b *BackupEntry) restoreStartup(ctx context.Context, app *types.AppConfig, dry bool, out io.Writer) error {
 	var failures []error
+	for _, profile := range b.Profiles {
+		for _, line := range profile.Entries {
+			hook := types.InstallCommand{ShellInit: map[string]string{shellrc.PowerShell: line}}
+			failures = append(failures, restoreHook(shellrc.WithProfile(ctx, profile.Path), app.Name, hook, dry, out))
+		}
+	}
 	for _, shell := range b.Shells {
 		var hooks []types.InstallCommand
 		for _, line := range b.Startup[shell] {
@@ -506,10 +515,30 @@ func (b *BackupEntry) restoreStartup(ctx context.Context, app *types.AppConfig) 
 			hooks = slices.Concat(app.PreInstall, app.PostInstall)
 		}
 		for _, hook := range hooks {
-			if err := shellrc.Install(shellrc.WithShell(ctx, shell), app.Name, hook.ShellInit, hook.Path); err != nil {
+			if err := restoreHook(shellrc.WithShell(ctx, shell), app.Name, hook, dry, out); err != nil {
 				failures = append(failures, fmt.Errorf("restore %s startup: %w", shell, err))
 			}
 		}
+	}
+	return errors.Join(failures...)
+}
+
+func restoreHook(ctx context.Context, name string, hook types.InstallCommand, dry bool, out io.Writer) error {
+	if !dry {
+		return shellrc.InstallHook(ctx, name, hook)
+	}
+	plan, err := shellrc.PreviewHook(ctx, hook)
+	if err != nil {
+		return err
+	}
+	for _, action := range plan.Actions {
+		if !action.Present {
+			fmt.Fprintf(out, "  Would restore %s to %s\n", terminalText(action.Entry), terminalText(action.File))
+		}
+	}
+	var failures []error
+	for _, failure := range plan.Failures {
+		failures = append(failures, errors.New(failure))
 	}
 	return errors.Join(failures...)
 }

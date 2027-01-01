@@ -990,7 +990,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 			}
 
 			v1 := hookApp("1.0", v1Line)
-			Expect(shellrc.Install(ctx, v1.Name, map[string]string{"bash": v1Line}, nil)).To(Succeed())
+			Expect(shellrc.InstallHook(ctx, v1.Name, types.InstallCommand{ShellInit: map[string]string{"bash": v1Line}})).To(Succeed())
 			Expect(inventory.RegisterInstalled(ctx, repo, v1, nil)).To(Succeed())
 			Expect(bashrc()).To(ContainSubstring(v1Line))
 
@@ -1019,7 +1019,7 @@ var _ = Describe("Removing old startup lines on reinstall", func() {
 				}},
 			}
 			DeferCleanup(SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return &channelTestInstaller{} }))
-			Expect(shellrc.Install(ctx, app.Name, map[string]string{"bash": v1Line}, []string{v1Dir})).To(Succeed())
+			Expect(shellrc.InstallHook(ctx, app.Name, types.InstallCommand{ShellInit: map[string]string{"bash": v1Line}, Path: []string{v1Dir}})).To(Succeed())
 			Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
 			Expect(uninstallApps(flagApp, appStay, "--backup")).To(Succeed())
 			Expect(bashrc()).To(Equal(userBashrc))

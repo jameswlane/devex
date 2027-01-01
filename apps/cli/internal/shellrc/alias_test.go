@@ -95,7 +95,10 @@ var _ = Describe("Aliases (#849)", func() {
 		}
 		recorded, err := rc.Recorded("demo")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorded).To(Equal(declared(aliases.Alias)))
+		for shell := range files {
+			Expect(recorded.Init[shell]).To(Equal(declared(aliases.Alias).Init[shell]))
+		}
+		Expect(recorded.Init).To(HaveLen(len(files)))
 
 		removed, err := rc.RemoveActions(ctx, declared(map[string]string{"g": "git"}), rc.Actions{}, false)
 		Expect(err).NotTo(HaveOccurred())

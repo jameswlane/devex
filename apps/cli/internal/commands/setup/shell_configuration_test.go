@@ -13,12 +13,81 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
+
+type oldShellPlugin struct{ configurationPluginExecutor }
+
+func (oldShellPlugin) EnsurePluginVersionWithContext(_ context.Context, name, version string) (sdk.PluginMetadata, error) {
+	Expect(name).To(Equal("tool-shell"))
+	Expect(version).To(Equal("0.4.0"))
+	return sdk.PluginMetadata{}, errors.New("update unavailable")
+}
+
+var _ = Describe("PowerShell setup", func() {
+	It("only offers PowerShell on Windows and requires the first supporting plugin", func(ctx SpecContext) {
+		original := SupportedShells
+		DeferCleanup(func() { SupportedShells = original })
+		SupportedShells = supportedShells("linux")
+		_, err := shellSetupRequest(shellrc.PowerShell)
+		Expect(err).To(HaveOccurred())
+		SupportedShells = supportedShells("windows")
+		Expect(SupportedShells).To(Equal([]string{"zsh", "bash", "fish", shellrc.PowerShell}))
+		req, err := shellSetupRequest(shellrc.PowerShell)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(req.Settings)).To(MatchJSON(`{"selected_shell":"powershell"}`))
+		Expect(runShellSetup(ctx, oldShellPlugin{}, shellrc.PowerShell)).To(MatchError("update unavailable"))
+	})
+	It("lists both changed profiles and undoes their setup snapshots after switching to bash", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		DeferCleanup(shellrc.PinWindowsForTesting(true))
+		one, two := filepath.Join(home, "Core", shellrc.ProfileName), filepath.Join(home, "Desktop", shellrc.ProfileName)
+		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+			return []powershell.Edition{{Profile: one, Core: true}, {Profile: two}}, nil
+		}))
+		hook := types.InstallCommand{ShellInit: map[string]string{shellrc.PowerShell: "$env:DEMO = 'ready'"}}
+		Expect(shellrc.ApplyHook(shellrc.WithShell(ctx, shellrc.PowerShell), hook)).To(BeTrue())
+		before, err := os.ReadFile(one)
+		Expect(err).NotTo(HaveOccurred())
+		m := &SetupModel{system: SystemInfo{shells: []string{"bash"}}}
+		m.settings.HomeDir = home
+		m.beginSystemUndo(ctx)
+		_, err = shellrc.RemoveActions(ctx, shellrc.Declared([]types.InstallCommand{hook}), shellrc.Actions{}, false)
+		Expect(err).NotTo(HaveOccurred())
+		m.finishSystemUndo()
+		Expect(strings.Join(m.installation.getChanges(), "\n")).To(And(ContainSubstring(one), ContainSubstring(two)))
+		result, err := undoNewest(undo.NewUndoManager(devexpaths.ForHome(home).Config), false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Success).To(BeTrue())
+		Expect(os.ReadFile(one)).To(Equal(before))
+		Expect(os.ReadFile(two)).To(Equal(before))
+	})
+	It("names profile paths and policy failures even without a plugin to describe defaults", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		one, two := filepath.Join(home, "core.ps1"), filepath.Join(home, "desktop.ps1")
+		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+			return []powershell.Edition{{Profile: one, Core: true}, {Profile: two, Blocked: "Restricted"}}, nil
+		}))
+		m := &SetupModel{step: StepComplete, system: SystemInfo{shells: []string{shellrc.PowerShell}}}
+		m.refreshPluginPreviews(ctx, nil)
+		Expect(m.renderInstallPlan()).To(And(ContainSubstring(one), ContainSubstring(two), ContainSubstring("would fail: Restricted")))
+		for _, text := range []string{m.View().Content, captureAutomatedCompletion(m)} {
+			Expect(text).To(ContainSubstring("new PowerShell window"))
+			Expect(text).NotTo(ContainSubstring("exec powershell"))
+		}
+	})
+})
 
 var _ = Describe("Shell setup plugin contract", Ordered, func() {
 	var pluginPath string

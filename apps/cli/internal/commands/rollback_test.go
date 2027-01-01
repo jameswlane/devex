@@ -23,11 +23,13 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -313,6 +315,100 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Files).To(Equal(record.Files[:1]))
 	})
+	It("previews a blocked PowerShell update and retries it without losing the other edition", func() {
+		DeferCleanup(shellrc.PinWindowsForTesting(true))
+		one, two := filepath.Join(home, "Core", shellrc.ProfileName), filepath.Join(home, "Desktop", shellrc.ProfileName)
+		blocked := "Restricted"
+		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+			return []powershell.Edition{{Name: "Core", Core: true, Profile: one}, {Name: "Desktop", Profile: two, Blocked: blocked}}, nil
+		}))
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(tui.RecordLifecycle(repo, app.Name, true)).To(Succeed())
+		const line = "$env:DEMO = 'changed'"
+		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{shellrc.PowerShell: line}}}
+		update := func(preview *tui.HookPreview) tui.InstalledUpdate {
+			return tui.UpdateInstalled(shellrc.WithShell(ctx, shellrc.PowerShell), repo, settings, []types.CrossPlatformApp{app}, preview)[0]
+		}
+		plan := update(&tui.HookPreview{})
+		Expect(strings.Join(plan.Lines, "\n")).To(And(ContainSubstring("would fail: Desktop"), ContainSubstring(one)))
+		Expect(one).NotTo(BeAnExistingFile())
+		partial := update(nil)
+		Expect(partial.Err).To(MatchError(ContainSubstring("Restricted")))
+		Expect(strings.Join(partial.Lines, "\n")).To(ContainSubstring(one))
+		Expect(savedContent(one)).To(ContainSubstring(line))
+		Expect(two).NotTo(BeAnExistingFile())
+		blocked = ""
+		Expect(update(nil).Err).NotTo(HaveOccurred())
+		Expect(savedContent(two)).To(Equal(savedContent(one)))
+	})
+	It("retires old PowerShell lines only after the rollback-on-failure batch succeeds", func() {
+		DeferCleanup(shellrc.PinWindowsForTesting(true))
+		one, two := filepath.Join(home, "Core", shellrc.ProfileName), filepath.Join(home, "Desktop", shellrc.ProfileName)
+		var blocked string
+		DeferCleanup(powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+			return []powershell.Edition{{Core: true, Profile: one}, {Profile: two, Blocked: blocked}}, nil
+		}))
+		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))
+		prepare, install := prepareApplicationInstallers, installApplication
+		DeferCleanup(func() { prepareApplicationInstallers, installApplication = prepare, install })
+		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		installApplication = func(ctx context.Context, app types.CrossPlatformApp, _ config.CrossPlatformSettings, _ types.Repository) error {
+			return shellrc.InstallHook(ctx, app.Name, app.Hooks.PostInstall[0])
+		}
+		target := shellrc.WithShell(ctx, shellrc.PowerShell)
+		batch := func(line string) error {
+			app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{shellrc.PowerShell: line}}}
+			return runRollbackBatch(target, &out, []types.CrossPlatformApp{app}, repo, settings, nil)
+		}
+		const old, next = "$env:OLD = 1", "$env:NEW = 2"
+		Expect(batch(old)).To(Succeed())
+		blocked = "Restricted"
+		Expect(batch(next)).To(MatchError(ContainSubstring(blocked)))
+		Expect(savedContent(one)).To(ContainSubstring(old))
+		Expect(savedContent(two)).To(ContainSubstring(old))
+		blocked = ""
+		Expect(batch(next)).To(Succeed())
+		for _, profile := range []string{one, two} {
+			Expect(savedContent(profile)).To(And(ContainSubstring(next), Not(ContainSubstring(old))))
+		}
+	})
+	It("restores only the PowerShell entries backed up from each edition", func() {
+		DeferCleanup(shellrc.PinWindowsForTesting(true))
+		one, two := filepath.Join(home, "Core", shellrc.ProfileName), filepath.Join(home, "Desktop", shellrc.ProfileName)
+		host := func(blocked string) func() {
+			return powershell.UseForTest(func(context.Context) ([]powershell.Edition, error) {
+				return []powershell.Edition{{Core: true, Profile: one}, {Name: "Desktop", Profile: two, Blocked: blocked}}, nil
+			})
+		}
+		DeferCleanup(host(""))
+		const line = "$env:DEMO = 'power'"
+		hook := types.InstallCommand{ShellInit: map[string]string{shellrc.PowerShell: line}, Alias: map[string]string{"ll": "Get-ChildItem"}}
+		app.Hooks.PostInstall = []types.InstallCommand{hook}
+		write(one, "$env:DEMO = 'mine'\r\n")
+		write(two, "# desktop\r\n")
+		Expect(shellrc.InstallHook(shellrc.WithShell(ctx, shellrc.PowerShell), app.Name, hook)).To(Succeed())
+		first, second := savedContent(one), savedContent(two)
+		Expect(first).NotTo(ContainSubstring(line))
+		Expect(second).To(ContainSubstring(line))
+		Expect(uninstall(true)).To(Succeed())
+		Expect(savedContent(one)).NotTo(ContainSubstring("function ll"))
+		Expect(savedContent(two)).NotTo(ContainSubstring(line))
+		viper.Set("dry-run", true)
+		Expect(run(true, false)).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(one), ContainSubstring(two)))
+		Expect(savedContent(two)).NotTo(ContainSubstring(line))
+		unblock := host("Restricted")
+		out.Reset()
+		Expect(run(true, false)).To(MatchError(ContainSubstring("Restricted")), "the restore itself would fail")
+		Expect(out.String()).To(And(ContainSubstring("Cannot restore: Desktop"), ContainSubstring(one)))
+		unblock()
+		viper.Set("dry-run", false)
+		Expect(run(true, false)).To(Succeed())
+		Expect(savedContent(one)).To(Equal(first))
+		Expect(savedContent(two)).To(Equal(second))
+		Expect(uninstall(false)).To(Succeed())
+		Expect(savedContent(one)).To(Equal("$env:DEMO = 'mine'\r\n"))
+	})
 	It("puts back startup lines only in the shells that had them", func() {
 		init := map[string]string{"bash": "export DEMO=1", "zsh": "export DEMO=2"}
 		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: init}}
@@ -331,7 +427,7 @@ var _ = Describe("Uninstall backup round trip", func() {
 			{ShellInit: map[string]string{"bash": "export DEMO=2"}, Path: []string{"~/.demo/2"}},
 		} {
 			app.Hooks.PostInstall = []types.InstallCommand{hook}
-			Expect(shellrc.Install(ctx, app.Name, hook.ShellInit, hook.Path)).To(Succeed())
+			Expect(shellrc.InstallHook(ctx, app.Name, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path})).To(Succeed())
 			Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
 		}
 		before := savedContent(rc)
@@ -344,9 +440,9 @@ var _ = Describe("Uninstall backup round trip", func() {
 	})
 	It("puts back in each shell only the lines that were in its file (#1566)", func() {
 		init := map[string]string{"bash": "export DEMO=2", "zsh": "export DEMO=zsh"}
-		Expect(shellrc.Install(shellrc.WithShell(ctx, "zsh"), app.Name, map[string]string{"zsh": "export DEMO=1"}, nil)).To(Succeed())
+		Expect(shellrc.InstallHook(shellrc.WithShell(ctx, "zsh"), app.Name, types.InstallCommand{ShellInit: map[string]string{"zsh": "export DEMO=1"}})).To(Succeed())
 		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: init}}
-		Expect(shellrc.Install(shellrc.WithShell(ctx, "bash"), app.Name, init, nil)).To(Succeed())
+		Expect(shellrc.InstallHook(shellrc.WithShell(ctx, "bash"), app.Name, types.InstallCommand{ShellInit: init})).To(Succeed())
 		Expect(uninstall(true)).To(Succeed())
 		Expect(run(true, false)).To(Succeed())
 		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("export DEMO=2"))

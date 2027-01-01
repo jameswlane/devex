@@ -93,6 +93,7 @@ devex config apply [app...] [flags]
 - **Installed channel:** Always uses the channel DevEx installed the application with, so a changed `channels:` or `stack:` preference never switches channels.
 - **Edited or deleted files:** Keeps configuration copies you edited or deleted, and systemd user unit files you edited. It installs a deleted unit file again. DevEx copies files and does not link them.
 - **Copy failures:** Fails the command if a configuration file cannot be copied (unlike `devex install`, which only warns for package-backed applications).
+- **PowerShell on Windows:** Updates the DevEx block in the profile of every installed edition. If an edition can't load its profile, for example because the execution policy blocks it, DevEx changes nothing for that application and reports it as failed.
 - **Saved file choices:** Follows `conflict_choices:` like an install: it leaves out an application's copy of a shared file when a saved choice keeps another application's copy, and says so. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
 - **Undo:** `devex undo` (or `devex config undo last`) reverses the last apply if nothing it touched changed since. See [Configuration apply undo](/docs/cli-reference/recovery#configuration-apply-config-apply).
 
