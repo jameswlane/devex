@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -48,6 +49,22 @@ var _ = Describe("Visual Studio install preview", func() {
 		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
 		Expect(changes.actions).To(BeEmpty())
 		Expect(changes.sideLines).To(ContainElement(ContainSubstring("devex plugin update package-manager-winget")))
+
+		By("keeping the JSON plan, with the reason as a warning")
+		snapshot := agentapi.ExecutionSnapshot{Roots: []types.CrossPlatformApp{app}}
+		snapshot.Plan.Apps = []agentapi.PlannedApp{{Name: app.Name, UnknownEffects: true}}
+		planned := []plannedInstall{{PlannedApp: snapshot.Plan.Apps[0]}}
+		Expect(describePlannedInstalls(ctx, mocks.NewMockRepository(), &snapshot, planned, newInstallDescriber(false, nil))).To(Succeed())
+		Expect(planned[0].UnknownEffects).To(BeTrue())
+		Expect(planned[0].Changes).To(BeEmpty())
+		Expect(snapshot.Plan.Warnings).To(ContainElement(And(ContainSubstring("preview IDE: "), ContainSubstring("devex plugin update package-manager-winget"))))
+
+		By("refusing a channel switch that the old plugin would accept")
+		previews, err := bootstrap.NewPreviewPlugins(false)
+		Expect(err).NotTo(HaveOccurred())
+		previews.Prepare(ctx, map[string][]string{"package-manager-winget": {""}})
+		err = installers.CheckChannelInstall(ctx, app, nil, config.CrossPlatformSettings{HomeDir: home}, true, previews)
+		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
 	})
 })
 

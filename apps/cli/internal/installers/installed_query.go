@@ -121,7 +121,7 @@ func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryE
 	}
 	return queryInstalledStatus(ctx, appName, pluginName, func() (sdk.Response, error) {
 		if (types.InstallOption{Provider: provider, Config: providerConfig}).IsVisualStudio() {
-			if err := CheckVisualStudio(ctx, exec, req, false); err != nil {
+			if err := CheckVisualStudio(ctx, exec, req, true); err != nil {
 				return sdk.Response{}, err
 			}
 		}

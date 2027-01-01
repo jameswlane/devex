@@ -15,6 +15,11 @@ var _ = Describe("Catalog v2 InstallOption", func() {
 		data := "provider: winget\nscope: system\nwinget:\n  packages: [Microsoft.VisualStudio.Community]\n  visual_studio: {components: [android]}\n  options: {" + option + "}"
 		Expect(yaml.Unmarshal([]byte(data), &opt)).To(MatchError(And(ContainSubstring("visual_studio"), ContainSubstring("scope: system"))))
 	}, Entry("empty flags", "flags: []"), Entry("machine flags", "flags: [--scope=machine]"), Entry("custom uninstall", "uninstall_command: custom"))
+	It("treats an empty visual_studio key as an ordinary winget entry, as the plugin does", func() {
+		var opt types.InstallOption
+		Expect(yaml.Unmarshal([]byte("provider: winget\nwinget:\n  packages: [Git.Git]\n  visual_studio:\n  options: {flags: [--scope=machine]}"), &opt)).To(Succeed())
+		Expect(opt.IsVisualStudio()).To(BeFalse())
+	})
 	Describe("selection specificity", func() {
 		It("ranks exact distro > nearest ID_LIKE parent > OS-only/empty, breaking ties by list order", func() {
 			app := types.CrossPlatformApp{

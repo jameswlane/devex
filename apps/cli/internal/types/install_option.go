@@ -706,8 +706,7 @@ func (opt InstallOption) UsesStructuredItem(hasItemSchema func(string) bool) boo
 
 // IsVisualStudio identifies winget entries that need an inventory check for every ID.
 func (opt InstallOption) IsVisualStudio() bool {
-	_, ok := opt.Config["visual_studio"]
-	return opt.Provider == "winget" && ok
+	return opt.Provider == "winget" && opt.Config["visual_studio"] != nil
 }
 
 // HasStructuredProviderFields reports whether a provider section carries any

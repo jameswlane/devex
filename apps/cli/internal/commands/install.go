@@ -879,7 +879,8 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return ctx.Err()
 		}
 		if err != nil && app.SelectedOption().IsVisualStudio() {
-			return fmt.Errorf("preview %s: %w", app.Name, err)
+			// The effects stay unknown, as in the text preview, which shows this reason too.
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
 		}
 		if err == nil {
 			planned[i].Changes = changes.actions
