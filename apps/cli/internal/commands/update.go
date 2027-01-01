@@ -449,6 +449,8 @@ func reportMaintenance(cmd *cobra.Command, op packageMaintenanceOperation, actio
 			cmd.Printf("%s is not installed; nothing to upgrade\n", result.Item)
 		case sdk.StatusAlreadyInstalled:
 			cmd.Printf("%s is already up to date\n", result.Item)
+		case sdk.StatusSkipped:
+			cmd.Printf("%s was not upgraded\n", result.Item)
 		default:
 			continue
 		}

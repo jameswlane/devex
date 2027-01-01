@@ -284,6 +284,7 @@ var _ = Describe("Upgrading pinned and plugin-step entries", func() {
 		for status, message := range map[sdk.ResultStatus]string{
 			sdk.StatusAlreadyInstalled: "Tool is already up to date\n",
 			sdk.StatusNotInstalled:     "Tool is not installed; nothing to upgrade\n",
+			sdk.StatusSkipped:          "Tool was not upgraded\n",
 		} {
 			out.Reset()
 			recorder.results = []sdk.Result{{Item: "Tool", Status: status}}
