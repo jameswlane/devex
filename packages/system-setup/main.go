@@ -64,6 +64,8 @@ type SystemConfig struct {
 	Description string
 	Check       func() bool
 	Apply       func() error
+	// Downloads marks a step that an offline run has to leave out.
+	Downloads bool
 }
 
 // NewSystemSetupPlugin creates a new SystemSetup plugin wired for protocol v2.
@@ -287,7 +289,7 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 	case "darwin":
 		return p.configureMacOS(ctx, items, settings, forceApply, cc != nil && cc.Options.DryRun)
 	case "windows":
-		return p.configureWindows(ctx, apply)
+		return p.configureWindows(ctx, apply, cc != nil && cc.Options.Offline)
 	default:
 		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
@@ -500,11 +502,12 @@ func (p *SystemSetupPlugin) windowsConfigs() []SystemConfig {
 			Description: "Install Windows Subsystem for Linux, without Ubuntu or another Linux distribution. It works after a restart",
 			Check:       p.checkWSL,
 			Apply:       p.applyWSL,
+			Downloads:   true,
 		},
 	}
 }
 
-func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply, offline bool) ([]sdk.Result, error) {
 	fmt.Println("\nConfiguring Windows system settings...")
 
 	configs := p.windowsConfigs()
@@ -519,20 +522,25 @@ func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]s
 			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
-			if apply {
+			switch {
+			case !apply:
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
+			case offline && config.Downloads:
+				reason := config.Name + " needs a download from Microsoft; run this again without --offline"
+				fmt.Println("  Skipped: " + reason)
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusSkipped, Error: reason})
+			default:
 				if err := config.Apply(); err != nil {
 					fmt.Printf("  ❌ Failed to apply: %v\n", err)
 					results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusFailed, Error: err.Error()})
-				} else {
-					fmt.Println("  ✓ Applied successfully")
-					results = append(results, sdk.Result{
-						Item:    config.ID,
-						Status:  sdk.StatusInstalled,
-						Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
-					})
+					continue
 				}
-			} else {
-				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
+				fmt.Println("  ✓ Applied successfully")
+				results = append(results, sdk.Result{
+					Item:    config.ID,
+					Status:  sdk.StatusInstalled,
+					Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
+				})
 			}
 		}
 	}

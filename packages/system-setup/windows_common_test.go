@@ -36,7 +36,7 @@ var _ = Describe("The check for WSL", func() {
 		plugin := &SystemSetupPlugin{}
 		Expect(plugin.applyWSL()).To(Succeed())
 		Expect(recorder.Calls("wsl")).To(HaveExactElements(HaveField("Args", []string{"--install", "--no-distribution"})))
-		Expect(plugin.windowsConfigs()).To(ContainElement(And(HaveField("ID", "wsl"), HaveField("Description", ContainSubstring("without Ubuntu")))))
+		Expect(plugin.windowsConfigs()).To(ContainElement(And(HaveField("ID", "wsl"), HaveField("Description", ContainSubstring("without Ubuntu")), HaveField("Downloads", true))))
 	})
 })
 

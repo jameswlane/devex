@@ -205,7 +205,7 @@ func describeStudio(ctx context.Context, desc sdk.Description, req request, item
 	for _, item := range items {
 		if item.VisualStudio == nil {
 			for _, id := range item.effectivePackages() {
-				desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionPackage, Target: id, Scope: req.privilege(), Detail: fmt.Sprintf("winget %s %s", nativeVerb[desc.Command], id)})
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionPackage, Target: id, Scope: req.privilege(), Detail: fmt.Sprintf("winget %s %s", nativeVerb[desc.Command], id) + backendDetail(nativeVerb[desc.Command], id, req.backend)})
 			}
 			continue
 		}
