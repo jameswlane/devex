@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -28,7 +27,7 @@ func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, 
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, "dconf", "dump", "/")
+	cmd := sdk.NewCommandContext(ctx, "dconf", "dump", "/")
 	output, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("failed to dump dconf settings: %w", err)
@@ -72,7 +71,7 @@ func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (
 		return false, fmt.Errorf("failed to read backup file: %w", err)
 	}
 
-	cmd := exec.CommandContext(ctx, "dconf", "load", "/")
+	cmd := sdk.NewCommandContext(ctx, "dconf", "load", "/")
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("failed to restore dconf settings: %w", err)

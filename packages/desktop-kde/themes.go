@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -213,11 +212,11 @@ func (tm *ThemeManager) showCurrentThemes(ctx context.Context) error {
 func (tm *ThemeManager) applyPlasmaTheme(ctx context.Context, themeName string) error {
 	if !sdk.CommandExists("plasma-apply-desktoptheme") {
 		// Fallback to kwriteconfig5
-		cmd := exec.CommandContext(ctx, "kwriteconfig5", "--file", "plasmarc", "--group", "Theme", "--key", "name", themeName)
+		cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "plasmarc", "--group", "Theme", "--key", "name", themeName)
 		return cmd.Run()
 	}
 
-	cmd := exec.CommandContext(ctx, "plasma-apply-desktoptheme", themeName)
+	cmd := sdk.NewCommandContext(ctx, "plasma-apply-desktoptheme", themeName)
 	return cmd.Run()
 }
 
@@ -225,17 +224,17 @@ func (tm *ThemeManager) applyPlasmaTheme(ctx context.Context, themeName string) 
 func (tm *ThemeManager) applyColorScheme(ctx context.Context, schemeName string) error {
 	if !sdk.CommandExists("plasma-apply-colorscheme") {
 		// Fallback to kwriteconfig5
-		cmd := exec.CommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme", schemeName)
+		cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme", schemeName)
 		return cmd.Run()
 	}
 
-	cmd := exec.CommandContext(ctx, "plasma-apply-colorscheme", schemeName)
+	cmd := sdk.NewCommandContext(ctx, "plasma-apply-colorscheme", schemeName)
 	return cmd.Run()
 }
 
 // applyWidgetStyle applies a widget style
 func (tm *ThemeManager) applyWidgetStyle(ctx context.Context, styleName string) error {
-	cmd := exec.CommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle", styleName)
+	cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle", styleName)
 	return cmd.Run()
 }
 
@@ -247,7 +246,7 @@ func (tm *ThemeManager) isIconTheme(themePath string) bool {
 
 // readKDESetting reads a KDE configuration setting
 func (tm *ThemeManager) readKDESetting(ctx context.Context, file, group, key string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "kreadconfig5", "--file", file, "--group", group, "--key", key)
+	cmd := sdk.NewCommandContext(ctx, "kreadconfig5", "--file", file, "--group", group, "--key", key)
 	return cmd.Output()
 }
 

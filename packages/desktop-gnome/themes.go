@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ThemeManager handles GNOME theme operations
@@ -206,6 +207,6 @@ func (tm *ThemeManager) isIconTheme(themePath string) bool {
 
 // getCurrentGSetting gets a current gsetting value
 func (tm *ThemeManager) getCurrentGSetting(ctx context.Context, schema, key string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "gsettings", "get", schema, key)
+	cmd := sdk.NewCommandContext(ctx, "gsettings", "get", schema, key)
 	return cmd.Output()
 }
