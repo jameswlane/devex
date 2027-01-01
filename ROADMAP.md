@@ -112,7 +112,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 ### Development Tools
 - [ ] **Xcode Command Line Tools** - Essential dev tools ([#129](https://github.com/jameswlane/devex/issues/129))
-- [ ] **iTerm2 Configuration** - Terminal setup ([#131](https://github.com/jameswlane/devex/issues/131))
+- [x] **iTerm2 Configuration** - Terminal setup ([#131](https://github.com/jameswlane/devex/issues/131))
 - [ ] **Desktop & Screensaver** - Theme management ([#132](https://github.com/jameswlane/devex/issues/132))
 
 ### Implementation Requirements
