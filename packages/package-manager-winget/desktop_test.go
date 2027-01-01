@@ -82,7 +82,7 @@ var _ = Describe("Docker Desktop terms", func() {
 		Expect(calls[1].Args).To(ContainElement("install --quiet --no-windows-containers"))
 	})
 	It("says in the plan which backend it gets", func() {
-		for command, detail := range map[string]string{sdk.CommandInstall: "with the docker-vmm backend", sdk.CommandUpgrade: "keeps the backend it uses"} {
+		for command, detail := range map[string]string{sdk.CommandInstall: "with the docker-vmm backend; for all users, Docker's installer also turns on Hyper-V if this Windows has it", sdk.CommandUpgrade: "keeps the backend it uses"} {
 			req := withBackend(command, "docker-vmm", id)
 			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
 			Expect(err).NotTo(HaveOccurred())
