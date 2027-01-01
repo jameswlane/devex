@@ -151,10 +151,11 @@ var _ = Describe("Install provider questions (#178)", func() {
 			Expect(installed).To(Equal([]string{root + "=apt"}))
 			Expect(out.String()).NotTo(ContainSubstring(confirm))
 		})
-		It("previews both consequences before the unattended dry run refusal", func() {
+		It("names every conflict once when the dry run is refused", func() {
+			settings.ApplicationOverrides[1].Conflicts = []string{extra}
 			viper.Set("dry-run", true)
-			Expect(run("1\ny\n", extra)).To(MatchError(ContainSubstring("leave_out")))
-			Expect(out.String()).To(SatisfyAll(ContainSubstring("leave out "+root), ContainSubstring("leave out "+extra)))
+			Expect(run("1\ny\n", extra, dep)).To(MatchError(SatisfyAll(ContainSubstring("leave out "+root), ContainSubstring("leave out "+extra))))
+			Expect(out.String()).To(SatisfyAll(ContainSubstring("leave out "+dep), Not(ContainSubstring("leave out "+root))))
 			beforeInstall()
 		})
 		It("rejects unattended names with actionable YAML and no changes", func() {

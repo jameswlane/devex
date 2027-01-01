@@ -183,10 +183,10 @@ func effects(before, after []types.CrossPlatformApp, a Resolution) string {
 		changes = append(changes, fmt.Sprintf("Use %s's copy of %s only", a.Choice.Keep, a.Choice.File))
 	}
 	if a.Choice.Keep != "" && a.Choice.File == "" {
-		changes = append(changes, "Keep "+a.Choice.Keep)
+		changes = append(changes, "Keep "+a.Choice.Keep, "leave out "+a.Choice.LeaveOut)
 	}
 	for _, app := range before {
-		if !includes(after, app.Name) {
+		if !includes(after, app.Name) && app.Name != a.Choice.LeaveOut {
 			changes = append(changes, "leave out "+app.Name)
 		}
 	}

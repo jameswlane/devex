@@ -16,11 +16,18 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
+// showConflictPreview completes a dry run that stops at the first application
+// conflict: the refusal names that one, so this names the others.
 func showConflictPreview(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, request agentapi.PlanRequest, selection agentapi.SelectionResult) {
+	named := false
 	for _, c := range agentapi.DetectConflicts(selection.Apps) {
-		if c.File == "" {
+		switch {
+		case c.File != "":
+			fmt.Fprintln(out, terminalText(c.Warning()))
+		case named:
 			printConflict(out, request.Options(ctx, settings, selection, c))
 		}
+		named = named || c.File == ""
 	}
 }
 
