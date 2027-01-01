@@ -122,6 +122,10 @@ func (w *fakeFeatures) apply(input []byte) []any {
 		}
 	}
 	after := w.snapshot()
+	if len(request.Rules) == 0 { // the script only reads the rules that it gets
+		delete(before, "firewall/"+sshFirewallRule)
+		delete(after, "firewall/"+sshFirewallRule)
+	}
 	lines := make([]any, 0, len(request.Items))
 	named := map[string]bool{}
 	for _, item := range request.Items {
@@ -137,9 +141,6 @@ func (w *fakeFeatures) apply(input []byte) []any {
 		kind, name, _ := strings.Cut(key, "/")
 		if key == "service/sshd" && leaves {
 			lines = append(lines, map[string]any{"kind": kind, "name": name, "side": true, "leaves": true, "before": before[key], "after": after[key]})
-			continue
-		}
-		if kind == kindFirewall && len(request.Rules) == 0 {
 			continue
 		}
 		if !named[key] && (kind == kindFirewall || !reflect.DeepEqual(before[key], after[key])) {
@@ -632,6 +633,49 @@ var _ = Describe("Windows optional features", func() {
 		Expect(err).To(HaveOccurred())
 		Expect(statusOf(response, "TelnetClient")).To(Equal(sdk.StatusFailed))
 		Expect(windows.records(featuresPath)).To(BeEmpty())
+	})
+
+	It("keeps what belongs to OpenSSH Server in the record when the script is stopped", func() {
+		windows.elevated = true
+		answer := windows.answer
+		windows.answer = func(script string, input []byte) ([]any, error) {
+			lines, err := answer(script, input)
+			if script == featuresApplyScript {
+				windows.cut, lines = true, nil
+			}
+			return lines, err
+		}
+		windows.writeConfig(sshAndShell)
+		_, _, err := apply()
+		Expect(err).To(HaveOccurred())
+		Expect(windows.rule).To(BeTrue())
+		Expect(windows.record().Items).To(Equal([]featureItem{
+			{Kind: kindCapability, Name: sshServer, State: stateOff},
+			{Kind: kindFirewall, Name: sshFirewallRule, State: stateOff},
+		}))
+
+		By("recording how sshd was set when OpenSSH Server is turned off")
+		first := windows.records(featuresPath)[0]
+		Expect(os.Remove(first)).To(Succeed())
+		windows.cut = false
+		windows.services["sshd"] = featureNow{Start: serviceAuto, Running: true}
+		windows.writeConfig("features:\n  capabilities:\n    OpenSSH.Server: false\n")
+		_, _, err = apply()
+		Expect(err).To(HaveOccurred())
+		Expect(windows.record().Items).To(Equal([]featureItem{
+			{Kind: kindCapability, Name: sshServer, State: stateOn},
+			{Kind: kindService, Name: "sshd", Start: serviceAuto, Running: true},
+		}))
+	})
+
+	It("removes the firewall rule of a record on its own", func() {
+		windows.elevated, windows.rule = true, true
+		path := filepath.Join(GinkgoT().TempDir(), "record.json")
+		Expect(os.WriteFile(path, []byte(`{"version":1,"command":"features","items":[{"kind":"firewall","name":"OpenSSH-Server-In-TCP","state":"off"}]}`), 0o600)).To(Succeed())
+		response, _, err := windows.run(featuresPath, map[string]any{"restore": path})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, sshFirewallRule)).To(Equal(sdk.StatusRemoved))
+		Expect(windows.rule).To(BeFalse())
 	})
 
 	It("keeps a record of every planned change when the script is stopped", func() {

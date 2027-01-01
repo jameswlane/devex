@@ -58,6 +58,7 @@ const (
 	// remove it with the capability, so DevEx records and removes it.
 	sshCapability   = "openssh.server"
 	sshFirewallRule = "OpenSSH-Server-In-TCP"
+	sshService      = "sshd"
 )
 
 // featureItem is the state of one item: the one DevEx wants, or the one it
@@ -163,6 +164,8 @@ type featuresPlan struct {
 	steps   []featureStep
 	// restartPending means that Windows waits for a restart, for whatever reason.
 	restartPending bool
+	// ssh is the state of what comes and goes with OpenSSH Server.
+	ssh []featureItem
 }
 
 func (p *SystemSetupPlugin) handleFeatures(ctx context.Context, cc *sdk.CommandContext, items []SystemItem, settings SystemSettings) ([]sdk.Result, error) {
@@ -260,6 +263,7 @@ func (p *SystemSetupPlugin) planFeatures(ctx context.Context, cc *sdk.CommandCon
 		return featuresPlan{}, fmt.Errorf("read the state of the Windows features: %w", err)
 	}
 	plan.restartPending = now.restart
+	plan.ssh = now.withSSH()
 	plan.steps, err = now.compare(wants, plan.restore != "")
 	return plan, err
 }
@@ -375,6 +379,9 @@ func inspectFeatures(ctx context.Context, wants []featureItem) (windowsFeatures,
 		case kindFirewall:
 			rules = append(rules, want.Name)
 		}
+		if want.isSSH() {
+			services, rules = append(services, sshService), append(rules, sshFirewallRule)
+		}
 	}
 	has := func(kind string) bool {
 		return slices.ContainsFunc(wants, func(want featureItem) bool { return want.Kind == kind })
@@ -395,6 +402,18 @@ func inspectFeatures(ctx context.Context, wants []featureItem) (windowsFeatures,
 		return nil
 	})
 	return now, err
+}
+
+// withSSH returns the state of what comes and goes with OpenSSH Server.
+func (w windowsFeatures) withSSH() []featureItem {
+	var items []featureItem
+	for _, item := range w.items {
+		now, _, known := item.item()
+		if known && (now.Kind == kindService && strings.EqualFold(now.Name, sshService) || now.Kind == kindFirewall && now.State == stateOff) {
+			items = append(items, now)
+		}
+	}
+	return items
 }
 
 // find returns the item Windows has under this name. The name of a capability
@@ -676,24 +695,16 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 	if err := checkWindowsAdmin(what, command); err != nil {
 		return nil, err
 	}
-	// The script also gets the items that already match, because changing another
-	// one can switch them.
-	operations, rules := []featureItem{}, []string{}
-	record := featuresRecord{windowsRecordHead: windowsRecordHead{Version: 1, Command: featuresCommand}}
-	for _, step := range plan.steps {
-		if step.verdict == featureSkip || step.verdict == featureFailed {
-			continue
-		}
-		operations = append(operations, step.want)
-		if step.want.isSSH() {
-			rules = append(rules, sshFirewallRule)
-		}
-		if step.verdict == featureChange {
-			record.Items = append(record.Items, step.now)
+	operations, rules, planned := plan.operations()
+	record := featuresRecord{windowsRecordHead: windowsRecordHead{Version: 1, Command: featuresCommand}, Items: planned}
+	for _, item := range plan.ssh {
+		if slices.ContainsFunc(planned, featureItem.isSSH) && !slices.ContainsFunc(record.Items, item.sameAs) {
+			record.Items = append(slices.Clip(record.Items), item)
 		}
 	}
 	// Write the record first, so no change is made that can't be undone. If
-	// DevEx is stopped, it still lists every planned change.
+	// DevEx is stopped, it still lists every planned change, and what comes and
+	// goes with OpenSSH Server.
 	recordPath := ""
 	if plan.restore == "" {
 		var err error
@@ -719,6 +730,10 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 		}
 		return nil, windowsAdminError(what, command, runErr)
 	}
+	if runErr == nil {
+		// Everything that changed is in the reports.
+		record.Items = planned
+	}
 	record.Items = changedFeatures(reports, record.Items)
 	recordErr := finishWindowsRecord(recordPath, featuresCommand, record, len(record.Items) == 0, true)
 	results := plan.applied(reports)
@@ -726,6 +741,26 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 		runErr = fmt.Errorf("change Windows features: %w", runErr)
 	}
 	return results, errors.Join(runErr, recordErr)
+}
+
+// operations returns the items for the script, the firewall rules to watch, and
+// the earlier state of what is going to change. The script also gets the items
+// that already match, because changing another one can switch them.
+func (p featuresPlan) operations() (operations []featureItem, rules []string, planned []featureItem) {
+	operations, rules = []featureItem{}, []string{}
+	for _, step := range p.steps {
+		if step.verdict == featureSkip || step.verdict == featureFailed {
+			continue
+		}
+		operations = append(operations, step.want)
+		if step.want.isSSH() || step.want.Kind == kindFirewall {
+			rules = []string{sshFirewallRule}
+		}
+		if step.verdict == featureChange {
+			planned = append(planned, step.now)
+		}
+	}
+	return operations, rules, planned
 }
 
 // changedFeatures returns the earlier state of everything that changed or could
