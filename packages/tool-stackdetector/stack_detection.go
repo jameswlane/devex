@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -35,7 +38,8 @@ func (p *StackDetectorPlugin) handleDetect(ctx context.Context, cc *sdk.CommandC
 			continue
 		}
 
-		technologies := p.DetectStack(target.dir)
+		technologies, unread := p.detectStack(target.dir)
+		warnUnread(unread)
 		if technologies == nil {
 			technologies = []Technology{}
 		}
@@ -80,7 +84,8 @@ func (p *StackDetectorPlugin) handleDetect(ctx context.Context, cc *sdk.CommandC
 	return results, nil
 }
 
-// ValidateDirectory ensures the target directory exists and is accessible
+// ValidateDirectory ensures the target directory exists, can be listed, and lets
+// its files be looked up. Without these, a scan would report an empty project.
 func (p *StackDetectorPlugin) ValidateDirectory(dir string) error {
 	absPath, err := filepath.Abs(dir)
 	if err != nil {
@@ -96,7 +101,37 @@ func (p *StackDetectorPlugin) ValidateDirectory(dir string) error {
 		return fmt.Errorf("'%s' is not a directory", dir)
 	}
 
+	if err := checkReadable(absPath); err != nil {
+		return unreadableDirectory(dir, err)
+	}
+
 	return nil
+}
+
+// unreadableDirectory names the directory once, without the path in err.
+func unreadableDirectory(dir string, err error) error {
+	var pathErr *fs.PathError
+	if errors.As(err, &pathErr) {
+		err = pathErr.Err
+	}
+	return fmt.Errorf("cannot read directory '%s': %w", dir, err)
+}
+
+// checkReadable fails when the files of a directory cannot be listed, which
+// needs the read permission, or looked up, which needs the search permission.
+func checkReadable(dir string) error {
+	folder, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	if _, err := folder.Readdirnames(1); err != nil && !errors.Is(err, io.EOF) {
+		return err
+	}
+	// Join would drop the final dot, and the lookup of the dot needs the
+	// search permission.
+	_, err = os.Stat(dir + string(filepath.Separator) + ".")
+	return err
 }
 
 // displayDetectionResults formats and displays the detection results

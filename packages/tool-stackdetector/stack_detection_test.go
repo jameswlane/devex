@@ -205,10 +205,6 @@ var _ = Describe("Stack Detection", func() {
 
 	Describe("Error Handling", func() {
 		Context("file system errors", func() {
-			It("should handle permission denied gracefully", func() {
-				Skip("Integration test - requires permission error simulation")
-			})
-
 			It("should handle corrupted files gracefully", func() {
 				// Create a file with binary content that might cause parsing issues
 				badFile := filepath.Join(tempDir, "package.json")
