@@ -78,7 +78,14 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				// Keep the plugin step the plan was built with, so the item
 				// shows its previewed, redacted command rather than the raw
 				// install command.
-				items = append(items, m.withPluginStep(m.resolvePlanItem(app, planDefault)))
+				item := planItem{app: app, group: planDefault, reason: "left out"}
+				for _, actual := range plan {
+					if actual.app.Name == app.Name {
+						item = actual
+						break
+					}
+				}
+				items = append(items, item)
 			}
 		}
 
@@ -89,7 +96,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				continue
 			}
 			count++
-			excluded := group == planDefault && m.selections.excludedDefaults[item.app.Name]
+			excluded := group == planDefault && (m.selections.excludedDefaults[item.app.Name] || item.reason == "left out")
 			line := "  • " + item.app.Name
 			if group == planDefault {
 				line = "  [x] " + item.app.Name
@@ -181,6 +188,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("📦 Default tools", planDefault)
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
+	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
 		b.WriteString(noteStyle.Render("[ ] Default tools skipped. Press 'd' to include them.") + "\n\n")
@@ -206,6 +214,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
+	if m.selections.conflicts.err != nil {
+		summary.WriteString("Resolve application conflicts before starting. ")
+	}
 	if m.selections.planChecking {
 		summary.WriteString(noteStyle.Render("Checking installed applications and terminal requirements..."))
 		return b.String(), summary.String()

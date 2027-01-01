@@ -876,6 +876,48 @@ var _ = Describe("Config apply", func() {
 		Expect(out.String()).To(ContainSubstring("REDACTED"))
 		Expect(out.String()).NotTo(ContainSubstring("unpublished-value"))
 	})
+	It("follows the saved choice for a file that two applications write", func() {
+		const other, own = "Other App", "own.cfg"
+		write("other.txt", "other copy")
+		second := app
+		second.Name = other
+		second.ConfigFiles = []types.ConfigFile{{Source: path("other.txt"), Destination: path(dest)}}
+		track(second)
+		Expect(configfiles.Apply(context.Background(), other, second.ConfigFiles, false, nil).Warnings).To(BeEmpty())
+		Expect(os.Remove(path(dest))).To(Succeed())
+		Expect(configfiles.Forget(name)).To(Succeed())
+		Expect(configure(name)).To(Succeed(), out.String())
+		Expect(read(dest)).To(Equal(after))
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("contains the copy installed by " + name))
+
+		choose := func(keep string) {
+			viper.Set("conflict_choices", []any{map[string]any{"file": path(dest), "keep": keep}})
+		}
+		choose(name)
+		unchanged := snapshot()
+		for _, command := range []string{statusCmd, inventoryCmd} {
+			Expect(run(command, format, jsonFmt)).To(Succeed())
+			Expect(out.String()).NotTo(Or(ContainSubstring(edited), ContainSubstring(changed), ContainSubstring(unknown)), command)
+		}
+		Expect(snapshot()).To(Equal(unchanged))
+		Expect(configure(other)).To(Succeed(), out.String())
+		Expect(out.String()).To(And(ContainSubstring("Left out Other App's copy of "+path(dest)), ContainSubstring("0 updated, 0 failed, 1 skipped")))
+		Expect(snapshot()).To(Equal(unchanged))
+
+		By("applying the rest of an application whose shared copy is left out")
+		settings.ApplicationOverrides[1].ConfigFiles = append(slices.Clone(second.ConfigFiles), types.ConfigFile{Source: path("other.txt"), Destination: path(own)})
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(own)).To(Equal("other copy"))
+		Expect(read(dest)).To(Equal(after))
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(Or(ContainSubstring(edited), ContainSubstring(changed)))
+
+		By("still comparing a file that the chosen application doesn't have")
+		choose("Nobody")
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("contains the copy installed by " + name))
+	})
 	It("refuses undo after an edit, even with force", func() {
 		Expect(configure()).To(Succeed())
 		op, err := manager.Last()

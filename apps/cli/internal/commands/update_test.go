@@ -16,6 +16,8 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/security/policytest"
@@ -352,6 +354,21 @@ var _ = Describe("Package maintenance commands", func() {
 	It("upgrades only selected packages and deduplicates selections", func() {
 		Expect(run("upgrade", "Git", "git")).To(Succeed())
 		Expect(recorder.calls).To(Equal([]string{"package-manager-apt upgrade git"}))
+	})
+	It("leaves out the application that a saved choice left out, unless it was installed before (#179)", func() {
+		viper.Set("conflict_choices", []any{map[string]any{"keep": "Git", "leave_out": "Curl"}})
+		Expect(run("upgrade", "Git", "Curl", "--dry-run")).To(Succeed())
+		Expect(out.String()).To(SatisfyAll(ContainSubstring(`"upgrade" "git"`), Not(ContainSubstring(`"curl"`)), ContainSubstring("Left out Curl")))
+
+		repo := mocks.NewMockRepository()
+		Expect(repo.Set(inventory.ReceiptKey("Curl"), `{"channel":"apt","manager":"apt"}`)).To(Succeed())
+		cmd := newPackageMaintenanceCmdWithRepo("upgrade", repo, settings, nil)
+		out.Reset()
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{"Git", "Curl", "--dry-run"})
+		_ = cmd.Execute()
+		Expect(out.String()).NotTo(ContainSubstring("Left out Curl"))
 	})
 	It("previews the same exact plugin command without initializing the runtime", func() {
 		Expect(run("upgrade", "Git", "--dry-run")).To(Succeed())

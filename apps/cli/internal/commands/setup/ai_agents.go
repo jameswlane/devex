@@ -179,7 +179,7 @@ func (m *SetupModel) aiAgentEntries() []types.CrossPlatformApp {
 func (m *SetupModel) getSelectedAIAgentApps() []types.CrossPlatformApp {
 	var selected []types.CrossPlatformApp
 	for _, app := range m.system.aiAgentApps {
-		if m.selections.selectedAIAgents[app.Name] {
+		if m.selections.selectedAIAgents[app.Name] && !m.selections.omitted[dependencyKey(app.Name)] {
 			selected = append(selected, app)
 		}
 	}

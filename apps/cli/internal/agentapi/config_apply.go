@@ -6,8 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -15,8 +18,14 @@ import (
 
 // ConfigSelection contains only current declarations on the installed channels.
 type ConfigSelection struct {
-	Apps        []types.CrossPlatformApp
-	Skipped     map[string]error
+	Apps    []types.CrossPlatformApp
+	Skipped map[string]error
+	// Notes name the copies that conflict_choices leaves out, and LeftOut counts
+	// the applications that have nothing else to apply.
+	Notes   []string
+	LeftOut int
+	// kept maps the key of a shared file to the application whose copy stays.
+	kept        map[string]string
 	unavailable map[string]types.CrossPlatformApp
 }
 
@@ -43,7 +52,30 @@ func SelectConfig(repo types.Repository, settings config.CrossPlatformSettings, 
 		}
 		result.Apps = append(result.Apps, app)
 	}
-	return result, nil
+	return result, result.leaveOut(repo, settings)
+}
+
+// leaveOut drops the same copies of a shared file as an install does.
+func (selection *ConfigSelection) leaveOut(repo types.Repository, settings config.CrossPlatformSettings) error {
+	choices, err := channels.ConflictChoices(viper.GetViper())
+	if err != nil {
+		return ConfigError(err)
+	}
+	selection.kept = map[string]string{}
+	for _, choice := range choices {
+		if choice.File != "" {
+			selection.kept[configfiles.FileKey(choice.File)] = choice.Keep
+		}
+	}
+	all := selection.Apps
+	selection.Apps, selection.Notes = FilterFiles(all, choices, settings.GetAllApps(), repo)
+	for _, app := range all {
+		if !includes(selection.Apps, app.Name) {
+			selection.LeftOut++
+			selection.unavailable[app.Name] = types.CrossPlatformApp{}
+		}
+	}
+	return nil
 }
 
 func configNames(repo types.Repository, settings config.CrossPlatformSettings, names []string) ([]string, inventory.ConfigSource, error) {

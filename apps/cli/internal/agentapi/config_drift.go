@@ -27,6 +27,7 @@ const (
 
 type driftReport struct {
 	name     string
+	kept     map[string]string
 	redact   func(string) string
 	findings []status.ConfigDrift
 }
@@ -51,7 +52,7 @@ func ConfigDrift(ctx context.Context, settings config.CrossPlatformSettings, rea
 	results := selection.unavailableDrift(ctx, repo, wanted, owners)
 	updates := tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
 	for i, u := range updates {
-		report := driftReport{name: u.Name, redact: tui.UpdateRedactor(settings, saved[u.Name], apps[i])}
+		report := driftReport{name: u.Name, kept: selection.kept, redact: tui.UpdateRedactor(settings, saved[u.Name], apps[i])}
 		report.preview(u)
 		report.copies(repo, u, owners)
 		report.units()
@@ -84,7 +85,7 @@ func (selection ConfigSelection) unavailableDrift(ctx context.Context, repo type
 			continue
 		}
 		saved, _ := inventory.RecordedDefinition(repo, name)
-		report := driftReport{name: name, redact: state.AuditRedactor([]types.CrossPlatformApp{saved, app})}
+		report := driftReport{name: name, kept: selection.kept, redact: state.AuditRedactor([]types.CrossPlatformApp{saved, app})}
 		if app.Name != "" && hasConfiguration(app) {
 			report.add(ConfigUnknown, "", selection.Skipped[name].Error())
 			report.findings[0].Unselected = true
@@ -182,6 +183,9 @@ func (r *driftReport) copies(repo types.Repository, u tui.InstalledUpdate, owner
 			}
 			detail := "Configuration file " + path + editedSuffix
 			if owner != "" && owner != r.name {
+				if strings.EqualFold(owner, r.kept[configfiles.FileKey(path)]) {
+					continue // conflict_choices keeps that copy
+				}
 				detail = path + " contains the copy installed by " + owner
 			}
 			r.add(configEdited, path, detail)

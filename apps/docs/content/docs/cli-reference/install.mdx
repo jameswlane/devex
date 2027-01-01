@@ -89,7 +89,7 @@ On Windows, `--dry-run --format json` puts the reason for a package or hook scop
 
 With `--rollback-on-failure`, the whole batch must fit the current terminal. DevEx checks every application before installing any of them, including packages the batch would reinstall. If an application cannot run here or depends on one that cannot, DevEx names each affected application and stops. The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
 
-In an interactive text dry run, DevEx also notes any missing multi-channel dependency that `devex install` would ask about in a terminal; JSON output is unchanged (see [Missing dependency channels](#missing-dependency-channels)).
+In an interactive text dry run, DevEx also notes any missing multi-channel dependency or shared file that `devex install` would ask about in a terminal, and stops with the options when applications conflict. JSON dry-run output is unchanged unless an application conflict stops the plan or a file conflict adds a warning (see [Missing dependency channels](#missing-dependency-channels) and [Application and file conflicts](#application-and-file-conflicts)).
 
 ```text
 Already installed: git
@@ -219,11 +219,71 @@ When an application's `platforms` list contains an unknown word and no option ma
 
 In a terminal, when an application needs a missing dependency that offers more than one available channel on your platform, and no `channels:` entry, `stack:` rule, or recorded install decides it, `devex install` asks which channel to use. Each question shows a numbered list of available channels: press `Enter` for the default, type a number to pick a channel, or enter `q` to cancel. DevEx rebuilds the plan after each answer, so if a chosen channel adds another missing multi-channel dependency it asks about that one too, and drops earlier answers for dependencies no longer in the plan.
 
-After all choices are answered, DevEx prints the full installation plan (the same lines as a dry run), lists each choice it will save under `channels:` and the target file (the `--config` file in use, or `$DEVEX_CONFIG_DIR/config.yaml`), and asks `Install this plan? [y/N]`. Answering no (or pressing `Enter` or `q`) cancels without writing configuration or installing anything. Answering yes saves those choices under `channels:` before installing, so later runs take the same channel without asking. This works with `--rollback-on-failure` as well.
+After all choices are answered, DevEx prints the full installation plan (the same lines as a dry run), lists each choice it will save under `channels:` and the target file (the `--config` file in use, or `$DEVEX_CONFIG_DIR/config.yaml`), notes how that file will be backed up, and asks `Install this plan? [y/N]`. Answering no (or pressing `Enter` or `q`) cancels without writing configuration or installing anything. Answering yes validates the updated YAML, backs up the config file, and saves those choices under `channels:` in one step before installing, so later runs take the same channel without asking. This works with `--rollback-on-failure` as well.
 
-DevEx never asks without a terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, `non-interactive: true`, `CI`, or `TERM=dumb`), or with `--dry-run`, `--format json`, `--expect-plan`, or `--template`. It also does not ask when `--config` names a file that is not YAML, because it could not save the answer there. It also does not ask for applications you requested directly (by name, `--categories`, or in the `applications:` list). Those runs take the default as before. When no dependency has an open choice, `devex install` asks no questions and shows no extra confirmation.
+DevEx never asks without a terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, `non-interactive: true`, `CI`, or `TERM=dumb`), or with `--dry-run`, `--format json`, `--expect-plan`, or `--template`. It also does not ask when `--config` names a file that is not YAML, because it could not save the answer there. It also does not ask for applications you requested directly (by name, `--categories`, or in the `applications:` list). Those runs take the default as before. When no dependency has an open choice and no conflicts exist, `devex install` asks no questions and shows no extra confirmation.
 
 In an interactive text dry run, DevEx adds `In a terminal, install asks which channel to use for <app> (<a>, <b>). This plan uses <a>.` for each open dependency choice. JSON dry-run output (`--dry-run --format json`) and its digest do not change.
+
+## Application and file conflicts
+
+Before installing, DevEx checks the planned applications for two kinds of conflicts:
+
+- **Application conflicts**: Either application's `conflicts:` list names the other application, or names an install command, package, npm/pnpm `package`, or mise `tool` (without `keep_on_uninstall: true`) of the other application's chosen install option.
+- **File conflicts**: Two or more applications in the plan write different source files to the same destination through `config_files`, `pre_install` or `post_install` `copy` hooks, or `themes`. Destination paths are expanded and cleaned before comparing (ignoring letter case on macOS and Windows). Writing the same source file does not conflict. A theme's files count only when this run applies that theme: the one saved by `devex setup`, in an interactive run.
+
+### Choosing in a terminal
+
+When you run `devex install` in a terminal with a YAML config file, DevEx asks you to resolve each conflict before installing. Each question lists numbered options and shows what each option changes in the plan:
+
+- Keep one application and leave out the other, along with any dependencies only the omitted application needed.
+- Switch one of the conflicting applications to a compatible channel that removes the conflict.
+- For a shared file, keep one application's copy and leave out the other copies.
+
+Type a number to choose, or enter `q` to cancel. For a file conflict, press `Enter` to keep the last application's copy (the same result as before). For an application conflict, you must pick a numbered choice. If leaving out an application is impossible because a required dependency needs it, DevEx does not offer that option; if both conflicting applications are required and no compatible channel exists, DevEx stops with an error.
+
+DevEx rebuilds the plan after each answer, so dropping an application or switching a channel updates later questions and can also settle a shared file. After every conflict and missing dependency channel is answered, DevEx prints the full installation plan, lists each entry it will save and the target config file (`--config`, or `$DEVEX_CONFIG_DIR/config.yaml`), notes how that file will be backed up, and asks `Install this plan? [y/N]`.
+
+Answering no, pressing `Enter`, or entering `q` cancels without changing any files or installing anything. Answering yes validates the resulting YAML, checks that it still produces the confirmed plan (and that `applications:` was not edited while you were reviewing), backs up the config file, and saves `conflict_choices:` and `channels:` together in one step before installing. This works with `--rollback-on-failure` as well.
+
+### Saving choices in configuration
+
+Conflict choices are stored under `conflict_choices:` in `$DEVEX_CONFIG_DIR/config.yaml` (or the YAML file passed with `--config`):
+
+```yaml
+conflict_choices:
+  - keep: alpha
+    leave_out: git
+  - file: ~/.sharedrc
+    keep: alpha
+```
+
+- Each entry must have two non-empty string keys: `{keep: <app>, leave_out: <other-app>}` with distinct application names, or `{file: <path>, keep: <app>}`. Duplicate decisions for the same pair of applications or the same destination path are rejected.
+- Choosing a compatible channel for a conflicting application saves it under `channels:` instead of `conflict_choices:`.
+- Saving a new choice for the same pair of applications or the same destination path replaces the earlier entry in `conflict_choices:`.
+- A saved file choice omits other applications' copies of that file only while the kept application still supplies it (its chosen option in the plan writes it, or the option DevEx recorded as installed does). If leaving out a copy leaves a `provider: config` application with no configuration to apply, DevEx skips that application.
+
+The same configuration applies the same choices on later runs of `devex install` and `devex setup` without asking again. `devex update` and `devex upgrade` skip an application that a saved choice leaves out, unless it is already installed. `devex devcontainer generate` also applies `conflict_choices:` and stops on unresolved application conflicts.
+
+### Backups and undo
+
+DevEx never writes `conflict_choices:` or `channels:` if validation fails or if the backup cannot be made:
+
+- For your user `config.yaml` (`$DEVEX_CONFIG_DIR/config.yaml`), DevEx records an undoable backup. Run [`devex undo`](/cli-reference/recovery#devex-undo) to restore the previous file.
+- For an existing file passed with `--config`, DevEx writes a private copy beside it named `<file>.bak-...` and prints its path before replacing the file.
+
+### Without prompts
+
+DevEx does not prompt for conflicts when there is no terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, `non-interactive: true`, `CI`, or `TERM=dumb`), with `--dry-run`, `--format json`, or `--expect-plan`, or when `--config` names a file that is not YAML (`.yaml` or `.yml`). (`--template` runs do not use conflict prompts or `conflict_choices:`.)
+
+Without prompts:
+
+- An unresolved application conflict stops the command and prints the exact `conflict_choices:` or `channels:` YAML options you can add to your active config file. This also applies when you name two conflicting applications on the command line (previously DevEx installed both).
+- An unresolved file conflict keeps the last copy in the plan and prints a warning naming the applications, the file, and `conflict_choices`.
+
+In an interactive text dry run (`devex install --dry-run`), the error names the first unresolved application conflict with its options, and the output above it lists any others. An unresolved file conflict adds `In a terminal, install asks which copy to use for <file>.`. In `--dry-run --format json`, an unresolved application conflict returns a JSON `invalid_config` error containing the YAML options, an unresolved file conflict adds the warning, and a saved `conflict_choices:` entry that does not apply to the requested applications leaves the JSON output and digest unchanged.
+
+Conflict choices also work in [`devex setup`](/cli-reference/setup#interactive-setup-flow) (on the Confirmation screen), [`devex add`](/cli-reference/add-remove#handling-conflicts), and [`devex config validate`](/cli-reference/config#devex-config-validate).
 
 ## Installation Process
 
@@ -546,8 +606,10 @@ devex install
   </Tab>
   
   <Tab value="Dependency Conflicts">
+    Resolve application and file conflicts interactively in a terminal or save entries under `conflict_choices:` or `channels:` (see [Application and file conflicts](#application-and-file-conflicts)).
+
     ```bash
-    # Check configuration for dependency cycles and application conflicts
+    # Check configuration for dependency cycles, invalid conflict_choices, and conflicts
     devex config validate
     
     # Analyze the last failed install or pass a specific error message

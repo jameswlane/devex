@@ -79,7 +79,7 @@ func (s SharedDestination) Warning() string {
 		subject = strings.Join(apps[:len(apps)-1], ", ") + " and " + apps[len(apps)-1]
 		verb = "can all write"
 	}
-	return fmt.Sprintf("%s %s %s. A later install backs up the copy it replaces, so uninstalling them in the wrong order can bring back the wrong file. Give them separate destinations, or uninstall them in reverse install order.", subject, verb, s.Destination)
+	return fmt.Sprintf("%s %s %s. A later install backs up the copy it replaces, so uninstalling them in the wrong order can bring back the wrong file. Give them separate destinations, keep one copy with conflict_choices, or uninstall them in reverse install order.", subject, verb, s.Destination)
 }
 
 // canonicalDest identifies a destination by its closest existing directory and

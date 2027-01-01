@@ -254,6 +254,28 @@ var _ = Describe("Shared config_files warnings", func() {
 			Expect(snapshot(home)).To(Equal(before))
 		})
 
+		It("drops the warning in the plan and in validation once conflict_choices keeps one copy", func() {
+			settings.ApplicationOverrides[0].Default = true
+			settings.ApplicationOverrides[1].Default = true
+			warnings := func() ([]string, []agentapi.Diagnostic) {
+				GinkgoHelper()
+				plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{sharedAppA, sharedAppB}, Repo: repo})
+				Expect(err).NotTo(HaveOccurred())
+				result, err := agentapi.ValidateConfigFiles(context.Background(), settings, nil, true)
+				Expect(err).NotTo(HaveOccurred())
+				return plan.Warnings, result.Diagnostics
+			}
+			planned, validated := warnings()
+			Expect(planned).To(ContainElement(ContainSubstring(sharedBothWrite)))
+			Expect(validated).To(ContainElement(sharedDiagMatcher(ContainSubstring(sharedBothWrite))))
+
+			viper.Set("conflict_choices", []any{map[string]any{"file": sharedToolDest, "keep": sharedAppA}})
+			planned, validated = warnings()
+			Expect(planned).To(ContainElement(ContainSubstring("Left out app-b's copy")))
+			Expect(planned).NotTo(ContainElement(ContainSubstring(sharedBothWrite)))
+			Expect(validated).NotTo(ContainElement(sharedDiagMatcher(ContainSubstring(sharedBothWrite))))
+		})
+
 		It("warns for a planned app conflicting with an installed app recorded via definition or configfiles record", func() {
 			dest := filepath.Join(home, sharedToolFile)
 			mockRepo := mocks.NewMockRepository()

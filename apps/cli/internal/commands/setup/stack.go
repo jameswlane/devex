@@ -125,8 +125,12 @@ func (m *SetupModel) saveChoices(plan []planItem) error {
 	}
 	dependencies := m.dependencyChoices(plan)
 	path, label := m.choicesPath()
-	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies); err != nil {
+	update, dependencies := m.choiceUpdate(plan, dependencies)
+	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies, update); err != nil {
 		return fmt.Errorf("save choices to %s: %w", path, err)
+	}
+	if len(update.Conflicts) > 0 {
+		m.installation.addChange("Conflict choices saved to " + label)
 	}
 	if stack != nil {
 		m.installation.addChange("Stack saved to " + label)

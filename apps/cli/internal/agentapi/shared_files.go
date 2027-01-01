@@ -3,6 +3,8 @@ package agentapi
 import (
 	"slices"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -99,7 +101,18 @@ func sharedDestinationDiagnostics(settings config.CrossPlatformSettings, catalog
 	} else {
 		selected = selectDefaultApplications(known)
 	}
-	selected = withDeclaredDependencies(selected, known)
+	// Malformed choices and conflicts between applications have their own errors.
+	choices, err := channels.ConflictChoices(viper.GetViper())
+	if err != nil {
+		return nil
+	}
+	selected, _, err = ResolveSelection(withDeclaredDependencies(selected, known), choices, known, nil, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
+		requested, err := WithoutOmitted(selected)(omit)
+		return withDeclaredDependencies(requested, known), err
+	})
+	if err != nil {
+		return nil
+	}
 	shared := configfiles.SharedDestinations(selected)
 	if len(shared) == 0 {
 		return nil

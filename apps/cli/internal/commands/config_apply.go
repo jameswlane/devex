@@ -67,6 +67,7 @@ func applyConfiguration(ctx context.Context, out io.Writer, repo types.Repositor
 	if len(refused) > 0 {
 		return errors.Join(refused...)
 	}
+	printLines(out, selection.Notes)
 	results := tui.UpdateInstalled(ctx, repo, settings, selection.Apps, &tui.HookPreview{})
 	if err := ctx.Err(); err != nil {
 		return err
@@ -78,7 +79,7 @@ func applyConfiguration(ctx context.Context, out io.Writer, repo types.Repositor
 			return finishErr
 		}
 	}
-	return errors.Join(ctx.Err(), reportConfigApply(out, results, len(selection.Skipped), dry), finishErr)
+	return errors.Join(ctx.Err(), reportConfigApply(out, results, len(selection.Skipped)+selection.LeftOut, dry), finishErr)
 }
 
 func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int, dry bool) error {
