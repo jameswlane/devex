@@ -37,10 +37,18 @@ type psModulesRequest struct {
 	repository string
 }
 
+// psDependency is a module that Install-Module would bring along. It fetches the
+// exact version the gallery resolves, even when another one is installed.
+type psDependency struct{ name, version string }
+
+// errPSModuleAbsent means PowerShell answered and doesn't have the module.
+var errPSModuleAbsent = errors.New("not found in the CurrentUser location after install")
+
 type psInstallPlan struct {
 	spec           psModuleSpec
 	found          psFoundModule
-	deps           []string
+	depends        []psDependency
+	deps           []string // keys of listed modules to install first
 	replaceOld     []psModuleRecord
 	sourceLocation string
 }
@@ -414,7 +422,7 @@ func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershel
 	for _, spec := range req.modules {
 		configured[strings.ToLower(spec.Name)] = spec
 	}
-	plan.removals = findDroppedOwned(state.ownedForEdition(edKey), configured)
+	plan.removals = findDroppedOwned(state.ownedForEdition(edKey), configured, local)
 	needed := classifyConfiguredModules(req.modules, local, plan)
 	if len(needed) == 0 || !checkEditionRepoForInstall(ctx, ed, req.repository, dryRun, plan) {
 		return plan
@@ -423,10 +431,14 @@ func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershel
 	return plan
 }
 
-func findDroppedOwned(owned []psModuleRecord, configured map[string]psModuleSpec) []psModuleRecord {
+// findDroppedOwned lists DevEx's modules that the configuration no longer asks
+// for, newest first, because a dependency was installed before its dependents.
+func findDroppedOwned(owned []psModuleRecord, configured map[string]psModuleSpec, local []psLocalModule) []psModuleRecord {
 	var dropped []psModuleRecord
-	for _, rec := range owned {
-		if _, ok := configured[strings.ToLower(rec.Name)]; !ok {
+	for _, rec := range slices.Backward(owned) {
+		spec, listed := configured[strings.ToLower(rec.Name)]
+		_, pinned := hasInstalledModule(local, spec.Name, spec.Version)
+		if !listed || (spec.Version != "" && pinned && !samePSVersion(rec.Version, spec.Version)) {
 			dropped = append(dropped, rec)
 		}
 	}
@@ -479,41 +491,48 @@ func checkEditionRepoForInstall(ctx context.Context, ed powershell.Edition, repo
 }
 
 func resolveNeededModules(ctx context.Context, req psModulesRequest, plan *psEditionPlan, state *psModuleState, configured map[string]psModuleSpec, needed []psModuleSpec) {
-	depsByModule := make(map[string][]string)
 	for _, spec := range needed {
-		if deps, ok := resolveOneNeededModule(ctx, req.repository, plan, state, configured, spec); ok {
-			depsByModule[strings.ToLower(spec.Name)] = deps
+		resolveOneNeededModule(ctx, req.repository, plan, state, spec)
+	}
+	depsByModule := make(map[string][]string)
+	refused := make(map[string]string)
+	for key, inst := range plan.installs {
+		deps, err := checkModuleDependencies(ctx, plan, inst, configured)
+		if err != nil {
+			refused[key] = err.Error()
+			continue
 		}
+		inst.deps, depsByModule[key] = deps, deps
+		plan.installs[key] = inst
+	}
+	for key, reason := range refused {
+		plan.moduleErrs[key] = reason
+		delete(plan.installs, key)
 	}
 	plan.installOrder = orderModuleInstalls(needed, plan.installs, depsByModule)
 }
 
-func resolveOneNeededModule(ctx context.Context, repo string, plan *psEditionPlan, state *psModuleState, configured map[string]psModuleSpec, spec psModuleSpec) ([]string, bool) {
+func resolveOneNeededModule(ctx context.Context, repo string, plan *psEditionPlan, state *psModuleState, spec psModuleSpec) {
 	ed := plan.edition
 	key := strings.ToLower(spec.Name)
 	found, err := queryFindModule(ctx, ed, spec, repo)
 	if err != nil {
 		plan.moduleErrs[key] = err.Error()
-		return nil, false
+		return
 	}
-	target, depNames, err := extractFoundTarget(spec, found)
+	target, depends, err := extractFoundTarget(spec, found)
 	if err != nil {
 		plan.moduleErrs[key] = err.Error()
-		return nil, false
+		return
 	}
 	ok, err := psVersionAtLeast(ed.Version, target.PowerShellVersion)
 	if err != nil {
 		plan.moduleErrs[key] = fmt.Sprintf("%s: invalid PowerShellVersion %q for %s", ed.Name, target.PowerShellVersion, spec.Name)
-		return nil, false
+		return
 	}
 	if !ok {
 		plan.skipped[key] = target.PowerShellVersion
-		return nil, false
-	}
-	listedDeps, depErr := checkModuleDependencies(ctx, plan, spec.Name, depNames, configured)
-	if depErr != nil {
-		plan.moduleErrs[key] = depErr.Error()
-		return nil, false
+		return
 	}
 	loc := target.SourceLocation
 	if loc == "" {
@@ -522,17 +541,16 @@ func resolveOneNeededModule(ctx context.Context, repo string, plan *psEditionPla
 	plan.installs[key] = psInstallPlan{
 		spec:           spec,
 		found:          target,
-		deps:           listedDeps,
+		depends:        depends,
 		replaceOld:     ownedOtherVersions(state.ownedByName(psEditionKey(ed), spec.Name), target.Version),
 		sourceLocation: loc,
 	}
-	return listedDeps, true
 }
 
 func ownedOtherVersions(records []psModuleRecord, newVersion string) []psModuleRecord {
 	var old []psModuleRecord
 	for _, rec := range records {
-		if rec.Version != newVersion {
+		if !samePSVersion(rec.Version, newVersion) {
 			old = append(old, rec)
 		}
 	}
@@ -555,87 +573,82 @@ func queryFindModule(ctx context.Context, ed powershell.Edition, spec psModuleSp
 	return resp.Modules, nil
 }
 
-func extractFoundTarget(spec psModuleSpec, found []psFoundModule) (psFoundModule, []string, error) {
-	var target psFoundModule
-	foundTarget := false
-	seenDeps := make(map[string]bool)
-	var depNames []string
-	addDep := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" || strings.EqualFold(name, spec.Name) {
-			return
-		}
-		low := strings.ToLower(name)
-		if !seenDeps[low] {
-			seenDeps[low] = true
-			depNames = append(depNames, name)
-		}
-	}
-	for _, mod := range found {
-		if strings.EqualFold(mod.Name, spec.Name) {
-			target = mod
-			foundTarget = true
-			for _, dep := range mod.Dependencies {
-				addDep(dep)
-			}
-			continue
-		}
-		addDep(mod.Name)
-	}
-	if !foundTarget {
+func extractFoundTarget(spec psModuleSpec, found []psFoundModule) (psFoundModule, []psDependency, error) {
+	i := slices.IndexFunc(found, func(m psFoundModule) bool { return strings.EqualFold(m.Name, spec.Name) })
+	if i < 0 {
 		return psFoundModule{}, nil, fmt.Errorf("module %s was not found in repository", formatSpecLabel(spec))
 	}
+	target := found[i]
 	if err := validatePSModuleName(target.Name); err != nil {
 		return psFoundModule{}, nil, err
 	}
 	if err := validatePSVersion(target.Version); err != nil {
 		return psFoundModule{}, nil, err
 	}
-	return target, depNames, nil
+	var depends []psDependency
+	seen := map[string]bool{strings.ToLower(target.Name): true}
+	add := func(name, version string) {
+		if key := strings.ToLower(strings.TrimSpace(name)); key != "" && !seen[key] {
+			seen[key] = true
+			depends = append(depends, psDependency{name: strings.TrimSpace(name), version: version})
+		}
+	}
+	for _, mod := range found {
+		add(mod.Name, mod.Version)
+	}
+	// A dependency that the search named but didn't return has no known version.
+	for _, mod := range found {
+		for _, name := range mod.Dependencies {
+			add(name, "")
+		}
+	}
+	return target, depends, nil
 }
 
-func checkModuleDependencies(ctx context.Context, plan *psEditionPlan, moduleName string, depNames []string, configured map[string]psModuleSpec) ([]string, error) {
-	if len(depNames) == 0 {
-		return nil, nil
-	}
-	if err := loadMissingDepLocals(ctx, plan, moduleName, depNames); err != nil {
+// checkModuleDependencies returns the listed modules to install before inst. It
+// refuses any dependency that Install-Module would fetch on its own.
+func checkModuleDependencies(ctx context.Context, plan *psEditionPlan, inst psInstallPlan, configured map[string]psModuleSpec) ([]string, error) {
+	if err := loadDependencyLocals(ctx, plan, inst); err != nil {
 		return nil, err
 	}
-	var listed []string
-	for _, dep := range depNames {
-		if _, ok := hasInstalledModule(plan.local, dep, ""); ok {
+	var first []string
+	for _, dep := range inst.depends {
+		if _, ok := hasInstalledModule(plan.local, dep.name, dep.version); ok {
 			continue
 		}
-		low := strings.ToLower(dep)
-		if _, ok := configured[low]; ok {
-			listed = append(listed, low)
-			continue
+		key := strings.ToLower(dep.name)
+		_, listed := configured[key]
+		planned, installing := plan.installs[key]
+		have, installed := hasInstalledModule(plan.local, dep.name, "")
+		if installing {
+			have, installed = planned.found.Version, true
 		}
-		return nil, fmt.Errorf("%s: refusing to install %s because dependency %s is neither installed nor listed in plugins.tool-shell.powershell_modules", plan.edition.Name, moduleName, dep)
+		switch {
+		case installing && (dep.version == "" || samePSVersion(have, dep.version)), listed && !installed:
+			first = append(first, key)
+		case installed:
+			return nil, fmt.Errorf("%s: refusing to install %s because it needs %s %s, not %s. Add %s with version %s to plugins.tool-shell.powershell_modules",
+				plan.edition.Name, inst.found.Name, dep.name, dep.version, have, dep.name, dep.version)
+		default:
+			return nil, fmt.Errorf("%s: refusing to install %s because dependency %s is neither installed nor listed in plugins.tool-shell.powershell_modules", plan.edition.Name, inst.found.Name, dep.name)
+		}
 	}
-	return listed, nil
+	return first, nil
 }
 
-func loadMissingDepLocals(ctx context.Context, plan *psEditionPlan, moduleName string, depNames []string) error {
-	var toQuery []string
-	for _, dep := range depNames {
-		if _, ok := hasInstalledModule(plan.local, dep, ""); ok {
-			continue
+func loadDependencyLocals(ctx context.Context, plan *psEditionPlan, inst psInstallPlan) error {
+	var names []string
+	for _, dep := range inst.depends {
+		if err := validatePSModuleName(dep.name); err != nil {
+			return fmt.Errorf("%s: module %s has an invalid dependency: %w", plan.edition.Name, inst.found.Name, err)
 		}
-		if err := validatePSModuleName(dep); err != nil {
-			return fmt.Errorf("%s: module %s has invalid dependency name %q", plan.edition.Name, moduleName, dep)
+		if _, ok := hasInstalledModule(plan.local, dep.name, ""); !ok {
+			names = append(names, dep.name)
 		}
-		toQuery = append(toQuery, dep)
 	}
-	if len(toQuery) == 0 {
-		return nil
-	}
-	_, extra, err := listLocalModules(ctx, plan.edition, toQuery)
-	if err != nil {
-		return err
-	}
+	_, extra, err := listLocalModules(ctx, plan.edition, names)
 	plan.local = append(plan.local, extra...)
-	return nil
+	return err
 }
 
 func orderModuleInstalls(needed []psModuleSpec, installs map[string]psInstallPlan, deps map[string][]string) []string {
@@ -835,11 +848,15 @@ func runInstallAndVerify(ctx context.Context, ed powershell.Edition, name, versi
 		_, err = psRunScript(ctx, ed, installScript)
 	}
 	if err != nil {
-		cleanupFailedPending(ctx, ed, name, version, state)
+		if absent := verifyInstalledModule(ctx, ed, name, version); errors.Is(absent, errPSModuleAbsent) {
+			err = errors.Join(err, dropPendingRecord(ed, name, version, state))
+		}
 		return fmt.Errorf("%s: install %s %s: %w", ed.Name, name, version, err)
 	}
 	if err := verifyInstalledModule(ctx, ed, name, version); err != nil {
-		cleanupFailedPending(ctx, ed, name, version, state)
+		if errors.Is(err, errPSModuleAbsent) {
+			err = errors.Join(err, dropPendingRecord(ed, name, version, state))
+		}
 		return fmt.Errorf("%s: verify %s %s: %w", ed.Name, name, version, err)
 	}
 	return nil
@@ -861,13 +878,13 @@ func removeReplacedVersions(ctx context.Context, ed powershell.Edition, mod psFo
 	return sdkChanges, nil
 }
 
-func cleanupFailedPending(ctx context.Context, ed powershell.Edition, name, version string, state *psModuleState) {
-	if verifyInstalledModule(ctx, ed, name, version) == nil {
-		return
+// dropPendingRecord forgets an install that left nothing behind. When PowerShell
+// can't say, the pending record stays, and the next run settles it.
+func dropPendingRecord(ed powershell.Edition, name, version string, state *psModuleState) error {
+	if !state.remove(psEditionKey(ed), name, version) {
+		return nil
 	}
-	if state.remove(psEditionKey(ed), name, version) {
-		_ = savePSModuleState(state)
-	}
+	return savePSModuleState(state)
 }
 
 func verifyInstalledModule(ctx context.Context, ed powershell.Edition, name, version string) error {
@@ -886,7 +903,7 @@ func verifyInstalledModule(ctx context.Context, ed powershell.Edition, name, ver
 	inInstalled := hasCurrentUserModule(resp.Installed, resp.UserRoot, name, version)
 	inAvailable := hasCurrentUserModule(resp.Available, resp.UserRoot, name, version)
 	if !inInstalled && !inAvailable {
-		return fmt.Errorf("module %s %s was not found in CurrentUser location (%s) after install", name, version, resp.UserRoot)
+		return fmt.Errorf("module %s %s: %w (%s)", name, version, errPSModuleAbsent, resp.UserRoot)
 	}
 	return nil
 }
@@ -914,24 +931,26 @@ func executeOneRemoval(ctx context.Context, ed powershell.Edition, userRoot stri
 	if dryRun {
 		return psModuleResult(ed, rec.Name, rec.Version, "", "", sdk.StatusPlanned, nil, true), nil
 	}
+	var sdkChanges []sdk.Change
 	if hasCurrentUserModule(local, userRoot, rec.Name, rec.Version) {
 		if err := uninstallOneVersion(ctx, ed, rec, state); err != nil {
 			msg := fmt.Sprintf("%s: uninstall %s %s: %v", ed.Name, rec.Name, rec.Version, err)
 			return psFailedResult(psResultItem(ed, rec.Name), ed, rec.Name, msg, false), errors.New(msg)
 		}
+		sdkChanges = []sdk.Change{{
+			Kind:    psModuleChangeKind,
+			Action:  "uninstall",
+			Name:    rec.Name,
+			Version: rec.Version,
+			Detail:  map[string]any{"edition": ed.Name, "scope": psScopeCurrentUser},
+		}}
 	} else {
+		fmt.Printf("%s: %s %s is no longer in %s, so there is nothing to uninstall\n", ed.Name, rec.Name, rec.Version, userRoot)
 		state.remove(rec.Edition, rec.Name, rec.Version)
 		if err := savePSModuleState(state); err != nil {
 			return psFailedResult(psResultItem(ed, rec.Name), ed, rec.Name, err.Error(), false), err
 		}
 	}
-	sdkChanges := []sdk.Change{{
-		Kind:    psModuleChangeKind,
-		Action:  "uninstall",
-		Name:    rec.Name,
-		Version: rec.Version,
-		Detail:  map[string]any{"edition": ed.Name, "scope": psScopeCurrentUser},
-	}}
 	return psModuleResult(ed, rec.Name, rec.Version, "", "", sdk.StatusRemoved, sdkChanges, false), nil
 }
 
@@ -981,7 +1000,7 @@ func removeModulesForEdition(ctx context.Context, ed powershell.Edition, targets
 	}
 	var results []sdk.Result
 	var errs []error
-	for _, rec := range toRemove {
+	for _, rec := range slices.Backward(toRemove) {
 		if state.findIndex(rec.Edition, rec.Name, rec.Version) < 0 {
 			continue
 		}

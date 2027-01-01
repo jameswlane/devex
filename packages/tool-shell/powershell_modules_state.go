@@ -125,7 +125,7 @@ func writeAtomicStateFile(path string, data []byte) error {
 
 func (s *psModuleState) findIndex(edition, name, version string) int {
 	for i, rec := range s.Modules {
-		if rec.Edition == edition && strings.EqualFold(rec.Name, name) && rec.Version == version {
+		if rec.Edition == edition && strings.EqualFold(rec.Name, name) && samePSVersion(rec.Version, version) {
 			return i
 		}
 	}

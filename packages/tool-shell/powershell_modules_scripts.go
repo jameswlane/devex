@@ -242,7 +242,7 @@ func buildVerifyModuleScript(name, version string) (string, error) {
 		"$inst = @(Get-InstalledModule -Name " + qName + " -RequiredVersion " + qVersion + " -ErrorAction SilentlyContinue | ForEach-Object {\n" +
 		"  @{ name = [string]$_.Name; version = [string]$_.Version; location = [string]$_.InstalledLocation }\n" +
 		"})\n" +
-		"$avail = @(Get-Module -ListAvailable -Name " + qName + " -ErrorAction SilentlyContinue | Where-Object { [string]$_.Version -eq " + qVersion + " } | ForEach-Object {\n" +
+		"$avail = @(Get-Module -ListAvailable -Name " + qName + " -ErrorAction SilentlyContinue | ForEach-Object {\n" +
 		"  @{ name = [string]$_.Name; version = [string]$_.Version; location = [string]$_.ModuleBase }\n" +
 		"})\n" +
 		"[Console]::WriteLine((@{ user_root = [string]$userRoot; installed = @($inst); available = @($avail) } | ConvertTo-Json -Compress -Depth 4))\n", nil
@@ -275,7 +275,7 @@ func isUnderUserRoot(location, userRoot string) bool {
 
 func hasCurrentUserModule(mods []psLocalModule, userRoot, name, version string) bool {
 	for _, mod := range mods {
-		if strings.EqualFold(mod.Name, name) && (version == "" || mod.Version == version) && isUnderUserRoot(mod.Location, userRoot) {
+		if strings.EqualFold(mod.Name, name) && (version == "" || samePSVersion(mod.Version, version)) && isUnderUserRoot(mod.Location, userRoot) {
 			return true
 		}
 	}
@@ -284,11 +284,18 @@ func hasCurrentUserModule(mods []psLocalModule, userRoot, name, version string) 
 
 func hasInstalledModule(mods []psLocalModule, name, version string) (string, bool) {
 	for _, mod := range mods {
-		if strings.EqualFold(mod.Name, name) && (version == "" || mod.Version == version) {
+		if strings.EqualFold(mod.Name, name) && (version == "" || samePSVersion(mod.Version, version)) {
 			return mod.Version, true
 		}
 	}
 	return "", false
+}
+
+// samePSVersion treats 1.0 and 1.0.0 as one version, as the gallery does.
+func samePSVersion(a, b string) bool {
+	up, errUp := psVersionAtLeast(a, b)
+	down, errDown := psVersionAtLeast(b, a)
+	return a == b || (errUp == nil && errDown == nil && up && down)
 }
 
 func decodePSJSON[T any](raw []byte) (T, error) {
