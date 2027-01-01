@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -30,6 +31,7 @@ func (c exitError) ExitCode() int { return int(c) }
 
 // fakePC stands in for Windows: its installers change the Installed apps list.
 type fakePC struct {
+	mutex     sync.Mutex
 	products  []product
 	signature signature
 	declined  bool
@@ -40,6 +42,22 @@ type fakePC struct {
 	// runs are the programs started directly, and prompts those started through
 	// the Windows prompt for administrator rights.
 	runs, prompts []string
+	// late makes an uninstaller end before the application is gone.
+	late bool
+	// swapped replaces a program after its signature was checked.
+	swapped bool
+}
+
+func (pc *fakePC) list() ([]product, error) {
+	pc.mutex.Lock()
+	defer pc.mutex.Unlock()
+	return slices.Clone(pc.products), nil
+}
+
+func (pc *fakePC) clear() {
+	pc.mutex.Lock()
+	defer pc.mutex.Unlock()
+	pc.products = nil
 }
 
 func (pc *fakePC) change(name, arguments string) {
@@ -47,7 +65,11 @@ func (pc *fakePC) change(name, arguments string) {
 		return
 	}
 	if strings.Contains(arguments, "uninstall") || strings.HasPrefix(arguments, "/x ") {
-		pc.products = nil
+		if pc.late {
+			go func() { time.Sleep(20 * time.Millisecond); pc.clear() }()
+			return
+		}
+		pc.clear()
 	} else if pc.onInstall != nil {
 		pc.onInstall()
 	}
@@ -81,7 +103,9 @@ func (pc *fakePC) script(_ context.Context, script string, input, output any) er
 		name, _ := request["name"].(string)
 		arguments, _ := request["arguments"].(string)
 		pc.prompts = append(pc.prompts, name+" "+arguments)
-		if report = map[string]any{"declined": true}; !pc.declined {
+		if report = map[string]any{"declined": true}; request["certificate"] != nil && pc.swapped {
+			report = map[string]any{"changed": true}
+		} else if !pc.declined {
 			pc.change(name, arguments)
 			report = map[string]any{"code": pc.code}
 		}
@@ -134,7 +158,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		}
 		pc = &fakePC{signature: signature{Status: "Valid", Certificate: certificateOf("Tool Inc"), Version: "2.0.0.0"}}
 		sdk.DefaultPrivilegeAdapter = pc
-		plugin = newPlugin("windows", windowsOS{products: func() ([]product, error) { return slices.Clone(pc.products), nil }, script: pc.script})
+		plugin = newPlugin("windows", windowsOS{products: pc.list, script: pc.script})
 		tool = VendorItem{ItemBase: sdk.ItemBase{ID: "tool"}, URL: exe, Publisher: "Tool Inc", Product: "Tool Desktop",
 			InstallArgs: []string{"install", "--quiet", "--dir=C:\\My Tools"}, UninstallArgs: []string{"uninstall", "--quiet"},
 			Verification: sdk.ArtifactVerification{Policy: "required", ChecksumURL: sums}}
@@ -286,6 +310,51 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Expect(pc.runs).To(Equal([]string{`C:\Apps\Tool\Tool Setup.exe uninstall --quiet`}))
 		})
 
+		It("waits for an uninstaller that goes on in a copy of itself", func() {
+			pc.late, plugin.settle = true, time.Second
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+		})
+
+		It("does not believe an uninstaller that left the application", func() {
+			plugin.settle = time.Millisecond
+			tool.UninstallArgs = []string{"remove"}
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("still there")))
+		})
+
+		It("lets nobody swap an uninstaller that gets administrator rights", func() {
+			pc.products[0].scope, elevated = sdk.ScopeSystem, true
+			pc.swapped = true
+			_, err := send(plugin, sdk.CommandUninstall, "system", tool)
+			Expect(err).To(MatchError(ContainSubstring("after DevEx checked who signed it")))
+			pc.swapped = false
+			_, err = send(plugin, sdk.CommandUninstall, "system", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pc.runs).To(BeEmpty())
+		})
+
+		It("does not accept terms that an uninstall command accepts", func() {
+			tool.UninstallArgs = nil
+			pc.products[0].quietUninstall = `"C:\Apps\Tool\Tool Setup.exe" uninstall --accept-license`
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("never does that for you")))
+			Expect(pc.runs).To(BeEmpty())
+		})
+
+		It("does not believe an upgrade that changed nothing", func() {
+			site.publish(exe, "installer 2.1")
+			pc.signature.Version, pc.onInstall = "2.1.0", nil
+			tool.UpgradeArgs = []string{}
+			for range 2 {
+				pc.runs = nil
+				_, err := send(plugin, sdk.CommandUpgrade, "", tool)
+				Expect(err).To(MatchError(ContainSubstring("version 2.0 is still there")))
+				Expect(pc.runs).To(ConsistOf(HaveSuffix("download.exe ")), "no arguments is a choice too")
+			}
+		})
+
 		It("does not run an uninstaller that somebody else signed", func() {
 			pc.signatures = map[string]signature{`C:\Apps\Tool\Tool Setup.exe`: {Status: "NotSigned"}}
 			_, err := send(plugin, sdk.CommandUninstall, "", tool)
@@ -316,6 +385,12 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		pc.products = []product{{key: "Tool Desktop", scope: sdk.ScopeUser}, {key: "x", name: "tool desktop", scope: sdk.ScopeSystem}}
 		_, err := send(plugin, sdk.CommandIsInstalled, "", tool)
 		Expect(err).To(MatchError(ContainSubstring("installed twice")))
+	})
+
+	It("refuses a name that two applications have", func() {
+		pc.products = []product{{key: "a", name: "Tool Desktop", scope: sdk.ScopeUser}, {key: "b", name: "Tool Desktop", scope: sdk.ScopeUser}}
+		_, err := send(plugin, sdk.CommandIsInstalled, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("more than one application")))
 	})
 
 	It("installs and removes an .msi file with Windows Installer", func() {

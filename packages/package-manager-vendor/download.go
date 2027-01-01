@@ -142,8 +142,13 @@ func unchanged(path, checksum string) error {
 // only counts when both have one: Docker's installer says 4.103.0.249122, and
 // Windows lists the installed application as 4.103.0. Text after the numbers, as
 // in 2.5.0-beta.2, has no order of its own: ok is false when only that differs,
-// or when one has no numbers.
+// or when one has no numbers. Text that both start with, as in go1.27.5, doesn't
+// count.
 func compareVersions(a, b string) (order int, ok bool) {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if prefix := a[:max(0, strings.IndexAny(a, "0123456789"))]; strings.HasPrefix(b, prefix) {
+		a, b = a[len(prefix):], b[len(prefix):]
+	}
 	a, suffixA := splitVersion(a)
 	b, suffixB := splitVersion(b)
 	if order, ok = compareNumbers(a, b); order == 0 && suffixA != suffixB {
@@ -153,7 +158,6 @@ func compareVersions(a, b string) (order int, ok bool) {
 }
 
 func splitVersion(version string) (numbers, suffix string) {
-	version = strings.TrimSpace(version)
 	if end := strings.IndexFunc(version, func(r rune) bool { return r != '.' && (r < '0' || r > '9') }); end >= 0 {
 		return version[:end], version[end:]
 	}

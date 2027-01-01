@@ -551,7 +551,8 @@ install:
   `uninstall_args`, and an uninstaller signed by `publisher`; otherwise it asks
   you to remove the app in **Settings > Apps > Installed apps**.
 - **Restart and exit codes.** Exit codes `3010` and `1641` count as done, print
-  a restart notice without restarting Windows, and report `restart_required`.
+  a restart notice, and report `restart_required`. DevEx never restarts Windows.
+  With `1641`, the vendor's installer has started a restart itself.
   Exit code `1602` (canceled) and a declined UAC prompt (`1223`) fail.
 
 See the
