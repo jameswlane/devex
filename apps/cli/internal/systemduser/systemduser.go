@@ -262,8 +262,9 @@ func (s *session) planFile(want Wanted, e *entry) (filePlan, error) {
 	if err != nil {
 		return filePlan{}, err
 	}
-	plan := filePlan{path: filepath.Join(unitDir(s.home), want.Unit), data: data, sum: digest(data)}
-	current, err := os.ReadFile(plan.path)
+	dir := unitDir(s.home)
+	plan := filePlan{path: filepath.Join(dir, want.Unit), data: data, sum: digest(data)}
+	current, err := fs.ReadFile(os.DirFS(dir), want.Unit)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return plan, err
 	}
@@ -759,7 +760,7 @@ func oneLine(output []byte, err error) string {
 // never reads half a unit.
 func replaceFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // systemd's own mode for this folder
+	if err := os.MkdirAll(dir, 0o700); err != nil { // the mode that the XDG specification names
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".devex-*.tmp")

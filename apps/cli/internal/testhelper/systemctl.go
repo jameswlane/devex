@@ -1,6 +1,7 @@
 package testhelper
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -60,6 +61,7 @@ func FakeSystemctl(t ginkgo.FullGinkgoTInterface) Systemctl {
 		must(t, os.Mkdir(filepath.Join(dir, name), 0o700))
 	}
 	script := strings.ReplaceAll(fakeSystemctl, "@STATE@", "'"+dir+"'")
+	// nosemgrep: go_file-permissions_rule-fileperm -- a program must be executable
 	must(t, os.WriteFile(filepath.Join(dir, "bin", "systemctl"), []byte(script), 0o700)) //nolint:gosec // it must be executable
 	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return Systemctl{dir: dir}
@@ -90,7 +92,7 @@ func (s Systemctl) State(unit string) string {
 	if _, err := os.Stat(s.Path("enabled/" + unit)); err == nil {
 		state = append(state, "enabled")
 	}
-	if data, err := os.ReadFile(s.Path("active/" + unit)); err == nil {
+	if data, err := fs.ReadFile(os.DirFS(s.Path("active")), unit); err == nil {
 		state = append(state, strings.TrimSpace(string(data)))
 	}
 	return strings.Join(state, " ")
@@ -99,7 +101,7 @@ func (s Systemctl) State(unit string) string {
 // Calls returns the changes asked of systemctl since the last call, such as
 // "enable demo.service".
 func (s Systemctl) Calls() []string {
-	data, _ := os.ReadFile(s.Path("log"))
+	data, _ := fs.ReadFile(os.DirFS(s.dir), "log")
 	_ = os.Remove(s.Path("log"))
 	return strings.FieldsFunc(string(data), func(r rune) bool { return r == '\n' })
 }

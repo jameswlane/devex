@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -307,7 +308,8 @@ func (s *session) each(options RetireOptions, leave func(entry) error) error {
 
 // otherUser returns the record of another application with the same unit.
 func (s *session) otherUser(unit string, skip []string) (*record, error) {
-	files, err := os.ReadDir(s.dir)
+	dir := os.DirFS(s.dir)
+	files, err := fs.ReadDir(dir, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +317,7 @@ func (s *session) otherUser(unit string, skip []string) (*record, error) {
 		if filepath.Ext(file.Name()) != ".json" {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(s.dir, file.Name()))
+		data, err := fs.ReadFile(dir, file.Name())
 		if err != nil {
 			return nil, err
 		}
