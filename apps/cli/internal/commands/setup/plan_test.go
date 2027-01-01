@@ -251,6 +251,9 @@ var _ = Describe("Install plan and Confirmation screen", func() {
 		})
 		Expect(model.planItemDetails(planItem{app: signed})).To(ContainElement(
 			"      curlpipe: https://mise.run/powershell (verified by signature from key " + sdk.MiseReleaseKeyFingerprint + ")"))
+		signed.Install[0].Config["options"] = map[string]any{"signer_fingerprint": "0123456789ABCDEF0123456789ABCDEF01234567"}
+		Expect(model.planItemDetails(planItem{app: signed})).To(ContainElement(
+			"      curlpipe: https://mise.run/powershell (verified by signature from key 0123456789ABCDEF0123456789ABCDEF01234567)"))
 		for _, unchecked := range []map[string]any{nil, {"policy": "optional"}} {
 			Expect(model.planItemDetails(planItem{app: app(unchecked)})).To(ContainElement("      curlpipe: https://mise.run/powershell"))
 		}
