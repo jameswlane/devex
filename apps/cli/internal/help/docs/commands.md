@@ -40,7 +40,7 @@ devex setup [flags]
 - `--no-defaults` - Skip the default tools; install only what you select
 - `--non-interactive` - Run in non-interactive mode
 - `--setup-config <path|url>` - Path or URL of a custom setup workflow file
-- `--shell <shell>` - Shell for automated setup (`bash`, `zsh`, `fish`)
+- `--shell <shell>` - Shell for automated setup (`bash`, `zsh`, `fish`, and `powershell` on Windows)
 - `--skip-default <strings>` - Skip a default tool by name
 - `--windows-prerequisites <strings>` - On Windows, fix prerequisites without asking (`developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all`)
 - `-v, --verbose` - Enable verbose output
@@ -256,7 +256,7 @@ Subcommands: `installed`, `available`, `categories`. `devex list available` warn
 
 ### `devex status`
 
-Check the installation status and health of applications. Takes no positional arguments.
+Check the installation status, health, and configuration drift (`config_changed`, `config_edited`, `config_missing`, `config_unknown`; in `config_drift` in JSON and YAML, never changing the exit code) of applications. Takes no positional arguments.
 
 ```bash
 devex status [flags]
@@ -311,7 +311,15 @@ Manage DevEx configuration files, backups, environments, team configs, and versi
 devex config <subcommand> [flags]
 ```
 
-Available subcommands: `backup`, `diff`, `edit`, `effective`, `environment` (`env`), `export`, `import`, `inheritance`, `show`, `team`, `undo`, `validate`, `version`.
+Available subcommands: `apply`, `backup`, `diff`, `edit`, `effective`, `environment` (`env`), `export`, `import`, `inheritance`, `show`, `team`, `undo`, `validate`, `version`.
+
+#### `devex config apply`
+
+Update `config_files`, `shell_init`, `path`, `alias`, and `systemd_user` for installed applications on their installed channel without installing packages, running hook commands, or calling plugins. Keeps edited or deleted files and fails if a file cannot be copied.
+
+```bash
+devex config apply [app...] [--dry-run]
+```
 
 #### `devex config show`
 
@@ -327,7 +335,7 @@ devex config show [flags]
 
 #### `devex config validate`
 
-Validate the canonical DevEx configuration files and the `applications` list in the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml`, or `--config` / `DEVEX_CONFIG`) for syntax and logic errors. Takes no file arguments.
+Validate the canonical DevEx configuration files and the `applications` list in the CLI config file (`$DEVEX_CONFIG_DIR/config.yaml`, or `--config` / `DEVEX_CONFIG`) for syntax and logic errors. Warns (also with `--strict`) when two or more applications write the same `config_files` destination. Takes no file arguments.
 
 ```bash
 devex config validate [flags]
@@ -494,7 +502,7 @@ devex cache metrics --no-tui
 
 ### `devex undo`, `devex rollback`, and `devex recover`
 
-- `devex undo [operation-id]` - Undo recent configuration, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`). For `add`, `remove`, and `init`, undo puts back only the files the command changed, refuses if any was edited since (even with `--force`), and fails without skipping to an earlier operation when the last operation cannot be undone.
+- `devex undo [operation-id]` - Undo recent configuration, `config apply`, custom template, or setup changes (`-f/--force`, `--format`, `--limit`, `--list`, `--status`). For `add`, `remove`, and `init`, undo puts back only the files the command changed, refuses if any was edited since (even with `--force`), and fails without skipping to an earlier operation when the last operation cannot be undone. For `config apply`, undo refuses and changes nothing if any file, DevEx startup block, unit, record, or saved definition changed since (lines outside the DevEx block may change).
 - `devex rollback` - Restore an uninstalled application, its tracking, and optionally backed-up config files, shell startup lines, and data files, or compensate a lifecycle run (`--app`, `--force`, `--format`, `--list`, `--restore-config`, `--restore-data`, `--run`)
 - `devex recover` - Guided error analysis and recovery (`--analyze-last`, `--dry-run`, `--error`, `--execute`, `-f/--format`, `--list-options`, `--operation`)
 
@@ -521,7 +529,7 @@ devex plugin update --all
 - `devex detect` - Detect technologies in a project (`analyze`, `apply`, `suggest`)
 - `devex devcontainer generate` - Generate `.devcontainer/devcontainer.json` and a `Dockerfile`
 - `devex dotfiles` - Deploy files from a dotfiles Git repository (`rollback`, `status`, `sync`)
-- `devex inventory` - Export DevEx-managed applications and check drift (`--check`, `--format`, `--include-hostname`, `--include-unmanaged`)
+- `devex inventory` - Export DevEx-managed applications and check package and configuration drift (`--check` fails on all drift, including edited files, and on an invalid `applications:` list; `--format`, `--include-hostname`, `--include-unmanaged`)
 - `devex maintain` - Maintain resources created by lifecycle templates
 - `devex mcp serve` - Serve DevEx tools and resources over Model Context Protocol stdio
 - `devex policy show` - Show the active organization installation policy

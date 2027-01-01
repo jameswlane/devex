@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -169,6 +171,8 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 	switch {
 	case model.installation.hasInstallErrors():
 		fmt.Printf("\nReview the issues above and retry shell configuration.\n")
+	case selectedShell == shellrc.PowerShell:
+		fmt.Println(powerShellHint)
 	case model.shellSwitched:
 		fmt.Printf("\nYour shell has been switched to %s. Please restart your terminal\n", selectedShell)
 		fmt.Printf("or run 'exec %s' to start using your new environment.\n", selectedShell)
@@ -178,6 +182,9 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 
 	if hints := model.renderSetupHints(); hints != "" {
 		fmt.Printf("\n%s", hints)
+	}
+	if left := model.renderGnomeExtensionsLeft(); left != "" {
+		fmt.Printf("\n%s", left)
 	}
 
 	if logFile := log.GetLogFile(); logFile != "" {
@@ -217,6 +224,12 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Convert default selections to CrossPlatformApp objects and validate
 	// channel selection / refuse channel switches before installed-state skip checks.
 	plan := model.installPlan()
+	if err := model.selections.conflicts.err; err != nil {
+		return err
+	}
+	for _, note := range model.selections.conflicts.warnings {
+		fmt.Println(note)
+	}
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
@@ -271,6 +284,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		if len(model.installation.failedRequirements) > 0 {
 			terminal.RefuseDesktop()
 		}
+		for _, name := range terminal.Administrator {
+			model.installation.outcomeRecorder().Record(name, tui.OutcomeAdministratorRequired, installers.ErrAdministratorRights)
+		}
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.waitingForDocker = len(terminal.Waiting) > 0
@@ -293,13 +309,49 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		}
 	}
 	defer func() { result = terminal.Report(os.Stdout, result) }()
+	// The apps that this terminal or another one installs, in the order they are
+	// planned, as one for another terminal can need one of this terminal.
+	asked := slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+		return !slices.Contains(terminal.Other, app.Name) && !slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name })
+	})
 	apps = terminal.Ready
+	var refused []string
+	if viper.GetBool("dry-run") {
+		refusals := previewRefusals(ctx, pendingApps(asked, model.selections.alreadyInstalled), settings.Plugins)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		for _, refusal := range refusals {
+			refused = append(refused, refusal.Name)
+		}
+		terminal.Other = slices.DeleteFunc(terminal.Other, func(name string) bool { return slices.Contains(refused, name) })
+		// The plan marks them, and the lines below it say why.
+		model.installation.refused = slices.Concat(terminal.Refused, refusals)
+		if slices.ContainsFunc(asked, func(app types.CrossPlatformApp) bool {
+			return app.SelectedOption().SystemRequirements.DockerDesktop && slices.Contains(refused, app.Name)
+		}) {
+			terminal.RefuseDesktop()
+		}
+		defer func() {
+			for _, refusal := range refusals {
+				fmt.Printf("%s would fail: %v\n", refusal.Name, refusal.Err)
+			}
+		}()
+	}
 	model.refreshPluginPreviews(ctx, plan)
 
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
 	if viper.GetBool("dry-run") {
-		return nil
+		names := make([]string, 0, len(plan))
+		for _, app := range planApps(plan) {
+			names = append(names, app.Name)
+		}
+		lines, err := config.OriginLines(settings, names)
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return errors.Join(err, installpreview.Result(refused), model.ohMyZshRefusal())
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
@@ -323,7 +375,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		fmt.Print("Oh My Zsh, as previewed by the plugin:\n" + preview)
 	}
 	// Use the regular installer system for non-interactive mode
-	model.beginSystemUndo()
+	model.beginSystemUndo(ctx)
 	failures, err := installAutomatedApps(ctx, apps, model.selections.alreadyInstalled, model.installation.outcomeRecorder(), settings, repo)
 	if err != nil {
 		// The apps that did run may have changed startup files.
@@ -382,6 +434,32 @@ func (is *InstallationState) refusal(name string) error {
 		}
 	}
 	return nil
+}
+
+// previewRefusals asks the installed plugins about apps, and returns the ones
+// that they refuse or that need a refused one. A dry run of setup fetches no
+// plugin, so it can't tell for an app whose plugin is not installed yet.
+func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, settings map[string]map[string]any) []tui.AppResult {
+	plugins, err := bootstrap.NewPreviewPlugins(false)
+	if err != nil {
+		log.Debug("Plugins can't describe this dry run", "error", err)
+		return nil
+	}
+	installpreview.Prepare(ctx, plugins, apps)
+	dependencies := types.InRunDependencies(apps)
+	var names []string
+	var refusals []tui.AppResult
+	for _, app := range apps {
+		var refused *installpreview.RefusedError
+		if dependency := installpreview.FailedDependency(app.Name, dependencies, names); dependency != "" {
+			err = fmt.Errorf("dependency %s cannot be installed", dependency)
+		} else if _, _, err = installpreview.Describe(ctx, plugins, app, settings, false); !errors.As(err, &refused) {
+			continue
+		}
+		names = append(names, app.Name)
+		refusals = append(refusals, tui.AppResult{Name: app.Name, Outcome: tui.OutcomeFailed, Err: err})
+	}
+	return refusals
 }
 
 // planTerminalInstalls splits the apps by terminal; tests replace it.
@@ -447,8 +525,13 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 	failed := make(map[string]bool)
 	fail := func(name string, err error, format string) {
 		failed[name] = true
-		outcomes.Record(name, tui.OutcomeFailed, err)
-		failures = append(failures, fmt.Sprintf(format, name, err))
+		outcome := tui.ChangeFailure(err)
+		outcomes.Record(name, outcome, err)
+		message := fmt.Sprintf(format, name, err)
+		if outcome != tui.OutcomeFailed {
+			message = outcome.FailureMessage(name, err)
+		}
+		failures = append(failures, message)
 	}
 	var skipped []types.CrossPlatformApp
 	for _, app := range apps {
@@ -495,7 +578,11 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
 		}
 		registered = append(registered, app)
-		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
+		outcome := tui.InstalledOutcome(app)
+		outcomes.Record(app.Name, outcome, nil)
+		if outcome == tui.OutcomeRestartNeeded {
+			fmt.Println(tui.RestartMessage(app.Name))
+		}
 	}
 	for _, u := range tui.UpdateInstalled(ctx, repo, settings, skipped, nil) {
 		for _, line := range u.Lines {
@@ -509,7 +596,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			fail(u.Name, u.Err, "failed to update %s: %v")
 			continue
 		}
-		if u.Updated {
+		if u.Updated || u.Restart {
 			fmt.Println(u.Status())
 		}
 		outcomes.Record(u.Name, u.Outcome(), nil)
@@ -551,7 +638,7 @@ func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, set
 		fmt.Print(model.renderOhMyZshPreview())
 	}
 
-	model.beginSystemUndo()
+	model.beginSystemUndo(ctx)
 	installErr := install(ctx, nil)
 	if ctx.Err() != nil || errors.Is(installErr, tui.ErrSudoAuthorization) {
 		// The apps that did run may have changed startup files.
@@ -573,6 +660,7 @@ func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, set
 	model.finishSystemUndo()
 	model.printHostResults(os.Stdout)
 	printSetupHints(apps, model.git.hostHints)
+	fmt.Print(model.renderGnomeExtensionsLeft())
 	model.logCompletion()
 
 	setupErr := model.CompletionError()
@@ -594,7 +682,9 @@ func (m *SetupModel) previewApplicationList(ctx context.Context, install func(co
 		return err
 	}
 	installErr := install(ctx, hostApps)
-	if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) {
+	// As in a real run, failing apps don't stop the other steps.
+	var failing *installpreview.AppsError
+	if installErr != nil && !errors.Is(installErr, tui.ErrPendingInstalls) && !errors.As(installErr, &failing) {
 		return installErr
 	}
 	if m.ohMyZshStep() != nil {
@@ -619,6 +709,13 @@ func (m *SetupModel) previewApplicationList(ctx context.Context, install func(co
 			return err
 		}
 		m.printGitHostPlan(apps)
+	}
+	fmt.Print(m.renderGnomeExtensionsPreview())
+	if refusal := m.ohMyZshRefusal(); refusal != nil {
+		if errors.Is(installErr, tui.ErrPendingInstalls) {
+			return refusal // as JoinRecordError, a failure decides the exit status
+		}
+		return errors.Join(installErr, refusal)
 	}
 	return installErr
 }

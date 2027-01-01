@@ -23,6 +23,9 @@ plugins:
     cask_options:
       - "--appdir=/Applications"
       - "--require-sha"
+  package-manager-scoop:
+    buckets:
+      - name: extras
   package-manager-docker:
     add_user: true
   package-manager-mise:
@@ -47,6 +50,15 @@ catalog and custom apps from a third-party tap should name the package
 tap-qualified (`user/tap/package`) with a matching item `tap`, which is what
 trusts that package on install. To use short names from a tap you trust, run
 `brew trust <user>/<tap>` yourself.
+
+For Scoop on Windows (`%APPDATA%\DevEx\config\plugins.yaml`),
+`plugins.package-manager-scoop.buckets` declares buckets to ensure before
+installing packages. Each entry sets `name` and an `https://` Git `url`; `url`
+is optional only for Scoop's ten built-in buckets (`main`, `extras`, `versions`,
+`nirsoft`, `sysinternals`, `php`, `nerd-fonts`, `nonportable`, `java`, `games`).
+A bare package name such as `jq` installs from `main` (`main/jq`); other buckets
+need `<bucket>/<app>`. Scoop is never the default of a catalog entry; choose it
+in your own configuration. See [Scoop](/platforms/windows#scoop).
 
 For mise, `settings` passes mise settings to mise as `MISE_*` environment
 variables, `write_targets.tools` names the mise config file that global tool
@@ -198,6 +210,119 @@ without URL schemes, ports or paths. Setup checks each host separately.
 `git_protocol` selects `https` (default) or `ssh` for a new login. The default
 `ssh_key_title` is `DevEx`. Keep tokens in the host CLI's credential store.
 
+## Shell and PowerShell modules
+
+The `tool-shell` plugin manages shell setup, status inspection, backups, Oh My
+Zsh, and (on Windows) PowerShell profiles and `CurrentUser` modules.
+
+```yaml
+plugins:
+  tool-shell:
+    powershell_repository: PSGallery
+    powershell_modules:
+      - Terminal-Icons
+      - name: PSFzf
+        version: "2.5.22"
+```
+
+### Managing PowerShell modules
+
+On Windows, `powershell-modules` installs and removes modules across every
+installed PowerShell edition (Windows PowerShell 5.1 and PowerShell 7 or later):
+
+```powershell
+# Reconcile configured modules (install listed ones, remove dropped DevEx-managed ones)
+devex plugin run tool-shell powershell-modules apply
+
+# Preview planned installs, removals, or refusals without changing anything
+devex plugin run tool-shell powershell-modules apply --dry-run
+
+# Remove all DevEx-managed modules, or only the named ones
+devex plugin run tool-shell powershell-modules remove
+devex plugin run tool-shell powershell-modules remove Terminal-Icons
+```
+
+An edition whose PowerShell version is older than a module's
+`PowerShellVersion` requirement skips that module; if no installed edition
+satisfies it, the command fails.
+
+DevEx refuses instead of changing host trust or installing unlisted packages:
+
+- **Blocked execution policy:** If an edition's policy is `Restricted`,
+  `AllSigned`, or unreadable, DevEx stops and tells you why. Review
+  `Get-ExecutionPolicy -List` and run
+  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` by hand if you want to
+  allow local profiles and module operations.
+- **Untrusted or unregistered repository:** DevEx never changes repository
+  trust. Trust your repository by hand first:
+
+  ```powershell
+  Set-PSRepository -Name PSGallery -InstallationPolicy Trusted
+  ```
+
+- **Missing NuGet provider:** DevEx never installs the NuGet package provider.
+  If NuGet `>= 2.8.5.201` is missing, install it by hand first:
+
+  ```powershell
+  Install-PackageProvider -Name NuGet -MinimumVersion 2.8.5.201 -Scope CurrentUser
+  ```
+
+- **Unlisted or mismatched dependencies:** Every dependency a module requires
+  must already be installed or listed in `powershell_modules` in the exact
+  version the gallery resolves. Otherwise DevEx refuses the module and names the
+  version to add to `plugins.tool-shell.powershell_modules`.
+
+DevEx records modules it installs in `tool-shell/powershell-modules.json` under
+the state directory. If an install is interrupted and the module is there
+afterwards, DevEx can't tell who installed it: the next run says so and leaves
+the module to you. When you remove a module from
+`powershell_modules`, or pin it to a different version, the next `apply`
+uninstalls the old version in reverse installation order, but only if DevEx
+installed it. `remove` uninstalls DevEx-managed modules in reverse installation
+order and leaves modules you installed yourself alone. If the same version is also
+installed outside your `CurrentUser` module folder, DevEx uninstalls neither copy
+and asks you to remove it by hand. DevEx also manages no modules in a folder with
+`[`, `]` or a backtick in its path, because PowerShellGet reads those as a
+pattern.
+
+You can also drive module reconciliation from `devex install` with an optional
+`provider: plugin` application entry:
+
+```yaml
+name: powershell-modules
+description: Managed CurrentUser PowerShell modules
+category: Development Tools
+install:
+  - provider: plugin
+    platforms: [windows]
+    plugin:
+      packages: [tool-shell@0.4.0, powershell-modules, apply]
+      options:
+        uninstall_command: tool-shell@0.4.0 powershell-modules remove
+```
+
+`devex install` skips an entry that is already installed, so after you change
+`powershell_modules`, run `devex plugin run tool-shell powershell-modules apply`.
+
+### PowerShell profile commands
+
+`tool-shell` also supports `setup`, `config`, and `backup` for PowerShell on
+Windows (pass `--shell=powershell` when `SHELL` is unset):
+
+```powershell
+devex plugin run tool-shell setup --shell=powershell
+devex plugin run tool-shell config --shell=powershell
+devex plugin run tool-shell backup --shell=powershell
+```
+
+`setup` writes default aliases (`ll`, `la`, `..`, `...`) and PSReadLine history
+deduplication into the DevEx block of each installed edition's profile. `config`
+reports each edition's profile path, whether DevEx entries are present, and any
+policy block; it fails when an edition is blocked. `backup` copies existing profiles into
+`$DEVEX_DATA_DIR/backups/shell/<timestamp>/powershell-7/` and
+`windows-powershell-5.1/`, and fails if it can't copy one of them. `switch` does not support `powershell` on Windows.
+Open a new PowerShell window after `setup` to load the updated profile.
+
 ## Reading a plugin's schema
 
 ```bash
@@ -301,7 +426,8 @@ marked in `x-devex-command-sources` (such as Flatpak's `add-flathub`), and every
 URL a command in `x-devex-described-sources` would download for this request
 (such as the mise installer when mise is missing), in each
 catalog item and in the effective settings block sent to the plugin (such as
-`plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
+`plugins.package-manager-apt.sources`, `plugins.package-manager-brew.taps`, or
+`plugins.package-manager-scoop.buckets`),
 against `sources.allow` / `sources.deny` during planning and before dispatch.
 Fields without the annotation are never checked as sources, and a `url` or
 `key` value without a scheme, such as a package name or a local file, names
@@ -332,7 +458,11 @@ trusts a value it doesn't annotate hides that value from policy, so annotate
 every field that names something the plugin downloads, adds or trusts. For
 example, the APT plugin annotates `sources[*].uri` as a `repository` and
 `sources[*].key_url` as a `key`, the Homebrew plugin annotates `tap.name` /
-`taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the mise plugin
+`taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the Scoop
+plugin annotates `buckets[*].url` as `url` (and lists `install`,
+`ensure-installed`, `update`, and `upgrade` in `x-devex-described-sources` so
+added buckets, the bucket a package comes from, and present `http(s)` buckets on
+`update`/`upgrade` are checked too), the mise plugin
 annotates `tools[*].tool` as `tool` (joined with `backend` and
 `backend_options`) and `settings` as `url`, the Flatpak plugin lists
 `add-flathub` in `x-devex-command-sources`, the npm and pnpm plugins annotate

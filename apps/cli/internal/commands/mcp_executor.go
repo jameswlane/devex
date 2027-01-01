@@ -26,6 +26,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -88,6 +89,9 @@ func (e *mcpExecutor) ResolveInstall(ctx context.Context, request agentapi.PlanR
 }
 
 func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSnapshot) ([]mcpserver.Outcome, error) {
+	if dryRunRequested() {
+		return nil, errors.New("invalid_request: dry-run is set; the MCP server cannot execute an install")
+	}
 	if err := channels.CheckRefusedChannelSwitches(e.repo, snapshot.Roots); err != nil {
 		return nil, err
 	}
@@ -295,7 +299,7 @@ func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options
 }
 
 func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.UninstallTarget, options mcpserver.UninstallOptions) ([]mcpserver.Outcome, error) {
-	if viper.GetBool("dry-run") {
+	if dryRunRequested() {
 		return nil, errors.New("invalid_request: dry-run is set; the MCP server cannot execute an uninstall")
 	}
 	_, settings, _, err := configuredApplications(ctx, e.settings)
@@ -329,7 +333,7 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 			break
 		}
 		failed := func(err error) {
-			outcomes = append(outcomes, mcpserver.Outcome{App: target.Name, Status: "failed", Error: agentapi.APIError(err).Category + ": " + err.Error()})
+			outcomes = append(outcomes, mcpserver.Outcome{App: target.Name, Status: tui.ChangeFailure(err).Status(), Error: agentapi.APIError(err).Category + ": " + err.Error()})
 		}
 		// Re-resolve right before acting and execute only what was approved.
 		resolution, err := e.resolveTrackedUninstall(ctx, settings, target.Name, options)
@@ -344,8 +348,10 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 		// One application at a time, with dependent checks on, no cascade,
 		// orphan removal, service stops, system cleanup or Docker data removal.
 		approvedConfig := resolution.configFiles
+		status := "removed"
 		err = executeUninstall(ctx, []types.AppConfig{resolution.app}, nil, uninstallExecution{
 			keepConfig: !options.RemoveConfig, keepData: !options.RemoveData, settings: settings,
+			restartNeeded: func(string) { status = tui.OutcomeRestartNeeded.Status() },
 			cleanupConfig: func(app *types.AppConfig, emit func(string)) error {
 				return configfiles.CleanupRecorded(app.Name, approvedConfig, emit)
 			},
@@ -355,7 +361,7 @@ func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.Uninsta
 			outcomes[len(outcomes)-1].Recovery = &target
 			continue
 		}
-		outcomes = append(outcomes, mcpserver.Outcome{App: target.Name, Status: "removed"})
+		outcomes = append(outcomes, mcpserver.Outcome{App: target.Name, Status: status})
 	}
 	return outcomes, nil
 }

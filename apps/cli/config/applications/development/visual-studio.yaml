@@ -1,0 +1,80 @@
+name: Visual Studio
+description: Microsoft's integrated development environment for .NET desktop applications
+category: Development Tools
+role: desktop-apps
+default: false
+desktop_environments:
+  - all
+install:
+  # Community 2026 requires eligibility under the Community license.
+  - provider: winget
+    platforms: [windows]
+    official: true
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.Community]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+  # Professional 2026 requires a paid per-user license after the trial.
+  - id: professional
+    provider: winget
+    platforms: [windows]
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.Professional]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+  # Enterprise 2026 requires a paid per-user license after the trial.
+  - id: enterprise
+    provider: winget
+    platforms: [windows]
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.Enterprise]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+  # Community 2022 requires eligibility under the Community license.
+  - id: community-2022
+    provider: winget
+    platforms: [windows]
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.2022.Community]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+  # Professional 2022 requires a paid per-user license after the trial.
+  - id: professional-2022
+    provider: winget
+    platforms: [windows]
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.2022.Professional]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+  # Enterprise 2022 requires a paid per-user license after the trial.
+  - id: enterprise-2022
+    provider: winget
+    platforms: [windows]
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 20480
+    winget:
+      packages: [Microsoft.VisualStudio.2022.Enterprise]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100

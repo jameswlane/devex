@@ -157,6 +157,8 @@ func (ol *OptionsLoader) getAvailableShells() []types.QuestionOption {
 			description = "Bourne Again Shell - widely compatible"
 		case "fish":
 			description = "Friendly interactive shell"
+		case "powershell":
+			description = "Profiles for PowerShell 7 and Windows PowerShell 5.1"
 		}
 
 		if shell == currentShell {

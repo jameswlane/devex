@@ -1,7 +1,7 @@
 # DevEx Strict Security Configuration
 # This configuration is designed for high-security environments where
 # only explicitly approved operations are allowed
-# Documentation: https://docs.devex.sh/security/strict
+# Documentation: https://docs.devex.sh/guides/customization#security-and-compliance
 # Strict security level - allows only built-in safe patterns and overrides
 level: 0 # Strict
 # Disable enterprise mode

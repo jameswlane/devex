@@ -406,7 +406,7 @@ func handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand st
 
 Returning `sdk.ErrDescribeUnsupported` exits with code `3` (`sdk.DescribeUnsupportedExitCode`), telling the CLI to mark that step as not previewed instead of treating it as a failure. If `changes` records no actions or downloads, `changes.Description` automatically sets `already_satisfied: true`.
 
-`devex install --dry-run` asks for the same description. Its JSON plan lists every action. Its text names those beside the application itself: an `ActionFile` on a shell startup file, and a system-wide `ActionPackage` when the same description also installs a package for the user. A `Detail` that starts with `append ` or `install ` completes the sentence, as in `Would append mise activation to ~/.bashrc`. Leave out what is already in place. When `describe` fails or returns `ErrDescribeUnsupported`, the plan says that the plugin can't describe its work.
+`devex install --dry-run` asks for the same description. Its JSON plan lists every action. Its text names those beside the application itself: an `ActionFile` on a shell startup file, and a system-wide `ActionPackage` when the same description also installs a package for the user. A `Detail` that starts with `append ` or `install ` completes the sentence, as in `Would append mise activation to ~/.bashrc`. Leave out what is already in place. When `describe` returns `ErrDescribeUnsupported` or ends without an answer, the plan says that the plugin can't describe its work. When it returns any other error, the plan says that the application would fail, shows the redacted error as the reason, and exits nonzero. So make `describe` refuse the items that the command itself refuses. `devex upgrade --dry-run`, `devex update --dry-run` and `devex setup --dry-run` do the same.
 
 Report the real `Scope` (`sdk.ScopeSystem` or `sdk.ScopeUser`) for each planned action. On Linux, the full-screen installer asks the plugin to `describe` before opening and asks for `sudo` up front when any action has `Scope: sdk.ScopeSystem`.
 
@@ -486,8 +486,8 @@ Catalog applications can declare an optional `role:` (such as `runtimes`, `js-pa
 
 The seven starter roles used by the shipped catalog are:
 
-- `system-packages` — OS package managers (`apt`, `dnf`, `yum`, `pacman`, `yay`, `brew`, `winget`, `apk`, `zypper`, `xbps`, `emerge`, `eopkg`, `deb`, `rpm`, `nixpkgs`)
-- `desktop-apps` — GUI applications (`flatpak`, `snap`, `brew`, `mas`, `appimage`, `winget`)
+- `system-packages` — OS package managers (`apt`, `dnf`, `yum`, `pacman`, `yay`, `brew`, `macports`, `winget`, `chocolatey`, `scoop`, `apk`, `zypper`, `xbps`, `emerge`, `eopkg`, `deb`, `rpm`, `nixpkgs`)
+- `desktop-apps` — GUI applications (`flatpak`, `snap`, `brew`, `mas`, `appimage`, `winget`, `chocolatey`)
 - `runtimes` — Language version managers (`mise`)
 - `js-packages` — Global JavaScript CLI managers (`npm`, `pnpm`)
 - `python-packages` — Python package managers (`pip`)

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
@@ -66,21 +65,26 @@ func Declared(hooks []types.InstallCommand) Actions {
 	for _, hook := range hooks {
 		init := map[string][]string{}
 		for shell, line := range hook.ShellInit {
-			init[shell] = []string{line}
+			if shell != PowerShell || windows {
+				init[shell] = []string{line}
+			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(hook.Alias)) {
-			for _, shell := range shells {
-				init[shell] = append(init[shell], aliasEntry(shell, name, hook.Alias[name]))
+			for _, shell := range shells() {
+				entry, err := aliasEntry(shell, name, hook.Alias[name])
+				// Only the selected shell validates its own restrictions.
+				if err != nil {
+					continue
+				}
+				init[shell] = append(init[shell], entry)
+				if shell == PowerShell {
+					actions.profileAliases = appendNew(actions.profileAliases, []string{entry})
+				}
 			}
 		}
 		actions.Add(Actions{Init: init, Dirs: hook.Path})
 	}
 	return actions
-}
-
-// Install is InstallHook for shell_init lines and PATH directories.
-func Install(ctx context.Context, app string, init map[string]string, dirs []string) error {
-	return InstallHook(ctx, app, types.InstallCommand{ShellInit: init, Path: dirs})
 }
 
 // InstallHook is ApplyHook for an application: it also records the lines it
@@ -105,6 +109,17 @@ func InstallHook(ctx context.Context, app string, hook types.InstallCommand) err
 	return err
 }
 
+// Earlier installs without records predate PowerShell support. Projecting
+// a shared alias onto PowerShell must not make a bash install own that line.
+func (a Actions) beforeProfiles() Actions {
+	if len(a.profileAliases) == 0 {
+		return a
+	}
+	return a.filter(func(one Actions, shell string) bool {
+		return shell != PowerShell || !slices.Contains(a.profileAliases, one.Init[shell][0])
+	}, func(Actions) bool { return true })
+}
+
 // Register completes an install of app that replaces an earlier definition. If
 // that one was installed before DevEx kept records, its lines count as added.
 func Register(app string, earlier Actions) error {
@@ -112,7 +127,7 @@ func Register(app string, earlier Actions) error {
 	if err != nil || rec.Registered || (!found && earlier.Empty()) {
 		return err
 	}
-	rec.Added.Add(earlier)
+	rec.Added.Add(earlier.beforeProfiles())
 	rec.Registered = true
 	return save(rec)
 }
@@ -156,7 +171,7 @@ func RecordedForPreview(app string, earlier Actions) (Actions, error) {
 		return Actions{}, err
 	}
 	if !rec.Registered && !earlier.Empty() {
-		rec.Added.Add(earlier)
+		rec.Added.Add(earlier.beforeProfiles())
 	}
 	home, err := userHome()
 	if err != nil {
@@ -208,17 +223,16 @@ func (a Actions) Matching(removed []Removed) Actions {
 	present := map[string]bool{}
 	for _, file := range removed {
 		for _, entry := range file.Entries {
-			present[filepath.Base(file.Path)+"\x00"+EntryKey(entry)] = true
+			present[file.Shell+"\x00"+shellKeyForEntry(file.Shell, entry)] = true
 		}
 	}
 	has := func(one Actions, shell string) bool {
-		base := filepath.Base(startupFile("", shell))
 		return slices.ContainsFunc(actionEntries(one, shell, home), func(entry string) bool {
-			return present[base+"\x00"+EntryKey(entry)]
+			return present[shell+"\x00"+shellKeyForEntry(shell, entry)]
 		})
 	}
 	return a.filter(has, func(one Actions) bool {
-		return slices.ContainsFunc(shells, func(shell string) bool { return has(one, shell) })
+		return slices.ContainsFunc(shells(), func(shell string) bool { return has(one, shell) })
 	})
 }
 
@@ -226,9 +240,12 @@ func (a Actions) Matching(removed []Removed) Actions {
 // report true. Both get an Actions with only that entry.
 func (a Actions) filter(line func(one Actions, shell string) bool, dir func(one Actions) bool) Actions {
 	var out Actions
-	for _, shell := range shells {
+	for _, shell := range shells() {
 		for _, entry := range a.Init[shell] {
 			if one := (Actions{Init: map[string][]string{shell: {entry}}}); line(one, shell) {
+				if shell == PowerShell && slices.Contains(a.profileAliases, entry) {
+					one.profileAliases = []string{entry}
+				}
 				out.Add(one)
 			}
 		}
@@ -244,7 +261,7 @@ func (a Actions) filter(line func(one Actions, shell string) bool, dir func(one 
 func actionMatches(one, target Actions, shell, home string) bool {
 	written := actionEntries(target, shell, home)
 	return slices.ContainsFunc(actionEntries(one, shell, home), func(entry string) bool {
-		return slices.ContainsFunc(written, func(other string) bool { return EntryKey(entry) == EntryKey(other) })
+		return slices.ContainsFunc(written, func(other string) bool { return shellKeyForEntry(shell, entry) == shellKeyForEntry(shell, other) })
 	})
 }
 
@@ -252,7 +269,7 @@ func actionMatches(one, target Actions, shell, home string) bool {
 func (a Actions) in(b Actions, home string) Actions {
 	matches := func(one Actions, shell string) bool { return actionMatches(one, b, shell, home) }
 	return a.filter(matches, func(one Actions) bool {
-		return slices.ContainsFunc(shells, func(shell string) bool { return matches(one, shell) })
+		return slices.ContainsFunc(shells(), func(shell string) bool { return matches(one, shell) })
 	})
 }
 
@@ -260,7 +277,7 @@ func (a Actions) in(b Actions, home string) Actions {
 func (a Actions) without(b Actions, home string) Actions {
 	missing := func(one Actions, shell string) bool { return !actionMatches(one, b, shell, home) }
 	return a.filter(missing, func(one Actions) bool {
-		return slices.ContainsFunc(shells, func(shell string) bool { return missing(one, shell) })
+		return slices.ContainsFunc(shells(), func(shell string) bool { return missing(one, shell) })
 	})
 }
 
@@ -273,11 +290,7 @@ func (p Preview) added() Actions {
 		case action.Dir != "":
 			actions.Add(Actions{Dirs: []string{action.Dir}})
 		default:
-			for _, shell := range shells {
-				if filepath.Base(startupFile("", shell)) == filepath.Base(p.File) {
-					actions.Add(Actions{Init: map[string][]string{shell: {action.Entry}}})
-				}
-			}
+			actions.Add(Actions{Init: map[string][]string{p.Shell: {action.Entry}}})
 		}
 	}
 	return actions

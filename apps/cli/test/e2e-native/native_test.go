@@ -18,6 +18,7 @@ import (
 	"time"
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -115,7 +116,13 @@ var _ = Describe("Configuration on the real machine", func() {
 				if runtime.GOOS == "windows" {
 					method, hook = "winget", nil
 				}
-				want := append([]string{"Would install native-hexyl via channel " + method}, hook...)
+				name := host.machineName()
+				want := append([]string{
+					"Applications by configuration tier:",
+					"applications list in the CLI config file: native-hexyl, native-pastel",
+					fmt.Sprintf("Machine name: %s, no folder %s", name, filepath.Join(host.dirs.Config, "config", "machines", name)),
+					"Would install native-hexyl via channel " + method,
+				}, hook...)
 				want = append(want,
 					fmt.Sprintf("Copy %s -> %s (create parent directories)", filepath.Join("native", "app.conf"), filepath.Join(configDir, "new", "app.conf")),
 					fmt.Sprintf("Back up %s -> %s.<time>.devex-bak", existing, existing),
@@ -230,6 +237,54 @@ var _ = Describe("Configuration on the real machine", func() {
 
 // macOS runs its hook as part of the configuration above.
 var _ = Describe("Windows hooks", func() {
+	It("loads PowerShell profiles in both console hosts and preserves the user's lines on uninstall", func(ctx SpecContext) {
+		if runtime.GOOS != "windows" {
+			Skip("only for Windows")
+		}
+		account := host
+		account.powerShell = true
+		editions, err := powershell.Editions(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(editions).To(HaveLen(2))
+		const original = "\xef\xbb\xbf$env:NATIVE_ORIGINAL = 'kept'\r\n"
+		for _, e := range editions {
+			Expect(e.Blocked).To(BeEmpty(), e.Name)
+			Expect(os.MkdirAll(filepath.Dir(e.Profile), 0700)).To(Succeed())
+			Expect(os.WriteFile(e.Profile, []byte(original), 0600)).To(Succeed())
+		}
+		const app = "native-powershell"
+		config := filepath.Join(host.work, "native", "hooks.yaml")
+		install := []string{"install", app, "--non-interactive", "--config", config}
+		preview := account.devex(append(slices.Clone(install), "--dry-run")...)
+		for _, e := range editions {
+			Expect(preview).To(ContainSubstring(e.Profile))
+			Expect(os.ReadFile(e.Profile)).To(BeEquivalentTo(original))
+		}
+		uninstalled := false
+		DeferCleanup(func() {
+			if !uninstalled {
+				account.devex("uninstall", "--app", app, "--force", "--config", config)
+			}
+		})
+		account.devex(install...)
+		first := map[string][]byte{}
+		for _, e := range editions {
+			first[e.Profile], err = os.ReadFile(e.Profile)
+			Expect(err).NotTo(HaveOccurred())
+			output, err := account.run(e.Program, "-NonInteractive", "-Command", `$env:NATIVE_ORIGINAL; $env:DEVEX_NATIVE; native-test extra; ($env:PATH -split ';')[0]`)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(strings.TrimSpace(output)).To(Equal("kept\nready\ncalled\nextra\n"+filepath.Join(host.home, ".local", "share", "native-e2e", "bin")), e.Name)
+		}
+		Expect(account.devex(install...)).To(ContainSubstring("skipped " + app))
+		for _, e := range editions {
+			Expect(os.ReadFile(e.Profile)).To(Equal(first[e.Profile]))
+		}
+		account.devex("uninstall", "--app", app, "--force", "--config", config)
+		uninstalled = true
+		for _, e := range editions {
+			Expect(os.ReadFile(e.Profile)).To(BeEquivalentTo(original))
+		}
+	})
 	DescribeTable("checks shell hooks before installation", func(scope string) {
 		if runtime.GOOS != "windows" {
 			Skip("only for Windows")

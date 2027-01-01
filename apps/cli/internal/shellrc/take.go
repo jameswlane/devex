@@ -134,6 +134,9 @@ func handOverTake(name string, drop Actions, others map[string]Actions, unknown 
 			failures = append(failures, retire(name, owned))
 		}
 	}
+	if len(unknown) != 0 && !HasProfileHistory(home) {
+		drop = drop.beforeProfiles()
+	}
 	for _, other := range unknown {
 		failures = append(failures, Assign(other, drop))
 	}

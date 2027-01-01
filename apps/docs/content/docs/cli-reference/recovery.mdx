@@ -94,7 +94,7 @@ Running `devex recover --list-options` lists every recovery option ID and when i
 
 `cleanup-cache` clears the same entries as `devex cache clear` (`downloads/`, `metadata/`, `installations/`, `performance/`, and the artifact files in `artifacts/`). It keeps everything else, including the database, run history, artifact pins, plugins, backups, and the plugin registry and setup caches.
 
-`undo-recent-operation` names the recorded change and lists its undo risks alongside the option. Executing it accepts the listed risks, runs that undo, and shows its result and any warnings. The recovery log also records them, with the pre-undo backup ID. Undoing `add`, `remove`, or `init` refuses to overwrite files modified since the change.
+`undo-recent-operation` names the recorded change and lists its undo risks alongside the option. Executing it accepts the listed risks, runs that undo, and shows its result and any warnings. The recovery log also records them, with the pre-undo backup ID. Undoing `add`, `remove`, `init`, or saved installation choices refuses to overwrite files modified since the change.
 
 ## devex rollback
 
@@ -196,7 +196,7 @@ devex undo [operation-id] [flags]
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--force` | `-f` | `bool` | `false` | Skip confirmation prompts (for `add`, `remove`, and `init`, does not override modified-file checks) |
+| `--force` | `-f` | `bool` | `false` | Skip confirmation prompts (for `add`, `remove`, `init`, `config apply`, and saved choices, does not override modified-file checks) |
 | `--format` | | `string` | `table` | Output format for list/status (`table`, `json`, `yaml`) |
 | `--limit` | | `int` | `10` | Number of operations to show in list |
 | `--list` | | `bool` | `false` | List available operations to undo |
@@ -244,9 +244,9 @@ Operations more than 1 hour old are flagged with a risk (`Operation is more than
 
 Operations whose undo would remove or roll back an application definition that another remaining application depends on (`depends_on` at app or install-option level, across both per-application and consolidated files) are also flagged dynamically with a risk naming each affected application and dependency, unless a lower tier or the shipped catalog still provides it. Running with `--force` prints those dependency risks as warnings in the undo result.
 
-### Configuration Changes (`add`, `remove`, and `init`)
+### Configuration Changes (`add`, `remove`, `init`, and saved choices)
 
-Undoing `devex add`, `devex remove`, or `devex init` (with `devex undo`, `devex config undo last`, or `devex config undo operation <id>`) puts back only the files that the command changed across `$DEVEX_DATA_DIR/config` (normally `~/.local/share/devex/config`), `$DEVEX_CONFIG_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`: it restores files the command modified or deleted and removes files it created. Every other file, including later edits, stays as it is. Undo lists the files it put back or removed.
+Undoing `devex add`, `devex remove`, `devex init`, or saved installation choices (`conflict_choices:`, `channels:`, and `stack:` written to your user `config.yaml` by `devex install`, `devex setup`, or `devex add`) puts back only the files that the command changed across `$DEVEX_DATA_DIR/config` (normally `~/.local/share/devex/config`), `$DEVEX_CONFIG_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`: it restores files the command modified or deleted and removes files it created. When `devex add` saved both a new application definition and a conflict choice to your user `config.yaml`, `devex undo` reverses both together. Every other file, including later edits, stays as it is. Undo lists the files it put back or removed. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts) for how external `--config` files are backed up beside the file instead.
 
 If any file the command changed was edited since, undo changes nothing and exits with an error naming those files and the backup that holds the earlier versions. `--force` skips only the confirmation prompt and does not override this check. Before changing anything, undo creates a pre-undo backup; if that backup fails, nothing is undone.
 
@@ -257,6 +257,16 @@ Undo fails and explains why when an operation cannot be undone:
 - A command that did not finish recording its changes
 
 Running `devex undo` (or `devex config undo last`) without an ID never skips such a last operation to undo an earlier one; run `devex undo --list` and pass an operation ID instead.
+
+### Configuration Apply (`config apply`)
+
+`devex undo` (or `devex config undo last`) reverses the last `devex config apply`: it restores the previous configuration file copies (putting any displaced original backup back by rename), the previous DevEx startup block, the previous systemd user unit files and enabled/running state, the per-application records, and the saved application definitions.
+
+Before changing anything, undo checks every file (and backup), DevEx startup block, systemd user unit, application record, and saved definition touched by the apply. If any of them changed since the apply, undo refuses and changes nothing, even with `--force`. Lines outside the DevEx block in a startup file may change and are kept. If a `config apply` did not finish, undo refuses to skip past it. `devex undo --dry-run` runs the same checks and lists what undo would put back or remove.
+
+On Windows, this includes the DevEx block in each PowerShell profile. DevEx asks PowerShell for the profile paths first, so undo refuses and changes nothing while PowerShell doesn't answer.
+
+For this, DevEx keeps the earlier contents of the files it replaced in a private snapshot in its state folder (`config-apply/`). `devex undo --list` never prints them. The next `devex config apply` removes the snapshots of operations you already undid.
 
 ### Custom Template Undo
 

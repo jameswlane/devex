@@ -216,7 +216,7 @@ func validateApplicationGraph(apps []types.CrossPlatformApp, catalogOnly map[str
 				errs = append(errs, ValidationError{
 					File:    app.Name,
 					Field:   fmt.Sprintf("conflicts[%d]", i),
-					Message: fmt.Sprintf("application %q conflicts with %q; remove one application or choose a compatible catalog definition", app.Name, target),
+					Message: fmt.Sprintf("application %q conflicts with %q; an install of both needs a compatible channel or an entry in conflict_choices", app.Name, target),
 				})
 				break
 			}

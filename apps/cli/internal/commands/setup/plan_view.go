@@ -10,8 +10,10 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
@@ -31,10 +33,11 @@ func (m *SetupModel) confirmationKeyHelp() string {
 	if m.selections.skipDefaultApps {
 		toggle = "include"
 	}
+	prefix, start := "", "Enter to start installation, "
 	if m.selections.planChecking {
-		return fmt.Sprintf("Checking installation plan... Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+		prefix, start = "Checking installation plan... ", ""
 	}
-	return fmt.Sprintf("Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, Enter to start installation, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+	return fmt.Sprintf("%sUse ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel for a default or dependency, %s'd' to %s all default tools, 'p' to go back, or 'q' to quit.", prefix, start, toggle)
 }
 
 // renderInstallPlanParts splits the plan into the scrollable body and the
@@ -42,6 +45,10 @@ func (m *SetupModel) confirmationKeyHelp() string {
 // come from the same plan the installer runs.
 func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	plan := m.installPlan()
+	var highlighted planItem
+	if m.step == StepConfirmation {
+		highlighted = m.confirmationRow(plan)
+	}
 	noteStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
 	cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
 	errorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
@@ -54,6 +61,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	for _, plugin := range installers.UnansweredPlugins() {
 		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
 	}
+	b.WriteString(m.renderSharedConfigWarnings(plan))
 
 	toInstall := 0
 	deferred, refused := 0, 0
@@ -71,27 +79,34 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				// Keep the plugin step the plan was built with, so the item
 				// shows its previewed, redacted command rather than the raw
 				// install command.
-				items = append(items, m.withPluginStep(m.resolvePlanItem(app, planDefault)))
+				item := planItem{app: app, group: planDefault, reason: "left out"}
+				for _, actual := range plan {
+					if actual.app.Name == app.Name {
+						item = actual
+						break
+					}
+				}
+				items = append(items, item)
 			}
 		}
 
 		var lines []string
 		count := 0
-		for itemIndex, item := range items {
+		for _, item := range items {
 			if item.group != group {
 				continue
 			}
 			count++
-			excluded := group == planDefault && m.selections.excludedDefaults[item.app.Name]
+			excluded := group == planDefault && (m.selections.excludedDefaults[item.app.Name] || item.reason == "left out")
 			line := "  • " + item.app.Name
 			if group == planDefault {
 				line = "  [x] " + item.app.Name
 				if excluded {
 					line = "  [ ] " + item.app.Name
 				}
-				if m.step == StepConfirmation && itemIndex == m.cursor {
-					line = cursorMark + cursorStyle.Render("> "+strings.TrimPrefix(line, " "))
-				}
+			}
+			if highlighted.group == group && highlighted.app.Name == item.app.Name && item.app.Name != "" {
+				line = cursorMark + cursorStyle.Render("> "+strings.TrimPrefix(line, " "))
 			}
 			if excluded {
 				lines = append(lines, line+noteStyle.Render(" — skipped"))
@@ -142,7 +157,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				}
 				continue
 			}
-			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
+			if changes := m.selections.installedChanges[item.app.Name]; m.selections.alreadyInstalled[item.app.Name] && len(changes) > 0 {
 				lines = append(lines, line+noteStyle.Render(" — already installed"))
 				lines = append(lines, changes...)
 				continue
@@ -160,6 +175,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
+				lines = append(lines, m.selections.installedChanges[item.app.Name]...)
 				if item.app.SelectedOption().SystemRequirements.DockerDesktop {
 					lines = append(lines, "      Open Docker Desktop after installation and accept its terms if asked. Wait for 'docker info' to succeed.")
 				}
@@ -174,21 +190,28 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("📦 Default tools", planDefault)
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
+	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
 		b.WriteString(noteStyle.Render("[ ] Default tools skipped. Press 'd' to include them.") + "\n\n")
 	}
 
 	b.WriteString("⚙️  Also:\n")
+	m.renderDependencyChoices(&b, plan)
 	if needsListUpdate {
 		b.WriteString("  • Update package lists once\n")
 	}
 	fmt.Fprintf(&b, "  • Shell: %s\n", m.getSelectedShell())
+	if m.getSelectedShell() == shellrc.PowerShell {
+		step := m.shellPreviewStep()
+		b.WriteString(strings.Join(renderPluginPreview(*step, m.selections.pluginPreviews[step.key()]), "\n") + "\n")
+	}
 	b.WriteString(m.renderOhMyZshPreview())
 	if theme := m.getSelectedTheme(); theme != "" {
 		fmt.Fprintf(&b, "  • Theme preference: %s\n", theme)
 	}
 	b.WriteString(m.renderDesktopPreview())
+	b.WriteString(m.renderGnomeExtensionsPreview())
 	b.WriteString(m.renderAIAgentsPreview())
 
 	b.WriteString(m.renderGitIdentityPreview())
@@ -197,6 +220,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
+	if m.selections.conflicts.err != nil {
+		summary.WriteString("Resolve application conflicts before starting. ")
+	}
 	if m.selections.planChecking {
 		summary.WriteString(noteStyle.Render("Checking installed applications and terminal requirements..."))
 		return b.String(), summary.String()
@@ -223,6 +249,19 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		summary.WriteString("\n" + noteStyle.Render(note))
 	}
 	return b.String(), summary.String()
+}
+
+func (m *SetupModel) renderSharedConfigWarnings(plan []planItem) string {
+	warnings := agentapi.SharedDestinationWarnings(planApps(plan), m.repo)
+	if len(warnings) == 0 {
+		return ""
+	}
+	warningStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B"))
+	var b strings.Builder
+	for _, warning := range warnings {
+		b.WriteString(warningStyle.Render(warning) + "\n\n")
+	}
+	return b.String()
 }
 
 func allUnavailableNote(total, toInstall, skipped, blocked, deferred, refused int) string {

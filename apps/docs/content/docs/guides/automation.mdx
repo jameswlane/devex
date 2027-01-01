@@ -19,7 +19,7 @@ DevEx excels in automated environments, making it perfect for CI/CD pipelines, i
 ## CI/CD Integration
 
 <Callout type="info">
-For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-setup). For troubleshooting CI/CD issues, check our [Troubleshooting Guide](/docs/guides/troubleshooting). On Linux, non-interactive `devex install` checks sudo credentials without prompting before each application that needs elevation and never prompts for a password—run `sudo -v` first so credentials are cached, or run as root / with passwordless `sudo` in CI.
+For team-specific automation setups, see [Team Setup Guide](/docs/guides/team-setup). For troubleshooting CI/CD issues, check our [Troubleshooting Guide](/docs/guides/troubleshooting). On Linux, non-interactive `devex install` checks sudo credentials without prompting before each application that needs elevation and never prompts for a password—run `sudo -v` first so credentials are cached, or run as root / with passwordless `sudo` in CI. Automated runs also never ask which channel to use for missing dependencies: without a terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, or `CI`), with `--dry-run`, `--format json`, `--expect-plan`, or `--template`, or with a non-YAML `--config` file, `devex install` takes configured or default channels without prompting (see [Missing dependency channels](/cli-reference/install#missing-dependency-channels) and [Stack & Channels](/configuration/stack)). In those same runs, except with `--template`, unresolved application conflicts stop installation and print the `conflict_choices:` or `channels:` YAML to add, while file conflicts keep the last copy and warn (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)).
 </Callout>
 
 ### GitHub Actions
@@ -918,7 +918,7 @@ data:
 
 ### Inventory and Status Checks
 
-Use `devex inventory`, `devex status`, `devex runs audit`, and `devex cache` in scheduled jobs to detect drift, collect structured status output, and monitor cache health:
+Use `devex inventory`, `devex status`, `devex runs audit`, and `devex cache` in scheduled jobs to detect drift, collect structured status output, and monitor cache health. `devex inventory --check` exits non-zero on package drift and on all configuration drift (`config_changed`, `config_edited`, `config_missing`, and `config_unknown`), including files edited on purpose, and also fails if the `applications:` list is invalid.
 
 ```bash
 #!/bin/bash

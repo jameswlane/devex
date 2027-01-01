@@ -194,4 +194,23 @@ var _ = Describe("Configuration migrations", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(backups).To(ConsistOf(HaveField("ID", first.BackupID), HaveField("Type", "pre-migration")))
 	}, Entry("second migration", "step"), Entry("history write", version.HistoryFile), Entry("version write", version.VersionFile))
+
+	It("previews a migration in memory", func() {
+		writeFile(dir, "x.yaml", "color: red\n")
+		step("dev", "1", change("rename", "x:color", "shade"))
+		step("1", "2", change("modify", "x:shade", "blue"))
+		path, files, err := vm.PreviewMigration("2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(path).To(HaveLen(2))
+		Expect(files).To(Equal([]string{filepath.Join(dir, "x.yaml")}))
+		expectFile("x.yaml", "color: red")
+		Expect(bm.ListBackups("", 0)).To(BeEmpty())
+		Expect(vm.GetCurrentVersion()).To(HaveField("Version", "dev"))
+
+		// It fails where the migration would.
+		step("2", "3", change("modify", "x:shade:deep", "new"))
+		_, _, previewErr := vm.PreviewMigration("3")
+		Expect(previewErr).To(MatchError(ContainSubstring("nothing was changed")))
+		Expect(vm.MigrateTo("3")).NotTo(Succeed())
+	})
 })

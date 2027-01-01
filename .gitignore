@@ -78,9 +78,3 @@ test-build
 
 # Compiled test binaries (go test -c)
 *.test
-
-# Gortex (trial): files `gortex init` generates at the repo root
-/GEMINI.md
-/.agents/
-/.gemini/
-/skills/

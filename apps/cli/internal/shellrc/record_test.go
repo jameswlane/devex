@@ -13,6 +13,7 @@ import (
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
@@ -47,8 +48,8 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 	})
 
 	It("collects what every install adds, until the application is forgotten", func(ctx SpecContext) {
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), []string{"~/.demo/1"})).To(Succeed())
-		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), []string{"~/.demo/1", "~/.demo/2"})).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1"), Path: []string{"~/.demo/1"}})).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=2"), Path: []string{"~/.demo/1", "~/.demo/2"}})).To(Succeed())
 		Expect(recorded("demo")).To(Equal(rc.Actions{
 			Init: map[string][]string{"bash": {"export DEMO=1", "export DEMO=2"}},
 			Dirs: []string{"~/.demo/1", "~/.demo/2"},
@@ -62,20 +63,20 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 	It("is in the state folder", func(ctx SpecContext) {
 		state := filepath.Join(home, "custom-state")
 		GinkgoT().Setenv("DEVEX_STATE_DIR", state)
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1")})).To(Succeed())
 		Expect(recordsIn(state)).To(HaveLen(1))
 	})
 
 	It("leaves out lines that were in the block already", func(ctx SpecContext) {
 		_, err := managed.Merge(bashrc, []string{"export DEMO=1"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), []string{"~/.demo/bin"})).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1"), Path: []string{"~/.demo/bin"}})).To(Succeed())
 		Expect(recorded("demo")).To(Equal(rc.Actions{Dirs: []string{"~/.demo/bin"}}))
 	})
 
 	It("counts an earlier definition's lines only when that install has no record", func(ctx SpecContext) {
 		earlier := rc.Actions{Init: map[string][]string{"bash": {"export DEMO=1"}}}
-		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=2")})).To(Succeed())
 		Expect(rc.Register("demo", earlier)).To(Succeed())
 		Expect(recorded("demo").Init["bash"]).To(ConsistOf("export DEMO=1", "export DEMO=2"))
 
@@ -89,7 +90,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 	})
 
 	It("hands over the lines another application declares too, also in another spelling", func(ctx SpecContext) {
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), []string{"~/.shared/bin", "~/.demo/bin"})).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1"), Path: []string{"~/.shared/bin", "~/.demo/bin"}})).To(Succeed())
 		shared := filepath.Join(home, ".shared", "bin")
 		repo := mocks.NewMockRepository()
 		declared := map[string]rc.Actions{
@@ -118,7 +119,7 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		GinkgoT().Setenv("DEVEX_STATE_DIR", GinkgoT().TempDir())
 		Expect(os.Chmod(home, 0o500)).To(Succeed())
 		DeferCleanup(os.Chmod, home, os.FileMode(0o700))
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).NotTo(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1")})).NotTo(Succeed())
 		Expect(startup(home)).To(BeEquivalentTo(block))
 		Expect(recorded("demo").Init["bash"]).To(Equal([]string{"export DEMO=1"}))
 	})
@@ -126,11 +127,11 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 	It("reports a damaged record and leaves the startup file", func(ctx SpecContext) {
 		state := filepath.Join(home, "custom-state")
 		GinkgoT().Setenv("DEVEX_STATE_DIR", state)
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1")})).To(Succeed())
 		Expect(os.WriteFile(recordsIn(state)[0], []byte("{"), 0o600)).To(Succeed())
 		_, err := rc.Recorded("demo")
 		Expect(err).To(MatchError(ContainSubstring("startup lines of demo")))
-		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), nil)).NotTo(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=2")})).NotTo(Succeed())
 		Expect(startup(home)).NotTo(ContainSubstring("DEMO=2"))
 	})
 
@@ -161,8 +162,8 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 			return err
 		}}
 
-		Expect(rc.Install(ctx, "demo", line("export DEMO=1"), nil)).To(Succeed())
-		Expect(rc.Install(ctx, "demo", line("export DEMO=2"), nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1")})).To(Succeed())
+		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=2")})).To(Succeed())
 		Expect(recorded("demo").Init["bash"]).To(Equal([]string{"export DEMO=1", "export DEMO=2"}))
 		Expect(startup(aliceHome)).To(ContainSubstring("DEMO=2"))
 		Expect(recordsIn(filepath.Join(aliceHome, ".local", "state", "devex"))).To(HaveLen(1))

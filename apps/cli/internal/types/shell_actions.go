@@ -68,7 +68,7 @@ func (command InstallCommand) Validate() error {
 		return ErrProtectedCopy
 	}
 	for shell, line := range command.ShellInit {
-		if shell != "bash" && shell != "zsh" && shell != "fish" {
+		if shell != "bash" && shell != "zsh" && shell != "fish" && shell != "powershell" {
 			return fmt.Errorf("unsupported shell_init shell %q", shell)
 		}
 		if strings.ContainsAny(line, "\r\n") {

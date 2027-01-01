@@ -297,6 +297,16 @@ var _ = Describe("MCP mutating tools", func() {
 		Expect(executor.installed).To(BeEmpty())
 	})
 
+	DescribeTable("counts Visual Studio outcomes", func(status, summary string) {
+		executor.outcomes = []mcpserver.Outcome{{App: "git", Status: status}}
+		session := connect()
+		plan := prepare(session, "git")
+		var out mcpserver.ExecuteOutput
+		decode(call(session, "install_apps", map[string]any{"plan_id": plan.PlanID, "digest": plan.Digest}), &out)
+		Expect(out.Outcomes).To(Equal(executor.outcomes))
+		Expect(out.Result).To(Equal(summary))
+	}, Entry("restart", "restart_needed", "completed"), Entry("cancelled", "cancelled", "failed"), Entry("admin", "administrator_required", "failed"))
+
 	It("reports partial failure with redacted errors and every planned application", func() {
 		executor.outcomes = []mcpserver.Outcome{
 			{App: "git", Status: "installed"},

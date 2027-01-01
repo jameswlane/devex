@@ -49,6 +49,10 @@ func (m *SetupModel) installSelectedApps() {
 
 	// Validate channel selections and refuse channel switches before installing anything.
 	plan := m.installPlan()
+	if err := m.selections.conflicts.err; err != nil {
+		m.installation.addError(err.Error())
+		return
+	}
 	if errs := planChannelErrors(plan); len(errs) > 0 {
 		for _, err := range errs {
 			m.installation.addError(err.Error())
@@ -61,9 +65,18 @@ func (m *SetupModel) installSelectedApps() {
 		return
 	}
 
-	if err := m.saveStackChoice(); err != nil {
+	if err := m.saveChoices(plan); err != nil {
 		m.installation.addError(err.Error())
 		return
+	}
+
+	// The installer applies the saved theme, so save it first.
+	if theme := m.getSelectedTheme(); theme != "" {
+		if err := m.saveThemePreference(); err != nil {
+			m.installation.addError(err.Error())
+			return
+		}
+		m.installation.addChange("Theme preference saved: " + theme)
 	}
 
 	// Convert selections to CrossPlatformApp objects
@@ -104,7 +117,7 @@ func (m *SetupModel) installSelectedApps() {
 	ctx = tui.WithOutcomeRecorder(ctx, m.installation.outcomeRecorder())
 	// Snapshot before install hooks can write shell rc files, and record the
 	// undo operation however this run ends.
-	m.beginSystemUndo()
+	m.beginSystemUndo(ctx)
 	defer m.finishSystemUndo()
 	// Bubble Tea redraws the terminal after installation. Keep the handoff
 	// commands for the completion report printed outside the wizard.
@@ -181,15 +194,6 @@ func (m *SetupModel) finalizeSetup(ctx context.Context) error {
 	// are reported as warnings in the summary rather than failing setup).
 	m.handleAIAgentsConfiguration(ctx, pluginBootstrap)
 
-	// Save selected theme preference (using internal implementation)
-	if m.getSelectedTheme() != "" {
-		if err := m.saveThemePreference(); err != nil {
-			log.Error("Failed to save theme preference", err)
-			return err
-		}
-		m.installation.addChange("Theme preference saved: " + m.getSelectedTheme())
-	}
-
 	return nil
 }
 
@@ -204,8 +208,8 @@ func (m *SetupModel) handleShellConfiguration(ctx context.Context, pluginBootstr
 	manager := pluginBootstrap.GetManager()
 	installedPlugins := manager.ListPluginsWithContext(ctx)
 
-	_, exists := installedPlugins["tool-shell"]
-	if !exists {
+	_, exists := installedPlugins[shellPlugin]
+	if !exists && selectedShell != shellrc.PowerShell {
 		return fmt.Errorf("tool-shell plugin is not installed; rerun 'devex setup' to install required plugins, then retry shell configuration")
 	}
 

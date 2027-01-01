@@ -1,0 +1,21 @@
+# Upstream: https://remmina.org/how-to-install-remmina/
+name: Remmina
+description: Remote desktop client for RDP, VNC, SSH and SPICE
+category: Optional Apps
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+install:
+  # A fresh Flatpak installation has no Flathub remote configured.
+  - provider: flatpak
+    platforms: [linux]
+    official: true
+    depends_on:
+      - flatpak
+    hooks:
+      pre_install:
+        - scope: system
+          shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    flatpak:
+      packages: [org.remmina.Remmina]

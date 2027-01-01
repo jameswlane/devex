@@ -143,7 +143,9 @@ Local runs write JUnit XML, logs, and captured CLI state under `artifacts/e2e/` 
 
 ## Native macOS and Windows suite
 
-`test/e2e-native/native_test.go` applies one configuration (`test/e2e-native/testdata/native/config.yaml`) to a real macOS (Homebrew) or Windows (winget) account, running `devex install` and then `devex setup`. It checks that `--dry-run` makes no changes and matches the real run, installs `hexyl` and `pastel` in dependency order, verifies config files and backups, checks the startup line and `PATH` in a new interactive shell, checks `devex status`, confirms a repeat run changes nothing, and verifies `devex uninstall` restores the original files. On macOS, a pre-install hook runs as part of that pass; on Windows, a separate `Windows hooks` spec checks that a machine package with a user hook is refused and that a system hook shows up in the preview and runs.
+`test/e2e-native/native_test.go` applies one configuration (`test/e2e-native/testdata/native/config.yaml`) to a real macOS (Homebrew) or Windows (winget) account, running `devex install` and then `devex setup`. It checks that `--dry-run` makes no changes and matches the real run, installs `hexyl` and `pastel` in dependency order, verifies config files and backups, checks the startup line and `PATH` in a new interactive shell, checks `devex status`, confirms a repeat run changes nothing, and verifies `devex uninstall` restores the original files. On macOS, a pre-install hook runs as part of that pass; on Windows, a separate `Windows hooks` spec checks that a machine package with a user hook is refused and that a system hook shows up in the preview and runs, and another spec installs, upgrades and removes `which` with Chocolatey.
+
+The elevated Windows run also checks that DevEx directs Scoop installs to a regular terminal. A separate step runs the same test binary with the `scoop` label under a temporary standard account. It installs Scoop, checks that the JSON preview lists the `games` bucket and `games/mcrcon` without adding either, then installs the package and runs `mcrcon -v`. It compares `scoop export` before and after a second install, checks that uninstall removes the package and shim, and verifies that DevEx refuses a system install.
 
 The suite installs real packages and modifies the real user profile. It refuses to start unless `DEVEX_E2E_NATIVE_SANDBOX=1`, the host is macOS or Windows, and the account has no existing DevEx directories. Never set `DEVEX_E2E_NATIVE_SANDBOX=1` on a machine you use.
 
@@ -151,9 +153,9 @@ The suite installs real packages and modifies the real user profile. It refuses 
 | --- | --- |
 | `DEVEX_E2E_NATIVE_SANDBOX` | Must be `1` on a throwaway runner; the suite fails fast without it. |
 | `DEVEX_E2E_BINARY` | Path to the built `devex` binary under test. |
-| `DEVEX_E2E_PLUGINS` | Directory of locally built plugins (`package-manager-brew` or `package-manager-winget`, `tool-shell`, `tool-git`) served by the suite's local registry. |
+| `DEVEX_E2E_PLUGINS` | Directory of locally built plugins (Homebrew on macOS, winget, Chocolatey and Scoop on Windows, plus `tool-shell` and `tool-git`). The local registry reads their manifests from `../metadata/<plugin>/metadata.yaml` relative to this directory. |
 
-Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, `.mise.toml`, or `.github/workflows/native-e2e.yml`, or manually:
+Run this suite in CI through `.github/workflows/native-e2e.yml` (`Native end-to-end`), which runs on `macos-latest` and `windows-latest`. It triggers on pull requests and pushes to `main` touching `apps/cli/**`, `packages/**`, `.mise.toml`, `scripts/ci/native-scoop.ps1`, or the workflow itself. To start a manual run, use:
 
 ```bash
 gh workflow run native-e2e.yml --ref <branch>

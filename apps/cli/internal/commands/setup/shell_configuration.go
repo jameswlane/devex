@@ -4,19 +4,29 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+const powerShellMinVersion = "0.4.0"
+const shellPlugin = "tool-shell"
+
+func (m *SetupModel) shellPreviewStep() *pluginStep {
+	if m.getSelectedShell() != shellrc.PowerShell {
+		return m.ohMyZshStep()
+	}
+	return &pluginStep{plugin: shellPlugin, command: "setup", args: []string{"--selected-shell=" + shellrc.PowerShell}, minVersion: powerShellMinVersion}
+}
 
 // shellSetupRequest builds the v2 request for tool-shell setup.
 // selected_shell limits configuration to that shell and does not switch
 // the user's login shell.
 func shellSetupRequest(shell string) (sdk.Request, error) {
-	switch shell {
-	case "bash", "zsh", "fish":
-	default:
-		return sdk.Request{}, fmt.Errorf("unsupported shell %q; select bash, zsh, or fish", shell)
+	if !slices.Contains(SupportedShells, shell) {
+		return sdk.Request{}, fmt.Errorf("unsupported shell %q; select one of %s", shell, strings.Join(SupportedShells, ", "))
 	}
 	settings, err := sdk.MarshalSettings(map[string]any{"selected_shell": shell})
 	if err != nil {
@@ -32,8 +42,19 @@ func runShellSetup(ctx context.Context, executor configurationPluginExecutor, sh
 	if err != nil {
 		return err
 	}
+	if shell == shellrc.PowerShell {
+		plugins, ok := executor.(interface {
+			EnsurePluginVersionWithContext(context.Context, string, string) (sdk.PluginMetadata, error)
+		})
+		if !ok {
+			return fmt.Errorf("cannot verify %s version for PowerShell", shellPlugin)
+		}
+		if _, err := plugins.EnsurePluginVersionWithContext(ctx, shellPlugin, powerShellMinVersion); err != nil {
+			return err
+		}
+	}
 	var stdout, stderr bytes.Buffer
-	resp, runErr := executor.RunPluginWithOptions(ctx, "tool-shell", req, sdk.PluginRunOptions{
+	resp, runErr := executor.RunPluginWithOptions(ctx, shellPlugin, req, sdk.PluginRunOptions{
 		IO: sdk.OperationIO{Stdout: &stdout, Stderr: &stderr},
 	})
 	if ctx.Err() != nil {

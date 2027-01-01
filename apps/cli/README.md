@@ -115,7 +115,7 @@ setup:
   shell: fish
 ```
 
-The supported values are `bash`, `zsh`, and `fish`. `--shell` takes precedence over `DEVEX_SETUP_SHELL` and the `setup.shell` configuration key.
+The supported values are `bash`, `zsh`, `fish`, and `powershell` on Windows. `--shell` takes precedence over `DEVEX_SETUP_SHELL` and the `setup.shell` configuration key. For install hooks (`shell_init`, `alias`, and `path`), leaving `SHELL` unset on Windows targets PowerShell (each installed edition's profile).
 
 ## 🚀 Quick Start
 
@@ -395,7 +395,9 @@ Use `devex update [apps...]` to refresh repository metadata once per selected
 manager, and `devex upgrade [apps...]` to upgrade only selected application
 packages. Use `--categories "Development Tools","Databases"` instead of names. Without a selection,
 these commands use configured applications (catalog defaults if no configuration
-exists). Repeated managers and packages are deduplicated.
+exists). Repeated managers and packages are deduplicated. An application that a
+saved `conflict_choices:` entry leaves out is skipped, unless it is already
+installed.
 
 An application the catalog pins is reinstalled when the installed version differs
 from the pin, with the same checks as an install. This includes entries that

@@ -67,6 +67,9 @@ func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, 
 // ValidateShell validates that the target shell is supported.
 func (p *ShellPlugin) ValidateShell(shell string) error {
 	validShells := []string{"bash", "zsh", "fish"}
+	if shell == psShellName {
+		return fmt.Errorf("invalid shell: powershell cannot be set as a login shell on Windows. Valid options are: %s", strings.Join(validShells, ", "))
+	}
 	for _, validShell := range validShells {
 		if shell == validShell {
 			return nil

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 )
 
 type callRecord struct {
@@ -91,7 +93,11 @@ func studioCall(dir string) error {
 			if os.Getenv("DEVEX_FAKE_AFTER_FAILURE") == "1" {
 				return fmt.Errorf("simulated vswhere failure")
 			}
-			fmt.Print(os.Getenv("DEVEX_FAKE_AFTER"))
+			if _, err := root.Stat("config.json"); err == nil {
+				fmt.Print(os.Getenv("DEVEX_FAKE_AFTER_CONFIG"))
+			} else {
+				fmt.Print(os.Getenv("DEVEX_FAKE_AFTER"))
+			}
 			os.Exit(0)
 		}
 	case "winget", "winget.exe", "setup.exe":
@@ -105,7 +111,20 @@ func studioCall(dir string) error {
 				}
 			}
 		}
-		return root.WriteFile("changed", nil, 0o600)
+		if err := root.WriteFile("changed", nil, 0o600); err != nil {
+			return err
+		}
+		if index := slices.Index(os.Args, "--config"); index > 0 {
+			raw, err := os.ReadFile(os.Args[index+1])
+			if err != nil {
+				return err
+			}
+			if err := root.WriteFile("config.json", raw, 0o600); err != nil {
+				return err
+			}
+			code, _ := strconv.Atoi(os.Getenv("DEVEX_FAKE_CONFIG_EXIT"))
+			os.Exit(code)
+		}
 	}
 	return nil
 }

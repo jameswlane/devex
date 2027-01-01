@@ -150,6 +150,30 @@ func (c Change) Cancel(cause error) error {
 	return cause
 }
 
+// Check reports why Restore would refuse, and changes nothing.
+func (c Change) Check() error {
+	if _, err := c.reference(); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(c.CustomDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if _, err := root.Stat(c.Kept); err != nil {
+		return fmt.Errorf("the copy of template %s is gone, so nothing was changed: %w", c.ID, err)
+	}
+	if _, err := readRegistry(root); err != nil {
+		return err
+	}
+	if !c.Folder && exists(root, c.before()) {
+		if _, err := root.Stat(c.Dir); err != nil {
+			return fmt.Errorf("the folder of template %s is gone, so nothing was changed: %w", c.ID, err)
+		}
+	}
+	return nil
+}
+
 // Restore puts the template back the way it was before the change. Whatever is
 // in its place now is kept. Restore returns where, or "" if nothing was there.
 func (c Change) Restore() (string, error) {

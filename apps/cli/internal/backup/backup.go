@@ -652,23 +652,9 @@ func (bm *BackupManager) deleteBackupLocked(backupID string) error {
 		return err
 	}
 	backupDir := filepath.Join(bm.backupsDir, backupID)
-	onDisk, err := bm.hasFolder(backupID)
+	onDisk, hasIndex, remaining, unusable, err := bm.planDelete(backupID)
 	if err != nil {
-		return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
-	}
-
-	var listed []*BackupMetadata
-	var unusable error
-	hasIndex := pathExists(bm.indexPath())
-	if hasIndex {
-		var err error
-		if listed, unusable, err = bm.loadIndex(); err != nil {
-			return fmt.Errorf("backup %s was not deleted: %w", backupID, err)
-		}
-	}
-	remaining := withoutBackup(listed, backupID)
-	if len(remaining) == len(listed) && (!onDisk || !bm.isOwnFolder(backupID)) {
-		return fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
+		return err
 	}
 
 	if onDisk {
@@ -686,6 +672,62 @@ func (bm *BackupManager) deleteBackupLocked(backupID string) error {
 		return fmt.Errorf("the files of backup %s are deleted, but the backup list was not updated and may still show it; delete it again to remove the entry: %w", backupID, err)
 	}
 	return nil
+}
+
+// planDelete finds what deleting a backup removes: its folder, its entry in the
+// backup list, or both. It fails if there is neither.
+func (bm *BackupManager) planDelete(backupID string) (onDisk, hasIndex bool, remaining []*BackupMetadata, unusable, err error) {
+	if onDisk, err = bm.hasFolder(backupID); err != nil {
+		return false, false, nil, nil, fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+	}
+	var listed []*BackupMetadata
+	if hasIndex = pathExists(bm.indexPath()); hasIndex {
+		if listed, unusable, err = bm.loadIndex(); err != nil {
+			return false, false, nil, nil, fmt.Errorf("backup %s was not deleted: %w", backupID, err)
+		}
+	}
+	remaining = withoutBackup(listed, backupID)
+	if len(remaining) == len(listed) && (!onDisk || !bm.isOwnFolder(backupID)) {
+		return false, false, nil, nil, fmt.Errorf("backup %s not found in directory %s", backupID, bm.backupsDir)
+	}
+	return onDisk, hasIndex, remaining, unusable, nil
+}
+
+// PreviewDelete returns the folder that DeleteBackup would delete. It changes
+// nothing, and fails where DeleteBackup would find nothing to delete.
+func (bm *BackupManager) PreviewDelete(backupID string) (string, error) {
+	if err := ValidateID(backupID); err != nil {
+		return "", err
+	}
+	if _, _, _, _, err := bm.planDelete(backupID); err != nil {
+		return "", err
+	}
+	return filepath.Join(bm.backupsDir, backupID), nil
+}
+
+// PreviewRestore returns the paths of the files that RestoreBackup would add or
+// replace, sorted. It changes nothing.
+func (bm *BackupManager) PreviewRestore(backupID string) ([]string, error) {
+	stored, err := bm.BackupChecksums(backupID)
+	if err != nil {
+		return nil, err
+	}
+	current, err := bm.Checksums(EveryPart())
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for file, sum := range stored {
+		dir, err := bm.PartDir(file.Part)
+		if err != nil {
+			return nil, fmt.Errorf("can't restore backup %s: %w", backupID, err)
+		}
+		if current[file] != sum {
+			paths = append(paths, filepath.Join(dir, filepath.FromSlash(file.Path)))
+		}
+	}
+	slices.Sort(paths)
+	return paths, nil
 }
 
 // hasFolder reports whether the backups folder has an entry spelled exactly

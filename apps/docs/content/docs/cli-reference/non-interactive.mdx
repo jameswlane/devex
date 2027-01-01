@@ -5,7 +5,9 @@ description: Install a declarative application list in scripts, CI, and server a
 
 # Non-interactive installs
 
-Use non-interactive mode when DevEx must finish without a terminal or user prompts. It installs applications directly instead of starting the interactive UI, prints one status line per application, and ends with an `installed N of M applications` summary.
+Use non-interactive mode when DevEx must finish without a terminal or user prompts. It installs applications directly instead of starting the interactive UI, prints one status line per application, and ends with an `installed N of M applications` summary (with `, 1 needs a restart` or `, N need a restart` when an installation needs a Windows restart).
+
+For Visual Studio on Windows, `restart needed <name>: restart Windows to finish` counts as installed and exits `0`, while `administrator rights needed <name>: ...` and `cancelled <name>: ...` fail.
 
 ```bash
 devex install --non-interactive --config ./devex.yaml
@@ -73,6 +75,10 @@ devex install --config ./devex.yaml
 DevEx also runs non-interactively, whatever the setting says, when it detects CI (`CI`, `GITHUB_ACTIONS` or `GITLAB_CI` is set) or a dumb terminal (`TERM=dumb`). Outside those environments, `--non-interactive=false` overrides `DEVEX_NONINTERACTIVE` and the configuration file.
 
 Whenever non-interactive mode is on (through `--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `config.yaml`, CI, or `TERM=dumb`), missing required template inputs fail instead of prompting on `devex template plan` and on `install`, `status`, `maintain`, and `remove` with `--template`.
+
+In non-interactive mode (or without a terminal, or with a non-YAML `--config` file), `devex install` never asks which channel to use for missing dependencies; it takes configured or default channels instead (see [Missing dependency channels](/cli-reference/install#missing-dependency-channels)).
+
+In those same runs, and with `--dry-run`, `--format json`, or `--expect-plan`, DevEx never prompts for application or file conflicts. An unresolved application conflict stops the command and prints the `conflict_choices:` or `channels:` YAML to add to your config file, including when two conflicting applications are named on the command line. A file conflict keeps the last copy and prints a warning. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
 
 `devex help` prints the command list or the topic in non-interactive mode instead of opening the help browser. It reads `non-interactive` from the same configuration file as other commands, and still works when that file is broken or missing. The same goes for `--help-context`.
 

@@ -152,6 +152,7 @@ describe("command line", () => {
 		const macos = select("--sdk", "true", "--platform", "darwin");
 		for (const plugin of [
 			"package-manager-brew",
+			"package-manager-macports",
 			"package-manager-mas",
 			"package-manager-mise",
 			"system-setup",
@@ -204,10 +205,13 @@ describe("command line", () => {
 			"desktop-kde",
 			"package-manager-apt",
 			"package-manager-brew",
+			"package-manager-chocolatey",
 			"package-manager-dnf",
+			"package-manager-macports",
 			"package-manager-mas",
 			"package-manager-npm",
 			"package-manager-pnpm",
+			"package-manager-scoop",
 			"package-manager-snap",
 			"package-manager-winget",
 			"package-manager-yay",

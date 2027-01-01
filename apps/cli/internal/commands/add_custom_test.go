@@ -434,7 +434,7 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 			unchanged()
 		},
 		Entry("typo", "linux", "aptt", "unknown install method", "apt"),
-		Entry("no plugin provides it", "windows", "chocolatey", `unknown install method "chocolatey"`, "mise"),
+		Entry("no plugin provides it", "windows", "undeclaredpm", `unknown install method "undeclaredpm"`, "mise"),
 		Entry("plugin for another platform", "macos", "pacman", "not available on this platform", "brew"),
 		Entry("installs no package", "linux", "config", "only config_files and hooks", "apt"),
 		Entry("download methods need verification", "linux", "curlpipe", "checksum verification", "apt"),
@@ -608,9 +608,9 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		})
 
 		It("re-asks after an unsupported method and lists the choices", func() {
-			stdin = "d\n\nlinux\nchocolatey\napt\nmytool\n\n\ny\n"
+			stdin = "d\n\nlinux\nundeclaredpm\napt\nmytool\n\n\ny\n"
 			Expect(execute("mytool", "--custom")).To(Succeed())
-			Expect(diagnostics.String()).To(And(ContainSubstring(`unknown install method "chocolatey"`), ContainSubstring("supported methods")))
+			Expect(diagnostics.String()).To(And(ContainSubstring(`unknown install method "undeclaredpm"`), ContainSubstring("supported methods")))
 		})
 
 		It("gives up after repeated invalid answers", func() {
@@ -639,6 +639,6 @@ echo '{"type":"result","item":"mytool","status":"planned","data":` + data + `}' 
 		Expect(config.SupportedInstallMethods("")).To(ContainElements("apt", "brew"))
 		Expect(config.InstallMethodSupportsPlatform("winget", "windows")).To(BeTrue())
 		Expect(config.InstallMethodSupportsPlatform("winget", "linux")).To(BeFalse())
-		Expect(config.InstallMethodSupportsPlatform("chocolatey", "windows")).To(BeFalse())
+		Expect(config.InstallMethodSupportsPlatform("undeclaredpm", "windows")).To(BeFalse())
 	})
 })

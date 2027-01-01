@@ -118,6 +118,23 @@ var _ = Describe("oh-my-zsh install", func() {
 			Expect(options.plugins).To(BeEmpty())
 		})
 
+		It("ignores valid settings owned by other tool-shell commands", func() {
+			raw, err := sdk.MarshalSettings(map[string]any{
+				"shell":                 "zsh",
+				"selected_shell":        "zsh",
+				"backup_dir":            "/tmp/backups",
+				"config_path":           "/tmp/config",
+				"powershell_modules":    []any{"posh-git", map[string]any{"name": "Terminal-Icons", "version": "0.11.0"}},
+				"powershell_repository": "PSGallery",
+				"theme":                 "agnoster",
+				"plugins":               "git,docker",
+			})
+			Expect(err).NotTo(HaveOccurred())
+			options, err := resolveOhMyZshOptions(raw, []ShellItem{{ID: "install"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(options).To(Equal(ohMyZshOptions{theme: "agnoster", plugins: []string{"git", "docker"}}))
+		})
+
 		DescribeTable("rejects malformed arguments",
 			func(settings map[string]any, items []ShellItem) {
 				var raw json.RawMessage
@@ -693,7 +710,7 @@ var _ = Describe("oh-my-zsh install", func() {
 			Expect(err).NotTo(HaveOccurred())
 			var doc sdk.ConfigSchema
 			Expect(json.Unmarshal(resp.Results[0].Data, &doc)).To(Succeed())
-			Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationDescribedSources, ConsistOf(ohMyZshCommand)))
+			Expect(doc.Properties.Item).To(HaveKeyWithValue(sdk.AnnotationDescribedSources, ConsistOf(ohMyZshCommand, psModulesCommand)))
 
 			framework := filepath.Join(home, ".oh-my-zsh")
 			Expect(os.Mkdir(framework, 0o750)).To(Succeed())

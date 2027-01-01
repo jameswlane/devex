@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -221,6 +222,36 @@ var _ = Describe("dockerd present without docker CLI (#1017)", func() {
 			descCE, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(descCE.Actions[0].Target).To(Equal("docker-ce-cli"))
+		})
+
+		It("reports a package database that can't be read in any language", func() {
+			if runtime.GOOS == "windows" {
+				Skip("Windows has no sbin directories")
+			}
+			sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "systemctl", "id")
+			installer, _ := newInstaller("ID=fedora\n")
+			// rpm answers in the user's language unless LC_ALL says otherwise.
+			script := filepath.Join(GinkgoT().TempDir(), "rpm")
+			Expect(os.WriteFile(script, []byte(`#!/bin/sh
+if [ "$LC_ALL" = C ]; then
+  echo "error: cannot open Packages database in /var/lib/rpm" >&2
+else
+  echo "erreur : impossible d'ouvrir la base de données Packages dans /var/lib/rpm" >&2
+fi
+exit 1
+`), 0o755)).To(Succeed())
+			GinkgoT().Setenv("LC_ALL", "fr_FR.UTF-8")
+			newCommand := sdk.NewCommandContext
+			DeferCleanup(func() { sdk.NewCommandContext = newCommand })
+			sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+				if name == "rpm" {
+					return exec.CommandContext(ctx, script, args...)
+				}
+				return newCommand(ctx, name, args...)
+			}
+
+			_, err := sdktest.DescribeProvider(context.Background(), installer, ensureInstalledReq(false))
+			Expect(err).To(MatchError(ContainSubstring("cannot open Packages database")))
 		})
 	})
 

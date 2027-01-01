@@ -22,6 +22,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -191,7 +192,7 @@ func main() {
 	// Undo and plain status use installed plugins only: validating the catalog
 	// reads provider metadata from the cache, never the registry, and does not
 	// reject providers that possibly stale cache omits (#940).
-	if resolveStartupRoute(os.Args[1:]).localPluginsOnly() {
+	if route := resolveStartupRoute(os.Args[1:]); route.is("config", "apply") || route.localPluginsOnly() {
 		viper.Set("skip-plugin-download", true)
 		defer providers.SkipChecks()()
 	}
@@ -372,7 +373,12 @@ func startupDryRun(args []string) bool {
 // such as --template --dry-run=false is not taken for the flag, and falls back
 // to the first of envs that has a value. set is false when neither is given.
 func explicitBool(args []string, flag string, envs ...string) (value, set bool) {
-	if route := resolveStartupRoute(args); route.flagSet(flag) {
+	route := resolveStartupRoute(args)
+	// A dry run typed for the plugin of "plugin run" holds for DevEx as well.
+	if flag == "dry-run" && route.pluginDryRunSet && (route.pluginDryRun || !route.flagSet(flag)) {
+		return route.pluginDryRun, true
+	}
+	if route.flagSet(flag) {
 		return route.flagTrue(flag), true
 	}
 	for _, env := range envs {
@@ -505,6 +511,9 @@ type startupRoute struct {
 	// args holds the arguments after the command path. For plugin run they
 	// still include flags.
 	args []string
+	// pluginDryRun is the value of a --dry-run typed after the plugin's command
+	// of plugin run, and pluginDryRunSet tells whether there is one.
+	pluginDryRun, pluginDryRunSet bool
 	// completion is set for Cobra's hidden shell-completion commands, which
 	// Cobra adds only while executing.
 	completion bool
@@ -562,6 +571,7 @@ func computeStartupRoute(args []string) startupRoute {
 		posArgs := cmd.Flags().Args()
 		if cmd.DisableFlagParsing {
 			posArgs = rest
+			route.pluginDryRun, route.pluginDryRunSet = bootstrap.PluginRunDryRun(cmd, rest)
 		}
 		route.args = posArgs
 		if err := cmd.ValidateArgs(posArgs); err != nil {

@@ -118,6 +118,7 @@ Each dependency is checked the same way as `devex status --app <dependency>`, us
 A check that can't run adds an issue with the reason, so that it does not look like a check that found nothing. One failed check does not hide what the others found:
 
 - `repository-status failed: <reason>` and `security-updates failed: <reason>` come from the package manager.
+  A package manager that takes longer than 20 seconds for one of these is stopped, for example while it waits for a repository that doesn't answer. Status then says so, and for a minute it skips the same query for other applications of that package manager.
 - `Failed to check <subject>: <reason>` comes from the other checks. For example, your user may not read the system's journal or a configuration file, or a server asks for a password.
 
 These issues make the application `warning`, not `error`.
@@ -141,6 +142,19 @@ When an installed application's recorded channel differs from the channel your `
 When a per-application `channels:` entry overrides the recorded channel, the message says `your channels config now chooses "<channel>"` instead of `your stack config`.
 
 Unlike other issue details (which require `--verbose`), channel drift lines are always printed under the application in table output, because only you can switch the channel. With `--format json` or `--format yaml` (without `--fix`), the drift message is in the application's `issues` list next to its recorded `channel`. If an application's recorded channel can no longer be resolved, `devex status` reports the issue `Recorded install channel cannot be resolved: <reason>` instead of checking drift; in table output that detail is shown with `--verbose`.
+
+### Configuration Drift
+
+For applications DevEx tracks, `devex status` compares each application's configuration (`config_files`, `shell_init`, `alias`, `path`, and `systemd_user`) with what is on disk and reports any differences:
+
+| Kind | Meaning |
+|------|---------|
+| `config_changed` | The configured source, startup lines, or unit changed; the detail names the `devex config apply` command to apply it |
+| `config_edited` | You edited the copied file, alias, or unit file (or another installed application supplied the current copy) |
+| `config_missing` | The copied file, unit file, or startup line is gone |
+| `config_unknown` | DevEx could not compare the configuration (for example, the source file is missing or unreadable, or PowerShell doesn't say where its profiles are) |
+
+In table output, each finding is printed under the application even without `--verbose`. In `--format json` and `--format yaml`, findings appear in `config_drift` (omitted when empty), with `kind`, `path`, and `detail` fields. `devex status` never changes its exit code for configuration drift.
 
 ### Category-Specific Status
 
@@ -360,7 +374,7 @@ Frameworks and tools map to the runtime they need: React, Next.js, Vite and simi
 
 ### Applying suggestions
 
-`devex detect apply` first resolves every suggested application with its catalog dependencies and validates the whole set like `devex add`, then shows that list. `--dry-run` stops there, so its preview, including dependencies and any validation or file-collision error, is exactly what `--yes` adds. After confirmation it backs up your configuration before each addition. It changes configuration only; run `devex install` afterwards. Applications already in your configuration are skipped, so running it again makes no changes.
+`devex detect apply` first resolves every suggested application with its catalog dependencies and validates the whole set like `devex add`, then shows that list. If any suggested application conflicts with another suggested or configured application (and no `conflict_choices:` or `channels:` entry resolves it), `devex detect apply` stops and prints the YAML options to resolve the selection (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). `--dry-run` stops before writing, so its preview, including dependencies and any validation, conflict, or file-collision error, is exactly what `--yes` adds. After confirmation it backs up your configuration before each addition. It changes configuration only; run `devex install` afterwards. Applications already in your configuration are skipped, so running it again makes no changes.
 
 ```bash
 # Preview

@@ -68,6 +68,10 @@ var _ = Describe("DEB upgrade", func() {
 	var state string
 	var served, sums []byte
 	var downloads int
+	// files are served by path, for the specs with more than one package.
+	var files map[string][]byte
+	var requested []string
+	var onDownload func(path string)
 	var plugin *main.DebInstaller
 
 	BeforeEach(func() {
@@ -87,7 +91,19 @@ var _ = Describe("DEB upgrade", func() {
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		previous := http.DefaultTransport
 		downloads = 0
+		files, requested, onDownload = map[string][]byte{}, nil, nil
 		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if len(files) > 0 {
+				requested = append(requested, r.URL.Path)
+				if onDownload != nil {
+					onDownload(r.URL.Path)
+				}
+				response := &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Header: http.Header{"Content-Type": []string{"application/octet-stream"}}, Body: io.NopCloser(bytes.NewReader(files[r.URL.Path])), Request: r}
+				if _, ok := files[r.URL.Path]; !ok {
+					response.StatusCode, response.Status = http.StatusNotFound, "404 Not Found"
+				}
+				return response, nil
+			}
 			body := sums
 			if strings.HasSuffix(r.URL.Path, ".deb") {
 				body = served
@@ -249,6 +265,85 @@ var _ = Describe("DEB upgrade", func() {
 			_, err = sdktest.RunProvider(context.Background(), plugin, request(sdk.CommandUpgrade, info).Options(sdk.RequestOptions{Offline: true}).Build())
 			Expect(err).To(MatchError(ContainSubstring("cannot be fetched offline")))
 			Expect(installs()).To(Equal(1))
+		})
+	})
+
+	Context("with several packages in one run", func() {
+		// A version named "gone" has no download, and "bad" a checksum that doesn't match.
+		item := func(id, version, behaviour string) main.DebItem {
+			data := []byte(id + "\t" + version + "\t" + behaviour + "\n")
+			files["/"+version+"/"+id+".deb"] = data
+			digest := fmt.Sprintf("%x", sha256.Sum256(data))
+			switch version {
+			case "gone":
+				delete(files, "/"+version+"/"+id+".deb")
+			case "bad":
+				digest = strings.Repeat("0", 64)
+			}
+			return main.DebItem{
+				DownloadItemBase: sdk.DownloadItemBase{ID: id, Packages: []string{id}},
+				URL:              "https://example.test/" + version + "/" + id + ".deb",
+				Verification:     sdk.ArtifactVerification{SHA256: digest},
+			}
+		}
+		request := func(command string, items ...main.DebItem) (sdk.Response, error) {
+			builder := sdktest.NewRequest(command)
+			for _, item := range items {
+				builder.Item(item)
+			}
+			return sdktest.RunProvider(context.Background(), plugin, builder.Build())
+		}
+		versionOf := func(id string) string {
+			data, err := os.ReadFile(filepath.Join(state, id))
+			Expect(err).NotTo(HaveOccurred())
+			_, version, _ := strings.Cut(strings.TrimSpace(string(data)), "\t")
+			return version
+		}
+
+		DescribeTable("upgrades the others when one fails, and reports that one", func(failing func(id string) main.DebItem, message string) {
+			_, err := request(sdk.CommandInstall, item("first", "1.0", "ok"), item("second", "1.0", "ok"), item("third", "1.0", "ok"))
+			Expect(err).NotTo(HaveOccurred())
+
+			resp, err := request(sdk.CommandUpgrade, item("first", "2.0", "ok"), failing("second"), item("third", "2.0", "ok"))
+			Expect(err).To(MatchError(And(ContainSubstring("second"), ContainSubstring(message))))
+			Expect(resp.Results).To(HaveExactElements(
+				And(HaveField("Item", "first"), HaveField("Status", sdk.StatusUpgraded)),
+				And(HaveField("Item", "second"), HaveField("Status", sdk.StatusFailed), HaveField("Error", ContainSubstring(message))),
+				And(HaveField("Item", "third"), HaveField("Status", sdk.StatusUpgraded)),
+			))
+			Expect([]string{versionOf("first"), versionOf("second"), versionOf("third")}).To(Equal([]string{"2.0", "1.0", "2.0"}))
+		},
+			Entry("its download", func(id string) main.DebItem { return item(id, "gone", "ok") }, "404"),
+			Entry("its checksum", func(id string) main.DebItem { return item(id, "bad", "ok") }, "checksum mismatch"),
+			Entry("its checksum file", func(id string) main.DebItem {
+				failing := item(id, "2.0", "ok")
+				failing.Verification = sdk.ArtifactVerification{ChecksumURL: "https://example.test/2.0/SHA256SUMS"}
+				return failing
+			}, "404"),
+			Entry("its dependencies", func(id string) main.DebItem { return item(id, "2.0", "needs-lib") }, "second 1.0 is still installed"),
+			Entry("its installation", func(id string) main.DebItem { return item(id, "2.0", "postinst-fails") }, "second 1.0 was put back"),
+			Entry("its verification settings", func(id string) main.DebItem {
+				failing := item(id, "2.0", "ok")
+				failing.Verification = sdk.ArtifactVerification{Policy: "sometimes"}
+				return failing
+			}, "unknown verification policy"),
+		)
+
+		It("starts no further package after the run is canceled", func() {
+			_, err := request(sdk.CommandInstall, item("first", "1.0", "ok"), item("second", "1.0", "ok"))
+			Expect(err).NotTo(HaveOccurred())
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			onDownload = func(path string) {
+				if path == "/2.0/first.deb" {
+					cancel()
+				}
+			}
+			upgrade := sdktest.NewRequest(sdk.CommandUpgrade).Item(item("first", "2.0", "ok")).Item(item("second", "2.0", "ok")).Build()
+			_, err = sdktest.RunProvider(ctx, plugin, upgrade)
+			Expect(err).To(MatchError(ContainSubstring("second: context canceled")))
+			Expect(versionOf("second")).To(Equal("1.0"))
+			Expect(requested).NotTo(ContainElement("/2.0/second.deb"))
 		})
 	})
 

@@ -37,13 +37,13 @@ var _ = Describe("Application graph validation", func() {
 		Expect(config.ClassifyInstallMethod("apt")).To(Equal(config.MethodSupported))
 		Expect(config.ClassifyInstallMethod("winget")).To(Equal(config.MethodSupported))
 		Expect(config.ClassifyInstallMethod("plugin")).To(Equal(config.MethodSupported))
-		Expect(config.ClassifyInstallMethod("chocolatey")).To(Equal(config.MethodUnknown))
+		Expect(config.ClassifyInstallMethod("undeclaredpm")).To(Equal(config.MethodUnknown))
 		Expect(config.ClassifyInstallMethod("aptt")).To(Equal(config.MethodUnknown))
 
-		chocolatey := types.CrossPlatformApp{Name: "Terminal", Install: []types.InstallOption{{Provider: "chocolatey", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"microsoft-windows-terminal"}}}}}
-		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{chocolatey})).To(ContainElement(And(
+		undeclared := types.CrossPlatformApp{Name: "Terminal", Install: []types.InstallOption{{Provider: "undeclaredpm", Platforms: []string{"windows"}, Config: map[string]any{"packages": []string{"microsoft-windows-terminal"}}}}}
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{undeclared})).To(ContainElement(And(
 			HaveField("Field", "install[0].provider"),
-			HaveField("Message", ContainSubstring(`unknown provider "chocolatey": no plugin manifest declares it`)),
+			HaveField("Message", ContainSubstring(`unknown provider "undeclaredpm": no plugin manifest declares it`)),
 		)))
 	})
 
@@ -105,7 +105,7 @@ var _ = Describe("Application graph validation", func() {
 		a := linuxApp("A", "apt", "a")
 		a.Conflicts = []string{"b-package"}
 		b := linuxApp("B", "apt", "b-package")
-		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ContainElement(And(HaveField("Field", "conflicts[0]"), HaveField("Message", ContainSubstring("remove one application")))))
+		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(ContainElement(And(HaveField("Field", "conflicts[0]"), HaveField("Message", ContainSubstring("conflict_choices")))))
 		b.Install = []types.InstallOption{{Provider: "brew", Platforms: []string{"macos"}, Config: map[string]any{"packages": []string{"b-package"}}}}
 		Expect(config.ValidateApplicationGraph([]types.CrossPlatformApp{a, b})).To(BeEmpty())
 		b.Install = append(b.Install, types.InstallOption{Provider: "mise", Config: map[string]any{"tools": []any{map[string]any{"tool": "b-package"}}}})

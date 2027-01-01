@@ -69,15 +69,11 @@ var _ = Describe("OptionsLoader", func() {
 
 				options, err := loader.Load(source)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(options).To(HaveLen(3))
-
 				values := make([]string, len(options))
 				for i, opt := range options {
 					values[i] = opt.Value
 				}
-				Expect(values).To(ContainElement("zsh"))
-				Expect(values).To(ContainElement("bash"))
-				Expect(values).To(ContainElement("fish"))
+				Expect(values).To(Equal(setup.SupportedShells))
 			})
 
 			It("should load desktop environments on Linux", func() {

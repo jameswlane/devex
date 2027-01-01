@@ -15,6 +15,10 @@ import (
 // shells and fonts rather than a profile.
 var reservedProfiles = map[string]bool{"programming-languages": true, "shell": true, "fonts": true}
 
+// IsReservedProfile reports whether the directory name under environments/
+// belongs to DevEx, so that it isn't a profile.
+func IsReservedProfile(name string) bool { return reservedProfiles[name] }
+
 var profileName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
 
 // ValidateProfileName accepts lowercase names of letters, digits, '-' and '_'.

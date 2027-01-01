@@ -177,6 +177,8 @@ type PlannedApp struct {
 	AlreadyInstalled bool           `json:"already_installed"`
 	InstalledChanges []string       `json:"installed_changes,omitempty"`
 	Hooks            []tui.HookStep `json:"hooks"`
+	// Refused is why installing the application would fail there.
+	Refused string `json:"refused,omitempty"`
 }
 
 // Plan is the remote install plan. Digest binds it to the remote definitions
@@ -194,14 +196,31 @@ type Plan struct {
 	Digest string `json:"digest"`
 }
 
+// Refused returns the applications whose install would fail.
+func (p Plan) Refused() []string {
+	var names []string
+	for _, app := range p.Apps {
+		if app.Refused != "" {
+			names = append(names, app.Name)
+		}
+	}
+	return names
+}
+
 // RemotePlan asks the remote DevEx to plan apps without executing anything.
+// A dry run with refused applications exits with 1 and still prints its plan.
 func (t Target) RemotePlan(ctx context.Context, apps []string) (Plan, error) {
 	var stdout, stderr bytes.Buffer
 	command := t.command(ctx, append([]string{"install", "--dry-run", "--format", "json"}, apps...)...)
 	command.Stdout, command.Stderr = &stdout, &stderr
 	err := command.Run()
 	var plan Plan
-	if decodeErr := json.Unmarshal(stdout.Bytes(), &plan); decodeErr != nil || err != nil {
+	decodeErr := json.Unmarshal(stdout.Bytes(), &plan)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(plan.Refused()) > 0 {
+		err = nil
+	}
+	if decodeErr != nil || err != nil {
 		if err == nil {
 			err = decodeErr
 		}

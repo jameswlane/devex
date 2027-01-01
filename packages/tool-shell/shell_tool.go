@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -14,7 +15,7 @@ import (
 
 // ShellItem is a typed per-item payload accepted by tool-shell commands.
 type ShellItem struct {
-	ID       string   `json:"id,omitempty" devex:"describes=oh-my-zsh"`
+	ID       string   `json:"id,omitempty" devex:"describes=oh-my-zsh|powershell-modules"`
 	Packages []string `json:"packages,omitempty"`
 	Shell    string   `json:"shell,omitempty"`
 	Action   string   `json:"action,omitempty"`
@@ -23,13 +24,15 @@ type ShellItem struct {
 
 // ShellSettings holds provider-wide settings for tool-shell commands.
 type ShellSettings struct {
-	SelectedShell string          `json:"selected_shell,omitempty"`
-	Shell         string          `json:"shell,omitempty"`
-	Action        string          `json:"action,omitempty"`
-	Theme         *string         `json:"theme,omitempty"`
-	Plugins       json.RawMessage `json:"plugins,omitempty"`
-	BackupDir     string          `json:"backup_dir,omitempty"`
-	ConfigPath    string          `json:"config_path,omitempty"`
+	SelectedShell        string          `json:"selected_shell,omitempty"`
+	Shell                string          `json:"shell,omitempty"`
+	Action               string          `json:"action,omitempty"`
+	Theme                *string         `json:"theme,omitempty"`
+	Plugins              json.RawMessage `json:"plugins,omitempty"`
+	BackupDir            string          `json:"backup_dir,omitempty"`
+	ConfigPath           string          `json:"config_path,omitempty"`
+	PowerShellModules    json.RawMessage `json:"powershell_modules,omitempty" devex:"description=PowerShell modules to manage for the current user"`
+	PowerShellRepository string          `json:"powershell_repository,omitempty" devex:"source=repository,description=Trusted PowerShellGet repository (default PSGallery)"`
 }
 
 // ShellPlugin implements the Shell configuration plugin over protocol v2.
@@ -45,8 +48,43 @@ func (p *ShellPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("config", p.handleConfig)
 	prov.Handle("backup", p.handleBackup)
 	prov.Handle(ohMyZshCommand, p.handleOhMyZsh)
+	prov.Handle(psModulesCommand, p.handlePowerShellModules)
 	prov.HandleDescribe(p.handleDescribe)
+	prov.HandleSchema(p.configSchema)
 	p.provider = prov
+}
+
+func (p *ShellPlugin) configSchema() map[string]any {
+	doc := sdk.SchemaDocument(
+		p.BasePlugin.Info().Name,
+		p.BasePlugin.Info().Version,
+		reflect.TypeOf(ShellItem{}),
+		reflect.TypeOf(ShellSettings{}),
+	)
+	props, _ := doc["properties"].(map[string]any)
+	settings, _ := props["settings"].(map[string]any)
+	settingsProps, _ := settings["properties"].(map[string]any)
+	if settingsProps != nil {
+		settingsProps["powershell_modules"] = map[string]any{
+			"type":        "array",
+			"description": "PowerShell modules to manage for the current user",
+			"items": map[string]any{
+				"oneOf": []any{
+					map[string]any{"type": "string"},
+					map[string]any{
+						"type": "object",
+						"properties": map[string]any{
+							"name":    map[string]any{"type": "string"},
+							"version": map[string]any{"type": "string"},
+						},
+						"required":             []string{"name"},
+						"additionalProperties": false,
+					},
+				},
+			},
+		}
+	}
+	return doc
 }
 
 // Info returns the plugin's protocol v2 manifest.

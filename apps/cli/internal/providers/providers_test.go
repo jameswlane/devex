@@ -109,9 +109,9 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 
 	It("names an unknown provider and the known ones", func() {
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "apt", Plugin: "package-manager-apt", Platforms: []string{"linux"}}))
-		_, ok := providers.Lookup("chocolatey")
+		_, ok := providers.Lookup("undeclaredpm")
 		Expect(ok).To(BeFalse())
-		Expect(providers.Unknown("chocolatey")).To(MatchError(`unknown provider "chocolatey": no plugin manifest declares it; known providers: apt`))
+		Expect(providers.Unknown("undeclaredpm")).To(MatchError(`unknown provider "undeclaredpm": no plugin manifest declares it; known providers: apt`))
 		_, ok = providers.Lookup("APT")
 		Expect(ok).To(BeFalse(), "installs would look for package-manager-APT")
 
@@ -461,6 +461,29 @@ requires: [fakepm-cli]
 			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux", "macos"},
 			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},
 		}))
+	})
+
+	It("finds MacPorts through its manifest, and never as a default (#124)", func() {
+		manifests, err := providers.ReadMetadataDir("../../../../packages")
+		Expect(err).NotTo(HaveOccurred())
+		built := providers.Build(manifests, nil)
+		macports := built["macports"]
+		Expect(macports.Plugin).To(Equal("package-manager-macports"))
+		Expect(macports.Platforms).To(Equal([]string{"macos"}))
+		Expect(macports.Executables()).To(Equal([]string{"port"}))
+		Expect(macports.Roles).To(Equal([]string{"system-packages"}))
+		Expect(macports.Catalog.Maintenance).To(Equal([]string{"update", "upgrade"}))
+		Expect(macports.Catalog.SetupPlatforms).To(BeEmpty())
+		Expect(macports.Priority).To(BeNumerically(">", built["brew"].Priority))
+
+		Expect(filepath.WalkDir("../../config", func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(path) != ".yaml" {
+				return err
+			}
+			data, err := os.ReadFile(path)
+			Expect(string(data)).NotTo(ContainSubstring("provider: macports"), path)
+			return err
+		})).To(Succeed())
 	})
 })
 

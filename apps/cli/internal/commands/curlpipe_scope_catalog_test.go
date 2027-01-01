@@ -57,10 +57,10 @@ var _ = Describe("curlpipe install scope in the catalog", func() {
 	})
 })
 
-// isReleaseArchive mirrors the curlpipe plugin's rule: a GitHub release
-// tarball is installed as an archive rather than run as a script.
+// isReleaseArchive mirrors the curlpipe plugin's rule: an HTTPS tarball is
+// installed as an archive rather than run as a script, from any host.
 func isReleaseArchive(url string) bool {
-	return strings.HasPrefix(url, "https://github.com/") && (strings.HasSuffix(url, ".tar.gz") || strings.HasSuffix(url, ".tgz"))
+	return strings.HasPrefix(url, "https://") && (strings.HasSuffix(url, ".tar.gz") || strings.HasSuffix(url, ".tgz"))
 }
 
 // optionSHA256 returns the sha256 an option's provider section pins.

@@ -58,8 +58,8 @@ Each plugin owns its own configuration schema — see
 
 ### Package Manager Plugins
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk, rpm, deb
-- **macOS**: brew, mas (experimental)
-- **Windows**: winget (experimental), curlpipe (PowerShell scripts), mise
+- **macOS**: brew, mas and macports (experimental)
+- **Windows**: winget, chocolatey and scoop (experimental), curlpipe (PowerShell scripts), mise
 - **Universal**: flatpak, snap, appimage, mise, docker, pip, npm, pnpm, curlpipe
 - **Cross-platform**: brew (macOS/Linux), npm & pnpm (`stack.js-packages`, Linux, macOS, and Windows)
 - **Nix**: nixpkgs, nixflake
@@ -78,7 +78,7 @@ Each plugin owns its own configuration schema — see
   `github` or `gitlab` for `stack.vcs-host` in `devex setup`. Setup installs
   the host CLI, checks sign-in, uploads a selected public key and configures
   Git credentials. Unattended setup lists any sign-in still needed.
-- **Shell Setup**: Bash, Zsh, Fish configuration
+- **Shell Setup**: Bash, Zsh, Fish, and PowerShell (Windows) configuration
 - **System Setup**: Core system configuration and optimization
 - **Stack Detection**: Automatic project stack detection and setup
 
@@ -184,7 +184,7 @@ Shipped defaults live in `~/.local/share/devex/config/`. User overrides live in 
 
 ### Default vs Custom Configuration
 
-Configuration tiers load from lowest to highest priority: defaults (`~/.local/share/devex/config/`), team (`~/.config/devex/team/` or `$DEVEX_TEAM_CONFIG_DIR`), and user overrides (`~/.config/devex/config/`), with optional `environments/<env>/` subdirectories inside each tier. See the [Configuration Overview](https://docs.devex.sh/configuration) for full precedence rules.
+Configuration tiers load from lowest to highest priority: defaults (`~/.local/share/devex/config/`), team (`~/.config/devex/team/` or `$DEVEX_TEAM_CONFIG_DIR`), and user overrides (`~/.config/devex/config/`), with optional `environments/<env>/` subdirectories inside each tier. Settings for one machine, such as a graphics driver, go in `~/.config/devex/config/machines/<hostname>/`, which loads last. See the [Configuration Overview](https://docs.devex.sh/configuration) for full precedence rules.
 
 #### Example: `applications/editors/vscode.yaml`
 
@@ -533,12 +533,12 @@ git commit -m "feat!: redesign configuration system"
 ### Operating Systems
 - **Linux**: Ubuntu, Debian, Fedora, CentOS, Arch, openSUSE, Gentoo, Void, Alpine
 - **macOS**: Intel and Apple Silicon support (experimental)
-- **Windows**: Experimental native support (`winget`, PowerShell `curlpipe` scripts, `mise`)
+- **Windows**: Experimental native support (`winget`, `chocolatey`, `scoop`, PowerShell `curlpipe` scripts, `mise`)
 
 ### Package Managers
 - **Linux**: apt, dnf, yum, pacman, yay, zypper, emerge, eopkg, xbps, apk
-- **macOS**: brew, mas (experimental)
-- **Windows**: winget (experimental)
+- **macOS**: brew, mas and macports (experimental)
+- **Windows**: winget, chocolatey and scoop (experimental)
 - **Universal**: flatpak, snap, appimage, docker, pip, mise, npm, pnpm
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake

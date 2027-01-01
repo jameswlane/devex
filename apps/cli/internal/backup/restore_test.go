@@ -225,4 +225,27 @@ var _ = Describe("Restore rollback", func() {
 		Entry("compressed", true),
 		Entry("uncompressed", false),
 	)
+
+	It("previews a restore and a deletion without changing anything (#1695)", func() {
+		same, edited := filepath.Join(configDir, "same.yaml"), filepath.Join(configDir, "edited.yaml")
+		Expect(os.WriteFile(same, []byte("same\n"), 0o600)).To(Succeed())
+		Expect(os.WriteFile(edited, []byte("old\n"), 0o600)).To(Succeed())
+		saved, err := manager.CreateBackup(backup.BackupOptions{Type: "manual", Compress: true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.WriteFile(edited, []byte("new\n"), 0o600)).To(Succeed())
+
+		Expect(manager.PreviewRestore(saved.ID)).To(Equal([]string{edited}))
+		Expect(os.ReadFile(edited)).To(BeEquivalentTo("new\n"))
+		Expect(preRestoreBackups()).To(BeEmpty())
+		folder, err := manager.PreviewDelete(saved.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(folder).To(BeADirectory())
+
+		_, err = manager.PreviewRestore("backup-missing")
+		Expect(err).To(HaveOccurred())
+		_, err = manager.PreviewDelete("backup-missing")
+		Expect(err).To(MatchError(ContainSubstring("not found")))
+		_, err = manager.PreviewDelete("../escape")
+		Expect(err).To(HaveOccurred())
+	})
 })

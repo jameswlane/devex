@@ -56,7 +56,10 @@ func (ae *ActionExecutor) Execute(ctx context.Context, action *types.StepAction,
 	if ae.undo == nil {
 		// Any action can change startup files, so record them before the first.
 		ae.undo = ae.planningModel(ctx)
-		ae.undo.beginSystemUndo()
+		if state != nil && state.Answers["selected_shell"] == shellrc.PowerShell {
+			ae.undo.system.shells = []string{shellrc.PowerShell}
+		}
+		ae.undo.beginSystemUndo(ctx)
 	}
 	switch action.Type {
 	case types.ActionTypeInstall:
@@ -228,6 +231,12 @@ func (ae *ActionExecutor) planningModel(ctx context.Context) *SetupModel {
 // selections. The shared installer skips what is already installed.
 func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel, state *types.SetupState) error {
 	plan := model.installPlan()
+	if err := model.selections.conflicts.err; err != nil {
+		return err
+	}
+	for _, note := range model.selections.conflicts.warnings {
+		log.Warn(note)
+	}
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
@@ -344,7 +353,12 @@ func (ae *ActionExecutor) configureShell(ctx context.Context, shell interface{},
 		return err
 	}
 
-	// Prepare parameters
+	if shellName == shellrc.PowerShell {
+		if ae.pluginBootstrap == nil {
+			return errPluginsNotReady
+		}
+		return runShellSetup(ctx, ae.pluginBootstrap, shellName)
+	}
 	params := map[string]interface{}{
 		"shell": shellName,
 	}

@@ -27,10 +27,10 @@ const (
 	StepDatabases
 	StepAIAgents      // Optional AI coding agents, editors, and local models
 	StepAIAgentPreset // Permission preset when a configurable harness agent is selected
-	StepShell         // Only for compatible systems (Linux/macOS)
-	StepOhMyZsh       // Optional framework setup, only for Zsh
-	StepTheme         // Theme selection after shell
-	StepGitConfig     // Full name & email for git configuration
+	StepShell
+	StepOhMyZsh   // Optional framework setup, only for Zsh
+	StepTheme     // Theme selection after shell
+	StepGitConfig // Full name & email for git configuration
 	StepConfirmation
 	StepInstalling
 	StepComplete
@@ -45,6 +45,9 @@ const (
 
 // UISelections groups all user selection states for the setup interface
 type UISelections struct {
+	conflicts           conflictPlan
+	omitted             map[string]bool
+	preferences         *channels.Preferences
 	selectedShell       int
 	selectedLangs       map[int]bool
 	selectedDBs         map[int]bool
@@ -52,6 +55,7 @@ type UISelections struct {
 	selectedDesktopApps map[string]bool
 	selectedAIAgents    map[string]bool
 	selectedChannels    map[string]string
+	dependencyChannels  map[string]bool
 	// stack starts as the configured stack; stackChanged means the Stack
 	// step changed it, so installation saves it to config.yaml.
 	stack         channels.Stack

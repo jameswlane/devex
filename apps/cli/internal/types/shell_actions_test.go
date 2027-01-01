@@ -12,6 +12,14 @@ import (
 )
 
 var _ = Describe("Shell action validation", func() {
+	It("accepts PowerShell in shared hook YAML on every platform", func() {
+		var hook types.InstallCommand
+		Expect(yaml.Unmarshal([]byte("shell_init:\n  powershell: $env:DEMO = 1\n"), &hook)).To(Succeed())
+		Expect(hook.Validate()).To(Succeed())
+		hook.ShellInit["powershell"] += "\nsecond"
+		Expect(hook.Validate()).To(MatchError(ContainSubstring("single line")))
+	})
+
 	DescribeTable("rejects raw rc appends", func(target string) {
 		err := (types.InstallCommand{Shell: "echo init >> " + target}).Validate()
 		Expect(err).To(MatchError(ContainSubstring("use declarative shell_init or path")))

@@ -147,6 +147,33 @@ func appListStyles(isDark bool, title lipgloss.Style) list.Styles {
 	return styles
 }
 
+// appListAction is what a key does in an application list.
+type appListAction int
+
+const (
+	appListNavigate appListAction = iota // the list handles the key itself
+	appListPick
+	appListQuit
+)
+
+// appListKey returns what a key does in l, and prepares l for it. The filter
+// field takes q as text, and Enter applies the filter. Esc leaves the field, or
+// clears the filter it set, before it quits.
+func appListKey(l *list.Model, msg tea.KeyPressMsg) appListAction {
+	name := msg.String()
+	switch {
+	case name == "ctrl+c":
+		return appListQuit
+	case l.SettingFilter():
+		interaction.PrepareBackspace(&l.FilterInput, msg)
+	case name == "enter":
+		return appListPick
+	case name == "q", name == "esc" && !l.IsFiltered():
+		return appListQuit
+	}
+	return appListNavigate
+}
+
 func (m AddModel) Init() tea.Cmd {
 	return tea.RequestBackgroundColor
 }
@@ -165,26 +192,16 @@ func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		// The filter field takes q as text. Esc leaves the field, or clears the
-		// filter it set, before it quits.
-		filtering := m.list.SettingFilter()
-		if filtering {
-			interaction.PrepareBackspace(&m.list.FilterInput, msg)
-		}
-		switch name := msg.String(); name {
-		case "ctrl+c", "q", "esc":
-			if (filtering && name != "ctrl+c") || (m.list.IsFiltered() && name == "esc") {
-				break
-			}
+		switch appListKey(&m.list, msg) {
+		case appListQuit:
 			m.quitting = true
 			return m, tea.Quit
 
-		case "enter":
-			item, ok := m.list.SelectedItem().(AppItem)
-			if ok {
+		case appListPick:
+			if item, ok := m.list.SelectedItem().(AppItem); ok {
 				m.choice = item.app.Name
+				return m, tea.Quit
 			}
-			return m, tea.Quit
 		}
 	}
 
@@ -357,7 +374,9 @@ Methods must have a DevEx package-manager plugin; packages are single
 identifiers, never shell text. Missing fields are prompted for when a terminal
 is attached. --force replaces an existing definition after a backup.
 
-Confirm the preview interactively, or use --yes for unattended changes.
+If configured applications conflict, choose which to keep when both are
+selected. The definition and choice are backed up and saved together.
+Confirm the preview interactively. --yes cannot decide an app conflict.
 Use --dry-run to validate and preview without saving. Unknown dependencies
 remain native packages; they are not added as DevEx application definitions.
 
@@ -484,6 +503,10 @@ func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettin
 			}
 		}
 	}
+	addition := addition{settings: settings, definitions: plan}
+	if ok, err := addition.resolve(cmd, customAddOptions{DryRun: dryRun, Yes: yes, Format: format}); !ok {
+		return err
+	}
 	if !dryRun && !yes {
 		if !interaction.IsInteractiveMode() || format == "json" {
 			return fmt.Errorf("confirmation required; review with --dry-run, then use --yes to add applications and dependencies")
@@ -491,14 +514,14 @@ func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettin
 		fmt.Fprint(cmd.ErrOrStderr(), "Add these applications and dependencies? [y/N]: ")
 		answer, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 		if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
-			return fmt.Errorf("addition cancelled; configuration unchanged")
+			return errAdditionCancelled
 		}
 	}
 	if err := cmd.Context().Err(); err != nil {
 		return err
 	}
 	if !dryRun {
-		if err := saveAddition(settings, plan); err != nil {
+		if err := addition.save(cmd); err != nil {
 			return err
 		}
 	}

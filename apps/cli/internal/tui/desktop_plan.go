@@ -99,7 +99,7 @@ func (p TerminalPlan) RecordInstalled(name string) {
 
 func desktopSucceeded(name string, outcomes *OutcomeRecorder) bool {
 	return slices.ContainsFunc(outcomes.Results(), func(r AppResult) bool {
-		return r.Name == name && (r.Outcome == OutcomeInstalled || r.Outcome == OutcomeSkipped || r.Outcome == OutcomeUpdated)
+		return r.Name == name && (r.Outcome.Installed() || r.Outcome == OutcomeSkipped || r.Outcome == OutcomeUpdated)
 	})
 }
 

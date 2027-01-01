@@ -383,6 +383,8 @@ importers:
 
   packages/package-manager-brew: {}
 
+  packages/package-manager-chocolatey: {}
+
   packages/package-manager-curlpipe: {}
 
   packages/package-manager-deb: {}
@@ -396,6 +398,8 @@ importers:
   packages/package-manager-eopkg: {}
 
   packages/package-manager-flatpak: {}
+
+  packages/package-manager-macports: {}
 
   packages/package-manager-mas: {}
 
@@ -414,6 +418,8 @@ importers:
   packages/package-manager-pnpm: {}
 
   packages/package-manager-rpm: {}
+
+  packages/package-manager-scoop: {}
 
   packages/package-manager-snap: {}
 

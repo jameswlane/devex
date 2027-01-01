@@ -35,3 +35,34 @@ dock: null
 #     - ~/Projects
 #     - ~/Library/Caches
 spotlight: null
+# iTerm2 profiles, applied with `devex plugin run system-setup iterm2 --apply`
+# (preview without --apply). Nothing changes unless you set this section in
+# ~/.config/devex/config/system/macos/config.yaml. DevEx writes them to one file
+# of its own in iTerm2's dynamic profiles folder, and leaves your other profiles
+# and iTerm2's settings alone. file is a profile saved in iTerm2 with Save
+# Profile as JSON, colors an .itermcolors color scheme, and parent the profile
+# that supplies every other setting. Only name is required. A profile that you
+# take off the list is removed at the next apply; profiles: [] removes them all.
+#
+# This example uses the files that DevEx ships:
+#
+# iterm2:
+#   profiles:
+#     - name: DevEx
+#       file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+#       colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+#       parent: Default
+iterm2: null
+# Wallpaper and screen saver, applied with
+# `devex plugin run system-setup wallpaper --apply` (preview without --apply).
+# Nothing changes unless you set this section in
+# ~/.config/devex/config/system/macos/config.yaml. The image goes on every
+# connected display, in the Space that you are in. scaling is fill, fit, stretch
+# or center; without it, each display keeps its own. screensaver is the name of a
+# screen saver, and needs macOS 26 or later. Leave out what you don't want to set.
+#
+# wallpaper:
+#   image: ~/Pictures/wallpaper.heic
+#   scaling: fill
+#   screensaver: Flurry
+wallpaper: null

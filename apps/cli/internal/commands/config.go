@@ -2,11 +2,13 @@ package commands
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -27,7 +29,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
-	"github.com/jameswlane/devex/apps/cli/internal/cache"
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -65,6 +66,26 @@ type ConfigSummary struct {
 	// Plugins is the `plugins:` section as configured, with every value a
 	// plugin marked x-devex-secret replaced.
 	Plugins map[string]any `yaml:"plugins,omitempty" json:"plugins,omitempty"`
+	// Machine says which folder in machines/ DevEx looks for.
+	Machine config.MachineReport `yaml:"machine" json:"machine"`
+	// ApplicationTiers lists the applications by the tier they come from, in
+	// loading order.
+	ApplicationTiers []ApplicationTier `yaml:"application_tiers" json:"application_tiers"`
+}
+
+// ApplicationTier holds the applications whose definition DevEx takes from one
+// tier.
+type ApplicationTier struct {
+	Tier         string            `yaml:"tier" json:"tier"`
+	Name         string            `yaml:"name" json:"name"`
+	Applications []TierApplication `yaml:"applications" json:"applications"`
+}
+
+// TierApplication is an application, with the tiers it overrides.
+type TierApplication struct {
+	Name      string   `yaml:"name" json:"name"`
+	Overrides []string `yaml:"overrides,omitempty" json:"overrides,omitempty"`
+	described string
 }
 
 // NewConfigCmdWithPluginProvider creates the config command. The plugin system
@@ -103,6 +124,7 @@ Examples:
 	}
 
 	// Add subcommands
+	cmd.AddCommand(newConfigApplyCmd(repo, settings))
 	cmd.AddCommand(newConfigShowCmd(settings, getPluginBootstrap))
 	cmd.AddCommand(newConfigEffectiveCmd(settings))
 	cmd.AddCommand(newConfigEditCmd(settings))
@@ -137,7 +159,10 @@ func newConfigShowCmd(settings config.CrossPlatformSettings, getPluginBootstrap 
 		Long: `Display information about your DevEx configuration files.
 
 Shows file status, sizes, modification times, and validation status
-for all configuration files in your DevEx setup.`,
+for all configuration files in your DevEx setup, the configuration tier that
+each application comes from, and the machine name that DevEx looks for in
+$DEVEX_CONFIG_DIR/config/machines/. --detailed also names the applications of
+the default tier.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			summary, err := buildConfigSummary(settings)
 			if err != nil {
@@ -146,6 +171,7 @@ for all configuration files in your DevEx setup.`,
 			// Plugin settings are shown redacted: a value a plugin marked
 			// x-devex-secret never reaches the terminal.
 			summary.Plugins = redactedPluginSettings(cmd.Context(), settings, getPluginBootstrap)
+			summarizeTiers(settings, summary)
 			backups, err := backup.NewBackupManager(devexpaths.ForHome(settings.HomeDir).Config).ListBackups("", 0)
 			if err != nil {
 				return fmt.Errorf("failed to list backups: %w", err)
@@ -233,7 +259,7 @@ Checks for:
   • Unknown install methods (a method must be declared by a plugin manifest,
     or be the built-in plugin or script; plugins don't need to be downloaded)
   • Dependency cycles between applications, with the cycle path
-  • Conflicts between applications that one host could install
+  • Conflicts among selected applications and warnings for coexisting definitions
   • File permissions and accessibility
 
 Exits non-zero when any error is found. With --format json, stdout is a JSON
@@ -385,6 +411,57 @@ func buildConfigSummary(settings config.CrossPlatformSettings) (*ConfigSummary, 
 	return summary, nil
 }
 
+// summarizeTiers adds the machine name and where the applications come from.
+func summarizeTiers(settings config.CrossPlatformSettings, summary *ConfigSummary) {
+	summary.Machine = settings.MachineReport()
+	if err := settings.Machine().Err; err != nil {
+		summary.ValidationErrors = append(summary.ValidationErrors, err.Error())
+	}
+	origins, err := config.LoadAppOrigins(settings)
+	if err != nil {
+		reported := slices.ContainsFunc(summary.ValidationErrors, func(problem string) bool {
+			file, _, _ := strings.Cut(problem, ": ")
+			return filepath.IsAbs(file) && strings.Contains(err.Error(), file)
+		})
+		if !reported {
+			summary.ValidationErrors = append(summary.ValidationErrors, err.Error())
+		}
+		return
+	}
+	summary.ApplicationTiers = applicationTiers(origins)
+}
+
+func applicationTiers(origins *config.AppOrigins) []ApplicationTier {
+	tiers := []ApplicationTier{}
+	byTier := origins.ByTier()
+	for _, key := range origins.Tiers() {
+		if len(byTier[key]) == 0 {
+			continue
+		}
+		tier := ApplicationTier{Tier: key, Name: origins.TierName(key)}
+		for _, app := range byTier[key] {
+			tier.Applications = append(tier.Applications, TierApplication{
+				Name: app, Overrides: origins.Of(app).Overrides, described: origins.Describe(app),
+			})
+		}
+		tiers = append(tiers, tier)
+	}
+	return tiers
+}
+
+// line names the applications of the tier, or only counts the many of the
+// default tier.
+func (t ApplicationTier) line(detailed bool) string {
+	if t.Tier == config.TierDefault && !detailed {
+		return fmt.Sprintf("%s: %d application(s)", t.Name, len(t.Applications))
+	}
+	names := make([]string, 0, len(t.Applications))
+	for _, app := range t.Applications {
+		names = append(names, app.described)
+	}
+	return fmt.Sprintf("%s: %s", t.Name, strings.Join(names, ", "))
+}
+
 func inspectConfigPath(path string, info *ConfigInfo) ([]string, error) {
 	stat, err := os.Stat(path)
 	if os.IsNotExist(err) {
@@ -503,6 +580,20 @@ func outputConfigTable(summary *ConfigSummary, detailed bool) error {
 		fmt.Println()
 	}
 
+	fmt.Printf("%s Machine:\n", cyan("💻"))
+	for _, line := range summary.Machine.Lines() {
+		fmt.Printf("  %s\n", line)
+	}
+	fmt.Println()
+
+	if len(summary.ApplicationTiers) > 0 {
+		fmt.Printf("%s Applications by Tier:\n", cyan("📦"))
+		for _, tier := range summary.ApplicationTiers {
+			fmt.Printf("  %s\n", tier.line(detailed))
+		}
+		fmt.Println()
+	}
+
 	// Summary statistics
 	fmt.Printf("%s Statistics:\n", cyan("📊"))
 	fmt.Printf("Total Size: %s\n", formatSize(summary.TotalSize))
@@ -553,6 +644,16 @@ func editConfiguration(ctx context.Context, settings config.CrossPlatformSetting
 		}
 	}
 
+	if dryRunRequested() {
+		// A missing default is written first, so look at a copy.
+		return previewTree(os.Stdout, configDir, func(dir string) error {
+			files, err := editableConfigFiles(dir, configType)
+			if err == nil {
+				fmt.Printf("Would open %d file(s) in %s with %s\n", len(files), configDir, editor)
+			}
+			return err
+		})
+	}
 	files, err := editableConfigFiles(configDir, configType)
 	if err != nil {
 		return err
@@ -733,9 +834,6 @@ func validateConfigurationFiles(ctx context.Context, out io.Writer, settings con
 // applications list in the CLI config file, if any. settings hold the catalog
 // but are not loaded: the names in the list are looked up in both.
 func checkApplicationsList(ctx context.Context, settings config.CrossPlatformSettings, result *agentapi.ValidationResult) error {
-	if !viper.IsSet("applications") {
-		return nil
-	}
 	loaded, err := config.LoadCrossPlatformSettingsContext(ctx, settings.HomeDir)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -750,11 +848,11 @@ func checkApplicationsList(ctx context.Context, settings config.CrossPlatformSet
 	loaded.HomeDir = settings.HomeDir
 	loaded.PluginSchemas = settings.PluginSchemas
 	loaded.Catalog = settings.Catalog
-	_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+	err = agentapi.CheckConfiguredSelection(ctx, loaded)
 	var unknown *agentapi.Error
 	if errors.As(err, &unknown) && unknown.Category == "invalid_request" && config.RefreshCatalog(ctx, loaded) == nil {
 		// Only the registry may know the name: look again as an install does.
-		_, _, _, err = agentapi.ConfiguredApplications(ctx, loaded)
+		err = agentapi.CheckConfiguredSelection(ctx, loaded)
 	}
 	return agentapi.AddApplicationsError(ctx, result, err)
 }
@@ -1106,7 +1204,14 @@ This shows the environment-aware configuration inheritance system where:
 - Team environment configs from $DEVEX_CONFIG_DIR/team/environments/{env}/
 - User configs are applied from $DEVEX_CONFIG_DIR/config/
 - User environment configs from $DEVEX_CONFIG_DIR/config/environments/{env}/
-- Each tier overrides the previous with environment-specific configs having higher priority`,
+- Machine configs from $DEVEX_CONFIG_DIR/config/machines/{host name}/
+- Each tier overrides the previous one
+
+The machine tier is the folder with the name of this machine: its host name up
+to the first dot, in any letter case. On macOS that is the local host name
+('scutil --get LocalHostName'), which is the same on every network. The output
+shows the name that DevEx looks for, the folders for other machines, which it
+doesn't use, and the tier that each application comes from.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return showConfigInheritance(settings)
 		},
@@ -1148,32 +1253,67 @@ func showConfigInheritance(settings config.CrossPlatformSettings) error {
 	fmt.Printf("   📂 %s\n", userDir)
 	showConfigTier(userDir, "👤", true)
 
-	fmt.Printf("\n6. User Environment Configs (%s - highest priority):\n", currentEnv)
+	fmt.Printf("\n6. User Environment Configs (%s):\n", currentEnv)
 	fmt.Printf("   📂 %s\n", envDirs["user"])
 	showConfigTier(envDirs["user"], "👤🌍", true)
+
+	machine := settings.MachineReport()
+	fmt.Printf("\n7. Machine Configs (%s - highest priority):\n", cmp.Or(machine.Name, "unknown name"))
+	for _, line := range machine.Lines() {
+		fmt.Printf("   💻 %s\n", line)
+	}
+	if machine.Used {
+		showConfigTier(machine.Folder, "💻", true)
+	}
+
+	fmt.Printf("\n📦 Applications by Tier:\n")
+	if origins, err := config.LoadAppOrigins(settings); err != nil {
+		fmt.Printf("   ⚠️  %v\n", err)
+	} else {
+		for _, tier := range applicationTiers(origins) {
+			fmt.Printf("   %s\n", tier.line(false))
+		}
+		for _, line := range origins.TurnedOffLines() {
+			fmt.Printf("   %s\n", line)
+		}
+	}
 
 	fmt.Printf("\n💡 Tips:\n")
 	fmt.Printf("• Set DEVEX_ENV, ENVIRONMENT, or NODE_ENV to change environment (current: %s)\n", currentEnv)
 	fmt.Printf("• Create environment-specific configs in environments/{env}/ subdirectories\n")
 	fmt.Printf("• Environment configs override base configs in the same tier\n")
+	fmt.Printf("• Put what belongs to one machine in machines/{host name}/ of your user configs\n")
 	fmt.Printf("• Set DEVEX_TEAM_CONFIG_DIR to use a shared team configuration location\n")
 	fmt.Printf("• Use 'devex config diff' to compare your user configs with a backup\n")
 
 	return nil
 }
 
-// showConfigTier displays configuration files for a specific tier
+// showConfigTier displays the configuration files that a tier loads. The default
+// tier, without showEmpty, has hundreds: its folders are only counted.
 func showConfigTier(dir, icon string, showEmpty bool) {
-	if entries, err := os.ReadDir(dir); err == nil {
-		hasConfigs := false
-		for _, entry := range entries {
-			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".yaml") {
-				hasConfigs = true
-				info, _ := entry.Info()
-				fmt.Printf("   %s %s (%s)\n", icon, entry.Name(), formatSize(info.Size()))
-			}
+	if _, err := os.Stat(dir); err == nil {
+		files, err := config.TierFiles(dir)
+		if err != nil {
+			fmt.Printf("   ⚠️  %v\n", err)
+			return
 		}
-		if !hasConfigs && showEmpty {
+		inFolder := map[string]int{}
+		for _, file := range files {
+			if folder, _, nested := strings.Cut(file, "/"); nested && !showEmpty {
+				inFolder[folder]++
+				continue
+			}
+			size := "unreadable"
+			if info, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				size = formatSize(info.Size())
+			}
+			fmt.Printf("   %s %s (%s)\n", icon, file, size)
+		}
+		for _, folder := range slices.Sorted(maps.Keys(inFolder)) {
+			fmt.Printf("   %s %s/ (%d files)\n", icon, folder, inFolder[folder])
+		}
+		if len(files) == 0 && showEmpty {
 			fmt.Printf("   📭 No configs found\n")
 		}
 	} else {
@@ -1275,18 +1415,22 @@ func newConfigTeamSyncCmd(settings config.CrossPlatformSettings) *cobra.Command 
 		Long: `Synchronize team configuration from a Git repository.
 
 This allows teams to maintain shared configurations in version control
-and sync them across team members' development environments.`,
+and sync them across team members' development environments.
+
+With a repository URL, DevEx first clones it next to the team folder. It replaces
+the team folder only when the clone is complete, and --force keeps the previous
+folder beside it as a backup. Without a URL, DevEx pulls into the existing clone.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			repoURL := ""
 			if len(args) > 0 {
 				repoURL = args[0]
 			}
-			return syncTeamConfig(settings, repoURL, branch, force)
+			return syncTeamConfig(cmd.Context(), settings, repoURL, branch, force)
 		},
 	}
 
 	cmd.Flags().StringVar(&branch, "branch", "main", "Git branch to sync from")
-	cmd.Flags().BoolVar(&force, "force", false, "Force sync, overwriting local changes")
+	cmd.Flags().BoolVar(&force, "force", false, "Replace a team folder that is not empty; the previous one is kept as a backup")
 
 	return cmd
 }
@@ -1377,16 +1521,19 @@ func initTeamConfig(settings config.CrossPlatformSettings, fromUser, force bool)
 		return nil
 	}
 
-	// Create team directory
+	write := func(dir string) error {
+		if fromUser {
+			return copyConfigurationTree(settings.GetUserConfigDir(), dir)
+		}
+		return initializeConfigTree(dir, true)
+	}
+	if dryRunRequested() {
+		return previewTree(os.Stdout, teamDir, write)
+	}
 	if err := os.MkdirAll(teamDir, 0750); err != nil {
 		return fmt.Errorf("failed to create team directory: %w", err)
 	}
-
-	if fromUser {
-		if err := copyConfigurationTree(settings.GetUserConfigDir(), teamDir); err != nil {
-			return err
-		}
-	} else if err := initializeConfigTree(teamDir, true); err != nil {
+	if err := write(teamDir); err != nil {
 		return err
 	}
 
@@ -1396,78 +1543,6 @@ func initTeamConfig(settings config.CrossPlatformSettings, fromUser, force bool)
 	fmt.Printf("  2. Version control: git init && git add . && git commit\n")
 	fmt.Printf("  3. Share with team: git remote add origin <repo-url> && git push\n")
 	fmt.Printf("  4. Team members sync: devex config team sync <repo-url>\n")
-
-	return nil
-}
-
-// syncTeamConfig syncs team configuration from a repository
-func syncTeamConfig(settings config.CrossPlatformSettings, repoURL, branch string, force bool) error {
-	green := color.New(color.FgGreen).SprintFunc()
-	yellow := color.New(color.FgYellow).SprintFunc()
-	cyan := color.New(color.FgCyan).SprintFunc()
-
-	teamDir := settings.GetTeamConfigDir()
-
-	if repoURL == "" {
-		// Check if already a git repository
-		gitDir := filepath.Join(teamDir, ".git")
-		if _, err := os.Stat(gitDir); os.IsNotExist(err) {
-			return fmt.Errorf("no repository URL provided and team config is not a git repository")
-		}
-
-		fmt.Printf("%s Syncing team configuration from existing repository\n\n", cyan("🔄"))
-
-		// Pull from existing repository
-		ctx := context.Background()
-		cmd := exec.CommandContext(ctx, "git", "-C", teamDir, "pull", "origin", branch)
-		cmd.Stdout = os.Stdout
-		cmd.Stderr = os.Stderr
-
-		if err := cmd.Run(); err != nil {
-			return fmt.Errorf("failed to pull from repository: %w", err)
-		}
-
-		fmt.Printf("\n%s Team configuration synced successfully!\n", green("✅"))
-		return nil
-	}
-
-	fmt.Printf("%s Syncing team configuration from repository\n\n", cyan("🔄"))
-	fmt.Printf("Repository: %s\n", repoURL)
-	fmt.Printf("Branch: %s\n", branch)
-	fmt.Printf("Target: %s\n\n", teamDir)
-
-	// Check if directory exists and has content
-	if _, err := os.Stat(teamDir); !os.IsNotExist(err) && !force {
-		if entries, err := os.ReadDir(teamDir); err == nil && len(entries) > 0 {
-			fmt.Printf("%s Team directory exists and is not empty\n", yellow("⚠️"))
-			fmt.Printf("Use --force to overwrite existing configuration\n")
-			return nil
-		}
-	}
-
-	// Remove existing directory if forcing
-	if force {
-		if err := cache.CheckRecursiveDelete(settings.HomeDir, teamDir); err != nil {
-			return fmt.Errorf("failed to replace team config: %w", err)
-		}
-		if err := os.RemoveAll(teamDir); err != nil {
-			return fmt.Errorf("failed to remove existing team config: %w", err)
-		}
-	}
-
-	// Clone repository
-	ctx := context.Background()
-	cmd := exec.CommandContext(ctx, "git", "clone", "-b", branch, repoURL, teamDir)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("failed to clone repository: %w", err)
-	}
-
-	fmt.Printf("\n%s Team configuration synced successfully!\n", green("🎉"))
-	fmt.Printf("\nTeam configuration is now available at: %s\n", teamDir)
-	fmt.Printf("Run 'devex config inheritance' to see the full hierarchy\n")
 
 	return nil
 }
@@ -1700,17 +1775,19 @@ func initEnvironmentConfig(settings config.CrossPlatformSettings, env, tier, cop
 		return nil
 	}
 
-	// Create environment directory
+	write := func(dir string) error {
+		if copyFrom != "" {
+			return copyConfigurationTree(filepath.Join(baseDir, "environments", copyFrom), dir)
+		}
+		return initializeConfigTree(dir, false)
+	}
+	if dryRunRequested() {
+		return previewTree(os.Stdout, envDir, write)
+	}
 	if err := os.MkdirAll(envDir, 0750); err != nil {
 		return fmt.Errorf("failed to create environment directory: %w", err)
 	}
-
-	if copyFrom != "" {
-		srcDir := filepath.Join(baseDir, "environments", copyFrom)
-		if err := copyConfigurationTree(srcDir, envDir); err != nil {
-			return err
-		}
-	} else if err := initializeConfigTree(envDir, false); err != nil {
+	if err := write(envDir); err != nil {
 		return err
 	}
 
@@ -1751,24 +1828,19 @@ func listEnvironmentConfigs(settings config.CrossPlatformSettings) error {
 		envPath := filepath.Join(tier.path, "environments")
 		if entries, err := os.ReadDir(envPath); err == nil {
 			for _, entry := range entries {
-				if entry.IsDir() {
+				// DevEx keeps languages, shells and fonts here too.
+				if entry.IsDir() && !config.IsReservedProfile(entry.Name()) {
 					envName := entry.Name()
 					if envMap[envName] == nil {
 						envMap[envName] = make(map[string]bool)
 					}
 
 					// Check if this environment has any config files
-					envDir := filepath.Join(envPath, envName)
-					if envEntries, err := os.ReadDir(envDir); err == nil {
-						hasConfigs := false
-						for _, envEntry := range envEntries {
-							if !envEntry.IsDir() && strings.HasSuffix(envEntry.Name(), ".yaml") {
-								hasConfigs = true
-								break
-							}
-						}
-						envMap[envName][tier.name] = hasConfigs
+					files, err := config.TierFiles(filepath.Join(envPath, envName))
+					if err != nil {
+						return err
 					}
+					envMap[envName][tier.name] = len(files) > 0
 				}
 			}
 		}
@@ -1787,7 +1859,7 @@ func listEnvironmentConfigs(settings config.CrossPlatformSettings) error {
 	fmt.Printf("%-12s %-8s %-8s %-8s %s\n", "ENVIRONMENT", "DEFAULT", "TEAM", "USER", "STATUS")
 	fmt.Println(strings.Repeat("─", 50))
 
-	for env := range envMap {
+	for _, env := range slices.Sorted(maps.Keys(envMap)) {
 		status := ""
 		if env == currentEnv {
 			status = green("(current)")
@@ -1852,7 +1924,13 @@ Examples:
   devex config export --bundle --compress --output devex-config.tar.gz
 
   # Export only specific configs
-  devex config export --include applications,environment`,
+  devex config export --include applications,environment
+
+  # Export without the folders for single machines
+  devex config export --exclude machines
+
+The folders in machines/ are part of the user tier, and keep their names: after
+an import, each one still counts only on its own machine.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return exportConfiguration(cmd.Context(), settings, format, output, include, exclude, bundle, compress)
 		},
@@ -1860,7 +1938,7 @@ Examples:
 
 	cmd.Flags().StringVarP(&format, "format", "f", "yaml", "Export format (yaml, json, bundle, archive)")
 	cmd.Flags().StringVarP(&output, "output", "o", "", "Output file/directory (defaults to current directory)")
-	cmd.Flags().StringSliceVar(&include, "include", []string{}, "Config types to include (applications, environment, system, desktop)")
+	cmd.Flags().StringSliceVar(&include, "include", []string{}, "Config types to include (applications, environment, system, desktop, or machines for the folders of all machines)")
 	cmd.Flags().StringSliceVar(&exclude, "exclude", []string{}, "Config types to exclude")
 	cmd.Flags().BoolVar(&bundle, "bundle", false, "Create a bundled archive")
 	cmd.Flags().BoolVar(&compress, "compress", false, "Compress the output (with bundle)")
@@ -1982,7 +2060,12 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 	for _, tier := range tiers {
 		tierConfigs := make(map[string]interface{})
 
-		configFiles, err := config.ConfigurationFiles(tier.path)
+		listFiles := config.ConfigurationFiles
+		if tier.key == config.TierUser && !slices.Contains(exclude, config.MachinesDirectory) {
+			// With the folder of every machine, each under its own name.
+			listFiles = config.UserConfigurationFiles
+		}
+		configFiles, err := listFiles(tier.path)
 		if err != nil {
 			return err
 		}
@@ -1990,17 +2073,18 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 			if !includeConfiguration(configFile, include, exclude) {
 				continue
 			}
-			configPath := filepath.Join(tier.path, configFile)
-			if data, err := os.ReadFile(configPath); err == nil {
-				var configData interface{}
-				if err := yaml.Unmarshal(data, &configData); err == nil {
-					configType := strings.TrimSuffix(filepath.ToSlash(configFile), filepath.Ext(configFile))
-					tierConfigs[configType] = configData
-					fmt.Printf("  ✓ Collected %s/%s\n", tier.name, configFile)
-				} else {
-					fmt.Printf("  ⚠ Warning: Failed to parse %s/%s: %v\n", tier.name, configFile, err)
-				}
+			data, err := fs.ReadFile(os.DirFS(tier.path), filepath.ToSlash(configFile))
+			if err != nil {
+				return fmt.Errorf("export %s configuration: %w", tier.key, err)
 			}
+			var configData interface{}
+			if err := yaml.Unmarshal(data, &configData); err != nil {
+				fmt.Printf("  ⚠ Warning: Failed to parse %s/%s: %v\n", tier.name, configFile, err)
+				continue
+			}
+			configType := strings.TrimSuffix(filepath.ToSlash(configFile), filepath.Ext(configFile))
+			tierConfigs[configType] = configData
+			fmt.Printf("  ✓ Collected %s/%s\n", tier.name, configFile)
 		}
 
 		if len(tierConfigs) > 0 {
@@ -2011,7 +2095,8 @@ func exportConfiguration(ctx context.Context, settings config.CrossPlatformSetti
 	exportData["configurations"] = configurations
 
 	// Handle output format and location
-	if bundle {
+	if bundle || format == "bundle" || format == "archive" {
+		compress = compress || format == "archive"
 		return exportAsBundle(ctx, exportData, output, compress)
 	}
 
@@ -2036,6 +2121,9 @@ func exportAsYAML(data map[string]interface{}, output string) error {
 		output = fmt.Sprintf("devex-config-%s.yaml", time.Now().Format("20060102-150405"))
 	}
 
+	if dryRunRequested() {
+		return previewFile(os.Stdout, output)
+	}
 	if err := os.WriteFile(output, yamlData, 0600); err != nil {
 		return fmt.Errorf("failed to write YAML file: %w", err)
 	}
@@ -2056,6 +2144,9 @@ func exportAsJSON(data map[string]interface{}, output string) error {
 		output = fmt.Sprintf("devex-config-%s.json", time.Now().Format("20060102-150405"))
 	}
 
+	if dryRunRequested() {
+		return previewFile(os.Stdout, output)
+	}
 	if err := os.WriteFile(output, jsonData, 0600); err != nil {
 		return fmt.Errorf("failed to write JSON file: %w", err)
 	}
@@ -2073,6 +2164,10 @@ func exportAsBundle(ctx context.Context, data map[string]interface{}, output str
 		} else {
 			output = fmt.Sprintf("devex-config-%s.tar", time.Now().Format("20060102-150405"))
 		}
+	}
+
+	if dryRunRequested() {
+		return previewFile(os.Stdout, output)
 	}
 
 	// Create temporary directory for bundle contents
@@ -2215,7 +2310,7 @@ func importFromBundle(ctx context.Context, bundlePath string) (map[string]interf
 		}
 
 		tierConfigs := make(map[string]interface{})
-		configFiles, err := config.ConfigurationFiles(tierDir)
+		configFiles, err := config.UserConfigurationFiles(tierDir)
 		if err != nil {
 			return nil, err
 		}
@@ -2294,9 +2389,22 @@ func validateImportData(data map[string]interface{}) error {
 		"default_env": true, "team_env": true, "user_env": true,
 	}
 
-	for tier := range configurations {
+	for tier, value := range configurations {
 		if !validTiers[tier] {
 			return fmt.Errorf("invalid tier: %s", tier)
+		}
+		entries, _ := value.(map[string]interface{})
+		machines := map[string]string{}
+		for _, key := range importKeys(entries) {
+			if folder, _, ok := config.SplitMachinePath(key); ok {
+				if first, seen := machines[strings.ToLower(folder)]; seen && first != folder {
+					return fmt.Errorf("%s and %s are folders for the same machine: keep one", first, folder)
+				}
+				machines[strings.ToLower(folder)] = folder
+			}
+			if tier != config.TierUser && (key == config.MachinesDirectory || strings.HasPrefix(key, config.MachinesDirectory+"/")) {
+				return fmt.Errorf("%s: only the user tier has a folder for a machine, not %s", key, tier)
+			}
 		}
 	}
 
@@ -2363,6 +2471,10 @@ Examples:
 				return nil
 			}
 
+			if dryRunRequested() {
+				return previewBackupCreate(manager)
+			}
+
 			backupMetadata, err := manager.CreateBackup(backup.BackupOptions{
 				Description:       description,
 				Type:              "manual",
@@ -2397,6 +2509,28 @@ Examples:
 	addNoTUIFlag(cmd)
 
 	return cmd
+}
+
+func previewBackupCreate(manager *backup.BackupManager) error {
+	files, err := manager.Checksums([]backup.Part{backup.PartUser})
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", manager.ConfigDir(), err)
+	}
+	fmt.Printf("Would back up %d file(s) from %s\n", len(files), manager.ConfigDir())
+	listed, err := manager.ListBackups("", 0)
+	if err != nil {
+		return fmt.Errorf("failed to list backups: %w", err)
+	}
+	automatic := 0
+	for _, existing := range listed {
+		if existing.Type == "auto" {
+			automatic++
+		}
+	}
+	if automatic > backup.MaxBackups {
+		fmt.Printf("Would delete the %d oldest automatic backup(s), because DevEx keeps %d\n", automatic-backup.MaxBackups, backup.MaxBackups)
+	}
+	return nil
 }
 
 // newConfigBackupListCmd lists available backups
@@ -2516,6 +2650,18 @@ Examples:
 				return fmt.Errorf("failed to get backup: %w", err)
 			}
 
+			if dryRunRequested() {
+				paths, err := manager.PreviewRestore(backupID)
+				if err != nil {
+					return fmt.Errorf("failed to restore backup: %w", err)
+				}
+				printFileList(os.Stdout, "Would put back", paths)
+				if len(paths) == 0 {
+					fmt.Printf("Would change nothing: the configuration has the same files as backup %s\n", backupID)
+				}
+				return nil
+			}
+
 			// Confirm restore
 			if !force {
 				fmt.Printf("Restore backup %s?\n", backupID)
@@ -2585,6 +2731,15 @@ Examples:
 			}
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			manager := backup.NewBackupManager(baseDir)
+
+			if dryRunRequested() {
+				folder, err := manager.PreviewDelete(backupID)
+				if err != nil {
+					return fmt.Errorf("failed to delete backup: %w", err)
+				}
+				fmt.Printf("Would delete backup %s in %s\n", backupID, folder)
+				return nil
+			}
 
 			// Confirm deletion
 			if !force {
@@ -2928,15 +3083,29 @@ Creates automatic backups before migration and validates compatibility.`,
 					for _, action := range report.RequiredActions {
 						fmt.Printf("  • %s\n", action)
 					}
-					confirmed, err := askToConfirm(cmd.Context(), "\nContinue with migration? [y/N]: ", "--force")
-					if err != nil {
-						return err
-					}
-					if !confirmed {
-						fmt.Println("Migration cancelled")
-						return nil
+					if !dryRunRequested() {
+						confirmed, err := askToConfirm(cmd.Context(), "\nContinue with migration? [y/N]: ", "--force")
+						if err != nil {
+							return err
+						}
+						if !confirmed {
+							fmt.Println("Migration cancelled")
+							return nil
+						}
 					}
 				}
+			}
+
+			if dryRunRequested() {
+				steps, files, err := vm.PreviewMigration(targetVersion)
+				if err != nil {
+					return fmt.Errorf("migration failed: %w", err)
+				}
+				for _, step := range steps {
+					fmt.Printf("Would migrate from %s to %s: %s\n", step.FromVersion, step.ToVersion, step.Description)
+				}
+				printFileList(os.Stdout, "Would change", files)
+				return nil
 			}
 
 			// Perform migration
@@ -2976,6 +3145,16 @@ This restores configuration from the backup created when the target version was 
 			baseDir := devexpaths.ForHome(settings.HomeDir).Config
 			vm := version.NewVersionManager(baseDir)
 
+			if dryRunRequested() {
+				result, err := vm.PreviewRollback(targetVersion)
+				if err != nil {
+					return fmt.Errorf("rollback failed: %w", err)
+				}
+				fmt.Printf("Would roll back to version %s\n", result.Version)
+				printRollback(backup.NewBackupManager(baseDir), result, "Would put back", "Would remove")
+				return nil
+			}
+
 			// Confirm rollback
 			if !force {
 				fmt.Printf("Rollback to version %s?\n", targetVersion)
@@ -2998,7 +3177,7 @@ This restores configuration from the backup created when the target version was 
 
 			green := color.New(color.FgGreen).SprintFunc()
 			fmt.Printf("%s Successfully rolled back to version %s\n", green("✓"), result.Version)
-			printRollback(backup.NewBackupManager(baseDir), result)
+			printRollback(backup.NewBackupManager(baseDir), result, "Put back", "Removed")
 
 			return nil
 		},
@@ -3009,7 +3188,7 @@ This restores configuration from the backup created when the target version was 
 	return cmd
 }
 
-func printRollback(bm *backup.BackupManager, result *version.RollbackResult) {
+func printRollback(bm *backup.BackupManager, result *version.RollbackResult, restored, removed string) {
 	list := func(verb string, files []backup.File) {
 		const limit = 10
 		for i, file := range files {
@@ -3021,8 +3200,8 @@ func printRollback(bm *backup.BackupManager, result *version.RollbackResult) {
 			fmt.Printf("  %s %s\n", verb, filepath.Join(dir, filepath.FromSlash(file.Path)))
 		}
 	}
-	list("Put back", result.Restored)
-	list("Removed", result.Removed)
+	list(restored, result.Restored)
+	list(removed, result.Removed)
 	if len(result.Kept) > 0 {
 		fmt.Println("These files were added since and no version holds them:")
 		list("Kept", result.Kept)
@@ -3134,6 +3313,15 @@ This creates a backup and updates the version history with the current state.`,
 
 			if description == "" {
 				description = "Manual version update"
+			}
+
+			if dryRunRequested() {
+				next, err := vm.NextVersion()
+				if err != nil {
+					return fmt.Errorf("failed to create new version: %w", err)
+				}
+				fmt.Printf("Would create version %s from a new backup\n  Description: %s\n", next, description)
+				return nil
 			}
 
 			// A version must not hold a change that is still being made.

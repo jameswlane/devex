@@ -8,7 +8,7 @@ Use these rules when reviewing application YAML and plugins:
    rc changes, config destinations and exact desktop settings. Do not install
    additional tools from a post-install hook.
 2. Scope effects to the selected app and shell. Use `shell_init` keyed by bash,
-   zsh or fish and `path` for managed shell initialization. Do not run setup
+   zsh, fish or (on Windows) powershell and `path` for managed shell initialization. Do not run setup
    scripts with options such as `--all` that modify other shells. Optional
    settings need visible consent; desktop settings start disabled and use `s`
    on Confirmation to opt in. Unattended setup does not apply desktop settings.

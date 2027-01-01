@@ -244,7 +244,7 @@ func isCompatibleWithDesktopEnvironment(app types.CrossPlatformApp, detectedPlat
 func (m *SetupModel) getSelectedLanguages() []string {
 	var selected []string
 	for i, lang := range m.system.languages {
-		if m.selections.selectedLangs[i] {
+		if m.selections.selectedLangs[i] && !m.selections.omitted[dependencyKey(catalogName(m.system.languageNames, lang))] {
 			selected = append(selected, lang)
 		}
 	}
@@ -255,7 +255,7 @@ func (m *SetupModel) getSelectedLanguages() []string {
 func (m *SetupModel) getSelectedDesktopApps() []string {
 	var selected []string
 	for _, app := range m.desktopAppEntries() {
-		if m.selections.selectedDesktopApps[app.Name] {
+		if m.selections.selectedDesktopApps[app.Name] && !m.selections.omitted[dependencyKey(app.Name)] {
 			selected = append(selected, app.Name)
 		}
 	}
@@ -266,7 +266,7 @@ func (m *SetupModel) getSelectedDesktopApps() []string {
 func (m *SetupModel) getSelectedDatabases() []string {
 	var selected []string
 	for i, db := range m.system.databases {
-		if m.selections.selectedDBs[i] {
+		if m.selections.selectedDBs[i] && !m.selections.omitted[dependencyKey(catalogName(m.system.databaseNames, db))] {
 			selected = append(selected, db)
 		}
 	}

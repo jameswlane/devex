@@ -75,17 +75,23 @@ devex install --dry-run
 
 A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine.
 
-Already-installed applications are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. When an already-installed DevEx application on the same channel has changed `config_files`, `shell_init`, `alias`, `path`, or `systemd_user` entries, those changes are listed below `Already installed: <name>` (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). When an application installed from the `applications:` list leaves that configuration file, `devex install` and `devex install --dry-run` (without names, `--categories`, or `--template`) leave it installed and print a notice with the `devex uninstall --app` command at the end (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)). For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init`, `alias` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. When an application in the plan has old recorded startup lines that its current definition no longer declares, the preview prints `Would remove from <file>: <line>` (or `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`). Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+The dry run first lists the applications in the plan by the [configuration tier](/configuration#configuration-priority) they come from. It also prints the machine name that DevEx looks for, the folders for other machines, which it doesn't use, and the applications of this machine's folder that aren't part of the run. With `--format json`, each application has an `origin` (`tier`, and the tiers it `overrides`), and the plan has a `machine` object. Neither is part of the plan digest. See [Settings for one machine](/configuration#settings-for-one-machine).
 
-On Windows, applications whose shell hooks cannot run (incompatible package and hook scopes, mixed hook scopes, or `bash` missing from `PATH`) are printed as `<app> would fail: <reason>` instead of `Would install <app>`. Applications that another terminal has to install because of shell hooks print `<app> needs another terminal: <reason>` with the follow-up command. If a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan. If the winget plugin is missing, DevEx gives one warning for all winget applications.
+Already-installed applications are printed as `Already installed: <name>` instead of `Would install <name>`, using the same check as the real run; an application whose earlier install did not finish stays in the plan. When an already-installed DevEx application on the same channel has changed `config_files`, `shell_init`, `alias`, `path`, or `systemd_user` entries, those changes are listed below `Already installed: <name>` (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)); to apply only configuration changes without installing packages, use [`devex config apply`](/docs/cli-reference/config#devex-config-apply). When two planned applications, or a planned application and an already-installed one, write the same `config_files` destination, the plan prints a warning naming both applications and the destination. When an application installed from the `applications:` list leaves that configuration file, `devex install` and `devex install --dry-run` (without names, `--categories`, or `--template`) leave it installed and print a notice with the `devex uninstall --app` command at the end (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)). For each application to be installed, the preview lists every `pre_install` and `post_install` hook step in order above its `Would install` line, naming the target startup file for `shell_init`, `alias` and `PATH` entries and marking steps that cannot run (such as an unsupported shell) as `would fail: <reason>`. When an application in the plan has old recorded startup lines that its current definition no longer declares, the preview prints `Would remove from <file>: <line>` (or `Keep in <file>, because the definition of <apps> is unavailable and it may need this line: <line>`). Sensitive values are redacted the same way as the audit log: URLs become `[REDACTED_URL]`, and values of names such as `token`, `password`, `secret`, or `api_key` become `[REDACTED]`.
+
+On Windows, applications whose shell hooks cannot run (incompatible package and hook scopes, mixed hook scopes, or `bash` missing from `PATH`) are printed as `<app> would fail: <reason>` instead of `Would install <app>`. Applications that another terminal has to install because of shell hooks print `<app> needs another terminal: <reason>` with the follow-up command. When `SHELL` is unset on Windows, `shell_init`, `alias`, and `path` hooks target PowerShell across each installed edition's profile, and dry run prints `would fail: <reason>` for any edition whose profile is blocked or unreadable. If a `winget` installed check still fails after retries, DevEx prints `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` once per application and keeps it in the plan. If the winget plugin is missing, DevEx gives one warning for all winget applications.
 
 An application with [`provider: config`](/docs/configuration/applications#configuration-without-a-package) is printed as `Would configure <name>`, or as `Would fail to configure <name>` when one of its files can't be copied.
 
-Below its `Would install` line, an application also lists what its plugin changes beside it: system packages it needs, such as mise `runtime_deps`, and lines it adds to a shell startup file, such as mise's activation. Each is listed once, and not when it is already there. A download with a [checksum file](/docs/configuration/applications#download-providers-curlpipe-deb-appimage) gets the line `Would check <download> against checksum file <address>`, and one with a signature gets `Would check <download> against signature <address> from key <fingerprint>`; the preview does not fetch those files, and shows the addresses without user name, query or fragment. When a plugin can't describe its work, the `Would install` line says so.
+Below its `Would install` line, an application also lists what its plugin changes beside it: system packages it needs, such as mise `runtime_deps`, and lines it adds to a shell startup file, such as mise's activation. Each is listed once, and not when it is already there. A download with a [checksum file](/docs/configuration/applications#download-providers-curlpipe-deb-appimage) gets the line `Would check <download> against checksum file <address>`, and one with a signature gets `Would check <download> against signature <address> from key <fingerprint>`; the preview does not fetch those files, and shows the addresses without user name, query or fragment. A Chocolatey package that uses a feed other than the community feed gets the line `Would use package source for <id>: <URL>`. A Scoop package whose bucket must be added first gets `Would use bucket <name>: <URL>`. When a plugin can't describe its work, the `Would install` line says so.
+
+When the plugin refuses an application, the preview prints `<app> would fail: <reason>` with the plugin's own reason instead of `Would install <app>`, and so do the applications that depend on it. URLs and sensitive values in the reason are redacted as above. The rest of the preview continues, and the command exits nonzero, as the install would. The plugin is asked before any `pre_install` hook runs, so the preview can't see what such a hook would change.
 
 On Windows, `--dry-run --format json` puts the reason for a package or hook scope conflict in the `error` field of every shell step for that application.
 
 With `--rollback-on-failure`, the whole batch must fit the current terminal. DevEx checks every application before installing any of them, including packages the batch would reinstall. If an application cannot run here or depends on one that cannot, DevEx names each affected application and stops. The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
+
+In an interactive text dry run, DevEx also notes any missing multi-channel dependency or shared file that `devex install` would ask about in a terminal, and stops with the options when applications conflict. JSON dry-run output is unchanged unless an application conflict stops the plan or a file conflict adds a warning (see [Missing dependency channels](#missing-dependency-channels) and [Application and file conflicts](#application-and-file-conflicts)).
 
 ```text
 Already installed: git
@@ -190,9 +196,11 @@ Channel preferences resolve in order from highest to lowest priority:
 4. `stack.<role>` matching the application's role, then `stack.default` selectors in `$DEVEX_CONFIG_DIR/config.yaml` (see [Stack & Channels](/configuration/stack))
 5. Recorded installed channel (when already installed and no explicit preference matched), or the catalog default (the first matching option for your platform)
 
+`--channel` and `DEVEX_CHANNEL` apply to requested applications; missing dependencies added to the plan use `channels:`, `stack:`, recorded installs, or the catalog default.
+
 An application DevEx already installed keeps its recorded channel when you give no explicit preference (`--channel`, `DEVEX_CHANNEL`, a `channels:` entry, or a matching `stack:` entry), so a later change to the catalog default never moves it. If the recorded channel is no longer offered, `devex install` stops and asks you to uninstall it or pick a channel.
 
-Only a plain `devex install` switches an installed application to another channel. Before removing the old channel, DevEx checks that the old channel can be removed and that the new channel can be installed here: a valid option, command and organization policy, system requirements, hook terminal compatibility, the provider plugin, the plugin's own dry run, `sudo` when the new channel needs it, and that any download URL named in the option exists (only HTTP `404` or `410` fails this check; `--offline` and URLs with a query string or credentials skip it). For `apt`, the dry run also checks that local package lists know the package, unless the option adds its own source or has `pre_install` hooks. Other package managers do not check that the package exists.
+Only a plain `devex install` switches an installed application to another channel. Before removing the old channel, DevEx checks that the old channel can be removed and that the new channel can be installed here: a valid option, command and organization policy, system requirements, hook terminal compatibility, the provider plugin, the plugin's own dry run, `sudo` when the new channel needs it, and that any download, checksum file (`checksum_url`) and signature (`signature_url`) named in the option exists (only HTTP `404` or `410` fails this check; `--offline` and URLs with a query string or credentials skip it). For `apt`, the dry run also checks that local package lists know the package, unless the option adds its own source or has `pre_install` hooks. Other package managers do not check that the package exists.
 
 If the check fails, the application stays on the old channel and the run prints `kept <app> on channel <old>: channel <new> can't be installed here: <reason>` (or `cannot switch to channel <new>: <reason>` when the old channel cannot be removed). That application counts as failed with a non-zero exit status, and the remaining applications still install. An application installed through a `script` option with an `uninstall_command` can switch channels too; without one, DevEx keeps the old installation and reports it as failed without stopping the rest of the run.
 
@@ -208,6 +216,76 @@ To bring the <old> version back: devex install <app> --channel <old>
 `devex setup`, MCP installs, confirmed plans (`--expect-plan`), and `--rollback-on-failure` never switch channels. They stop before changing anything with `<App> is installed through channel "<old>"; run 'devex uninstall --app "<App>"' first, then install it with --channel <new>`.
 
 When an application's `platforms` list contains an unknown word and no option matches this host, `devex install` skips it and reports the unknown platform with a suggestion (even with `--quiet`). The same goes for an application that another one needs through `depends_on` or `sandbox_prerequisites`. For `devex update`, `devex upgrade`, `devex uninstall`, and `devex status`, the recorded installed channel takes precedence over configured channel preferences so maintenance always targets what is actually installed. When the recorded channel can no longer be resolved, they report it instead of acting on a different channel. If you pass `devex upgrade` or `devex update` a listed application that cannot run on this machine (including one with an unknown platform target), the command stops with an error.
+
+#### Missing dependency channels
+
+In a terminal, when an application needs a missing dependency that offers more than one available channel on your platform, and no `channels:` entry, `stack:` rule, or recorded install decides it, `devex install` asks which channel to use. Each question shows a numbered list of available channels: press `Enter` for the default, type a number to pick a channel, or enter `q` to cancel. DevEx rebuilds the plan after each answer, so if a chosen channel adds another missing multi-channel dependency it asks about that one too, and drops earlier answers for dependencies no longer in the plan.
+
+After all choices are answered, DevEx prints the full installation plan (the same lines as a dry run), lists each choice it will save under `channels:` and the target file (the `--config` file in use, or `$DEVEX_CONFIG_DIR/config.yaml`), notes how that file will be backed up, and asks `Install this plan? [y/N]`. Answering no (or pressing `Enter` or `q`) cancels without writing configuration or installing anything. Answering yes validates the updated YAML, backs up the config file, and saves those choices under `channels:` in one step before installing, so later runs take the same channel without asking. This works with `--rollback-on-failure` as well.
+
+DevEx never asks without a terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, `non-interactive: true`, `CI`, or `TERM=dumb`), or with `--dry-run`, `--format json`, `--expect-plan`, or `--template`. It also does not ask when `--config` names a file that is not YAML, because it could not save the answer there. It also does not ask for applications you requested directly (by name, `--categories`, or in the `applications:` list). Those runs take the default as before. When no dependency has an open choice and no conflicts exist, `devex install` asks no questions and shows no extra confirmation.
+
+In an interactive text dry run, DevEx adds `In a terminal, install asks which channel to use for <app> (<a>, <b>). This plan uses <a>.` for each open dependency choice. JSON dry-run output (`--dry-run --format json`) and its digest do not change.
+
+## Application and file conflicts
+
+Before installing, DevEx checks the planned applications for two kinds of conflicts:
+
+- **Application conflicts**: Either application's `conflicts:` list names the other application, or names an install command, package, npm/pnpm `package`, or mise `tool` (without `keep_on_uninstall: true`) of the other application's chosen install option.
+- **File conflicts**: Two or more applications in the plan write different source files to the same destination through `config_files`, `pre_install` or `post_install` `copy` hooks, or `themes`. Destination paths are expanded and cleaned before comparing (ignoring letter case on macOS and Windows). Writing the same source file does not conflict. A theme's files count only when this run applies that theme: the one saved by `devex setup`, in an interactive run.
+
+### Choosing in a terminal
+
+When you run `devex install` in a terminal with a YAML config file, DevEx asks you to resolve each conflict before installing. Each question lists numbered options and shows what each option changes in the plan:
+
+- Keep one application and leave out the other, along with any dependencies only the omitted application needed.
+- Switch one of the conflicting applications to a compatible channel that removes the conflict.
+- For a shared file, keep one application's copy and leave out the other copies.
+
+Type a number to choose, or enter `q` to cancel. For a file conflict, press `Enter` to keep the last application's copy (the same result as before). For an application conflict, you must pick a numbered choice. If leaving out an application is impossible because a required dependency needs it, DevEx does not offer that option; if both conflicting applications are required and no compatible channel exists, DevEx stops with an error.
+
+DevEx rebuilds the plan after each answer, so dropping an application or switching a channel updates later questions and can also settle a shared file. After every conflict and missing dependency channel is answered, DevEx prints the full installation plan, lists each entry it will save and the target config file (`--config`, or `$DEVEX_CONFIG_DIR/config.yaml`), notes how that file will be backed up, and asks `Install this plan? [y/N]`.
+
+Answering no, pressing `Enter`, or entering `q` cancels without changing any files or installing anything. Answering yes validates the resulting YAML, checks that it still produces the confirmed plan (and that `applications:` was not edited while you were reviewing), backs up the config file, and saves `conflict_choices:` and `channels:` together in one step before installing. This works with `--rollback-on-failure` as well.
+
+### Saving choices in configuration
+
+Conflict choices are stored under `conflict_choices:` in `$DEVEX_CONFIG_DIR/config.yaml` (or the YAML file passed with `--config`):
+
+```yaml
+conflict_choices:
+  - keep: alpha
+    leave_out: git
+  - file: ~/.sharedrc
+    keep: alpha
+```
+
+- Each entry must have two non-empty string keys: `{keep: <app>, leave_out: <other-app>}` with distinct application names, or `{file: <path>, keep: <app>}`. Duplicate decisions for the same pair of applications or the same destination path are rejected.
+- Choosing a compatible channel for a conflicting application saves it under `channels:` instead of `conflict_choices:`.
+- Saving a new choice for the same pair of applications or the same destination path replaces the earlier entry in `conflict_choices:`.
+- A saved file choice omits other applications' copies of that file only while the kept application still supplies it (its chosen option in the plan writes it, or the option DevEx recorded as installed does). If leaving out a copy leaves a `provider: config` application with no configuration to apply, DevEx skips that application.
+
+The same configuration applies the same choices on later runs of `devex install` and `devex setup` without asking again. `devex update` and `devex upgrade` skip an application that a saved choice leaves out, unless it is already installed. `devex devcontainer generate` also applies `conflict_choices:` and stops on unresolved application conflicts.
+
+### Backups and undo
+
+DevEx never writes `conflict_choices:` or `channels:` if validation fails or if the backup cannot be made:
+
+- For your user `config.yaml` (`$DEVEX_CONFIG_DIR/config.yaml`), DevEx records an undoable backup. Run [`devex undo`](/cli-reference/recovery#devex-undo) to restore the previous file.
+- For an existing file passed with `--config`, DevEx writes a private copy beside it named `<file>.bak-...` and prints its path before replacing the file.
+
+### Without prompts
+
+DevEx does not prompt for conflicts when there is no terminal, in non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE`, `non-interactive: true`, `CI`, or `TERM=dumb`), with `--dry-run`, `--format json`, or `--expect-plan`, or when `--config` names a file that is not YAML (`.yaml` or `.yml`). (`--template` runs do not use conflict prompts or `conflict_choices:`.)
+
+Without prompts:
+
+- An unresolved application conflict stops the command and prints the exact `conflict_choices:` or `channels:` YAML options you can add to your active config file. This also applies when you name two conflicting applications on the command line (previously DevEx installed both).
+- An unresolved file conflict keeps the last copy in the plan and prints a warning naming the applications, the file, and `conflict_choices`.
+
+In an interactive text dry run (`devex install --dry-run`), the error names the first unresolved application conflict with its options, and the output above it lists any others. An unresolved file conflict adds `In a terminal, install asks which copy to use for <file>.`. In `--dry-run --format json`, an unresolved application conflict returns a JSON `invalid_config` error containing the YAML options, an unresolved file conflict adds the warning, and a saved `conflict_choices:` entry that does not apply to the requested applications leaves the JSON output and digest unchanged.
+
+Conflict choices also work in [`devex setup`](/cli-reference/setup#interactive-setup-flow) (on the Confirmation screen), [`devex add`](/cli-reference/add-remove#handling-conflicts), and [`devex config validate`](/cli-reference/config#devex-config-validate).
 
 ## Installation Process
 
@@ -279,6 +357,7 @@ When an application's `platforms` list contains an unknown word and no option ma
     **Package Managers:**
     - **Primary**: Homebrew
     - **App Store**: mas (Mac App Store CLI)
+    - **Alternative**: MacPorts, for applications that name it
     - **Languages**: mise for programming languages
     
     **System Integration:**
@@ -299,6 +378,7 @@ When an application's `platforms` list contains an unknown word and no option ma
   <Tab value="Windows">
     **Package Managers:**
     - **Primary**: winget (Windows Package Manager)
+    - **Alternatives**: Chocolatey and Scoop, for applications that name them
     - **Direct scripts**: curlpipe (PowerShell install scripts)
     - **Languages**: mise for programming languages
     
@@ -312,6 +392,7 @@ When an application's `platforms` list contains an unknown word and no option ma
     - Apps that fit the current terminal install now.
     - Apps that fit the other terminal, or container apps waiting for Docker Desktop until `docker info` succeeds, are listed with a follow-up command (and `<app> needs another terminal: <reason>` when a shell hook requires the other terminal). DevEx exits `3` when all attempted installs succeed and none fail or are refused (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals) and [Docker Desktop](/platforms/windows#docker-desktop)).
     - Apps whose package and `shell` hooks cannot run in any single terminal, or that need `bash` when it is not on `PATH`, are refused before installing anything: `<app> would fail: <reason>` in `--dry-run`, or `failed <app>: <reason>` and exit code `1` in a real run. Dependents fail with `dependency <app> cannot be installed`; other apps still install. Already-installed apps are skipped.
+    - Visual Studio installs report distinct outcomes: `restart needed <name>: restart Windows to finish` (counts as installed, exit `0`, summary ends with `, 1 needs a restart` or `, N need a restart`), `administrator rights needed <name>: ...`, and `cancelled <name>: ...` (both fail). Visual Studio installs get at least two hours.
     - `devex install --template` does not split its steps across terminals, but checks shell hooks before running the package plugin.
 
     ```bash
@@ -486,8 +567,11 @@ devex install && devex status
 # Install a lifecycle template, then install additional applications
 devex install --template backend && devex install Docker PostgreSQL
 
-# Edit configuration, then install
-devex config edit applications && devex install
+# Edit configuration, then update installed applications' configuration
+devex config edit applications && devex config apply
+
+# Or install newly added applications
+devex install
 ```
 
 ## Troubleshooting
@@ -526,8 +610,10 @@ devex config edit applications && devex install
   </Tab>
   
   <Tab value="Dependency Conflicts">
+    Resolve application and file conflicts interactively in a terminal or save entries under `conflict_choices:` or `channels:` (see [Application and file conflicts](#application-and-file-conflicts)).
+
     ```bash
-    # Check configuration for dependency cycles and application conflicts
+    # Check configuration for dependency cycles, invalid conflict_choices, and conflicts
     devex config validate
     
     # Analyze the last failed install or pass a specific error message

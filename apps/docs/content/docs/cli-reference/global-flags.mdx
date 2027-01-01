@@ -57,7 +57,8 @@ errors instead of executing a partial plan.
 
 Root command initialization also skips plugin bootstrap when dry-run is enabled
 by a flag, `DEVEX_DRY_RUN`, or the CLI configuration. These previews do not
-download plugins or execute local plugin binaries. Uninstall cannot report exact
+download plugins or execute local plugin binaries; `status` and `inventory` do
+ask the installed ones. Uninstall cannot report exact
 plugin-specific commands, package status, or privilege requirements without the
 installer; rollback does not verify package availability or backup contents.
 Orphan packages can only be determined after successful removal.
@@ -71,10 +72,27 @@ read-only (or uses an in-memory datastore when none exists). Some commands (such
 A command line DevEx rejects (an unknown command, an unknown subcommand of a
 group such as `devex config`, an unknown flag, wrong arguments, conflicting
 `self-update` flags, or `template custom update` without `--version`) reports
-the error and exits with status 1 without creating logs or a datastore. The
-remaining preview audit includes `undo`, interactive and automated
-`setup`, direct plugin dispatch, and an SDK preview capability contract. Do not
-assume that the global flag prevents every side effect in those paths yet.
+the error and exits with status 1 without creating logs or a datastore.
+
+Every command honors the three ways to ask for a dry run: `--dry-run`,
+`DEVEX_DRY_RUN` and `dry-run` in the CLI configuration. A command that writes,
+deletes or runs something says what it would do, for example `Would write
+<file>`, `Would delete <file>` or `Would run: <command>`, and fails where the
+command itself is sure to fail. These details are worth knowing:
+
+- A dry run may refresh DevEx's copies of the catalog and the plugin registry,
+  and keep plugins it asked for a preview, in the cache folder. It changes
+  nothing else there, and no installed plugin.
+- `status` and `inventory` ask the plugins that are installed, as they do
+  without a dry run. `status --fix` names the services it would start.
+- A dry run of a command that needs Git or a download, such as
+  `dotfiles sync`, may fetch into a temporary folder that it deletes again.
+  `config team sync` and `template custom install` fetch nothing: they name the
+  address.
+- `runs resume` can't tell beforehand what it would do, so it refuses a dry run.
+  So do the install and uninstall tools of `mcp serve`.
+- `plugin run` passes the dry run to the plugin. It can't replace a plugin that
+  is too old for this DevEx, so it stops and names the update command.
 
 Use `--non-interactive` for automation; see the [non-interactive reference](/docs/cli-reference/non-interactive).
 Background release notifications can also be disabled with `DEVEX_NO_UPDATE_CHECK=1`

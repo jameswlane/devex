@@ -36,6 +36,11 @@ func (m *SetupModel) resolvePlanItem(app types.CrossPlatformApp, group planGroup
 	}
 	if resolved.Name == "" {
 		prefs := channels.PreferencesFromViper()
+		if m.selections.preferences != nil {
+			runChannel := prefs.Channel
+			prefs = *m.selections.preferences
+			prefs.Channel = runChannel
+		}
 		if !m.isChosen(app) {
 			prefs = prefs.WithoutExplicitChannel()
 		}
@@ -126,12 +131,16 @@ func joinPlanChannelErrors(plan []planItem) error {
 }
 
 func (m *SetupModel) validatePlanChannels() error {
-	return joinPlanChannelErrors(m.installPlan())
+	return errors.Join(joinPlanChannelErrors(m.installPlan()), m.selections.conflicts.err)
 }
 
 // cycleAppChannel switches the highlighted application to its next available
 // install channel, returning true when the selection changed.
 func (m *SetupModel) cycleAppChannel(app types.CrossPlatformApp) bool {
+	return m.cycleFrom(app, m.appWithSelectedChannel(app).SelectedChannel())
+}
+
+func (m *SetupModel) cycleFrom(app types.CrossPlatformApp, current string) bool {
 	all := app.Channels()
 	available := make([]types.ChannelInfo, 0, len(all))
 	for _, ch := range all {
@@ -142,7 +151,6 @@ func (m *SetupModel) cycleAppChannel(app types.CrossPlatformApp) bool {
 	if len(available) <= 1 {
 		return false
 	}
-	current := m.appWithSelectedChannel(app).SelectedChannel()
 	nextIdx := 0
 	for i, ch := range available {
 		if strings.EqualFold(ch.Name, current) {
@@ -153,6 +161,7 @@ func (m *SetupModel) cycleAppChannel(app types.CrossPlatformApp) bool {
 	if m.selections.selectedChannels == nil {
 		m.selections.selectedChannels = make(map[string]string)
 	}
+	delete(m.selections.dependencyChannels, app.Name)
 	m.selections.selectedChannels[app.Name] = available[nextIdx].Name
 	return true
 }

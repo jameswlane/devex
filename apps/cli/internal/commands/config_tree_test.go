@@ -322,7 +322,7 @@ var _ = Describe("Configuration tree operations", func() {
 		Expect(os.MkdirAll(shared, 0750)).To(Succeed())
 		Expect(os.WriteFile(database, []byte("data"), 0600)).To(Succeed())
 
-		err := syncTeamConfig(settings, filepath.Join(settings.HomeDir, "no-repository"), "main", true)
+		err := syncTeamConfig(context.Background(), settings, filepath.Join(settings.HomeDir, "no-repository"), "main", true)
 		Expect(err).To(MatchError(ContainSubstring("refusing to delete")))
 		Expect(database).To(BeAnExistingFile())
 	})

@@ -216,6 +216,10 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a
     devex install --dry-run
     devex list available
     devex install Node.js Python --channel mise
+
+    # Preview and apply Windows Terminal settings (no administrator rights needed)
+    devex plugin run system-setup terminal
+    devex plugin run system-setup terminal --apply
     ```
   </Tab>
 
@@ -224,6 +228,7 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a
 
     - Installing system packages via apt, dnf, pacman, or zypper
     - Applying system-wide settings (for example `system-setup configure --apply`)
+    - Adding opt-in Microsoft Defender folder exclusions on Windows (`system-setup defender --apply`; Defender stops scanning excluded folders and no longer finds malware there)
     - Running hooks declared with `scope: system`
 
     ```bash
@@ -234,6 +239,15 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a
     # Preview and apply system settings via the system-setup plugin
     devex plugin run system-setup configure
     devex plugin run system-setup configure --apply
+
+    # Preview and apply Windows optional features (--apply needs a terminal opened with Run as administrator)
+    devex plugin run system-setup features
+    devex plugin run system-setup features --apply
+
+    # Preview and apply opt-in Microsoft Defender folder exclusions (--apply needs a terminal opened with Run as administrator;
+    # Defender stops scanning excluded folders and no longer finds malware there)
+    devex plugin run system-setup defender
+    devex plugin run system-setup defender --apply
     ```
   </Tab>
 </Tabs>
@@ -473,7 +487,13 @@ marked as `url` and checked too.
 Some downloads are built into a plugin and happen only in some cases: the mise
 installer when mise is missing on Linux and macOS (`https://mise.run`), Docker's own
 repository on Fedora and RHEL when Docker Engine is missing
-(`https://download.docker.com/`), GNOME extensions without a local `archive`
+(`https://download.docker.com/`), Scoop buckets added on `install` or
+`ensure-installed`, the already-present bucket a Scoop package comes from, and
+every present `http(s)` Scoop bucket on `update` and `upgrade` (explicit
+`plugins.package-manager-scoop.buckets[].url` values are checked through
+`x-devex-source: url`; a manifest's dependencies and download addresses,
+non-`http(s)` bucket remotes, and Scoop's own repository refreshed by
+`scoop update` are not covered), GNOME extensions without a local `archive`
 (`https://extensions.gnome.org/`) and Oh My Zsh
 (`https://github.com/ohmyzsh/ohmyzsh.git`). On Windows, the `mise` catalog entry
 downloads `https://mise.run/powershell` through `curlpipe` and verifies it
@@ -585,7 +605,8 @@ allowed when the policy only requires plan approval. With its default
 selections, `devex setup --dry-run` checks only applications that are not
 already installed; with an `applications` list it checks every listed
 application, like `devex install --dry-run`. For already-installed DevEx
-applications, a denying policy fails the update when there are `config_files`,
+applications, a denying policy fails `devex config apply` and the update pass of
+`devex install` and `devex setup` when there are `config_files`,
 `shell_init`, `alias`, `path`, or `systemd_user` changes to apply, but still skips an application with
 no changes (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On Windows, the
 `devex setup --dry-run` prerequisite preflight also checks each missing

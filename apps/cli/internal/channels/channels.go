@@ -188,10 +188,14 @@ func (p Preferences) WithoutExplicitChannel() Preferences {
 // Startup validation rejects a malformed stack, so a parse error here leaves
 // the stack empty.
 func PreferencesFromViper() Preferences {
+	return preferences(viper.GetViper())
+}
+
+func preferences(v *viper.Viper) Preferences {
 	prefs := Preferences{
-		Channel: strings.TrimSpace(viper.GetString("channel")),
+		Channel: strings.TrimSpace(v.GetString("channel")),
 	}
-	if raw := viper.GetStringMapString("channels"); len(raw) > 0 {
+	if raw := v.GetStringMapString("channels"); len(raw) > 0 {
 		prefs.AppChannels = make(map[string]string, len(raw))
 		for k, v := range raw {
 			key := normalizeAppKey(k)
@@ -201,7 +205,7 @@ func PreferencesFromViper() Preferences {
 			}
 		}
 	}
-	if stack, err := StackFromViper(); err == nil {
+	if stack, err := ParseStack(v.Get("stack")); err == nil {
 		prefs.Stack = stack
 	}
 	return prefs
@@ -840,20 +844,22 @@ func lookupAppChannel(app types.CrossPlatformApp, appChannels map[string]string)
 			normalized[key] = val
 		}
 	}
-	if ch, ok := normalized[normalizeAppKey(app.Name)]; ok {
-		return ch, true
-	}
-	slug := strings.ReplaceAll(normalizeAppKey(app.Name), " ", "-")
-	if ch, ok := normalized[slug]; ok {
-		return ch, true
-	}
-	cmd := strings.TrimSpace(app.SelectedOption().InstallCommand())
-	if cmd != "" && !strings.ContainsAny(cmd, " \t") {
-		if ch, ok := normalized[normalizeAppKey(cmd)]; ok {
+	for _, key := range appChannelKeys(app) {
+		if ch, ok := normalized[key]; ok {
 			return ch, true
 		}
 	}
 	return "", false
+}
+
+func appChannelKeys(app types.CrossPlatformApp) []string {
+	name := normalizeAppKey(app.Name)
+	keys := []string{name, strings.ReplaceAll(name, " ", "-")}
+	cmd := strings.TrimSpace(app.SelectedOption().InstallCommand())
+	if cmd != "" && !strings.ContainsAny(cmd, " \t") {
+		keys = append(keys, normalizeAppKey(cmd))
+	}
+	return keys
 }
 
 func normalizeAppKey(name string) string {

@@ -9,9 +9,9 @@ Run `devex paths` to print the resolved directories for the invoking user, inclu
 
 | Kind | Default on Linux and macOS | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/`, `environments/`, team configuration, user `templates/` |
+| Config | `$XDG_CONFIG_HOME/devex` (`~/.config/devex`) | `config.yaml`, user override `config/` (with `environments/`, and `machines/` for [one machine](/configuration#settings-for-one-machine)), team configuration, user `templates/` |
 | Data | `$XDG_DATA_HOME/devex` (`~/.local/share/devex`) | `plugins/`, bundled default `config/` (including custom templates in `config/templates/custom/`), `assets/`, `help/`, `migrations/`, `backups/` |
-| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`), `config_files` records (`config-files/`), recorded shell startup lines (`shell-lines/`) and systemd user units (`systemd-units/`), version and undo history (`.version`, `.version-history.json`, `.undo-history.json`) |
+| State | `$XDG_STATE_HOME/devex` (`~/.local/state/devex`) | `datastore.db`, run state, `logs/`, artifact pins (`artifacts/`), `config_files` records (`config-files/`), `config apply` undo snapshots (`config-apply/`), recorded shell startup lines (`shell-lines/`), PowerShell profile paths (`shell-profiles/`), PowerShell module records (`tool-shell/powershell-modules.json`), systemd user units (`systemd-units/`), version and undo history (`.version`, `.version-history.json`, `.undo-history.json`) |
 | Cache | `$XDG_CACHE_HOME/devex` (`~/.cache/devex`) | Registry cache, downloads, verified SHA-256 artifacts (`artifacts/`), setup cache, update checks |
 | Binary | `~/.local/bin/devex` | CLI executable |
 
@@ -29,7 +29,7 @@ export DEVEX_CACHE_DIR="/tmp/devex-cache"
 devex paths
 ```
 
-On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default to `%LOCALAPPDATA%\DevEx`; the installer places the executable in `%LOCALAPPDATA%\Programs\DevEx\bin`. The same `DEVEX_*_DIR` overrides apply on Windows. Windows does not use `XDG_*` variables. When a user-scope PowerShell `curlpipe` install script adds entries to the user `PATH`, the plugin records them in `user-path\<item>.txt` under the state directory.
+On Windows, config defaults to `%APPDATA%\DevEx`. Data, state, and cache default to `%LOCALAPPDATA%\DevEx`; the installer places the executable in `%LOCALAPPDATA%\Programs\DevEx\bin`. The same `DEVEX_*_DIR` overrides apply on Windows. Windows does not use `XDG_*` variables. When a user-scope PowerShell `curlpipe` install script adds entries to the user `PATH`, the plugin records them in `user-path\<item>.txt` under the state directory. PowerShell profile files (`Microsoft.PowerShell_profile.ps1`, one per installed edition) stay where each PowerShell edition reports `$PROFILE.CurrentUserCurrentHost` (often under `Documents` or OneDrive), with a one-time `.devex-bak-*` backup beside each existing profile before DevEx writes to it. DevEx records touched PowerShell profile paths under `shell-profiles\` and DevEx-managed PowerShell modules in `tool-shell\powershell-modules.json` under the state directory.
 
 ## Running under sudo
 
@@ -46,7 +46,7 @@ Under `sudo` on Linux or macOS, DevEx acts on the invoking user (`SUDO_USER`), n
 - **Docker group:** When `devex status` checks Docker, it looks for the invoking user in the `docker` group, and `--fix` adds that user.
 - **Plain root:** Running as root without `SUDO_USER` acts on root's own home directory and shell.
 
-The next `sudo devex` command repairs root-owned DevEx directories left by an older version. It fixes the parent directories (`~/.local`, `~/.local/share`, `~/.local/state`, `~/.config`, and `~/.cache`) too, without touching anything else inside them. This only applies inside your home directory: directories moved outside it with a `DEVEX_*_DIR` or `XDG_*_HOME` override keep their existing owner, so files created there under `sudo` belong to root. The records in `config-files/`, `shell-lines/` and `systemd-units/` are the exception and belong to the invoking user.
+The next `sudo devex` command repairs root-owned DevEx directories left by an older version. It fixes the parent directories (`~/.local`, `~/.local/share`, `~/.local/state`, `~/.config`, and `~/.cache`) too, without touching anything else inside them. This only applies inside your home directory: directories moved outside it with a `DEVEX_*_DIR` or `XDG_*_HOME` override keep their existing owner, so files created there under `sudo` belong to root. The records in `config-files/`, `config-apply/`, `shell-lines/` and `systemd-units/` are the exception and belong to the invoking user.
 
 DevEx does not change ownership through a symlink. If a DevEx directory is a symlink, fix it manually (`-H` follows symlinks named on the command line):
 

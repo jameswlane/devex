@@ -53,7 +53,7 @@ devex add [application-name] [flags]
 
 ### Interactive Mode
 
-When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Esc` leaves the search or clears it, and quits when there is none.
+When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Enter` applies the search, and picks the highlighted application when you press it again. `Esc` leaves the search or clears it, and quits when there is none.
 
 ### Non-Interactive Mode
 
@@ -106,6 +106,14 @@ When run without an application name, `devex add` launches an interactive applic
   <Card title="Databases" description="Development databases like PostgreSQL, MySQL, Redis, and SQLite Libraries" />
   <Card title="Optional Apps" description="Productivity apps, browsers, and specialized software" />
 </Cards>
+
+### Handling conflicts
+
+When an added application (from the catalog or `--custom`) conflicts with an application already in your configuration, or writes a different copy of the same file, `devex add` asks you to choose how to resolve it in a terminal with a YAML config file. Each question shows numbered options and their effects: enter `q` to cancel, or press `Enter` on a file conflict to keep the last copy. Pre-existing conflicts that do not involve the added application do not block `devex add`.
+
+After you answer, `devex add` previews the `conflict_choices:` or `channels:` entry to save and asks you to confirm. Cancelling changes nothing. Confirming validates the result, backs up your configuration, and saves the new definition and your choice together. When saved to your user `config.yaml`, `devex undo` reverses both the added definition and the choice in one step (for a separate `--config` YAML file, DevEx writes a `<file>.bak-...` copy beside it).
+
+Without prompts (including with `--yes`, `--dry-run`, `--format json`, no terminal, non-interactive mode, or a non-YAML `--config` file), an application conflict stops and prints the YAML to add (`--yes` cannot decide an application conflict), while a file conflict prints a warning and continues. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
 
 ### Examples
 
@@ -252,7 +260,7 @@ DevEx analyzes dependencies before removal to prevent breaking your environment.
 
 ### Interactive Mode
 
-When run without an application name, `devex remove` opens an interactive list of configured applications. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
+When run without an application name, `devex remove` opens an interactive list of configured applications. Searching it works as in `devex add`. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
 
 ### Non-Interactive Mode
 
@@ -332,9 +340,11 @@ Applications installed outside DevEx can be uninstalled only when their names ex
 
 The command processes all requested applications and returns a nonzero exit code if any application cannot be resolved or uninstalled, or if a `--stop-services` or `--cleanup-system` step fails. In automation, use `--force` to suppress confirmation prompts and check the exit status.
 
+For Visual Studio packages on Windows, `devex uninstall` removes the entire Visual Studio product through Visual Studio Installer. If Windows needs a restart to finish removal, DevEx prints `restart needed <name>: restart Windows to finish` and succeeds; missing elevation prints `administrator rights needed <name>: ...` and a cancelled installer prints `cancelled <name>: ...`, both as failures.
+
 Category names match case-insensitively against resolved application definitions, so use the full category name, such as "Development Tools". Category selection skips applications known to belong to another category. If a tracked application's definition cannot be resolved and its category is unknown, the command warns and leaves it installed without failing the category operation. Restore its saved definition or pass its original configuration to resolve it, or select it explicitly with `--app` to diagnose the error. Resolution failures for applications known to belong to the requested category still return a nonzero exit code.
 
-`devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
+`devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. The same goes for a runtime that applications share through `mise`, such as uv or Node.js. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
 
 Before removing applications installed through system package managers, DevEx asks the system package manager for installed packages that depend on each package being removed, leaving out packages removed in the same command. Critical system packages and critical dependents block removal unless `--force` is set; other dependents are listed together as one warning (or as info with `--cascade`). If a query fails, DevEx prints `Dependents of <packages> were not checked: <reason>` and continues. `--dry-run` does not query package managers, so it reports that dependents were not checked. Applications a plugin removes with its own command, such as Docker on Fedora and Arch, are not checked either, and DevEx says so. Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` requests `autoremove` from the system provider after at least one successful removal. DevEx reports when the provider cannot perform cleanup.
 
@@ -351,7 +361,7 @@ With `--cleanup-system`, DevEx removes leftover service, desktop, icon, and man-
 When uninstalling an application, DevEx undoes the changes the install made to your files:
 
 - **Configuration files (`config_files`):** If DevEx's copy is unchanged since install or was deleted, DevEx renames the `.devex-bak` backup back into place so its mode and content stay intact, or removes the copy if it replaced nothing. If you changed the copy, DevEx keeps it and prints where the original `.devex-bak` file still is. If the backup is gone, DevEx reports that the original can't be put back and removes its unchanged copy.
-- **Shell startup lines (`shell_init`, `alias` and `path`):** DevEx records the `shell_init` and `alias` lines and `path` entries each install adds to the DevEx block under `shell-lines/` in the state directory. Updating an already-installed application's configuration or installing it again removes old recorded lines that its new definition no longer declares (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On uninstall, DevEx removes the remaining recorded entries from the DevEx block in your bash, zsh, and fish startup files, keeping lines another installed application declares, lines outside the block, lines you edited, and lines that were already in the block before the install. If another installed application's definition cannot be found, DevEx keeps the lines and says why. `devex uninstall --backup` saves these recorded lines too, and `devex rollback --restore-config` puts them back. See [Shell startup lines](/docs/configuration/applications#shell-startup-lines).
+- **Shell startup lines (`shell_init`, `alias` and `path`):** DevEx records the `shell_init` and `alias` lines and `path` entries each install adds to the DevEx block under `shell-lines/` in the state directory (and on Windows, PowerShell profile paths under `shell-profiles/`). Updating an already-installed application's configuration or installing it again removes old recorded lines that its new definition no longer declares (see [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)). On uninstall, DevEx removes the remaining recorded entries from the DevEx block in your bash, zsh, fish, and (on Windows) PowerShell startup files, keeping lines another installed application declares, lines outside the block, lines you edited, and lines that were already in the block before the install. If another installed application's definition cannot be found, DevEx keeps the lines and says why. `devex uninstall --backup` saves these recorded lines too, and `devex rollback --restore-config` puts them back. See [Shell startup lines](/docs/configuration/applications#shell-startup-lines).
 - **systemd user units (`systemd_user`):** DevEx stops and disables the [units](/docs/configuration/applications#systemd-user-units) that the install enabled and started, and removes the unit files it installed. It stops them before it removes the application, and starts them again if the removal fails. Units that another installed application uses, and unit files you edited, stay. `--keep-config` keeps the unit files.
 - **Keeping configuration:** `--keep-config` keeps both the managed configuration copies and the shell startup lines.
 - **Cleanup paths (`cleanup_files`):** Any path in `cleanup_files` that holds one of your own files (a restored original, a backup, or a changed copy) is kept, with a message naming the file.
@@ -452,7 +462,7 @@ Both add and remove commands modify your configuration files:
 
 ### Undo Support
 
-Both commands create a backup before changing configuration (unless `--no-backup` is passed to `devex remove`) and record the files they changed for [`devex undo`](/docs/cli-reference/recovery#configuration-changes-add-remove-and-init). Undo restores or removes only those files and stops if any of them was edited since; inline application uninstalls performed by `devex remove` are not reversed. See [Configuration Backups](/docs/cli-reference/config#configuration-backups) for what backups hold and how restore works.
+Both commands create a backup before changing configuration (unless `--no-backup` is passed to `devex remove`) and record the files they changed for [`devex undo`](/cli-reference/recovery#configuration-changes-add-remove-init-and-saved-choices). When `devex add` also saves conflict or channel choices to your user `config.yaml`, both the added definition and the saved choices are backed up and undone together. Undo restores or removes only those files and stops if any of them was edited since; inline application uninstalls performed by `devex remove` are not reversed. See [Configuration Backups](/docs/cli-reference/config#configuration-backups) for what backups hold and how restore works.
 
 ```bash
 # View recent changes

@@ -1,0 +1,58 @@
+# Plugin Metadata for the MacPorts Package Manager
+name: package-manager-macports
+type: package-manager
+description: MacPorts package manager support for macOS
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+# Repository Information
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-macports
+# Platform Support
+platforms:
+  darwin:
+    distros: [] # macOS doesn't have distros
+    architectures:
+      - amd64
+      - arm64
+    min_version: "13" # macOS Ventura, the oldest that Go 1.27 supports
+# SDK Compatibility
+sdk_version: "1.0.0"
+api_version: 2
+# Protocol v2 Manifest
+provides:
+  - macports
+# MacPorts' executable is port, not macports.
+detect: [port]
+roles:
+  - system-packages
+requires: []
+schemas:
+  - item
+  - settings
+# Dependencies & Conflicts
+dependencies: []
+# Homebrew is not listed: both can be installed, and the plugin only warns.
+conflicts: []
+# Capabilities
+supports:
+  install: true
+  uninstall: true
+  update: true # port selfupdate
+  upgrade: true
+  search: true
+  list: true
+# Priority (lower number = higher priority)
+priority: 20 # After Homebrew (5)
+# Tags for discovery
+tags:
+  - package-manager
+  - macports
+  - port
+  - macos
+  - darwin
+# Offline catalog parsing and planning. Without setup_platforms, setup never
+# picks MacPorts for a Mac.
+catalog:
+  aliases: ["port"]
+  maintenance: ["update", "upgrade"]

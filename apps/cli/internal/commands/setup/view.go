@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 )
 
 // View shows the rendered screen in the terminal's alternate buffer.
@@ -181,15 +182,13 @@ func (m *SetupModel) render() string {
 		s = m.renderAIAgentPreset()
 
 	case StepShell:
-		// Only show shell selection on compatible systems (Linux/macOS)
-		if m.system.detectedPlatform.OS == "windows" {
-			newModel, _ := m.nextStep()
-			return newModel.render()
-		}
-
 		s = titleStyle.Render("🐚 Select Your Shell")
 		s += "\n\n"
-		s += subtitleStyle.Render("Choose your preferred shell (zsh is recommended):")
+		prompt := "Choose your preferred shell (zsh is recommended):"
+		if m.system.detectedPlatform.OS == "windows" {
+			prompt = "Choose the shell to configure:"
+		}
+		s += subtitleStyle.Render(prompt)
 		s += "\n\n"
 
 		currentShell := DetectCurrentShell()
@@ -212,6 +211,8 @@ func (m *SetupModel) render() string {
 				description = " (classic - widely compatible)"
 			case "fish":
 				description = " (user-friendly - smart completions)"
+			case shellrc.PowerShell:
+				description = " (PowerShell 7 and Windows PowerShell 5.1)"
 			}
 
 			if shell == currentShell {
@@ -537,6 +538,11 @@ func (m *SetupModel) renderCompletion() string {
 		s += m.installation.terminalReport + "\n"
 	}
 	switch {
+	case selectedShell == shellrc.PowerShell:
+		if !m.installation.hasErrors {
+			s += powerShellHint + "\n\n"
+		}
+		s += m.renderSetupHints()
 	case !m.installation.hasErrors:
 		if m.shellSwitched {
 			s += fmt.Sprintf("Your shell has been switched to %s. Please restart your terminal\n", selectedShell)
@@ -550,6 +556,8 @@ func (m *SetupModel) renderCompletion() string {
 		s += fmt.Sprintf("some installations. To activate %s: exec %s\n\n", selectedShell, selectedShell)
 		s += m.renderSetupHints()
 	}
+
+	s += m.renderGnomeExtensionsLeft()
 
 	if logFile := log.GetLogFile(); logFile != "" {
 		s += fmt.Sprintf("📋 Installation logs: %s\n", logFile)
