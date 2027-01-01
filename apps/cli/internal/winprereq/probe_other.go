@@ -8,3 +8,6 @@ import "os/exec"
 func SystemProbe() Probe {
 	return Probe{LookPath: exec.LookPath}
 }
+
+// gitDirs finds nothing outside Windows, which has no registry to ask.
+func gitDirs() []string { return nil }

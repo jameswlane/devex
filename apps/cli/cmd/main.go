@@ -41,6 +41,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
+	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 	"github.com/spf13/viper"
 )
 
@@ -825,8 +826,11 @@ func prepareTools(ctx context.Context, check toolCheck) bool {
 // gitProvider installs Git on this platform. It is nil where the user's
 // package manager does.
 var gitProvider = func() utils.GitProvider {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return utils.NewMacGit()
+	case "windows":
+		return winprereq.NewGit()
 	}
 	return nil
 }
@@ -885,7 +889,11 @@ var hasTerminal = func() bool {
 // gitApplication is the catalog name and install method that organization
 // policy rules see for the Git that DevEx installs at startup.
 func gitApplication() types.CrossPlatformApp {
-	return types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: "xcode-select"}}}
+	provider := "xcode-select"
+	if runtime.GOOS == "windows" {
+		provider = "winget"
+	}
+	return types.CrossPlatformApp{Name: "git", Install: []types.InstallOption{{Provider: provider}}}
 }
 
 // checkGitPolicy applies the organization policy to installing Git, which

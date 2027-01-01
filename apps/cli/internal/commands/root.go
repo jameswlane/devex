@@ -295,7 +295,7 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 	cmd.PersistentFlags().Bool("skip-plugin-download", false, "Skip automatic plugin downloads")
 	cmd.PersistentFlags().Bool("non-interactive", false, "Run without interactive prompts")
 	// Read at startup, before Cobra runs (see toolCheck in cmd).
-	cmd.PersistentFlags().Bool("install-git", false, "On macOS, install a missing Git without asking")
+	cmd.PersistentFlags().Bool("install-git", false, "On macOS and Windows, install a missing Git without asking")
 	cmd.PersistentFlags().Bool("offline", false, "Use installed plugins and cached pinned installation artifacts only")
 	cmd.PersistentFlags().Bool("no-cache", false, "Bypass installation artifact and validation caches")
 	_ = viper.BindPFlag("no-cache", cmd.PersistentFlags().Lookup("no-cache"))
