@@ -70,8 +70,9 @@ The install command automates the installation of your development environment w
   • Post-installation configuration and shell setup
   • Theme application and desktop environment setup
 
-On Windows, apps that require another terminal are listed with a follow-up
-command. Exit code 3 means all attempted installs succeeded and some remain.
+Exit code 3 means all attempted installs succeeded and some remain.
+Follow the printed commands for apps waiting for Docker on macOS or Windows
+or requiring another Windows terminal.
 
 Configuration hierarchy (highest to lowest priority):
   • Command-line flags
@@ -148,6 +149,9 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					}
 					snapshot.Plan.Warnings = plannedWarnings(snapshot.Plan.Warnings, planned)
 					for _, app := range snapshot.Roots {
+						if app.SelectedOption().SystemRequirements.DockerDesktop && !snapshot.Policy.RollbackOnFailure {
+							continue
+						}
 						if previewExistingDocker(ctx, cmd.ErrOrStderr(), repo, app) {
 							continue
 						}
@@ -849,6 +853,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if i < 0 {
 			continue
 		}
+		if slices.Contains(terminal.Waiting, app.Name) {
+			continue
+		}
 		docker := existingDocker(ctx, repo, app)
 		if !snapshot.Policy.RollbackOnFailure && (planned[i].AlreadyInstalled || docker != dockerInstalls) {
 			installed[app.Name] = true
@@ -1058,7 +1065,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		if previewExistingDocker(ctx, out, repo, app) {
 			continue
 		}
-		_ = system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) })
+		if reqErr := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) }); reqErr != nil && opt.SystemRequirements.DockerDesktop {
+			fmt.Fprintf(out, "Cannot install %s via %s until the prerequisites above are met.\n", app.Name, opt.Provider)
+			continue
+		}
 		pre, post, err := hooks.Steps(ctx, app, settings.Plugins)
 		if err != nil {
 			return fmt.Errorf("preview %s hooks: %w", app.Name, err)
@@ -1200,15 +1210,19 @@ func reportZshSwitchFailure(goos string, err error) {
 // CLI and MCP. ResolveExecution already fingerprints sources and markers.
 func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformSettings, request agentapi.PlanRequest, policy agentapi.ExecutionPolicy, trust agentapi.ExecutionTrust) (agentapi.ExecutionSnapshot, error) {
 	snapshot, err := agentapi.ResolveExecution(ctx, settings, request, policy, trust)
-	if err != nil || policy.RollbackOnFailure || !slices.ContainsFunc(snapshot.Roots, func(app types.CrossPlatformApp) bool { return tui.CanUpdateInstalled(request.Repo, app) }) {
+	if err != nil || policy.RollbackOnFailure || !slices.ContainsFunc(snapshot.Roots, func(app types.CrossPlatformApp) bool {
+		opt := app.SelectedOption()
+		return tui.CanUpdateInstalled(request.Repo, app) || opt.SystemRequirements.DockerDesktop || (types.CatalogOS() != "linux" && opt.Provider == "docker")
+	}) {
 		return snapshot, err
 	}
 	terminal := planTerminalInstalls(ctx, snapshot.Roots, request.Repo, nil, true)
 	installed := previewSkippedApps(ctx, request.Repo, terminal.Ready, nil, false, true)
 	installed = confirmedInstalledApps(ctx, request.Repo, terminal, installed)
+	desktopPlanWarnings(ctx, &snapshot, terminal, installed)
 	apps := tui.InstalledSubset(snapshot.Roots, installed)
 	apps = slices.DeleteFunc(apps, func(app types.CrossPlatformApp) bool { return !tui.CanUpdateInstalled(request.Repo, app) })
-	if len(apps) == 0 {
+	if len(apps) == 0 && len(terminal.Waiting) == 0 {
 		return snapshot, nil
 	}
 	if err := describeInstalledUpdates(ctx, request.Repo, &snapshot, apps, terminal.Ready, installed); err != nil {
@@ -1220,6 +1234,34 @@ func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformS
 	}
 	snapshot.Digest = execinputs.Digest(append([]byte(snapshot.Digest), data...))
 	return snapshot, nil
+}
+
+func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapshot, terminal tui.TerminalPlan, installed map[string]bool) {
+	showReport := len(terminal.Waiting) > 0
+	for _, app := range snapshot.Roots {
+		req := app.SelectedOption().SystemRequirements
+		showReport = showReport || req.DockerDesktop
+		if req.DockerDesktop && !installed[app.Name] {
+			_ = system.CheckApplicationRequirements(ctx, app.Name, req, func(message string) {
+				snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, message)
+			})
+		}
+	}
+	for i := range snapshot.Plan.Apps {
+		app := &snapshot.Plan.Apps[i]
+		if slices.Contains(terminal.Waiting, app.Name) {
+			app.AlreadyInstalled = false
+			app.UnknownEffects = false
+			app.Effects = []string{"Waiting for Docker: " + terminal.WaitReason}
+		}
+	}
+	if showReport {
+		var report strings.Builder
+		_ = terminal.Report(&report, nil)
+		if report.Len() > 0 {
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, strings.Split(strings.TrimSpace(report.String()), "\n")...)
+		}
+	}
 }
 
 func confirmedInstalledApps(ctx context.Context, repo types.Repository, terminal tui.TerminalPlan, present map[string]bool) map[string]bool {

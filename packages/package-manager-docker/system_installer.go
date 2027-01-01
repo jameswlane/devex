@@ -131,6 +131,9 @@ func (d *DockerInstaller) describeContainers(changes *sdk.Changes, items []Docke
 // when dockerd exists without docker, and with addUser adds the invoking user
 // to the docker group. Each change runs, or is only recorded, through changes.
 func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Changes, addUser bool) error {
+	if !d.hostRunsDaemon() {
+		return d.checkDesktopEngine(ctx, false)
+	}
 	describing := changes.Describing()
 	if !describing {
 		d.logger.Printf("Checking if Docker Engine is installed...\n")

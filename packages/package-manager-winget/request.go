@@ -9,9 +9,12 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+const desktopID = "Docker.DockerDesktop"
+
 // WingetItem is the per-item payload accepted by the winget plugin.
 type WingetItem struct {
 	sdk.PackagesItem
+	LeaveTerms   bool          `json:"leave_terms,omitempty"`
 	Scope        string        `json:"scope,omitempty"`
 	Query        string        `json:"query,omitempty"`
 	VisualStudio *VisualStudio `json:"visual_studio,omitempty" devex:"description=Required workloads and components for one Visual Studio product at system scope"`
@@ -121,6 +124,9 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			return req, fmt.Errorf("invalid winget package identifier %q: use the exact Id column from winget search, such as Git.Git or 9NBLGGH4NNS1", item.ID)
 		}
 		for _, id := range pkgs {
+			if item.LeaveTerms && !strings.EqualFold(id, desktopID) {
+				return req, fmt.Errorf("leave_terms: no installer override for %s", id)
+			}
 			if !seen[id] {
 				seen[id] = true
 				req.ids = append(req.ids, id)
@@ -147,11 +153,7 @@ func (r request) scopeArgs() []string {
 func (r request) changeArgs(command, id string) []string {
 	verb := nativeVerb[command]
 	argv := []string{verb, "--id", id, "--exact"}
-	if command == sdk.CommandUninstall {
-		argv = append(argv, "--silent", "--accept-source-agreements", "--disable-interactivity")
-	} else {
-		argv = append(argv, packageChange...)
-	}
+	argv = append(argv, changeFlags(command, id)...)
 	if verb == "install" {
 		argv = append(argv, "--no-upgrade")
 	}

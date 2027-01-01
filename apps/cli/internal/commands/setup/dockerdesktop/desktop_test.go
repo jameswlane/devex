@@ -1,0 +1,227 @@
+package dockerdesktop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"golang.org/x/text/encoding/unicode"
+)
+
+const exitCodeEnv = "DEVEX_DESKTOP_TEST_EXIT"
+
+// TestMain lets the test binary stand in for a program that fails with a
+// chosen exit code on every operating system.
+func TestMain(m *testing.M) {
+	if code, err := strconv.Atoi(os.Getenv(exitCodeEnv)); err == nil {
+		os.Exit(code)
+	}
+	os.Exit(m.Run())
+}
+
+func exitError(code int) error {
+	GinkgoHelper()
+	self, err := os.Executable()
+	Expect(err).NotTo(HaveOccurred())
+	cmd := exec.CommandContext(context.Background(), self)
+	cmd.Env = append(os.Environ(), exitCodeEnv+"="+strconv.Itoa(code))
+	return cmd.Run()
+}
+
+func TestDesktop(t *testing.T) {
+	RegisterFailHandler(Fail)
+	RunSpecs(t, "Docker Desktop")
+}
+
+var _ = Describe("Desktop prerequisites", func() {
+	const (
+		windows    = "windows"
+		darwin     = "darwin"
+		recent     = "22631"
+		wslVersion = "2.1.5.0"
+	)
+	var p probes
+	var facts windowsFacts
+	var wsl string
+	var wslErr error
+	var cimErr error
+	yes, no := true, false
+	BeforeEach(func() {
+		DeferCleanup(types.PinCatalogOSForTesting(windows))
+		p = host()
+		p.arch = "amd64"
+		facts = windowsFacts{Build: recent, Product: 1, Hypervisor: &yes, Firmware: &no, Platform: 1, Restart: &no}
+		wsl, wslErr, cimErr = wslVersion, nil, nil
+		p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+			switch name {
+			case "powershell.exe":
+				if cimErr != nil {
+					return nil, cimErr
+				}
+				return json.Marshal(facts)
+			case "wsl.exe":
+				Expect(args).To(Equal([]string{"--version"}))
+				out, err := unicode.UTF16(unicode.LittleEndian, unicode.UseBOM).NewEncoder().String("Version de WSL : " + wsl + "\r\nNoyau : 6.1.0")
+				Expect(err).NotTo(HaveOccurred())
+				return []byte(out), wslErr
+			default:
+				Fail("unexpected probe " + name)
+				return nil, nil
+			}
+		}
+	})
+	checkOne := func(name string) Check {
+		GinkgoHelper()
+		for _, result := range p.check(context.Background()) {
+			if result.Name == name {
+				return result
+			}
+		}
+		Fail("missing check " + name)
+		return Check{}
+	}
+	It("passes with a hypervisor that masks the firmware flag", func() {
+		results := p.check(context.Background())
+		Expect(results).To(HaveLen(6))
+		Expect(results).To(HaveEach(HaveField("Outcome", Passed)))
+	})
+	DescribeTable("requires a supported client build", func(build string, product int, outcome Outcome) {
+		facts.Build, facts.Product = build, product
+		Expect(checkOne("Windows").Outcome).To(Equal(outcome))
+	}, Entry("Windows 10 22H2", "19045", 1, Passed), Entry("old 10", "19044", 1, Failed), Entry("old 11", "22621", 1, Failed), Entry("11 23H2", recent, 1, Passed), Entry("Server", "26100", 3, Failed), Entry("missing build", "", 1, Warning))
+	DescribeTable("reports WSL from the first localized version", func(version string, outcome Outcome) {
+		wsl = version
+		Expect(checkOne("WSL 2").Outcome).To(Equal(outcome))
+	}, Entry("old", "2.1.4.9", Failed), Entry("minimum", wslVersion, Passed), Entry("new", "2.10.0", Passed), Entry("only a kernel version", "?", Warning))
+	It("avoids cascading feature errors when WSL is missing", func() {
+		wslErr = exec.ErrNotFound
+		facts.Platform = 2
+		results := p.check(context.Background())
+		Expect(results).To(ContainElement(Check{"WSL 2", Failed, installWSL}))
+		Expect(results).NotTo(ContainElement(HaveField("Name", "Virtual Machine Platform")))
+	})
+	It("warns rather than blocking when queries fail", func() {
+		wslErr, cimErr = context.DeadlineExceeded, context.DeadlineExceeded
+		results := p.check(context.Background())
+		Expect(results).NotTo(ContainElement(HaveField("Outcome", Failed)))
+		Expect(results).To(ContainElements(HaveField("Name", "WSL 2"), HaveField("Name", "pending restart")))
+		for _, r := range results {
+			if r.Name != "architecture" {
+				Expect(r.Outcome).To(Equal(Warning))
+			}
+		}
+	})
+	It("gives a separate remedy for each disabled feature", func() {
+		facts.Hypervisor = &no
+		facts.Platform = 2
+		wsl = "2.0.0"
+		for name, fix := range map[string]string{"WSL 2": "wsl --update", "virtualization": "BIOS/UEFI", "Virtual Machine Platform": "Windows Features"} {
+			result := checkOne(name)
+			Expect(result.Outcome).To(Equal(Failed))
+			Expect(result.Message).To(ContainSubstring(fix))
+		}
+		facts.Firmware = &yes
+		Expect(checkOne("virtualization").Outcome).To(Equal(Passed))
+	})
+	It("warns about a pending restart without blocking the install", func() {
+		facts.Restart = &yes
+		result := checkOne("pending restart")
+		Expect(result.Outcome).To(Equal(Warning))
+		Expect(result.Message).To(ContainSubstring("restart pending"))
+	})
+	DescribeTable("tells a missing WSL from one too old to report its version", func(code int, fix string) {
+		wslErr = exitError(code)
+		Expect(checkOne("WSL 2")).To(Equal(Check{"WSL 2", Failed, fix}))
+	}, Entry("missing", 1, installWSL), Entry("built into Windows", 3, updateWSL))
+	DescribeTable("checks architecture", func(arch string, outcome Outcome) {
+		p.arch = arch
+		Expect(checkOne("architecture").Outcome).To(Equal(outcome))
+	}, Entry("Intel", "amd64", Passed), Entry("Arm", "arm64", Passed), Entry("32 bit", "386", Failed), Entry("unknown", "", Warning))
+	DescribeTable("checks macOS without Windows probes", func(version string, outcome Outcome) {
+		p.os = darwin
+		p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+			Expect(name).To(Equal("sw_vers"))
+			Expect(args).To(Equal([]string{"-productVersion"}))
+			return []byte(version), nil
+		}
+		Expect(checkOne("macOS").Outcome).To(Equal(outcome))
+	}, Entry("old", "13.6", Failed), Entry("minimum", "14.0", Passed), Entry("unreadable", "", Warning))
+	It("runs no probes on Linux", func() {
+		Expect((probes{os: "linux"}).check(context.Background())).To(BeEmpty())
+	})
+})
+
+var _ = Describe("Docker readiness", func() {
+	var p probes
+	var cli, installed bool
+	var infoErr error
+	var process, settings string
+	BeforeEach(func() {
+		cli, installed = true, true
+		infoErr = errors.New("no engine")
+		process, settings = "", ""
+		p = probes{os: "windows", cli: func() bool { return cli }, desktop: func() bool { return installed },
+			settings: func() ([]byte, error) { return []byte(settings), nil },
+			run: func(_ context.Context, name string, args ...string) ([]byte, error) {
+				switch name {
+				case "docker":
+					Expect(args).To(Equal([]string{"info"}))
+					return nil, infoErr
+				case "powershell.exe":
+					return []byte(process), nil
+				case "pgrep":
+					return nil, nil
+				default:
+					Fail("unexpected command")
+					return nil, nil
+				}
+			}}
+	})
+	state := func() Status { return p.state(context.Background()) }
+	It("uses an answering engine even without Desktop", func() {
+		installed = false
+		Expect(state()).To(Equal(NoEngine))
+		infoErr = nil
+		Expect(state()).To(Equal(Ready))
+		cli = false
+		Expect(state()).To(Equal(NotInstalled))
+	})
+	It("distinguishes a terminal with stale PATH and a pending restart", func() {
+		cli = false
+		Expect(state()).To(Equal(NewTerminal))
+		process = "restart"
+		Expect(state()).To(Equal(NeedsRestart))
+	})
+	It("does not treat permission errors as stopped", func() {
+		infoErr = fs.ErrPermission
+		Expect(state()).To(Equal(Denied))
+	})
+	It("detects an ongoing start on either platform", func() {
+		process = "running"
+		Expect(state()).To(Equal(Starting))
+		p.os = "darwin"
+		Expect(state()).To(Equal(Starting))
+	})
+	DescribeTable("treats license metadata only as a hint", func(data string, want Status) {
+		settings = data
+		Expect(state()).To(Equal(want))
+	}, Entry("unreadable", "", FirstStart), Entry("missing", "{}", FirstStart), Entry("zero", `{"LicenseTermsVersion":0}`, FirstStart), Entry("accepted", `{"LicenseTermsVersion":2}`, NeedsStart), Entry("legacy", `{"licenseTermsVersion":1}`, NeedsStart))
+	It("only waits while starting and stops at the first answer or cancellation", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		Expect(Wait(ctx, NeedsStart)).To(Equal(NeedsStart))
+		infoErr = nil
+		Expect(wait(ctx, Starting, p.state, time.Millisecond)).To(Equal(Ready))
+		cancel()
+		Expect(Wait(ctx, Starting)).To(Equal(Starting))
+	})
+})

@@ -7,6 +7,7 @@ import (
 	"io"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -21,6 +22,7 @@ import (
 var _ = Describe("Setup terminal handoff", func() {
 	It("preserves pending work in the wizard summary and gives failures precedence", func() {
 		m := &SetupModel{step: StepComplete}
+		m.installation.pendingInstalls = true
 		m.installation.terminalReport = "Run as administrator: Chrome\ndevex install -- 'Chrome'\n"
 		Expect(m.CompletionReport()).To(ContainSubstring(m.installation.terminalReport))
 		Expect(m.CompletionReport()).NotTo(ContainSubstring("successfully set up"))
@@ -92,6 +94,30 @@ var _ = Describe("Setup terminal handoff", func() {
 			installedAppsCheck = func(context.Context, []types.CrossPlatformApp) map[string]bool {
 				return map[string]bool{}
 			}
+		})
+
+		It("shows missing Docker prerequisites and deferred containers on confirmation", func() {
+			original := checkDesktop
+			DeferCleanup(func() { checkDesktop = original })
+			checkDesktop = func(context.Context) []dockerdesktop.Check {
+				return []dockerdesktop.Check{{Name: "WSL 2", Outcome: dockerdesktop.Failed, Message: "Run wsl --update."}}
+			}
+			desktop := winApp("Docker", "winget")
+			desktop.Install[0].SystemRequirements.DockerDesktop = true
+			planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, preview bool) tui.TerminalPlan {
+				Expect(preview).To(BeTrue())
+				return tui.TerminalPlan{Ready: apps[:1], Waiting: []string{"Redis"}, WaitReason: "Start Docker Desktop."}
+			}
+			m, cmd := newWindowsModel(desktop, winApp("Redis", "docker")).nextStep()
+			after, _ := m.Update(cmd())
+			view := after.(*SetupModel).renderInstallPlan()
+			Expect(view).To(ContainSubstring("Cannot install: Run wsl --update."))
+			Expect(view).To(ContainSubstring("Total: 0 apps to install, 1 deferred, 1 cannot install"))
+			Expect(view).To(ContainSubstring("waiting for Docker. Start Docker Desktop."))
+			Expect(view).NotTo(ContainSubstring("another terminal"))
+			warnings := map[string]string{}
+			desktopWarnings(context.Background(), []types.CrossPlatformApp{desktop}, map[string]bool{"Docker": true}, warnings)
+			Expect(warnings).To(BeEmpty())
 		})
 
 		It("computes refused and deferred apps asynchronously before Enter can confirm without recording failures", func() {

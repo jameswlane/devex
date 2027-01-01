@@ -240,6 +240,12 @@ func (d *DockerInstaller) handleInstall(ctx context.Context, cc *sdk.CommandCont
 		return nil, err
 	}
 
+	if !d.hostRunsDaemon() {
+		if err := d.checkDesktopEngine(ctx, true); err != nil {
+			return nil, err
+		}
+	}
+
 	results := make([]sdk.Result, 0, len(items))
 	var started, alreadyRunning int
 	for i, item := range items {

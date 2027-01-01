@@ -97,7 +97,7 @@ func runPlainInstall(ctx context.Context, out io.Writer, apps []types.CrossPlatf
 	return runPlainInstallObserved(ctx, out, apps, repo, settings, provider, nil, true)
 }
 
-// installObserver receives each application's outcome: installed, skipped or failed.
+// installObserver receives each application's outcome: installed, skipped, not_run or failed.
 type installObserver func(app, status string, err error)
 
 func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, observe installObserver, allowChannelSwitch bool) (result error) {
@@ -122,7 +122,9 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		reportInstalledUpdates(out, unchanged, observe)
 		fmt.Fprintf(out, "installed 0 of %d applications\n", len(apps))
-		return nil
+		var plan tui.TerminalPlan
+		plan.TrackDocker(ctx, apps)
+		return plan.Report(out, nil)
 	}
 	allApps := apps
 	skipped := map[string]bool{}
@@ -146,8 +148,15 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 	if len(apps) > 0 {
 		bootstrapErr = prepareApplicationInstallers(ctx, provider)
 	}
+	var plan tui.TerminalPlan
 	if bootstrapErr == nil && ctx.Err() == nil {
-		plan := planTerminalInstalls(ctx, apps, repo, nil, false)
+		plan = planTerminalInstalls(ctx, apps, repo, nil, false)
+		if len(skipped) > 0 {
+			plan.TrackDocker(ctx, allApps)
+		}
+		for _, name := range plan.Waiting {
+			observe(name, "not_run", nil)
+		}
 		defer func() { result = plan.Report(out, result) }()
 		apps = plan.Ready
 		refused = len(plan.Refused)
@@ -230,6 +239,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		if tracked, err := repo.GetApp(name); tracked == nil && (err == nil || strings.Contains(err.Error(), "not found")) {
 			finish(nil)
 			printLine("skipped %s (already installed)\n", name)
+			plan.RecordInstalled(name)
 			observe(name, "skipped", nil)
 			return nil
 		}
@@ -328,6 +338,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		registered = append(registered, app)
 		mu.Unlock()
 		printLine("installed %s\n", app.Name)
+		plan.RecordInstalled(app.Name)
 		observe(app.Name, "installed", nil)
 		return nil
 	}), installConcurrency())

@@ -157,7 +157,7 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 			fmt.Printf("  • %s\n", issue)
 		}
 	case len(model.installation.deferredApps) > 0:
-		fmt.Println("Setup needs another terminal.")
+		fmt.Println("Setup has applications left to install.")
 	default:
 		fmt.Printf("\n🎉 Automated setup complete!\n")
 	}
@@ -243,9 +243,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		}
 	}
 	terminal := tui.TerminalPlan{Ready: apps}
-	if splitsByTerminal {
+	if splitsByTerminal || macDockerPlan(plan) {
 		// The plugins say which terminal each app needs, so they load before the plan.
-		if !viper.GetBool("dry-run") {
+		if splitsByTerminal && !viper.GetBool("dry-run") {
 			initializePlugins()
 		}
 		var manager *sdk.ExecutableManager
@@ -255,13 +255,19 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		// A second plugin query must not turn a confirmed installation into a
 		// refusal or a prerequisite that still needs the other terminal.
 		pending := pendingApps(apps, model.selections.alreadyInstalled)
-		terminal = planTerminalInstalls(ctx, pending, repo, manager, viper.GetBool("dry-run"))
+		planCtx := tui.WithOutcomeRecorder(ctx, model.installation.outcomeRecorder())
+		terminal = planTerminalInstalls(planCtx, pending, repo, manager, viper.GetBool("dry-run"))
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
 		}
-		terminal.Ready = append(terminal.Ready, tui.InstalledSubset(apps, model.selections.alreadyInstalled)...)
+		present := tui.InstalledSubset(apps, model.selections.alreadyInstalled)
+		terminal.Ready = append(terminal.Ready, present...)
+		terminal.TrackDocker(ctx, present)
+		model.selections.checkWarnings = make(map[string]string)
+		model.installation.failedRequirements = desktopWarnings(ctx, apps, model.selections.alreadyInstalled, model.selections.checkWarnings)
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
+		model.installation.waitingForDocker = len(terminal.Waiting) > 0
 		model.installation.refused = terminal.Refused
 		if !viper.GetBool("dry-run") && len(terminal.Refused) > 0 {
 			if err := model.recordRefusals(ctx, apps); err != nil {

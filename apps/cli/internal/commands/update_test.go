@@ -404,6 +404,21 @@ func main() {
 		Expect(out.String()).To(ContainSubstring("Plugin invocation: devex-plugin-package-manager-mise"))
 		Expect(out.String()).NotTo(ContainSubstring("Native invocation"))
 	})
+	It("keeps Docker Desktop terms out of an upgrade from an old receipt", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := app("Docker", "winget", "Docker.DockerDesktop")
+		current := app("Docker", "winget", "Docker.DockerDesktop")
+		current.Install[0].SystemRequirements.DockerDesktop = true
+		current.Install[0].Config["leave_terms"] = true
+		resolved := currentDownloadPin(current, old)
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{resolved})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		req, err := maintenanceRequest(ops[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items).To(HaveLen(1))
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true}`))
+	})
 	It("upgrades the packages a structured definition installs and keeps winget scope", func() {
 		structured := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
 		second := appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--scope", "machine"})

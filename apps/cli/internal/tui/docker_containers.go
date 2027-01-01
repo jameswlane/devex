@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -42,7 +43,7 @@ var plainDockerSocket = regexp.MustCompile(`^unix://[A-Za-z0-9_./@%+=:,-]+$`)
 // `docker info` failures (such as a stopped daemon) are not permission errors
 // and must not select sudo or the group message.
 func dockerSudoHost(ctx context.Context) string {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || desktopOS() {
 		return ""
 	}
 	out, err := exec.CommandContext(ctx, "docker", "info").CombinedOutput() //nolint:gosec // fixed argv
@@ -104,6 +105,14 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 			}
 		}
 		return nil
+	}
+	if desktopOS() {
+		if state := desktopState(ctx); state != dockerdesktop.Ready {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("docker is not ready. %s", state)
+		}
 	}
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
 	command := opt.InstallCommand()

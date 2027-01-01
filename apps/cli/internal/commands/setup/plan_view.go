@@ -115,6 +115,11 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 			if warning := m.selections.checkWarnings[item.app.Name]; warning != "" {
 				line += " — " + errorStyle.Render(warning)
 			}
+			if m.installation.failedRequirements[item.app.Name] {
+				refused++
+				lines = append(lines, line)
+				continue
+			}
 			if err := m.installation.refusal(item.app.Name); err != nil {
 				refused++
 				msg := " — cannot install"
@@ -155,6 +160,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
+				if item.app.SelectedOption().SystemRequirements.DockerDesktop {
+					lines = append(lines, "      Open Docker Desktop after installation and accept its terms if asked. Wait for 'docker info' to succeed.")
+				}
 			}
 		}
 		if len(lines) == 0 {
@@ -209,6 +217,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		summary.WriteString("\n" + errorStyle.Render("Resolve the channel error(s) above before starting installation."))
 	}
 	if note := allUnavailableNote(len(plan), toInstall, skipped, blocked, deferred, refused); note != "" {
+		if m.installation.waitingForDocker {
+			note = "Finish the remaining applications after Docker is ready."
+		}
 		summary.WriteString("\n" + noteStyle.Render(note))
 	}
 	return b.String(), summary.String()

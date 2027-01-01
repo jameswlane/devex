@@ -278,7 +278,8 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 	if err != nil || current.SelectedOption().Provider != selected.Provider {
 		return installed
 	}
-	if selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
+	// An older Docker receipt can predate the winget license safeguard.
+	if current.SelectedOption().SystemRequirements.DockerDesktop || selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
 		return current
 	}
 	installed.Install = slices.Clone(installed.Install)
@@ -480,7 +481,9 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
-		if policy.UpgradeItem && types.HasStructuredProviderFields(opt.Config) {
+		// Older winget metadata predates upgrade_item. Still require the installed
+		// plugin to understand the catalog's leave_terms safeguard.
+		if (policy.UpgradeItem || opt.SystemRequirements.DockerDesktop) && types.HasStructuredProviderFields(opt.Config) {
 			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))

@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -81,6 +82,9 @@ func BinaryInstalled(opt types.InstallOption) bool {
 		return isExecutable(expandHome(name))
 	}
 	if _, err := exec.LookPath(name); err == nil {
+		return true
+	}
+	if name == "docker" && dockerdesktop.Installed() {
 		return true
 	}
 	var dirs []string

@@ -66,7 +66,7 @@ func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (docke
 		// Permission denied on the socket does not prove dockerd is running:
 		// Debian leaves /run/docker.sock behind after the daemon stops.
 		if dockerSocketPermissionDenied(stdout + "\n" + stderr) {
-			if !d.sudoSupported() {
+			if !d.sudoSupported() || (!elevate && !d.hostRunsDaemon()) {
 				msg := dockerPermissionOutput(stderr, stdout)
 				if elevate {
 					return dockerStatus{}, &dockerEndpointDeniedError{output: msg}
@@ -209,6 +209,26 @@ func (d *DockerInstaller) dockerdPIDAlive() bool {
 	// The kernel may have given a crashed dockerd's pid to another process.
 	comm, err := os.ReadFile(filepath.Join(procRoot, strconv.Itoa(pid), "comm"))
 	return err == nil && strings.TrimSpace(string(comm)) == "dockerd"
+}
+
+func (d *DockerInstaller) checkDesktopEngine(ctx context.Context, elevate bool) error {
+	st, err := d.dockerStatus(ctx, elevate)
+	if err != nil {
+		return err
+	}
+	switch st.State {
+	case dockerStateReady:
+		return nil
+	case dockerStateNoAccess:
+		if elevate && d.dockerSudo != nil && *d.dockerSudo {
+			return nil
+		}
+		return &dockerEndpointDeniedError{output: st.Detail}
+	case dockerStateStopped:
+		return fmt.Errorf("docker daemon is not running; %s", d.startDaemonHint())
+	default:
+		return fmt.Errorf("install Docker Desktop with `devex install docker`")
+	}
 }
 
 // hostRunsDaemon reports whether dockerd runs on this operating system itself.

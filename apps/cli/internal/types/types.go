@@ -724,6 +724,7 @@ var ValidPackageNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.+_-]*$`
 
 // SystemRequirements defines system-level requirements for an application
 type SystemRequirements struct {
+	DockerDesktop        bool     `mapstructure:"docker_desktop" yaml:"docker_desktop,omitempty"`
 	MinMemoryMB          int      `mapstructure:"min_memory_mb" yaml:"min_memory_mb,omitempty"`
 	MinDiskSpaceMB       int      `mapstructure:"min_disk_space_mb" yaml:"min_disk_space_mb,omitempty"`
 	DockerVersion        string   `mapstructure:"docker_version" yaml:"docker_version,omitempty"`

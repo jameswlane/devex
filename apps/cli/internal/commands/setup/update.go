@@ -126,11 +126,13 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.selections.planChecking = false
 		m.selections.alreadyInstalled = msg.alreadyInstalled
 		m.selections.checkWarnings = msg.checkWarnings
+		m.installation.failedRequirements = msg.failedRequirements
 		m.selections.pluginPreviews = msg.pluginPreviews
 		m.selections.installedChanges = msg.installedChanges
 		m.installation.refused = msg.terminalPlan.Refused
 		m.installation.deferredApps = msg.terminalPlan.DeferredApps()
 		m.installation.deferredReasons = deferredReasons(msg.terminalPlan)
+		m.installation.waitingForDocker = len(msg.terminalPlan.Waiting) > 0
 		return m, nil
 
 	case PluginInstallMsg:

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -66,7 +67,21 @@ var _ = Describe("Plain terminal selection", func() {
 		Expect(ops).To(ContainElement(And(HaveField("StepID", "Editor"), HaveField("Status", state.OperationStatusFailed))))
 	})
 
-	DescribeTable("keeps deferred apps pending and out of the batch and observer", func(fail bool) {
+	It("marks waiting Docker containers pending in JSON and MCP plans", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		terminal := tui.TerminalPlan{Waiting: []string{"PostgreSQL"}, WaitReason: "Start Docker Desktop."}
+		snapshot := agentapi.ExecutionSnapshot{Plan: agentapi.Plan{Apps: []agentapi.PlannedApp{{Name: "PostgreSQL", UnknownEffects: true, AlreadyInstalled: true}}}}
+		desktopPlanWarnings(context.Background(), &snapshot, terminal, nil)
+		app := snapshot.Plan.Apps[0]
+		Expect(app.AlreadyInstalled).To(BeFalse())
+		Expect(app.UnknownEffects).To(BeFalse())
+		Expect(app.Effects).To(Equal([]string{"Waiting for Docker: Start Docker Desktop."}))
+		Expect(snapshot.Plan.Warnings).To(ContainElement("devex install -- PostgreSQL"))
+	})
+
+	DescribeTable("keeps deferred apps pending and out of the batch", func(fail, container bool) {
 		viper.Reset()
 		DeferCleanup(viper.Reset)
 		viper.Set(state.DBPathConfigKey, filepath.Join(GinkgoT().TempDir(), "state.db"))
@@ -77,6 +92,9 @@ var _ = Describe("Plain terminal selection", func() {
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
 		apps := []types.CrossPlatformApp{{Name: "Ready"}, {Name: "Deferred"}}
 		planTerminalInstalls = func(_ context.Context, all []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			if container {
+				return tui.TerminalPlan{Ready: all[:1], Waiting: []string{"Deferred"}, WaitReason: "Start Docker Desktop."}
+			}
 			return tui.TerminalPlan{Ready: all[:1], Other: []string{"Deferred"}}
 		}
 		var batched []types.CrossPlatformApp
@@ -94,7 +112,14 @@ var _ = Describe("Plain terminal selection", func() {
 		var observed []string
 		ctx := context.Background()
 		err := runPlainInstallObserved(ctx, &out, apps, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, func(name, status string, _ error) { observed = append(observed, name+" "+status) }, true)
-		Expect(out.String()).To(ContainSubstring("Run as administrator: Deferred"))
+		if container {
+			Expect(out.String()).To(ContainSubstring("Waiting for Docker: Deferred"))
+			Expect(observed).To(HaveLen(2))
+			Expect(observed[0]).To(Equal("Deferred not_run"))
+			observed = observed[1:]
+		} else {
+			Expect(out.String()).To(ContainSubstring("Run as administrator: Deferred"))
+		}
 		Expect(batched).To(Equal(apps[:1]))
 		if fail {
 			Expect(err).To(MatchError(ContainSubstring("native failure")))
@@ -114,7 +139,7 @@ var _ = Describe("Plain terminal selection", func() {
 		ops, err := store.ListOperationsByRun(ctx, runs[0].ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ops).To(ContainElement(And(HaveField("StepID", "Deferred"), HaveField("Status", state.OperationStatusPending))))
-	}, Entry("after success", false), Entry("after failure", true))
+	}, Entry("after success", false, false), Entry("after failure", true, false), Entry("Docker Desktop installer fails", true, true), Entry("Docker Desktop installed but not ready", false, true))
 })
 
 var _ = Describe("Setup with an application list and apps for another terminal", func() {
