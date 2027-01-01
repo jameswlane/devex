@@ -35,7 +35,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install js-yaml for the generator
         # Installed next to the script so the pnpm workspace is not installed.
-        run: npm install --prefix scripts/release --no-save --no-package-lock --ignore-scripts js-yaml@5.5.0
+        run: npm install --prefix scripts/release --no-save --no-package-lock --ignore-scripts js-yaml@5.6.2
       - name: Release script tests
         run: node --test scripts/release/*.test.mjs
       - name: Generated plugin configs are up to date
