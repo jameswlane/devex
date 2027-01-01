@@ -380,6 +380,19 @@ func downloadChecks(section map[string]any) string {
 	return " (" + displayText(describeVerification(sdk.PlannedDownload{Verification: verification})) + ")"
 }
 
+// statedNotes returns what the app's plugin said about its installation, or why
+// it said nothing.
+func (m *SetupModel) statedNotes(app types.CrossPlatformApp) []string {
+	preview := m.selections.pluginPreviews[statedPreviewKey(app)]
+	switch {
+	case preview.description != nil:
+		return renderPluginNotes(preview.description.Notes)
+	case preview.reason != "":
+		return []string{"      " + displayText(preview.reason)}
+	}
+	return nil
+}
+
 // planItemDetails lists what installing a plan item changes: the plugin's own
 // description for plugin steps, or the catalog entry's packages, commands,
 // hooks and files.
@@ -408,13 +421,18 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		lines = append(lines, fmt.Sprintf("      %s: %s%s", opt.Provider, opt.DownloadURL(), downloadChecks(opt.Config)))
 		if publisher, ok := opt.Config["publisher"].(string); ok && opt.Provider == types.InstallMethodVendor {
 			lines = append(lines, "      Installs only if it is signed by "+displayText(publisher))
-			preview := m.selections.pluginPreviews[vendorPreviewKey(item.app)]
-			if preview.description != nil {
-				lines = append(lines, renderPluginNotes(preview.description.Notes)...)
-			} else if preview.reason != "" {
-				lines = append(lines, "      "+displayText(preview.reason))
+			lines = append(lines, m.statedNotes(item.app)...)
+		}
+	case opt.Provider == types.InstallMethodWindowsFeature:
+		preview := m.selections.pluginPreviews[statedPreviewKey(item.app)]
+		if preview.description == nil {
+			lines = append(lines, "      "+displayText(item.app.Description))
+		} else {
+			for _, action := range preview.description.Actions {
+				lines = append(lines, fmt.Sprintf("      %s: %s", displayText(action.Target), displayText(action.Detail)))
 			}
 		}
+		lines = append(lines, m.statedNotes(item.app)...)
 	case types.HasStructuredProviderFields(opt.Config):
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.
