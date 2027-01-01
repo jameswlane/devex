@@ -15,7 +15,7 @@ import (
 )
 
 // handleBackup creates timestamped backups of shell configuration files.
-func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+func (p *ShellPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
 	if err := p.validatePayload(items, settings); err != nil {
 		return nil, err
 	}
@@ -32,6 +32,9 @@ func (p *ShellPlugin) handleBackup(_ context.Context, cc *sdk.CommandContext, it
 	}
 	if currentShell == "unknown" {
 		return nil, fmt.Errorf("could not detect current shell")
+	}
+	if currentShell == psShellName {
+		return p.handlePowerShellBackup(ctx, cc)
 	}
 
 	identity, err := sdk.NewPrivilegeResolver().ResolveUser(nil)

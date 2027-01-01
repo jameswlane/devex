@@ -12,7 +12,7 @@ import (
 )
 
 // handleConfig displays and checks current shell configuration settings.
-func (p *ShellPlugin) handleConfig(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+func (p *ShellPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
 	if err := p.validatePayload(items, settings); err != nil {
 		return nil, err
 	}
@@ -29,6 +29,9 @@ func (p *ShellPlugin) handleConfig(_ context.Context, cc *sdk.CommandContext, it
 	}
 	if currentShell == "unknown" {
 		return nil, fmt.Errorf("could not detect current shell")
+	}
+	if currentShell == psShellName {
+		return p.handlePowerShellConfig(ctx)
 	}
 
 	homeDir, err := os.UserHomeDir()
