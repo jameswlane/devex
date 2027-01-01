@@ -1,0 +1,62 @@
+# One application that works, one that fails, and one of each kind that a
+# container can't try. None of the last may ever be reported as worked.
+setup:
+  git:
+    name: Real Person
+    email: real.person@example.com
+applications:
+  - PostgreSQL
+  - Tailscale
+  - name: try-works
+    description: A package that installs
+    category: Utilities
+    install: &package
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt: {packages: [tree]}
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf: {packages: [tree]}
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper: {packages: [tree]}
+      - provider: pacman
+        platforms: [arch]
+        pacman: {packages: [tree]}
+  - name: try-fails
+    description: A package that doesn't exist
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt: {packages: [devex-try-no-such-package]}
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf: {packages: [devex-try-no-such-package]}
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper: {packages: [devex-try-no-such-package]}
+      - provider: pacman
+        platforms: [arch]
+        pacman: {packages: [devex-try-no-such-package]}
+  - name: try-service
+    description: A hook that enables a service and hides its failure
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: sudo systemctl enable --now cron || true
+  - name: try-login-shell
+    description: A hook that changes the login shell
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: sudo chsh -s /bin/sh "$USER" || true
+  - name: try-desktop
+    description: A hook that changes a desktop setting
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: gsettings set org.gnome.desktop.interface color-scheme prefer-dark || true

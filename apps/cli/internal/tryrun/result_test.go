@@ -155,6 +155,26 @@ var _ = Describe("trial evidence", func() {
 		Expect(groups[0].Detail).To(ContainSubstring(serviceReason))
 		Expect(inspectScript(ctx, server.URL+"/bad")).To(ContainSubstring("couldn't be searched"))
 	})
+	It("doesn't blame a script that stopped because the container has no services", func(ctx SpecContext) {
+		reply := "curl x | tar x"
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, reply) }))
+		defer server.Close()
+		a.Install[0].Provider = "curlpipe"
+		a.Install[0].Config = map[string]any{"url": server.URL}
+		plan.Spec.add(a.Name, Script, 0, "")
+		journal.Spec = plan.Spec
+		for script, want := range map[string]string{"systemctl start x": NotTried, "true": Failed} {
+			data.Reset()
+			reply = script
+			Expect(journal.Begin(ctx, []types.CrossPlatformApp{a}, nil)).To(Succeed())
+			journal.Observe(ctx, a, "failed", errors.New("exit status 127"))
+			groups := plan.Merge(data.Bytes())
+			Expect(groups[0].Status).To(Equal(want), script)
+			if want == NotTried {
+				Expect(groups[0].Detail).To(Equal("the install script stopped with an error, " + serviceReason))
+			}
+		}
+	})
 	It("attributes new installable units by package and summarizes the rest", func() {
 		dir := GinkgoT().TempDir()
 		write := func(name, body string) {
@@ -178,18 +198,20 @@ var _ = Describe("trial evidence", func() {
 })
 
 type fakeBox struct {
-	calls    []string
-	result   []byte
-	cancel   context.CancelFunc
-	version  int
-	closeErr error
+	calls       []string
+	result      []byte
+	cancel      context.CancelFunc
+	version     int
+	exit        int
+	closeErr    error
+	leftoverErr error
 }
 
 func (b *fakeBox) Name() string                           { return "Docker" }
 func (b *fakeBox) RemoveImageCommand(trybox.Image) string { return "docker image rm test" }
 func (b *fakeBox) RemoveLeftovers(context.Context) (int, error) {
 	b.calls = append(b.calls, "leftovers")
-	return 0, nil
+	return 0, b.leftoverErr
 }
 func (b *fakeBox) Start(_ context.Context, _ trybox.Options) (Box, error) {
 	b.calls = append(b.calls, "start")
@@ -200,11 +222,12 @@ func (b *fakeBox) Run(ctx context.Context, args []string, out, _ io.Writer) (int
 	if args[1] == "--version" {
 		return b.version, nil
 	}
-	fmt.Fprintln(out, "\x1b[2Jpassword=hidden")
+	fmt.Fprintln(out, "\x1b[2Jnoise of a package manager")
+	fmt.Fprintln(Announce(out), "installing\x1b[2J password=hidden")
 	if b.cancel != nil {
 		b.cancel()
 	}
-	return 0, ctx.Err()
+	return b.exit, ctx.Err()
 }
 func (b *fakeBox) Read(ctx context.Context, _ string, _ int64) ([]byte, error) {
 	b.calls = append(b.calls, "read")
@@ -253,6 +276,46 @@ var _ = Describe("trial lifecycle", func() {
 				Expect(info.Mode().Perm()).To(Equal(os.FileMode(0600)))
 			}
 		}
+	})
+	It("shows what happens in the container while it runs", func(ctx SpecContext) {
+		_, err := plan.Execute(ctx, run)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.String()).To(MatchRegexp(`(?s)^installing.*password=.*Tried on`))
+		Expect(out.String()).NotTo(ContainSubstring("noise"))
+		saved, err := os.ReadFile(filepath.Join(run.Dir, "output.log"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(saved)).To(ContainSubstring("noise of a package manager"))
+	})
+	It("reports an exit code only when no step explains it", func(ctx SpecContext) {
+		engine.exit = 1
+		code, err := plan.Execute(ctx, run)
+		Expect(code).To(Equal(1))
+		Expect(err).To(MatchError(ContainSubstring("exited with code 1")))
+		engine.result = []byte(line(Result{plan.Spec.Steps[0].ID, Failed, "apt: package not found"}))
+		code, err = plan.Execute(ctx, run)
+		Expect(code).To(Equal(1))
+		Expect(err).NotTo(HaveOccurred())
+	})
+	It("continues with a warning when an earlier container can't be removed", func(ctx SpecContext) {
+		engine.leftoverErr = errors.New("remove it with docker rm old")
+		code, err := plan.Execute(ctx, run)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(code).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("Warning: remove it with docker rm old"))
+	})
+	It("names the time limit and keeps a failed removal", func(ctx SpecContext) {
+		limited, cancel := context.WithTimeoutCause(ctx, 0, errors.New("the trial stopped after 1m"))
+		defer cancel()
+		engine.closeErr = errors.New("remove it with docker rm test")
+		code, err := plan.Execute(limited, run)
+		Expect(code).To(Equal(1))
+		Expect(err.Error()).To(SatisfyAll(ContainSubstring("the trial stopped after 1m"), ContainSubstring("docker rm test"), Not(ContainSubstring("deadline"))))
+	})
+	It("says when the log was cut off", func() {
+		var log logBuffer
+		_, err := log.Write(bytes.Repeat([]byte("x\n"), logLimit))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(log.clean(nil))).To(HaveSuffix("too long to keep.\n"))
 	})
 	It("refuses to install with a broken executable and reports failed cleanup", func(ctx SpecContext) {
 		engine.version = 127

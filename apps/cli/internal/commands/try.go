@@ -67,7 +67,7 @@ Use --dry-run to see the image and files first, even without an engine.`,
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+			ctx, cancel := context.WithTimeoutCause(cmd.Context(), timeout, fmt.Errorf("the trial stopped after %s. Use --timeout to allow more time", timeout))
 			defer cancel()
 			cmd.SetContext(ctx)
 			choice, err := tryImage(platform.DetectPlatform())
@@ -160,8 +160,8 @@ func tryPlan(ctx context.Context, home string, names, allow []string, image tryb
 	if err != nil {
 		return tryrun.Plan{}, err
 	}
-	if policy.ApprovalRequired() {
-		return tryrun.Plan{}, policy.CheckApproval(ctx)
+	if err := policy.CheckApproval(ctx); err != nil {
+		return tryrun.Plan{}, err
 	}
 	var selection agentapi.SelectionResult
 	var local setup.LocalSetup

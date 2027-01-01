@@ -29,7 +29,7 @@ func prepareContainer(ctx context.Context, e *Engine, cfg *engineConfig, contain
 	if err := installBasePackages(ctx, e, cfg, container, opts); err != nil {
 		return err
 	}
-	if err := setupContainerUser(ctx, e, cfg, container, opts.Image.Distribution, opts.Log); err != nil {
+	if err := setupContainerUser(ctx, e, cfg, container, opts.Image.Distribution, buildProxyExportPrefix(opts.Env), opts.Log); err != nil {
 		return err
 	}
 	if slices.Contains(opts.Image.Packages, "sudo") {
@@ -96,13 +96,17 @@ func installBasePackages(ctx context.Context, e *Engine, cfg *engineConfig, cont
 	return nil
 }
 
-func setupContainerUser(ctx context.Context, e *Engine, cfg *engineConfig, container, distribution string, logOut io.Writer) error {
+func setupContainerUser(ctx context.Context, e *Engine, cfg *engineConfig, container, distribution, proxyPrefix string, logOut io.Writer) error {
 	sudoersContent := User + " ALL=(ALL) NOPASSWD:ALL\n"
 	if distribution == "fedora" || distribution == "centos" {
 		// On Ubuntu hosts with rootless Podman, the host's unix-chkpwd AppArmor
 		// profile also applies inside the container and denies PAM account checks.
 		// Apply only on dnf distros so Ubuntu 26.04's sudo-rs is not given this option.
 		sudoersContent = fmt.Sprintf("Defaults:%s !pam_acct_mgmt\n%s", User, sudoersContent)
+	}
+	if proxyPrefix != "" {
+		// sudo drops the proxy, and package managers can't download without it.
+		sudoersContent = "Defaults env_keep += \"" + strings.Join(proxyKeys, " ") + "\"\n" + sudoersContent
 	}
 	script := fmt.Sprintf(`set -eu
 if id -u ubuntu >/dev/null 2>&1; then
@@ -388,11 +392,12 @@ func validateEnvEntry(key, value string) error {
 	return nil
 }
 
+var proxyKeys = []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"}
+
 func buildProxyExportPrefix(env map[string]string) string {
 	if len(env) == 0 {
 		return ""
 	}
-	proxyKeys := []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"}
 	var b strings.Builder
 	for _, k := range proxyKeys {
 		if v, ok := env[k]; ok && v != "" {

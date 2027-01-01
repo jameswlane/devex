@@ -278,6 +278,11 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Expect(strings.ToLower(err.Error())).NotTo(ContainSubstring("sudo"))
 	})
 
+	It("shows an engine error that isn't about the connection", func() {
+		const text = "Error: runc: runc create failed: mkdir /run/runc: permission denied: OCI permission denied"
+		Expect(explainEngineError("Podman", text+"\n", errors.New("exit status 126"))).To(Equal(text))
+	})
+
 	It("isolates Docker config for run/exec/inspect while keeping user config for pull", func() {
 		cfg, err := makeEngineConfig(engineDocker)
 		Expect(err).NotTo(HaveOccurred())

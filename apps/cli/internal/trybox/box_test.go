@@ -662,6 +662,20 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Expect(progress2.String()).NotTo(ContainSubstring("Downloading"))
 	})
 
+	It("lets sudo keep the proxy only when there is one", func() {
+		for _, env := range []map[string]string{nil, {"HTTPS_PROXY": "http://proxy.corp:3128"}} {
+			fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
+			box, err := fx.engine().Start(context.Background(), Options{Image: ubuntu24Image(), Env: env})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(box.Close()).To(Succeed())
+			var scripts strings.Builder
+			for _, c := range fx.calls {
+				scripts.Write(c.Stdin)
+			}
+			Expect(strings.Contains(scripts.String(), "env_keep")).To(Equal(env != nil))
+		}
+	})
+
 	It("writes Defaults:devex !pam_acct_mgmt only for dnf distros and not for apt/zypper/pacman", func() {
 		cases := []struct {
 			img       Image

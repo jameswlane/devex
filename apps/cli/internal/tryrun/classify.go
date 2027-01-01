@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 
@@ -20,27 +21,6 @@ const (
 	settingsUnavailable = "needs credentials or settings that couldn't be checked"
 	unchecked           = "ran without an error, result not checked"
 )
-
-var commands = []struct {
-	match  *regexp.Regexp
-	reason string
-}{
-	{regexp.MustCompile(`\b(systemctl|systemd-run|service|loginctl|rc-service|rc-update|update-rc\.d|chkconfig|invoke-rc\.d)\b`), serviceReason},
-	{regexp.MustCompile(`\b(chsh|usermod|gpasswd|newgrp|groupadd|groupmod|addgroup|useradd|adduser)\b`), "login shell or groups: no login session in a container"},
-	{regexp.MustCompile(`\b(gsettings|dconf|kwriteconfig\w*|xdg-settings|gnome-extensions|plasmashell|xrandr)\b`), desktopReason},
-	{regexp.MustCompile(`\b(xdg-open|gnome-open|kde-open\w*|gtk-launch)\b`), "no display in a container"},
-	{regexp.MustCompile(`\b(modprobe|insmod|rmmod|sysctl|reboot|shutdown|poweroff|dkms|update-initramfs|nvidia-smi)\b`), "the container shares this computer's kernel"},
-	{regexp.MustCompile(`\b(docker|dockerd)\b`), "no Docker socket in a container"},
-}
-
-func unsupported(text string) string {
-	for _, c := range commands {
-		if c.match.MatchString(text) {
-			return c.reason
-		}
-	}
-	return ""
-}
 
 type planner struct {
 	Spec
@@ -129,7 +109,7 @@ func (p *planner) settingsReason(ctx context.Context, name string) string {
 	return ""
 }
 
-func (p *planner) reason(ctx context.Context, opt types.InstallOption) string {
+func (p *planner) reason(ctx context.Context, app string, opt types.InstallOption) string {
 	switch opt.Provider {
 	case "docker":
 		return "runs in Docker, which the container can't use"
@@ -156,7 +136,7 @@ func (p *planner) reason(ctx context.Context, opt types.InstallOption) string {
 			if p.marked(doc.Item, opt.Config) {
 				return settingsUnavailable
 			}
-		} else if !publicSection(opt) {
+		} else if !publicSection(opt) && !shipped(app, opt) {
 			return settingsUnavailable
 		}
 		if opt.Provider == types.InstallMethodPlugin && pluginschema.NewChecker(p.schemas).RedactCommand(ctx, opt.InstallCommand()) != opt.InstallCommand() {
@@ -171,6 +151,20 @@ func (p *planner) reason(ctx context.Context, opt types.InstallOption) string {
 		}
 	}
 	return ""
+}
+
+// shipped is true for an unchanged section of the catalog that comes with DevEx.
+// It is public, so a new computer without the plugin's schema can still try it.
+func shipped(app string, opt types.InstallOption) bool {
+	apps, err := config.BundledApplications()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(apps, func(a types.CrossPlatformApp) bool {
+		return a.Name == app && slices.ContainsFunc(a.Install, func(o types.InstallOption) bool {
+			return o.Provider == opt.Provider && reflect.DeepEqual(o.Config, opt.Config)
+		})
+	})
 }
 
 // Without a schema only the conventional package and download fields are
@@ -242,7 +236,7 @@ func (p *planner) hooks(name, stage string, hooks []types.InstallCommand) []type
 func (p *planner) apps(ctx context.Context, apps []types.CrossPlatformApp) {
 	omitted := map[string]string{}
 	for _, a := range apps {
-		omitted[a.Name] = p.reason(ctx, a.SelectedOption())
+		omitted[a.Name] = p.reason(ctx, a.Name, a.SelectedOption())
 	}
 	blockDependents(apps, omitted)
 	for _, a := range apps {

@@ -140,6 +140,7 @@ func (p Plan) Merge(data []byte) []Group {
 		groups[i].Steps = append(groups[i].Steps, r)
 	}
 	for i := range groups {
+		groups[i].excuse()
 		groups[i].summarize()
 	}
 	// A prerequisite can turn out to need a service only during the run.
@@ -161,6 +162,21 @@ func (p Plan) Merge(data []byte) []Group {
 		}
 	}
 	return slices.DeleteFunc(groups, func(g Group) bool { return g.Status == clear })
+}
+
+// excuse withdraws the failure of an install script that needs something a
+// container doesn't have. It may well work on the real computer.
+func (g *Group) excuse() {
+	needs := slices.ContainsFunc(g.Steps, func(r Result) bool {
+		return strings.HasPrefix(r.ID, Script+"/") && r.Status == NotTried &&
+			slices.ContainsFunc(commands, func(c command) bool { return c.reason == r.Detail })
+	})
+	for i, r := range g.Steps {
+		if needs && strings.HasPrefix(r.ID, Install+"/") && r.Status == Failed {
+			g.Steps[i].Status = NotTried
+			g.Steps[i].Detail = "the install script stopped with an error"
+		}
+	}
 }
 
 func (g *Group) summarize() {

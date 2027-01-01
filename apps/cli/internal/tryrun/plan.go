@@ -157,6 +157,11 @@ func environment(registry string) (map[string]string, error) {
 			env[key] = value
 		}
 	}
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		if value := os.Getenv(key); value != "" && !strings.Contains(value, "@") && !sensitive(value) {
+			env[key] = value
+		}
+	}
 	return env, nil
 }
 

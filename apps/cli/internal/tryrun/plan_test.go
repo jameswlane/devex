@@ -3,9 +3,11 @@ package tryrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
@@ -46,6 +48,13 @@ func app(name, provider string) types.CrossPlatformApp {
 }
 
 type schemas struct{}
+
+type noSchemas struct{}
+
+func (noSchemas) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata { return nil }
+func (noSchemas) RunInstalledPlugin(context.Context, string, sdk.Request, sdk.PluginRunOptions) (sdk.Response, error) {
+	return sdk.Response{}, errors.New("not installed")
+}
 
 func (schemas) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
 	return map[string]sdk.PluginMetadata{"package-manager-apt": {PluginInfo: sdk.PluginInfo{Version: "1.0.0"}}}
@@ -112,11 +121,32 @@ var _ = Describe("reference plan", func() {
 		Expect(p.Labels).NotTo(ContainElement(ContainSubstring(path)))
 	})
 	It("recognizes whole words in shell text without case folding", func() {
-		for _, cmd := range []string{"systemctl", "service", "loginctl", "rc-service", "chsh", "usermod", "gpasswd", "gsettings", "dconf", "kwriteconfig6", "xdg-settings", "modprobe", "sysctl", "reboot", "xdg-open"} {
+		for _, cmd := range []string{"systemctl", "service", "loginctl", "rc-service", "chsh", "usermod", "gpasswd", "gsettings", "dconf", "kwriteconfig6", "xdg-settings", "modprobe", "reboot", "xdg-open"} {
 			Expect(unsupported("true &&\nsudo /usr/bin/"+cmd+" x")).NotTo(BeEmpty(), cmd)
 		}
 		Expect(unsupported("mysystemctl SERVICE chshell")).To(BeEmpty())
 	})
+	DescribeTable("reads the commands of a script and not its text", func(script, reason string) {
+		if reason == "" {
+			Expect(unsupported(script)).To(BeEmpty())
+			return
+		}
+		Expect(unsupported(script)).To(ContainSubstring(reason))
+	},
+		Entry("comment", "# starts the service with systemctl\ntrue", ""),
+		Entry("message", `echo "The download service is not available. Restart docker"`, ""),
+		Entry("message argument", `fail "the service is unreachable"`, ""),
+		Entry("question about a Mac", `if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then true; fi`, ""),
+		Entry("lookup of sysctl", "command -v sysctl || true", ""),
+		Entry("kernel setting", "sudo sysctl -w vm.max_map_count=1", "kernel"),
+		Entry("kernel settings file", "sysctl --system", "kernel"),
+		Entry("variable before the command", "$SUDO systemctl enable --now example", "systemd"),
+		Entry("command in a function", "main() { if true; then service example start; fi; }\nmain", "systemd"),
+		Entry("lookup of the command", "command -v systemctl && true", "systemd"),
+		Entry("nested shell", `sudo sh -c "cd / && chsh -s /bin/zsh"`, "login"),
+		Entry("service before the group", "usermod -aG docker me\nsystemctl start docker", "systemd"),
+		Entry("text that isn't valid shell", "if then systemctl start x", "systemd"),
+	)
 	It("omits secrets from plugin settings, provider items and URLs, including options for other systems", func(ctx SpecContext) {
 		a := app("a", "apt")
 		selection.Settings.Plugins = map[string]map[string]any{"package-manager-apt": {"account": "my-value"}, "package-manager-dnf": {"custom": "unknown"}}
@@ -136,6 +166,23 @@ var _ = Describe("reference plan", func() {
 		for _, f := range p.Files {
 			Expect(string(f.Data)).NotTo(ContainSubstring("person:pw"))
 		}
+	})
+	It("tries an unchanged catalog entry without the schema of its plugin", func(ctx SpecContext) {
+		apps, err := config.BundledApplications()
+		Expect(err).NotTo(HaveOccurred())
+		i := slices.IndexFunc(apps, func(a types.CrossPlatformApp) bool { return a.Name == "GitHub CLI" })
+		Expect(i).To(BeNumerically(">=", 0))
+		a := apps[i]
+		try := func(a types.CrossPlatformApp) []Application {
+			p, err := Build(ctx, trybox.Image{}, agentapi.SelectionResult{Settings: selection.Settings, Apps: []types.CrossPlatformApp{a}}, local, pluginschema.NewReadOnlyStore(selection.Settings.HomeDir, noSchemas{}), nil)
+			Expect(err).NotTo(HaveOccurred())
+			return p.Spec.Apps
+		}
+		Expect(try(a)).To(HaveLen(1))
+		opt := a.SelectedOption().Clone()
+		opt.Config["custom"] = "my-value"
+		a.Install = []types.InstallOption{opt}
+		Expect(try(a)).To(BeEmpty())
 	})
 	It("checks Git settings and aliases in the fresh home after setup", func(ctx SpecContext) {
 		home := selection.Settings.HomeDir
@@ -229,11 +276,14 @@ var _ = Describe("container inputs", func() {
 		}
 		GinkgoT().Setenv("HTTP_PROXY", "http://corp:3128")
 		GinkgoT().Setenv("https_proxy", "https://u:p@corp")
+		GinkgoT().Setenv("NO_PROXY", "registry.corp,10.0.0.0/8")
+		GinkgoT().Setenv("no_proxy", "u:p@corp")
 		GinkgoT().Setenv("DEVEX_INPUT_PASSWORD", "no")
 		env, err := environment("https://example.org")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(env).To(HaveKeyWithValue("HTTP_PROXY", "http://corp:3128"))
-		Expect(env).NotTo(HaveKey("https_proxy"))
+		Expect(env).To(HaveKeyWithValue("NO_PROXY", "registry.corp,10.0.0.0/8"))
+		Expect(env).NotTo(Or(HaveKey("https_proxy"), HaveKey("no_proxy")))
 		Expect(env).NotTo(HaveKey("DEVEX_INPUT_PASSWORD"))
 	})
 })

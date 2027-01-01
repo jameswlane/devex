@@ -259,13 +259,16 @@ func candidateDisplayName(candidate string) string {
 // without ever suggesting sudo.
 func explainEngineError(engineName, stderr string, err error) string {
 	lower := strings.ToLower(stderr)
+	// Other failures use the same words, for example about a file the engine
+	// needs. Only one that is about the connection gets the short explanation.
+	connecting := strings.Contains(lower, "connect") || strings.Contains(lower, "dial ")
 	switch {
-	case strings.Contains(lower, "permission denied"):
+	case connecting && strings.Contains(lower, "permission denied"):
 		return fmt.Sprintf("permission denied accessing %s (check your user's permissions for the container engine)", engineName)
 	case strings.Contains(lower, "cannot connect to the docker daemon"),
 		strings.Contains(lower, "is the docker daemon running"),
 		strings.Contains(lower, "connection refused"),
-		strings.Contains(lower, "no such file or directory"):
+		connecting && strings.Contains(lower, "no such file or directory"):
 		return fmt.Sprintf("cannot reach the %s service (is it running?)", engineName)
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return "cancelled"

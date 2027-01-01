@@ -65,7 +65,7 @@ func tryInside(cmd *cobra.Command, args []string) error {
 		byName[app.Name] = app
 	}
 	observe := func(name, status string, cause error) { journal.Observe(ctx, byName[name], status, cause) }
-	installErr := runPlainInstallObserved(ctx, cmd.OutOrStdout(), apps, repository.NewRepository(db), settings, func() *bootstrap.PluginBootstrap { return plugins }, observe, false)
+	installErr := runPlainInstallObserved(ctx, tryrun.Announce(cmd.OutOrStdout()), apps, repository.NewRepository(db), settings, func() *bootstrap.PluginBootstrap { return plugins }, observe, false)
 	// Unavailable terminals leave the corresponding host steps untried.
 	if errors.Is(installErr, tui.ErrPendingInstalls) {
 		installErr = nil
