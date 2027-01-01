@@ -653,6 +653,45 @@ var _ = Describe("Docker application catalog", func() {
 		Expect(warnings.String()).To(ContainSubstring("--remove-docker-data has no effect"))
 	})
 
+	DescribeTable("keeps Docker Desktop on Windows while its uninstaller would delete data", func(method, folder string, agreed bool) {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		local := GinkgoT().TempDir()
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		GinkgoT().Setenv("ProgramData", "")
+		if folder != "" {
+			Expect(os.MkdirAll(filepath.Join(local, "Docker", folder), 0o700)).To(Succeed())
+		}
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: method, InstallCommand: "Docker"})).To(Succeed())
+		useRecordingInstaller(&recordingInstaller{})
+		var out, warnings bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetErr(&warnings)
+		viper.Set("dry-run", true)
+		DeferCleanup(func() { viper.Set("dry-run", false) })
+		args := []string{"--app", "Docker"}
+		if agreed {
+			args = append(args, "--remove-docker-data")
+		}
+		cmd.SetArgs(args)
+		err := cmd.ExecuteContext(context.Background())
+		refused := folder != "" && !agreed
+		if refused {
+			Expect(err).To(MatchError(ContainSubstring("add --remove-docker-data")))
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(strings.Contains(out.String(), "Would not remove Docker: ")).To(Equal(refused), out.String())
+		Expect(warnings.String()).NotTo(ContainSubstring("has no effect"))
+	},
+		Entry("Docker VMM", "vendor", "vm-data", false),
+		Entry("WSL 2", "vendor", "wsl", false),
+		Entry("from winget", "winget", "vm-data", false),
+		Entry("after agreeing", "vendor", "vm-data", true),
+		Entry("without data", "vendor", "", false),
+	)
+
 	DescribeTable("requires evidence of Docker Engine removal", func(method, present string, resp sdk.Response, wantCleanup bool) {
 		if runtime.GOOS != "linux" {
 			Skip("Linux Docker Engine data")

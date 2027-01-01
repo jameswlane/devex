@@ -352,6 +352,8 @@ For structured APT-backed applications, `devex uninstall` delegates removal and 
 
 On Linux, `--remove-docker-data` deletes `/var/lib/docker` (and `/var/lib/containerd` if `containerd` is no longer installed or running) only if this uninstall actually removed a Docker Engine package. If it did not (for example, only repository files or add-ons such as Compose remained, or Docker was already gone), DevEx keeps the data and prints how to delete it manually.
 
+On Windows, Docker Desktop's own uninstaller always deletes its images, containers and volumes. When DevEx finds such data, it doesn't uninstall Docker unless you add `--remove-docker-data`. On macOS, the data stays and the flag has no effect.
+
 With `--stop-services`, DevEx stops and disables the application's systemd services before removing it. If `systemctl` refuses, DevEx still removes the application, names each service that failed, and exits with a nonzero code. A service name that does not exist on this system is not treated as a failure.
 
 With `--cleanup-system`, DevEx removes leftover service, desktop, icon, and man-page files named after the application. Many of these live in `/usr` or `/etc`, so without root they cannot be removed: DevEx names each file it could not remove and exits with a nonzero code. Because the application is already uninstalled and its tracking record is cleared, running `devex uninstall` again does not retry this step, so remove the named files yourself. Files that are not present and a missing `gtk-update-icon-cache` command are not treated as failures.

@@ -166,6 +166,8 @@ install:
       publisher: Docker Inc
       product: Docker Desktop
       install_args: [install, --quiet, --user, --backend=wsl-2]
+      # Without --backend, an upgrade keeps the one Docker Desktop uses.
+      upgrade_args: [install, --quiet, --user]
       uninstall_args: [uninstall, --quiet]
       verification:
         policy: required
@@ -181,6 +183,8 @@ install:
       publisher: Docker Inc
       product: Docker Desktop
       install_args: [install, --quiet, --user, --backend=wsl-2]
+      # Without --backend, an upgrade keeps the one Docker Desktop uses.
+      upgrade_args: [install, --quiet, --user]
       uninstall_args: [uninstall, --quiet]
       verification:
         policy: required

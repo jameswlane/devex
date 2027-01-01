@@ -102,6 +102,27 @@ func Installed() bool {
 	return false
 }
 
+// Data returns the folder with Docker Desktop's images, containers and volumes
+// that its Windows uninstaller deletes, or "" when there is none. Each backend
+// has its own. On a Mac they stay when the application is removed.
+func Data() string {
+	if types.CatalogOS() != "windows" {
+		return ""
+	}
+	for _, folder := range []struct{ variable, path string }{
+		{"LOCALAPPDATA", "Docker/vm-data"},
+		{"LOCALAPPDATA", "Docker/wsl"},
+		{"ProgramData", "DockerDesktop/vm-data"},
+	} {
+		if root := os.Getenv(folder.variable); root != "" {
+			if info, err := fs.Stat(os.DirFS(root), folder.path); err == nil && info.IsDir() {
+				return filepath.Join(root, filepath.FromSlash(folder.path))
+			}
+		}
+	}
+	return ""
+}
+
 func binary(root, path string) bool {
 	if root == "" {
 		return false

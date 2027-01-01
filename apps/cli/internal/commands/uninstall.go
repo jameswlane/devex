@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -133,7 +135,7 @@ Safety features:
 	cmd.Flags().BoolVar(&force, "force", false, "Skip confirmation prompts")
 	_ = viper.BindPFlag("force", cmd.Flags().Lookup("force"))
 	cmd.Flags().BoolVar(&keepConfig, "keep-config", false, "Keep configuration files and shell startup lines")
-	cmd.Flags().BoolVar(&removeDockerData, "remove-docker-data", false, "Permanently delete /var/lib/docker and /var/lib/containerd after uninstalling Docker on Linux (/var/lib/containerd is kept if containerd remains; data is kept by default)")
+	cmd.Flags().BoolVar(&removeDockerData, "remove-docker-data", false, "Permanently delete Docker's images, containers and volumes: /var/lib/docker and /var/lib/containerd on Linux (/var/lib/containerd is kept if containerd remains), or the data that Docker Desktop's uninstaller deletes on Windows. Without it, data is kept")
 	cmd.Flags().BoolVar(&keepData, "keep-data", false, "Keep user data and databases")
 	cmd.Flags().BoolVar(&removeOrphans, "remove-orphans", false, "Remove orphaned dependencies")
 	cmd.Flags().BoolVar(&cascade, "cascade", false, "Allow noncritical dependency conflicts (select dependents explicitly)")
@@ -567,8 +569,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		for _, app := range appsToUninstall {
 			hasDocker = hasDocker || strings.EqualFold(app.Name, "docker")
 		}
-		if runtime.GOOS != "linux" {
-			fmt.Fprintln(warnings, "Warning: --remove-docker-data has no effect outside Linux; remove Docker Desktop data manually.")
+		if types.CatalogOS() == "darwin" {
+			fmt.Fprintln(warnings, "Warning: --remove-docker-data has no effect on macOS; remove Docker Desktop data manually.")
 		} else if !hasDocker {
 			fmt.Fprintln(warnings, "Warning: --remove-docker-data has no effect because Docker is not selected for uninstall.")
 		}
@@ -638,7 +640,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if err := validateExplicitRemoval(app); err != nil {
+			if err := cmp.Or(validateExplicitRemoval(app), checkDesktopData(app, removeDockerData)); err != nil {
 				fmt.Fprintf(out, "Would not remove %s: %v\n", app.Name, err)
 				failures = append(failures, err)
 				continue
@@ -728,7 +730,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
-		if err := validateExplicitRemoval(app); err != nil {
+		if err := cmp.Or(validateExplicitRemoval(app), checkDesktopData(app, removeDockerData)); err != nil {
 			fmt.Printf("  %s Not removed: %v\n", yellow("⚠️"), err)
 			failures = append(failures, err)
 			continue
@@ -1508,6 +1510,18 @@ func handleOrphanRemoval(ctx context.Context) {
 		return
 	}
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
+}
+
+// checkDesktopData stops an uninstall on Windows that deletes more than the
+// application: Docker Desktop's own uninstaller also deletes its data.
+func checkDesktopData(app types.AppConfig, agreed bool) error {
+	if agreed || !strings.EqualFold(app.Name, "docker") || app.InstallMethod != types.InstallMethodVendor && app.InstallMethod != "winget" {
+		return nil
+	}
+	if data := dockerdesktop.Data(); data != "" {
+		return fmt.Errorf("the uninstaller of Docker Desktop also deletes its images, containers and volumes (in %s); back up what you need, then add --remove-docker-data", data)
+	}
+	return nil
 }
 
 // dockerEnginePackages own /var/lib/docker. Compose, Buildx and the CLI also
