@@ -119,4 +119,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`. Inventory uses the version from a single-package `is-installed` result.
+Read-only package queries include `repository-status`, which fails, with Flatpak's own message, when `flatpak info` fails. Inventory uses the version from a single-package `is-installed` result.

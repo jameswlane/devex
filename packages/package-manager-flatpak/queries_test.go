@@ -33,6 +33,16 @@ var _ = Describe("Provider package queries", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: args}))
 	})
+	It("fails when its command does (#1666)", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", []string{"info", "git"}, sdktest.Response{ExitCode: 1, Stderr: "error: git/*unspecified* not installed\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(And(
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Error", "flatpak info git: exit status 1: error: git/*unspecified* not installed"),
+		)))
+	})
 })
 
 var _ = Describe("Operand and offline regressions", func() {

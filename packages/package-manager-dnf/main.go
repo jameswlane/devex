@@ -136,7 +136,7 @@ func (p *DnfPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
 	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
 	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
-	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
+	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(rpm.PackageInfo))
 	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getDnfDependents))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)

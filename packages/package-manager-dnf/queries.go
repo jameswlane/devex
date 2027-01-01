@@ -11,55 +11,49 @@ import (
 )
 
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
 	// --cacheonly reads the system metadata cache. A non-root status check
 	// would otherwise download full repository metadata into its own cache.
-	cmd := sdk.NewCommandContext(ctx, "dnf", "--cacheonly", "info", packageName)
-	output, err := cmd.Output()
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check %s repository status for %s", "DNF", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
-	}
-
-	return rpm.RepositoryIssues(packageName, string(output)), nil
+	return rpm.RepositoryStatus(ctx, packageName, "dnf", "--cacheonly")
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
 	major, err := dnfMajorVersion(ctx)
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
+		return nil, err
 	}
-
-	name := installedName(ctx, packageName)
+	name, err := installedName(ctx, packageName)
+	if err != nil {
+		return nil, err
+	}
 	args := []string{"--cacheonly", "updateinfo", "list", "security", name}
 	if major == "5" {
 		args = []string{"--cacheonly", "advisory", "list", "--security", "--contains-pkgs=" + name}
 	}
-	cmd := sdk.NewCommandContext(ctx, "dnf", args...)
-	output, err := cmd.Output()
+	output, _, err := sdk.RunQuery(ctx, "dnf", args...)
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check DNF security updates for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
+		return nil, err
 	}
-	if listsAdvisory(string(output), name) {
-		issues = append(issues, fmt.Sprintf("Security updates available for %s", packageName))
+	if listsAdvisory(output, name) {
+		return []string{fmt.Sprintf("Security updates available for %s", packageName)}, nil
 	}
-
-	return issues, nil
+	return nil, nil
 }
 
 // installedName returns the name RPM records for a request that can also carry
-// a version or an architecture, such as git-2.47.3 or git.x86_64.
-func installedName(ctx context.Context, pkg string) string {
-	output, err := sdk.ExecCommandOutputWithContext(ctx, "rpm", "-q", "--queryformat", `%{NAME}\n`, "--", pkg)
-	if fields := strings.Fields(output); err == nil && len(fields) > 0 {
-		return fields[0]
+// a version or an architecture, such as git-2.47.3 or git.x86_64. It returns
+// the request itself when RPM has no such package.
+func installedName(ctx context.Context, pkg string) (string, error) {
+	output, stderr, err := sdk.RunQuery(ctx, "rpm", "-q", "--queryformat", `%{NAME}\n`, "--", pkg)
+	if sdk.ExitStatus(err) == 1 && strings.Contains(output, "is not installed") && strings.TrimSpace(stderr) == "" {
+		return pkg, nil
 	}
-	return pkg
+	if err != nil {
+		return "", err
+	}
+	if fields := strings.Fields(output); len(fields) > 0 {
+		return fields[0], nil
+	}
+	return pkg, nil
 }
 
 // advisoryPackage matches the name-[epoch:]version-release.arch column.
@@ -77,55 +71,12 @@ func listsAdvisory(output, name string) bool {
 	return false
 }
 
-func packageInfo(ctx context.Context, name string) ([]string, error) {
-	out, err := sdk.NewCommandContext(ctx, "rpm", "-qi", name).Output()
-	return []string{string(out)}, err
-}
-
 func getDnfDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "dnf", "repoquery", "--installed", "--whatrequires", packageName, "--queryformat", `%{name}\n`)
-	output, err := cmd.Output()
+	output, _, err := sdk.RunQuery(ctx, "dnf", "repoquery", "--installed", "--whatrequires", packageName, "--queryformat", `%{name}\n`)
 	if err != nil {
-		// Try rpm as fallback
-		return getRpmDependents(ctx, packageName)
+		return rpm.Dependents(ctx, packageName, err)
 	}
-
-	seen := make(map[string]bool)
-	var dependents []string
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" && !seen[line] {
-			seen[line] = true
-			dependents = append(dependents, line)
-		}
-	}
-
-	return dependents, nil
-}
-
-func getRpmDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "rpm", "-q", "--whatrequires", packageName, "--qf", `%{NAME}\n`)
-	output, err := cmd.Output()
-	if err != nil {
-		if strings.Contains(string(output), "no package requires") {
-			return []string{}, nil
-		}
-		return nil, fmt.Errorf("failed to get RPM dependents: %w", err)
-	}
-
-	seen := make(map[string]bool)
-	var dependents []string
-	lines := strings.Split(string(output), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		if line != "" && !seen[line] && !strings.Contains(line, "no package requires") {
-			seen[line] = true
-			dependents = append(dependents, line)
-		}
-	}
-
-	return dependents, nil
+	return rpm.UniqueLines(output), nil
 }
 
 func handleAutoremove(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, _ DnfSettings) ([]sdk.Result, error) {

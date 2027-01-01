@@ -105,4 +105,4 @@ The containers run as root, so no `sudo` is involved.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`. `repository-status` reads the repository each installed package came from (`From repo`) and compares its ID with those of CentOS, RHEL and its rebuilds, Oracle Linux and Amazon Linux. It reports EPEL and every other repository, such as COPR or a vendor's.
+Read-only package queries include `repository-status`. `repository-status` reads the repository each installed package came from (`From repo`) and compares its ID with those of CentOS, RHEL and its rebuilds, Oracle Linux and Amazon Linux. It reports EPEL and every other repository, such as COPR or a vendor's. The query fails, with the tool's own message, when `yum info` fails (`dnf info` on a system without `yum`). A package that is in no enabled repository is an answer, not a failure.

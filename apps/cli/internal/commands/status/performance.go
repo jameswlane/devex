@@ -2,73 +2,56 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// CollectPerformanceMetrics gathers CPU, memory, and process information for applications
-func CollectPerformanceMetrics(ctx context.Context, app *types.AppConfig) *PerformanceMetrics {
-	metrics := &PerformanceMetrics{}
-
+// CollectPerformanceMetrics gathers CPU, memory, and process information for
+// applications. It returns nil without an error when no process is running.
+func CollectPerformanceMetrics(ctx context.Context, app *types.AppConfig) (*PerformanceMetrics, error) {
 	// Get the process name for the application
 	processName := getProcessName(app.Name)
-	if processName == "" {
-		return nil
+	if processName == "" || runtime.GOOS == "windows" { // which has neither pgrep nor ps
+		return nil, nil
 	}
 
-	// Find the process using pgrep
-	cmd := exec.CommandContext(ctx, "pgrep", "-f", processName)
-	output, err := cmd.Output()
-	if err != nil {
-		// Process not running
-		return nil
-	}
-
-	pids := strings.Split(strings.TrimSpace(string(output)), "\n")
-	if len(pids) == 0 || pids[0] == "" {
-		return nil
+	pids, err := processIDs(ctx, processName)
+	if pids == "" || err != nil {
+		return nil, err
 	}
 
 	// Use the first PID found
-	pidStr := pids[0]
-
-	// Convert PID to integer
-	pid := 0
-	if _, err := fmt.Sscanf(pidStr, "%d", &pid); err == nil {
-		metrics.ProcessID = pid
-	} else {
-		return nil
-	}
-
-	// Get CPU and memory usage using ps
-	cmd = exec.CommandContext(ctx, "ps", "-p", pidStr, "-o", "pid,pcpu,pmem,rss,etime", "--no-headers")
-	output, err = cmd.Output()
+	pidStr, _, _ := strings.Cut(pids, "\n")
+	pid, err := strconv.Atoi(pidStr)
 	if err != nil {
-		return metrics // Return what we have so far
+		return nil, fmt.Errorf("pgrep: %w", err)
 	}
 
-	// Parse ps output: PID %CPU %MEM RSS ELAPSED
-	fields := strings.Fields(string(output))
-	if len(fields) >= 5 {
-		// Parse CPU usage
-		if _, err := fmt.Sscanf(fields[1], "%f", &metrics.CPUUsage); err != nil {
-			metrics.CPUUsage = 0
-		}
-
-		// Parse memory usage (RSS in KB, convert to bytes)
-		var memoryKB int64
-		if _, err := fmt.Sscanf(fields[3], "%d", &memoryKB); err == nil {
-			metrics.MemoryUsage = memoryKB * 1024 // Convert KB to bytes
-		}
-
-		// Parse uptime
-		if len(fields) >= 5 {
-			metrics.Uptime = fields[4]
-		}
+	// Get CPU and memory usage using ps, which prints nothing and exits with 1
+	// when the process has ended in the meantime
+	usage, reason, err := sdk.RunQuery(ctx, "ps", "-p", pidStr, "-o", "pcpu=", "-o", "rss=", "-o", "etime=")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && usage == "" && reason == "" {
+		return nil, nil
 	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Parse ps output: %CPU RSS ELAPSED
+	metrics := &PerformanceMetrics{ProcessID: pid}
+	if _, err := fmt.Sscan(usage, &metrics.CPUUsage, &metrics.MemoryUsage, &metrics.Uptime); err != nil {
+		return nil, fmt.Errorf("unexpected output of ps %q: %w", usage, err)
+	}
+	metrics.MemoryUsage *= 1024 // Convert KB to bytes
 
 	// Additional metrics for specific applications
 	switch strings.ToLower(app.Name) {
@@ -117,7 +100,30 @@ func CollectPerformanceMetrics(ctx context.Context, app *types.AppConfig) *Perfo
 		}
 	}
 
-	return metrics
+	return metrics, nil
+}
+
+// processIDs returns the processes with a name, one on each line, or "" when
+// there is none. A host without pgrep has no metrics.
+func processIDs(ctx context.Context, name string) (string, error) {
+	searches := [][]string{{"-x", name}}
+	// Some run under another name, such as Jenkins in Java. The name of a
+	// language is in too many unrelated command lines to look for it there.
+	if !slices.Contains([]string{"go", "node", "python", "python3"}, name) {
+		searches = append(searches, []string{"-f", name})
+	}
+	for _, search := range searches {
+		pids, _, err := sdk.RunQuery(ctx, "pgrep", search...)
+		if errors.Is(err, exec.ErrNotFound) {
+			return "", nil
+		}
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 { // no process matches
+			continue
+		}
+		return pids, err
+	}
+	return "", nil
 }
 
 // getProcessName returns the process name to search for given an application name

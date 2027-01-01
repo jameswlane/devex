@@ -129,4 +129,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, which runs `brew info --json=v2` (with `--cask` or `--formula` when set, otherwise letting Homebrew decide) and reads its `tap` field so only packages from taps other than `homebrew/core` and `homebrew/cask` are reported as third-party.
+Read-only package queries include `repository-status`, which runs `brew info --json=v2` (with `--cask` or `--formula` when set, otherwise letting Homebrew decide) and reads its `tap` field so only packages from taps other than `homebrew/core` and `homebrew/cask` are reported as third-party. The query fails, with Homebrew's own message, when `brew info` fails. A package that is in no tap is an answer, not a failure.

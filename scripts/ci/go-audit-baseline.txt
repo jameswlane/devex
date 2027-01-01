@@ -35,9 +35,6 @@ apps/cli/internal/commands/shell.go: unparam: NewShellCmd - repo is unused
 apps/cli/internal/commands/shell.go: unparam: NewShellCmd - settings is unused
 apps/cli/internal/commands/shell.go: unparam: performShellSwitch - verbose is unused
 apps/cli/internal/commands/status.go: unparam: runStatus - all is unused
-apps/cli/internal/commands/status/security.go: unparam: validateApacheSecurity - ctx is unused
-apps/cli/internal/commands/status/security.go: unparam: validateNginxSecurity - ctx is unused
-apps/cli/internal/commands/status/security.go: unparam: validateSSHSecurity - ctx is unused
 apps/cli/internal/commands/system.go: unparam: runSystemCommand - settings is unused
 apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomCreateCmd - repo is unused
 apps/cli/internal/commands/template_custom_cmd.go: unparam: newTemplateCustomExportCmd - repo is unused

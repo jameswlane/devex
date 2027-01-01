@@ -1,8 +1,11 @@
 package sdk
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -17,6 +20,7 @@ const (
 
 // HandlePackageQuery registers a read-only, single-package query. Results
 // are strings, never executable commands. The item ID is the package name.
+// Return an error when a command of the query fails, with any lines found.
 func (p *Provider[Item, Settings]) HandlePackageQuery(command, description string, query func(context.Context, string) ([]string, error)) {
 	p.info.Commands = append(p.info.Commands, PluginCommand{Name: command, Description: description, Privilege: &OperationPrivilege{Scope: ScopeUser}})
 	p.Handle(command, func(ctx context.Context, cc *CommandContext, _ []Item, _ Settings) ([]Result, error) {
@@ -31,19 +35,57 @@ func (p *Provider[Item, Settings]) HandlePackageQuery(command, description strin
 			return nil, err
 		}
 		lines, err := query(ctx, name)
-		if err != nil {
-			return nil, err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if lines == nil {
-			lines = []string{}
-		}
-		data, err := json.Marshal(lines)
-		if err != nil {
-			return nil, err
-		}
-		return []Result{{Item: name, Status: StatusPlanned, Data: data}}, nil
+		return QueryResult(name, lines, err)
 	})
+}
+
+// QueryResult returns the result of a query for the package name. A query that
+// fails part of the way keeps the lines it found, next to its error.
+func QueryResult(name string, lines []string, queryErr error) ([]Result, error) {
+	if queryErr != nil && len(lines) == 0 {
+		return nil, queryErr
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	data, err := json.Marshal(lines)
+	if err != nil {
+		return nil, errors.Join(queryErr, err)
+	}
+	if queryErr != nil {
+		return []Result{{Item: name, Status: StatusFailed, Data: data, Error: queryErr.Error()}}, queryErr
+	}
+	return []Result{{Item: name, Status: StatusPlanned, Data: data}}, nil
+}
+
+// RunQuery runs a read-only native command with English messages. Its error
+// names the command and gives the tool's own reason. Some tools use an exit
+// status for an answer such as "no updates", so it returns the output and
+// ExitStatus reads the status even then.
+func RunQuery(ctx context.Context, name string, args ...string) (stdout, stderr string, err error) {
+	cmd := NewCommandContext(ctx, name, args...)
+	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	var out, diagnostics bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &diagnostics
+	err = cmd.Run()
+	stdout, stderr = out.String(), diagnostics.String()
+	if ctx.Err() != nil {
+		return stdout, stderr, ctx.Err()
+	}
+	if err != nil {
+		err = QueryError(strings.Join(append([]string{name}, args...), " "), cmp.Or(strings.TrimSpace(stderr), stdout), err)
+	}
+	return stdout, stderr, err
+}
+
+// QueryError says on one line which command failed and why. It wraps err, so
+// that ExitStatus still finds the exit status.
+func QueryError(command, reason string, err error) error {
+	if reason = strings.Join(strings.Fields(reason), " "); reason != "" {
+		return fmt.Errorf("%s: %w: %s", command, err, reason)
+	}
+	return fmt.Errorf("%s: %w", command, err)
 }

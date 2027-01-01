@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -43,7 +45,7 @@ var _ = Describe("Provider package queries", func() {
 		Expect(result.Status).To(Equal(sdk.StatusPlanned))
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
-		Entry("pacman -Qi git", sdk.CommandRepositoryStatus, "pacman", []string{"-Qi", "git"}, "Repository : testing", "non-official"),
+		Entry("pacman -Si git", sdk.CommandRepositoryStatus, "pacman", []string{"-Si", "git"}, "Repository      : chaotic-aur\nDescription     : the core extra tools\n", "non-official"),
 		Entry("pacman -Qu git", sdk.CommandSecurityUpdates, "pacman", []string{"-Qu", "git"}, "git security", "Updates available"),
 		Entry("pacman -Qi git", sdk.CommandPackageInfo, "pacman", []string{"-Qi", "git"}, "git 2.45", "git 2.45"),
 	)
@@ -73,19 +75,56 @@ var _ = Describe("Provider package queries", func() {
 			Expect(ok).To(BeTrue())
 			Expect(string(result.Data)).To(Equal(`[]`))
 		})
+	})
 
-		It("reports a failure issue when pacman -Qu exits nonzero with stderr", func() {
-			recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
-			recorder.Script("pacman", []string{"-Qu", "git"}, sdktest.Response{
-				ExitCode: 1,
-				Stderr:   "error: could not open file /var/lib/pacman/sync/core.db: No such file or directory\n",
-			})
-			req := sdktest.NewRequest(sdk.CommandSecurityUpdates).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
-			resp, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), req)
-			Expect(err).NotTo(HaveOccurred())
-			result, ok := resp.ResultFor("git")
-			Expect(ok).To(BeTrue())
-			Expect(string(result.Data)).To(Equal(`["Failed to check updates for git"]`))
-		})
+	// Every query must return the error of a command that fails, with what
+	// Pacman said about it (#1666).
+	DescribeTable("fails when its command does", func(command, flag, reason string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
+		recorder.Script("pacman", []string{flag, "git"}, sdktest.Response{ExitCode: 1, Stderr: reason + "\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(And(
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Error", "pacman "+flag+" git: exit status 1: "+strings.ReplaceAll(reason, "\n", " ")),
+		)))
+	},
+		Entry("the installed package", sdk.CommandRepositoryStatus, "-Qi", "error: package 'git' was not found"),
+		Entry("its repository, without a database", sdk.CommandRepositoryStatus, "-Si",
+			"warning: database file for 'core' does not exist (use '-Sy' to download)\nerror: package 'git' was not found"),
+		Entry("its updates", sdk.CommandSecurityUpdates, "-Qu", "warning: database file for 'core' does not exist (use '-Sy' to download)"),
+		Entry("its details", sdk.CommandPackageInfo, "-Qi", "error: failed to initialize alpm library"),
+		Entry("its dependents", sdk.CommandDependents, "-Qi", "error: failed to initialize alpm library"),
+	)
+
+	DescribeTable("says which repository has the installed package", func(request string, search sdktest.Response, expected ...string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
+		recorder.Fallback("pacman", sdktest.Response{ExitCode: 1, Stderr: "error: package was not found\n"})
+		recorder.Script("pacman", []string{"-Qi", bareName(request)}, sdktest.Response{Stdout: "Name            : git\nDescription     : Repository tools\n"})
+		recorder.Script("pacman", []string{"-Si", "git"}, search)
+		result, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: request}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		var issues []string
+		Expect(json.Unmarshal(result.Results[0].Data, &issues)).To(Succeed())
+		Expect(issues).To(HaveExactElements(expected))
+	},
+		Entry("an official one", "git", sdktest.Response{Stdout: "Repository      : extra\n"}),
+		Entry("an official testing one", "git", sdktest.Response{Stdout: "Repository      : core-testing\n"}),
+		Entry("a request with a repository and a version", "extra/git>=2.40", sdktest.Response{Stdout: "Repository      : extra\n"}),
+		Entry("something the package provides", "git-tools", sdktest.Response{Stdout: "Repository      : extra\n"}),
+		Entry("none", "git", sdktest.Response{ExitCode: 1, Stderr: "error: package 'git' was not found\n"},
+			"Package git is not in a configured repository (AUR or manual install)"),
+	)
+
+	It("does not say that there is nothing to remove when it could not look (#1666)", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "pacman")
+		recorder.Script("pacman", []string{"-Qtdq"}, sdktest.Response{ExitCode: 1, Stderr: "error: could not open database\n"})
+		_, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), sdk.NewRequest(sdk.CommandAutoremove))
+		Expect(err).To(MatchError(ContainSubstring("could not open database")))
+
+		recorder.Script("pacman", []string{"-Qtdq"}, sdktest.Response{ExitCode: 1})
+		resp, err := sdktest.RunProvider(context.Background(), NewPacmanPlugin(), sdk.NewRequest(sdk.CommandAutoremove))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusNotInstalled)))
 	})
 })

@@ -43,18 +43,33 @@ var _ = Describe("Provider package queries", func() {
 			`["Package charmbracelet/tap/freeze installed from third-party tap"]`),
 	)
 
-	DescribeTable("says so when Homebrew cannot tell where a package comes from", func(response sdktest.Response) {
+	DescribeTable("fails when Homebrew cannot tell where a package comes from (#1666)", func(response sdktest.Response, reason string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
 		recorder.Script("brew", []string{"info", "--json=v2", "git"}, response)
-		Expect(repositoryStatus(context.Background(), "", "git")).To(Equal([]string{"Failed to check Homebrew repository status for git"}))
+		resp, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(And(HaveField("Status", sdk.StatusFailed), HaveField("Error", ContainSubstring(reason)))))
 	},
-		Entry("a failed command", sdktest.Response{ExitCode: 1}),
-		Entry("output that is not JSON", sdktest.Response{Stdout: "==> git"}),
-		Entry("no package", sdktest.Response{Stdout: `{"formulae":[],"casks":[]}`}),
+		Entry("a failed command", sdktest.Response{ExitCode: 1, Stderr: "curl: (6) Could not resolve host: formulae.brew.sh\n"}, "exit status 1: curl: (6) Could not resolve host"),
+		Entry("output that is not JSON", sdktest.Response{Stdout: "==> git"}, "invalid character"),
+		Entry("no package", sdktest.Response{Stdout: `{"formulae":[],"casks":[]}`}, "no formula or cask"),
+	)
+
+	DescribeTable("counts a package that is in no tap as an answer", func(message string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		recorder.Script("brew", []string{"info", "--json=v2", "git"}, sdktest.Response{ExitCode: 1, Stderr: message + "\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON(`["Package git is not in an installed tap"]`))
+	},
+		Entry("a formula", `Error: No available formula with the name "git".`),
+		Entry("either kind", "Error: No available formula or cask with the name \"git\".\nPlease tap it and then try again: brew tap x/y"),
+		Entry("a Cask", "Error: Cask 'git' is unavailable: No Cask with this name exists."),
 	)
 
 	DescribeTable("asks about the package kind the item selects (#893)", func(req sdk.Request, args []string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		recorder.Script("brew", args, sdktest.Response{Stdout: `{"formulae":[{"tap":"homebrew/core"}]}`})
 		_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("brew")).To(Equal([]sdktest.Call{{Args: args}}))

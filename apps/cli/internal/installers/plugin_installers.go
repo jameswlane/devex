@@ -1590,12 +1590,17 @@ func PackageQuery(ctx context.Context, method, command, name string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	return packageQueryLines(ctx, method, req, name, false)
+	lines, err := packageQueryLines(ctx, method, req, name, false)
+	if err != nil {
+		return nil, err
+	}
+	return lines, nil
 }
 
 // InstalledPackageQuery runs a read-only query for name, one of app's native
 // packages, keeping what selects its kind (a Zypper pattern, a Homebrew Cask).
 // It omits optional diagnostics for absent plugins and unsupported commands.
+// A query that fails part of the way returns what it found with its error.
 // Neither discovery nor execution may download plugins.
 func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, name string) ([]string, error) {
 	method := app.InstallMethod
@@ -1640,10 +1645,13 @@ func appPackageRequest(ctx context.Context, app types.AppConfig, command, name s
 
 func packageQueryLines(ctx context.Context, method string, req sdk.Request, name string, localOnly bool) ([]string, error) {
 	res, err := queryPackageResult(ctx, method, req, name, localOnly)
-	if err != nil {
-		return nil, err
-	}
 	var lines []string
+	if err != nil {
+		if len(res.Data) > 0 && json.Unmarshal(res.Data, &lines) != nil {
+			return nil, err
+		}
+		return lines, err
+	}
 	if res.Status != sdk.StatusPlanned || json.Unmarshal(res.Data, &lines) != nil || lines == nil {
 		return nil, fmt.Errorf("invalid %s result from %s for %s", req.Command, method, name)
 	}
@@ -1660,6 +1668,8 @@ func QueryPackageResult(ctx context.Context, method, command, name string) (sdk.
 	return queryPackageResult(ctx, method, req, name, false)
 }
 
+// queryPackageResult returns the one result for name. When the query failed, the
+// result comes with the error, if the plugin sent one.
 func queryPackageResult(ctx context.Context, method string, req sdk.Request, name string, localOnly bool) (sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return sdk.Result{}, err
@@ -1688,13 +1698,13 @@ func queryPackageResult(ctx context.Context, method string, req sdk.Request, nam
 	} else {
 		err = run(ctx)
 	}
+	res, ok := resp.ResultFor(name)
 	if err != nil {
-		return sdk.Result{}, err
+		return res, err
 	}
 	if err = resp.Err(); err != nil {
-		return sdk.Result{}, err
+		return res, err
 	}
-	res, ok := resp.ResultFor(name)
 	if !ok || len(resp.Results) != 1 {
 		return sdk.Result{}, fmt.Errorf("%s returned no unique %s result for %s", method, req.Command, name)
 	}

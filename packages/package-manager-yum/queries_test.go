@@ -37,7 +37,7 @@ var _ = Describe("Provider package queries", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
 		issuesOf := func(info string) string {
 			recorder.Script("yum", []string{"info", "tree"}, sdktest.Response{Stdout: info})
-			issues, err := repositoryStatus(context.Background(), "tree")
+			issues, err := NewYumPlugin().repositoryStatus(context.Background(), "tree")
 			Expect(err).NotTo(HaveOccurred())
 			return strings.Join(issues, "; ")
 		}
@@ -47,6 +47,28 @@ var _ = Describe("Provider package queries", func() {
 		}
 		Expect(issuesOf("From repo   : epel\nSummary     : Files on a centos base\n")).To(ContainSubstring("EPEL"))
 		Expect(issuesOf("From repo   : docker-ce-stable\nSummary     : Files on a centos base\n")).To(ContainSubstring("non-official"))
+	})
+	It("fails when its command does (#1666)", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
+		recorder.Script("yum", []string{"info", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: Cannot find a valid baseurl for repo\n"})
+		resp, err := sdktest.RunProvider(context.Background(), NewYumPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git"}).Build())
+		Expect(err).To(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(And(
+			HaveField("Status", sdk.StatusFailed),
+			HaveField("Error", "yum info git: exit status 1: Error: Cannot find a valid baseurl for repo"),
+		)))
+
+		recorder.Script("yum", []string{"info", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: No matching Packages to list\n"})
+		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).To(HaveExactElements(ContainSubstring("not in an enabled repository")))
+	})
+	It("asks DNF on a system without yum", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		recorder.Script("dnf", []string{"info", "git"}, sdktest.Response{Stdout: "From repo : epel\n"})
+		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).To(HaveExactElements(ContainSubstring("EPEL")))
 	})
 	It("lets DevEx skip a repeated install", func() {
 		Expect(NewYumPlugin().Info().Catalog.ProbeTracked).To(BeTrue())

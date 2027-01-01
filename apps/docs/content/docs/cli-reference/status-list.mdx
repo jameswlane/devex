@@ -115,7 +115,14 @@ For every application the installed-state probe reports as installed, `devex sta
 
 Each dependency is checked the same way as `devex status --app <dependency>`, using its recorded install channel. The exception is Docker: any Docker engine that works meets the dependency, whichever package it came from, such as `docker.io` on Debian and Ubuntu. In JSON and YAML output, each dependency entry has a `status` of `installed`, `not_installed`, `unknown` (the provider has no installed check), or `error` (the check failed; `error` holds the reason). A failed check adds `Failed to check dependency <name>: <reason>`, and a missing dependency adds `Missing dependency: <name>`; both make the application `error`.
 
-File checks report a file as missing only when it does not exist. A file that your user may not look at, such as one in `/etc/redis` on Debian and Ubuntu, adds no issue. In the same way, the Nginx and Apache configuration tests ignore files that only root may open. For Jenkins, the checks look in `JENKINS_HOME`, then in `/var/lib/jenkins`, where its packages put it, then in `~/.jenkins`.
+A check that can't run adds an issue with the reason, so that it does not look like a check that found nothing. One failed check does not hide what the others found:
+
+- `repository-status failed: <reason>` and `security-updates failed: <reason>` come from the package manager.
+- `Failed to check <subject>: <reason>` comes from the other checks. For example, your user may not read the system's journal or a configuration file, or a server asks for a password.
+
+These issues make the application `warning`, not `error`.
+
+File checks report a file as missing only when it does not exist. A file that your user may not look at, such as one in `/etc/redis` on Debian and Ubuntu, is not reported as missing. In the same way, the Nginx and Apache configuration tests ignore files that only root may open. For Jenkins, the checks look in `JENKINS_HOME`, then in `/var/lib/jenkins`, where its packages put it, then in `~/.jenkins`.
 
 On Linux, service checks list only systemd units present on the host; a masked unit that is not running, or a host without `systemctl`, counts as having no unit. When an application has different unit names across distributions (such as `redis.service` / `redis-server.service` or `mysql.service` / `mysqld.service`), one running unit is enough. Service entries have a `status` of `active`, `inactive` (an existing unit that is stopped), `error` (systemd could not be reached, adding `Failed to check service: <name>`), or `unknown` (not Linux; adds no issue).
 

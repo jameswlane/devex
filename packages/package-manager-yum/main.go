@@ -103,7 +103,7 @@ func (p *YumPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
+	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(p.repositoryStatus))
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)

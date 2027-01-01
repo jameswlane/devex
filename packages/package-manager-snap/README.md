@@ -84,4 +84,4 @@ so installs on machines with an older plugin never see unforwarded options.
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`. Inventory uses the version from a single-package `is-installed` result.
+Read-only package queries include `repository-status`, which reports a publisher that Snap does not mark as verified. It fails, with Snap's own message, when `snap info` fails. Inventory uses the version from a single-package `is-installed` result.

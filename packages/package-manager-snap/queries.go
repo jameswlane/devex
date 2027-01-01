@@ -9,21 +9,15 @@ import (
 )
 
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
-	var issues []string
-
-	cmd := sdk.NewCommandContext(ctx, "snap", "info", packageName)
-	output, err := cmd.Output()
+	// Snap marks a verified publisher with "**" instead of "✓" when its output
+	// isn't a terminal, unless it is asked for Unicode. It also says "no snap
+	// found" when its service is down, so that is no answer here.
+	output, _, err := sdk.RunQuery(ctx, "snap", "info", "--unicode=always", packageName)
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Snap repository status for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
+		return nil, err
 	}
-
-	outputStr := string(output)
-	if strings.Contains(outputStr, "publisher:") {
-		if !strings.Contains(outputStr, "✓") {
-			issues = append(issues, fmt.Sprintf("Snap package %s from unverified publisher", packageName))
-		}
+	if strings.Contains(output, "publisher:") && !strings.Contains(output, "✓") {
+		return []string{fmt.Sprintf("Snap package %s from unverified publisher", packageName)}, nil
 	}
-
-	return issues, nil
+	return nil, nil
 }

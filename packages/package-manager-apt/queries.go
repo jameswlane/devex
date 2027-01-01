@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -44,11 +45,17 @@ func upgradable(output, pkg string) (found, security bool) {
 	return found, security
 }
 
-// listUpgradable asks APT for name without its architecture, which apt list
-// does not accept.
-func listUpgradable(ctx context.Context, pkg string) ([]byte, error) {
+// listUpgradable says whether APT can upgrade pkg, and whether that fixes a
+// security problem. It asks APT for the name without its architecture, which
+// apt list does not accept.
+func listUpgradable(ctx context.Context, pkg string) (found, security bool, err error) {
 	name, _, _ := strings.Cut(pkg, ":")
-	return sdk.NewCommandContext(ctx, "apt", "list", "--upgradable", name).Output()
+	output, _, err := sdk.RunQuery(ctx, "apt", "list", "--upgradable", name)
+	if err != nil {
+		return false, false, err
+	}
+	found, security = upgradable(output, pkg)
+	return found, security, nil
 }
 
 // installedSources returns the sources of the installed version, which "***"
@@ -71,73 +78,68 @@ func installedSources(policy string) string {
 	return strings.Join(sources, "\n")
 }
 
+// repositoryStatus reports the package's source and its updates. When one of
+// the two checks fails, it returns what the other found with the error.
 func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
 	var issues []string
-
-	cmd := sdk.NewCommandContext(ctx, "apt-cache", "policy", packageName)
-	output, err := cmd.Output()
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check APT repository status for %s", packageName))
-		return issues, nil //nolint:nilerr // the issue list reports the failure
+	policy, _, policyErr := sdk.RunQuery(ctx, "apt-cache", "policy", packageName)
+	if issue := sourceIssue(policy, packageName); policyErr == nil && issue != "" {
+		issues = append(issues, issue)
 	}
-
-	outputStr := string(output)
-	if strings.Contains(outputStr, "*** ") {
-		// Package is installed, check if it's from official repos
-		outputStr = installedSources(outputStr)
-		if !strings.Contains(outputStr, "ubuntu.com") &&
-			!strings.Contains(outputStr, "debian.org") {
-			if strings.Contains(outputStr, "ppa.launchpad") { // .net or content.net
-				issues = append(issues, fmt.Sprintf("Package %s installed from PPA (third-party repository)", packageName))
-			} else {
-				issues = append(issues, fmt.Sprintf("Package %s may be from non-official repository", packageName))
-			}
-		}
-	}
-	output, err = listUpgradable(ctx, packageName)
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check available updates for %s", packageName))
-	} else if found, _ := upgradable(string(output), packageName); found {
+	found, _, updateErr := listUpgradable(ctx, packageName)
+	if found {
 		issues = append(issues, fmt.Sprintf("Package %s has available updates", packageName))
 	}
+	return issues, errors.Join(policyErr, updateErr)
+}
 
-	return issues, nil
+// sourceIssue says when the installed version, if there is one, comes from
+// somewhere other than the distribution.
+func sourceIssue(policy, packageName string) string {
+	if !strings.Contains(policy, "*** ") {
+		return ""
+	}
+	sources := installedSources(policy)
+	switch {
+	case strings.Contains(sources, "ubuntu.com"), strings.Contains(sources, "debian.org"):
+		return ""
+	case strings.Contains(sources, "ppa.launchpad"): // .net or content.net
+		return fmt.Sprintf("Package %s installed from PPA (third-party repository)", packageName)
+	}
+	return fmt.Sprintf("Package %s may be from non-official repository", packageName)
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
+	found, security, err := listUpgradable(ctx, packageName)
+	if err != nil {
+		return nil, err
+	}
 	var issues []string
-
-	output, err := listUpgradable(ctx, packageName)
-	failed := err != nil
-	if _, security := upgradable(string(output), packageName); err == nil && security {
+	if security {
 		issues = append(issues, fmt.Sprintf("Security update available for %s", packageName))
 	}
-	cmd := sdk.NewCommandContext(ctx, "apt", "list", "--upgradable")
-	output, err = cmd.Output()
-	if found, _ := upgradable(string(output), packageName); err == nil && found {
+	if found {
 		issues = append(issues, fmt.Sprintf("Updates available for %s (check if security-related)", packageName))
-	}
-
-	if failed || err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check APT security updates for %s", packageName))
 	}
 	return issues, nil
 }
 
 func packageInfo(ctx context.Context, name string) ([]string, error) {
-	out, err := sdk.NewCommandContext(ctx, "dpkg", "-l", name).Output()
-	return []string{string(out)}, err
+	info, _, err := sdk.RunQuery(ctx, "dpkg", "-l", name)
+	if err != nil {
+		return nil, err
+	}
+	return []string{info}, nil
 }
 
 func getAptDependents(ctx context.Context, packageName string) ([]string, error) {
-	cmd := sdk.NewCommandContext(ctx, "apt-cache", "rdepends", "--installed", "--no-recommends", "--no-suggests", "--no-breaks", "--no-conflicts", "--no-replaces", "--no-enhances", packageName)
-	output, err := cmd.Output()
+	output, _, err := sdk.RunQuery(ctx, "apt-cache", "rdepends", "--installed", "--no-recommends", "--no-suggests", "--no-breaks", "--no-conflicts", "--no-replaces", "--no-enhances", packageName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get APT dependents: %w", err)
+		return nil, err
 	}
 
 	var dependents []string
-	lines := strings.Split(string(output), "\n")
+	lines := strings.Split(output, "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
 		line = strings.TrimSpace(strings.TrimPrefix(line, "|"))

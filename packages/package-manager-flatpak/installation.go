@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"slices"
 	"strings"
 
@@ -421,11 +420,14 @@ func outputAsInvokingUser(ctx context.Context, args ...string) (string, error) {
 	if !switchToInvokingUser() {
 		return sdk.ExecCommandOutputWithContext(ctx, "flatpak", args...)
 	}
-	var stdout bytes.Buffer
+	var stdout, stderr bytes.Buffer
 	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{
 		Privilege: userPrivilege,
 		Name:      "flatpak",
 		Args:      args,
-	}, sdk.OperationIO{Stdout: &stdout, Stderr: io.Discard})
+	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
+	if reason := strings.TrimSpace(stderr.String()); err != nil && reason != "" {
+		err = fmt.Errorf("%w: %s", err, reason)
+	}
 	return stdout.String(), err
 }

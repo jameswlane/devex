@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -23,25 +24,28 @@ func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.C
 		return nil, fmt.Errorf("invalid package name %q", name)
 	}
 
-	issues := []string{}
-	var output string
-	var err error
+	args := []string{"info"}
+	query := outputAsInvokingUser
 	if target, ok := newInstallationChooser(cc, settings).chooseForInfo(ctx, items[0].Options, name); ok {
-		output, err = target.output(ctx, "info", string(target), name)
-	} else {
-		output, err = outputAsInvokingUser(ctx, "info", name)
+		args = append(args, string(target))
+		query = target.output
+	}
+	args = append(args, name)
+	output, err := query(ctx, args...)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if err != nil {
-		issues = append(issues, fmt.Sprintf("Failed to check Flatpak repository status for %s", name))
-	} else if strings.Contains(output, "Origin:") && !strings.Contains(output, "flathub") {
+		var reason string
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			reason = string(exit.Stderr)
+		}
+		return nil, sdk.QueryError("flatpak "+strings.Join(args, " "), reason, err)
+	}
+	var issues []string
+	if strings.Contains(output, "Origin:") && !strings.Contains(output, "flathub") {
 		issues = append(issues, fmt.Sprintf("Flatpak package %s not from official Flathub repository", name))
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	data, err := json.Marshal(issues)
-	if err != nil {
-		return nil, err
-	}
-	return []sdk.Result{{Item: name, Status: sdk.StatusPlanned, Data: data}}, nil
+	return sdk.QueryResult(name, issues, nil)
 }

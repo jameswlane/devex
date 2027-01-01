@@ -1,9 +1,11 @@
 package rpm_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -40,3 +42,31 @@ var _ = DescribeTable("Repository of an installed package", func(info, issue str
 	Entry("another one", "From repo : copr:user:fedora\n", "non-official"),
 	Entry("only available", "Repository : copr:user:fedora\n", ""),
 )
+
+var _ = DescribeTable("A failed info command", func(stderr string, answer bool) {
+	recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+	recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{ExitCode: 1, Stderr: stderr})
+	issues, err := rpm.RepositoryStatus(context.Background(), "git", "dnf", "--cacheonly")
+	if answer {
+		Expect(err).NotTo(HaveOccurred())
+		Expect(issues).To(HaveExactElements("Package git is not installed and not in an enabled repository"))
+		return
+	}
+	Expect(err).To(HaveOccurred())
+	Expect(issues).To(BeEmpty())
+},
+	Entry("DNF 4 and YUM find no such package", "Error: No matching Packages to list\n", true),
+	Entry("DNF 5 finds no such package", "Updating and loading repositories:\nRepositories loaded.\nNo matches found.\n", true),
+	Entry("DNF 4 has no metadata", "Error: Cache-only enabled but no cache for 'baseos'\n", false),
+	Entry("DNF 5 has no metadata", "Updating and loading repositories:\nCache-only enabled but no cache for repository \"fedora\"\n", false),
+	Entry("a repository failed, so the package may be in it", "Errors during downloading metadata for repository 'epel':\nError: No matching Packages to list\n", false),
+)
+
+var _ = It("lists dependents from the RPM database", func() {
+	recorder := sdktest.NewRecorder(GinkgoT(), "rpm")
+	args := []string{"-q", "--whatrequires", "git", "--qf", `%{NAME}\n`}
+	recorder.Script("rpm", args, sdktest.Response{Stdout: "tool\ntool\nother\n"})
+	Expect(rpm.Dependents(context.Background(), "git", nil)).To(Equal([]string{"tool", "other"}))
+	recorder.Script("rpm", args, sdktest.Response{ExitCode: 1, Stdout: "no package requires git\n"})
+	Expect(rpm.Dependents(context.Background(), "git", nil)).To(BeEmpty())
+})
