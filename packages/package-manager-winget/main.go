@@ -31,7 +31,7 @@ func backendDetail(verb, id, backend string) string {
 	switch {
 	case !strings.EqualFold(id, desktopID):
 	case verb == "install":
-		return ", with the " + cmp.Or(backend, defaultBackend) + " backend"
+		return ", with the " + cmp.Or(backend, defaultBackend) + " backend; for all users, Docker's installer also turns on Hyper-V if this Windows has it"
 	case verb == "upgrade":
 		return ", which keeps the backend it uses"
 	}
