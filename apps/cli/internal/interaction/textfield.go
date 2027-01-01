@@ -20,18 +20,22 @@ func DropLastCharacter(text string) string {
 
 // PrepareBackspace makes a Backspace remove a whole character from input,
 // which by itself removes one code point. Call it before passing msg to input.
-// It leaves one code point of the character before the cursor for input to
-// remove, and does nothing for other messages.
+// It leaves one code point of the character at the cursor for input to remove,
+// and does nothing for other messages.
 func PrepareBackspace(input *textinput.Model, msg tea.Msg) {
 	press, ok := msg.(tea.KeyPressMsg)
 	if !ok || !key.Matches(press, input.KeyMap.DeleteCharacterBackward) {
 		return
 	}
 	value, cursor := []rune(input.Value()), input.Position()
-	start := len([]rune(DropLastCharacter(string(value[:cursor]))))
-	if cursor-start < 2 {
+	start, end := 0, 0
+	// The arrow keys move by code point, so the cursor can be inside a character.
+	for characters := uniseg.NewGraphemes(string(value)); end < cursor && characters.Next(); {
+		start, end = end, end+len(characters.Runes())
+	}
+	if end-start < 2 {
 		return
 	}
-	input.SetValue(string(value[:start+1]) + string(value[cursor:]))
+	input.SetValue(string(value[:start+1]) + string(value[end:]))
 	input.SetCursor(start + 1)
 }

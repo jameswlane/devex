@@ -27,6 +27,21 @@ var _ = Describe("Backspace in a text input", func() {
 		Entry("at the start", "", "cd", ""),
 	)
 
+	DescribeTable("removes the whole character when the cursor is inside it", func(text string, cursor int, left string) {
+		input := textinput.New()
+		input.Focus()
+		input.SetValue(text)
+		input.SetCursor(cursor)
+		backspace := tea.KeyPressMsg{Code: tea.KeyBackspace}
+		interaction.PrepareBackspace(&input, backspace)
+		input, _ = input.Update(backspace)
+		Expect(input.Value()).To(Equal(left))
+		Expect(input.Position()).To(Equal(1))
+	},
+		Entry("a combined accent", "ae\u0301b", 2, "ab"),
+		Entry("an emoji made of several", "a👩‍💻b", 3, "ab"),
+	)
+
 	It("leaves the text alone for other keys", func() {
 		input := textinput.New()
 		input.SetValue("e\u0301")
