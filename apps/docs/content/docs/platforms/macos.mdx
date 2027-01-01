@@ -1,12 +1,12 @@
 ---
 title: macOS Support
-description: Experimental Homebrew and Mac App Store (mas) integration on macOS.
+description: Experimental Homebrew, Mac App Store (mas) and MacPorts integration on macOS.
 ---
 
 # macOS Support
 
-macOS integration is **experimental**. Homebrew and Mac App Store plugins exist, but this is not
-a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
+macOS integration is **experimental**. Homebrew, Mac App Store and MacPorts plugins
+exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
 checks do not validate native macOS behavior.
 
 ## Git on a fresh Mac
@@ -152,6 +152,47 @@ Store has no metadata to refresh. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas)
 for every operation and a macOS smoke procedure.
 
+## MacPorts: experimental
+
+The `package-manager-macports` plugin installs, checks, upgrades and removes
+ports through [MacPorts](https://www.macports.org). DevEx uses it only for an
+application that names it, and no application in the default catalog does:
+
+```yaml
+# applications/development/vim.yaml
+name: Vim
+description: Highly configurable text editor
+category: Development Tools
+default: false
+install:
+  - provider: macports
+    platforms: [macos]
+    macports:
+      packages: [vim+python312]
+```
+
+- **Install MacPorts yourself.** DevEx does not install it. Get the
+  [installer for your macOS version](https://www.macports.org/install.php). After a
+  macOS upgrade, MacPorts needs the version for the new macOS, and your ports need
+  a [migration](https://trac.macports.org/wiki/Migration). Until then `port`
+  fails, and DevEx shows its message.
+- **Variants are part of the package name.** `vim+python312` is installed only when
+  Vim is active with the `python312` variant. Other variants may be on as well, so
+  plain `vim` matches any active build. Status, install, upgrade and uninstall all
+  follow this rule.
+- **Update and upgrade are separate.** `devex update` runs `port selfupdate`, which
+  refreshes the list of ports and MacPorts itself. `devex upgrade` changes the
+  installed ports, and does not refresh the list first.
+- **Administrator rights.** Installs, upgrades, updates and removals ask for them.
+  Status checks, searches and lists do not.
+- **Homebrew on the same Mac.** Both can install the same commands and libraries, and
+  the order of `PATH` decides which one runs. DevEx warns about this once, at the first
+  install through MacPorts, and does not change `PATH`.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-macports)
+for every operation, its limits and a macOS smoke procedure.
+
 ## Sleep during installs
 
 A Mac does not go to sleep by itself while DevEx installs something. This covers
@@ -264,17 +305,6 @@ album or color as wallpaper, so `--restore` can't bring those back. Choose them 
 **System Settings**. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
 for the details.
-
-## Managers without plugins
-
-MacPorts has no DevEx plugin yet: a provider is known only when a plugin
-declaring it is in the CLI's registry index or installed locally, so catalog
-entries naming `provider: macports` are reported as an unknown provider.
-Provider checks are skipped when the CLI knows no providers at all (for example
-a first offline run with no cached index); see
-[`devex config validate`](/cli-reference/config#devex-config-validate).
-
-- [MacPorts plugin #124](https://github.com/jameswlane/devex/issues/124)
 
 ## Deferred integration
 
