@@ -214,14 +214,20 @@ var _ = Describe("Service status", func() {
 		})
 	})
 
-	It("says when Docker Desktop waits for a restart", func() {
-		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+	DescribeTable("says only what Docker Desktop waits for", func(system string, state dockerdesktop.Status, want, issue string) {
+		DeferCleanup(types.PinCatalogOSForTesting(system))
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		old := desktopState
 		DeferCleanup(func() { desktopState = old })
-		desktopState = func(context.Context) dockerdesktop.Status { return dockerdesktop.NeedsRestart }
-		var result status.AppStatus
-		diagnoseInstalledApp(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodVendor}, nil, config.CrossPlatformSettings{}, false, &result)
-		Expect(result.RestartRequired).To(BeTrue())
-		Expect(result.Issues).To(ContainElement("Restart Windows to finish"))
-	})
+		desktopState = func(context.Context) dockerdesktop.Status { return state }
+		result := status.AppStatus{Installed: true, Status: "healthy"}
+		statusDiagnostics(nil, false)(context.Background(), config.CrossPlatformSettings{}, types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodVendor}, &result)
+		Expect(strings.Join(result.Issues, "\n")).To(Equal(issue))
+		Expect(result.Status).To(Equal(want))
+		Expect(result.RestartRequired).To(Equal(state == dockerdesktop.NeedsRestart))
+		Expect(result.Services).To(BeEmpty())
+	},
+		Entry("a restart", "windows", dockerdesktop.NeedsRestart, "warning", "Restart Windows, then open Docker Desktop."),
+		Entry("its first start", "darwin", dockerdesktop.FirstStart, "warning", "Open Docker Desktop and accept its terms if asked."),
+		Entry("nothing", "windows", dockerdesktop.Ready, "healthy", ""))
 })

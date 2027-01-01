@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -57,6 +58,7 @@ var _ = Describe("Status permissions and fixes on Windows", func() {
 		}
 	},
 		Entry("failed Docker check", "Configuration validation failed"),
+		Entry("no access to the engine", string(dockerdesktop.Denied)),
 		Entry("missing docker group", "User not in docker group - requires 'sudo usermod -aG docker $USER'"),
 	)
 })
