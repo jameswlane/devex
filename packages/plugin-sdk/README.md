@@ -129,7 +129,7 @@ Embed the plugin’s `metadata.yaml` and set `PluginInfo.Catalog` to `sdk.Catalo
 | `reversible` | Allow compensation of a plain single-package install only after explicit prior absence |
 | `debian_packages`, `container_exclusion` | Packages suitable for a Debian-based devcontainer, or a reason to omit them |
 
-Use `Provider.HandlePackageQuery` for `dependents` (reverse dependencies), `package-info` (backup details), `repository-status` and `security-updates` (diagnostics). Each accepts one package ID and returns a planned result with a JSON string array in `data`. Return an error for a failed query. The separate system operation `autoremove` takes no items and must honor dry runs.
+Use `Provider.HandlePackageQuery` for `dependents` (reverse dependencies), `package-info` (backup details), `repository-status` and `security-updates` (diagnostics). Each accepts one package ID and returns a planned result with a JSON string array in `data`. Return an error for a failed query. Lines that you return with the error are kept in the failed result, and `devex status` shows both. An answer such as "no updates" is not a failure, even if the tool has an exit code for it. `RunQuery` runs a native command in English and puts the tool's own message in its error; `ExitStatus` reads the exit code from that error. A command that you register with `Provider.Handle` instead can build the same results with `QueryResult`. The separate system operation `autoremove` takes no items and must honor dry runs.
 
 ### Protocol version checks
 
