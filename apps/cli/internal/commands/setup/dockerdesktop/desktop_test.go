@@ -365,8 +365,14 @@ var _ = Describe("Docker readiness", func() {
 		local, roaming, moved := GinkgoT().TempDir(), GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "docker")
 		GinkgoT().Setenv("LOCALAPPDATA", local)
 		GinkgoT().Setenv("APPDATA", roaming)
-		GinkgoT().Setenv("ProgramData", "")
+		GinkgoT().Setenv("ProgramData", GinkgoT().TempDir())
 		Expect(Data()).To(BeEmpty())
+		for _, variable := range []string{"LOCALAPPDATA", "APPDATA", "ProgramData"} {
+			value := os.Getenv(variable)
+			Expect(os.Setenv(variable, "")).To(Succeed())
+			Expect(Data()).To(ContainSubstring(variable + " isn't set"))
+			Expect(os.Setenv(variable, value)).To(Succeed())
+		}
 		store := filepath.Join(roaming, "Docker", "settings-store.json")
 		Expect(os.MkdirAll(filepath.Dir(store), 0o700)).To(Succeed())
 		settings, err := json.Marshal(map[string]any{"CustomWslDistroDir": moved})
@@ -387,9 +393,8 @@ var _ = Describe("Docker readiness", func() {
 		Expect(Data()).To(ContainSubstring("can't read Docker Desktop's settings"))
 		if runtime.GOOS != "windows" {
 			Expect(os.Remove(store)).To(Succeed())
-			Expect(os.MkdirAll(filepath.Join(local, "Docker", "wsl"), 0o700)).To(Succeed())
-			Expect(os.Chmod(filepath.Join(local, "Docker"), 0)).To(Succeed())
-			DeferCleanup(os.Chmod, filepath.Join(local, "Docker"), os.FileMode(0o700))
+			// A file in place of the folder is an error for root too.
+			Expect(os.WriteFile(filepath.Join(local, "Docker"), nil, 0o600)).To(Succeed())
 			Expect(Data()).To(ContainSubstring("vm-data"))
 		}
 	})
