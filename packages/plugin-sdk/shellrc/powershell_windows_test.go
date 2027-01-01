@@ -70,7 +70,7 @@ foreach ($file in @(` + strings.Join(files, ",") + `)) {
     if ((gci)[-1] -ne 'done') { throw 'command with a semicolon' }
     if (@(dir).Count -ne 1) { throw 'command with a pipe' }
     if ((.. ) -ne 'safe') { throw 'dot alias' }
-    if ((ls -LiteralPath $file).FullName -ne $file) { throw 'recursive alias' }
+    if ((ls -LiteralPath $file).Name -ne (Split-Path -Leaf $file)) { throw 'recursive alias' }
     if (@($env:PATH -split ';' -eq ($env:USERPROFILE + '\.tool\bin')).Count -ne 1) { throw 'PATH guard' }
 }
 [Console]::WriteLine('loaded')

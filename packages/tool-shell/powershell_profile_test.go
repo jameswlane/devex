@@ -236,6 +236,25 @@ var _ = Describe("PowerShell profile commands", func() {
 		})
 	})
 
+	It("answers for the shell given as an argument, as DevEx requires", func() {
+		answer := func(command string, dry bool) sdk.ResultStatus {
+			GinkgoHelper()
+			req := sdktest.NewRequest(command).Item(ShellItem{ID: psShellName, Packages: []string{psShellName}}).DryRun(dry).Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			result, _ := resp.ResultFor(psShellName)
+			return result.Status
+		}
+		Expect(answer("config", false)).To(Equal(sdk.StatusNotInstalled))
+		Expect(answer("setup", true)).To(Equal(sdk.StatusPlanned))
+		Expect(answer("setup", false)).To(Equal(sdk.StatusInstalled))
+		Expect(answer("setup", false)).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(answer("config", false)).To(Equal(sdk.StatusInstalled))
+		Expect(answer("backup", false)).To(Equal(sdk.StatusInstalled))
+		Expect(os.Remove(winProfile)).To(Succeed())
+		Expect(answer("config", false)).To(Equal(sdk.StatusNotInstalled), "one edition has no DevEx lines")
+	})
+
 	Describe("backup", func() {
 		It("copies both editions' profiles into separate edition folders without overwriting", func() {
 			Expect(os.MkdirAll(filepath.Dir(coreProfile), 0o700)).To(Succeed())

@@ -191,7 +191,7 @@ var _ = Describe("powershell-modules command", func() {
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sawPending).To(BeTrue())
-		Expect(resp.Results).To(HaveLen(4))
+		Expect(resp.Results).To(HaveLen(5), "two modules in two editions, and the requested item")
 		for _, res := range resp.Results {
 			Expect(res.Status).To(Equal(sdk.StatusInstalled))
 		}
@@ -236,7 +236,8 @@ var _ = Describe("powershell-modules command", func() {
 			Build()
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results).To(HaveLen(3))
+		Expect(resp.Results).To(ContainElement(sdk.Result{Item: "powershell-profile-modules", Status: sdk.StatusInstalled}))
 	})
 
 	It("refuses untrusted and missing repositories without installing anything", func() {
@@ -483,6 +484,12 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(resA.Status).To(Equal(sdk.StatusRemoved))
 		resUser, _ := resp.ResultFor("PowerShell 7/UserOnly")
 		Expect(resUser.Status).To(Equal(sdk.StatusNotInstalled))
+		// DevEx counts a requested item without a result as failed.
+		for item, status := range map[string]sdk.ResultStatus{"remove": sdk.StatusRemoved, "ModA": sdk.StatusRemoved, "UserOnly": sdk.StatusNotInstalled} {
+			answer, ok := resp.ResultFor(item)
+			Expect(ok).To(BeTrue(), item)
+			Expect(answer.Status).To(Equal(status), item)
+		}
 		Expect(env.installed[psEditionCoreKey]).To(HaveLen(2))
 
 		// Remove all remaining DevEx-installed modules (ModB).
@@ -518,6 +525,27 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(st.Modules).To(Equal([]psModuleRecord{{Edition: psEditionCoreKey, Name: "GoodMod", Version: "1.0.0", Status: psStateInstalled}}))
 	})
 
+	It("answers the requested item through each change, and not when a module fails", func() {
+		editions = editions[:1]
+		env.gallery["posh-git"] = []psFoundModule{{Name: "posh-git", Version: "1.1.0", Repository: "PSGallery", SourceLocation: env.repoLocation}}
+		answer := func(action string, modules ...any) sdk.ResultStatus {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(psModulesCommand).
+				Item(ShellItem{ID: action, Packages: []string{action}}).
+				Settings(map[string]any{"powershell_modules": modules}).
+				Build())
+			result, _ := resp.ResultFor(action)
+			Expect(err != nil).To(Equal(result.Status == sdk.StatusFailed))
+			return result.Status
+		}
+		Expect(answer(psActionApply)).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(answer(psActionApply, "posh-git")).To(Equal(sdk.StatusInstalled))
+		Expect(answer(psActionApply, "posh-git")).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(answer(psActionApply, "posh-git", "missing")).To(Equal(sdk.StatusFailed))
+		Expect(answer(psActionApply)).To(Equal(sdk.StatusInstalled), "the configuration is applied by removing a module")
+		Expect(env.installed[psEditionCoreKey]).To(BeEmpty())
+		Expect(answer(psActionRemove)).To(Equal(sdk.StatusNotInstalled))
+	})
+
 	It("doesn't claim a module that is there after an interrupted install", func() {
 		editions = editions[:1]
 		env.installed[psEditionCoreKey] = []psLocalModule{
@@ -538,7 +566,8 @@ var _ = Describe("powershell-modules command", func() {
 			Build()
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusAlreadyInstalled)))
+		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results).To(HaveEach(HaveField("Status", sdk.StatusAlreadyInstalled)))
 		Expect(env.installed[psEditionCoreKey]).To(HaveLen(1))
 
 		st, err := loadPSModuleState()
@@ -615,7 +644,7 @@ var _ = Describe("powershell-modules command", func() {
 
 		resp, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(HaveLen(2))
+		Expect(resp.Results).To(HaveLen(3))
 		for _, res := range resp.Results {
 			Expect(res.Status).To(Equal(sdk.StatusPlanned))
 		}

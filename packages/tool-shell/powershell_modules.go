@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -108,7 +109,48 @@ func (p *ShellPlugin) handlePowerShellModules(ctx context.Context, cc *sdk.Comma
 	} else {
 		printPSModuleResults(results)
 	}
-	return results, err
+	if err != nil {
+		return results, err
+	}
+	return answerItems(items, results, func(about []sdk.Result) sdk.ResultStatus {
+		if req.action == psActionRemove {
+			return firstStatus(about, sdk.StatusNotInstalled, sdk.StatusPlanned, sdk.StatusRemoved)
+		}
+		if status := firstStatus(about, sdk.StatusAlreadyInstalled, sdk.StatusPlanned, sdk.StatusInstalled, sdk.StatusRemoved); status != sdk.StatusRemoved {
+			return status
+		}
+		return sdk.StatusInstalled // it only removed modules that are no longer listed
+	}), nil
+}
+
+// answerItems adds a result for each requested item, such as "apply", because
+// DevEx counts an item without one as failed. The results so far are named
+// after an edition or its module; status sums up those about the item.
+func answerItems(items []ShellItem, results []sdk.Result, status func(about []sdk.Result) sdk.ResultStatus) []sdk.Result {
+	answers := slices.Clone(results)
+	for _, item := range items {
+		if item.ID == "" || slices.ContainsFunc(answers, func(res sdk.Result) bool { return res.Item == item.ID }) {
+			continue
+		}
+		about := slices.DeleteFunc(slices.Clone(results), func(res sdk.Result) bool {
+			return !strings.HasSuffix(strings.ToLower(res.Item), "/"+strings.ToLower(item.ID))
+		})
+		if len(about) == 0 {
+			about = results
+		}
+		answers = append(answers, sdk.Result{Item: item.ID, Status: status(about)})
+	}
+	return answers
+}
+
+// firstStatus returns the first of statuses that a result has, or otherwise.
+func firstStatus(results []sdk.Result, otherwise sdk.ResultStatus, statuses ...sdk.ResultStatus) sdk.ResultStatus {
+	for _, status := range statuses {
+		if slices.ContainsFunc(results, func(res sdk.Result) bool { return res.Status == status }) {
+			return status
+		}
+	}
+	return otherwise
 }
 
 // printPSPlan shows a dry run to someone who runs the command by hand.

@@ -285,7 +285,10 @@ var _ = Describe("powershell-modules ownership", func() {
 		env.installed[psEditionCoreKey] = nil
 		resp, err := run(psActionRemove)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(resp.Results).To(HaveExactElements(HaveField("Changes", BeEmpty())))
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Item", "PowerShell 7/Helper"), HaveField("Changes", BeEmpty())),
+			sdk.Result{Item: psActionRemove, Status: sdk.StatusNotInstalled},
+		))
 		Expect(scripts("Uninstall-Module")).To(BeEmpty())
 		Expect(owned()).To(BeEmpty())
 	})

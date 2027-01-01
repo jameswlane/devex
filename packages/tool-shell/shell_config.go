@@ -31,7 +31,13 @@ func (p *ShellPlugin) handleConfig(ctx context.Context, cc *sdk.CommandContext, 
 		return nil, fmt.Errorf("could not detect current shell")
 	}
 	if currentShell == psShellName {
-		return p.handlePowerShellConfig(ctx)
+		results, err := p.handlePowerShellConfig(ctx)
+		if err != nil {
+			return results, err
+		}
+		return answerItems(items, results, func(about []sdk.Result) sdk.ResultStatus {
+			return firstStatus(about, sdk.StatusInstalled, sdk.StatusNotInstalled)
+		}), nil
 	}
 
 	homeDir, err := os.UserHomeDir()

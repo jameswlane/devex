@@ -521,7 +521,7 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		cmd.SetOut(&out)
 		cmd.SetErr(GinkgoWriter)
 		cmd.SetArgs([]string{"setup", "--dry-run", "--non-interactive", "--config", configFile})
-		Expect(cmd.ExecuteContext(context.Background())).To(MatchError("these applications would fail: refused, noted, replaced, dependent"))
+		Expect(cmd.ExecuteContext(context.Background())).To(MatchError("these applications would fail: modules, refused, noted, replaced, dependent"))
 		Expect(out.String()).To(And(ContainSubstring("Would install js "), ContainSubstring("refused would fail: tool URL [REDACTED_URL] must be pinned\n")))
 	})
 

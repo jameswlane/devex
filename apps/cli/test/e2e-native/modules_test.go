@@ -48,12 +48,7 @@ var _ = Describe("Windows PowerShell modules", func() {
 			}
 		}
 		config := filepath.Join(host.work, "native", "modules.yaml")
-		list := func(modules string) {
-			GinkgoHelper()
-			Expect(os.WriteFile(config, []byte(`plugins:
-  tool-shell:
-    powershell_modules: `+modules+`
-applications:
+		Expect(os.WriteFile(config, []byte(`applications:
   - name: native-modules
     description: PowerShell modules from the configured list
     category: Utilities
@@ -66,6 +61,13 @@ applications:
           options:
             uninstall_command: tool-shell powershell-modules remove
 `), 0o600)).To(Succeed())
+		settings := filepath.Join(host.dirs.Config, "config", "plugins.yaml")
+		Expect(settings).NotTo(BeAnExistingFile())
+		DeferCleanup(os.RemoveAll, settings)
+		Expect(os.MkdirAll(filepath.Dir(settings), 0o750)).To(Succeed())
+		list := func(modules string) {
+			GinkgoHelper()
+			Expect(os.WriteFile(settings, []byte("plugins:\n  tool-shell:\n    powershell_modules: "+modules+"\n"), 0o600)).To(Succeed())
 		}
 		apply := []string{"--config", config, "plugin", "run", "tool-shell", "powershell-modules", "apply"}
 		install := func(extra ...string) string {

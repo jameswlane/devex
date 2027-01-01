@@ -136,10 +136,14 @@ func checkHome() error {
 
 func installed() ([]Edition, error) {
 	var editions []Edition
-	cwd, _ := os.Getwd()
+	cwd, _ := os.Stat(".")
 	var dirs []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if filepath.IsAbs(dir) && !strings.EqualFold(filepath.Clean(dir), cwd) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		// Compare the folders, because a path can also be a short name or a link.
+		if info, err := os.Stat(dir); err != nil || !os.SameFile(info, cwd) {
 			dirs = append(dirs, dir)
 		}
 	}

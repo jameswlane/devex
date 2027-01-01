@@ -32,7 +32,13 @@ func (p *ShellPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, i
 	}
 
 	if targetShell == psShellName {
-		return p.handlePowerShellSetup(ctx, cc)
+		results, err := p.handlePowerShellSetup(ctx, cc)
+		if err != nil {
+			return results, err
+		}
+		return answerItems(items, results, func(about []sdk.Result) sdk.ResultStatus {
+			return firstStatus(about, sdk.StatusAlreadyInstalled, sdk.StatusPlanned, sdk.StatusInstalled)
+		}), nil
 	}
 
 	cc.Progress(targetShell, fmt.Sprintf("Setting up %s configuration...", targetShell), 30)
