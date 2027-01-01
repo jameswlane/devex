@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -63,6 +66,36 @@ var _ = Describe("latest items and what counts as a pin (#448)", func() {
 		Expect(resp.Results).To(Equal([]sdk.Result{{Item: "moving-archive", Status: sdk.StatusNotInstalled}}))
 		Expect(downloaded).To(BeFalse())
 	})
+
+	cachedDigest := fmt.Sprintf("%x", sha256.Sum256([]byte("cached")))
+
+	DescribeTable("refuses in a dry run what an offline install refuses",
+		func(offline bool, verification sdk.ArtifactVerification, refused bool) {
+			cacheDir := GinkgoT().TempDir()
+			DeferCleanup(sdk.SetArtifactDirsForTesting(cacheDir, GinkgoT().TempDir()))
+			Expect(os.WriteFile(filepath.Join(cacheDir, cachedDigest), []byte("cached"), 0o600)).To(Succeed())
+			req := sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(CurlpipeItem{
+				DownloadItemBase: sdk.DownloadItemBase{ID: "tool"},
+				URL:              "https://mise.run/install",
+				Verification:     verification,
+			}).Build()
+			req.Options.Offline = offline
+			DeferCleanup(SetTargetOS("linux"))
+			resp, err := sdktest.RunProvider(context.Background(), NewCurlpipePlugin(), req)
+			if refused {
+				Expect(err).To(MatchError(ContainSubstring("tool can't be installed offline")))
+				return
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "tool", Status: sdk.StatusPlanned}}))
+		},
+		Entry("signature", true, sdk.ArtifactVerification{SignatureURL: latestSignature}, true),
+		Entry("checksum file", true, sdk.ArtifactVerification{SHA256: cachedDigest, ChecksumURL: "https://mise.run/SHASUMS256.txt"}, true),
+		Entry("no check", true, sdk.ArtifactVerification{}, true),
+		Entry("sha256 that isn't cached", true, sdk.ArtifactVerification{SHA256: strings.Repeat("a", 64)}, true),
+		Entry("cached sha256", true, sdk.ArtifactVerification{SHA256: cachedDigest}, false),
+		Entry("signature while online", false, sdk.ArtifactVerification{SignatureURL: latestSignature}, false),
+	)
 
 	It("refuses latest together with a fixed checksum", func() {
 		req := sdktest.NewRequest(sdk.CommandUpgrade).Item(CurlpipeItem{

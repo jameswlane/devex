@@ -380,6 +380,12 @@ func (p *CurlpipePlugin) installOne(ctx context.Context, cc *sdk.CommandContext,
 		return sdk.Result{Item: r.id, Status: sdk.StatusFailed}, err
 	}
 	if r.dryRun {
+		// DevEx asks for a dry run before it removes the version another channel
+		// installed, so this must refuse what the install would refuse.
+		if sdk.FetchOptionsFrom(cc).Offline && !sdk.ArtifactAvailableOffline(ctx, r.verification) {
+			err := fmt.Errorf("%s can't be installed offline: it needs a cached download that only verification.sha256 checks", r.id)
+			return sdk.Result{Item: r.id, Status: sdk.StatusFailed, Error: err.Error()}, err
+		}
 		p.logger.Printf("[DRY RUN] Would install %s from: %s%s\n", r.id, r.url, r.envSuffix())
 		if r.verification.ChecksumURL != "" {
 			p.logger.Printf("[DRY RUN] Would check it against checksum file: %s\n", sdk.ShownURL(r.verification.ChecksumURL))
