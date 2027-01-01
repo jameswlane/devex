@@ -59,7 +59,7 @@ xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" >
 shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
-stat) if [ -e "$MAC/other-account" ] && grep -q "^sudo" "$MAC/log"; then echo grace; else echo ada; fi ;;
+stat) cat "$MAC/screen" ;;
 installer) cat "$2" > "$MAC/receipt" ;;
 esac
 `
@@ -525,11 +525,21 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		})
 
-		It("installs nothing when another account logs in during the download", func() {
-			flag("other-account", "")
-			_, err := send(plugin, sdk.CommandInstall, "", tool)
-			Expect(err).To(MatchError(And(ContainSubstring("another account took over this Mac's screen"), ContainSubstring("nothing was installed"))))
+		It("installs a package that chooses an account only for the one that runs DevEx", func() {
+			tool.AccountFile = filepath.Join(state, "chosen")
+			install := func() error {
+				_, err := send(plugin, sdk.CommandInstall, "", tool)
+				return err
+			}
+			flag("screen", "somebody-else\n")
+			Expect(install()).To(MatchError(ContainSubstring("set itself up for another account than " + accountName())))
+			flag("screen", accountName()+"\n")
+			flag("chosen", "")
+			Expect(install()).To(MatchError(ContainSubstring("or that " + tool.AccountFile + " names")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+			Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			Expect(install()).To(Succeed())
+			Expect(log()).To(ContainSubstring("installer -pkg /"))
 		})
 
 		DescribeTable("refuses another signature", func(old, replacement string) {

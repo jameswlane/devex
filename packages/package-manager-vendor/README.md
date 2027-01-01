@@ -85,6 +85,7 @@ section.
 | `publisher` | Yes | Expected signer. On macOS, a 10-character Apple Team ID (uppercase letters and digits). On Windows, the exact organization (`O=`) in the Authenticode certificate. |
 | `app` | macOS `.dmg` | Application bundle name in `/Applications`, such as `Example.app`. |
 | `pkg_id` | macOS `.pkg` | Receipt ID the `.pkg` leaves, as `pkgutil --pkgs` lists it. |
+| `account_file` | macOS `.pkg` | Set it for a `.pkg` that sets itself up for the account on the Mac's own screen, such as Homebrew's: the file in which an administrator can name another account. Right before it runs the installer, DevEx stops if that file exists or if the account on the screen isn't the one that runs DevEx. |
 | `product` | Windows | Application name (or Uninstall registry key name) in Windows **Installed apps**. |
 | `install_args` | No (Windows) | Arguments passed to the vendor's `.exe` installer, or added to `msiexec /i <file> /qn /norestart` for an `.msi`. Quotation marks, line breaks, and license-accepting arguments are refused. |
 | `upgrade_args` | No (Windows) | Arguments used instead of `install_args` when the installer replaces an older version. Use it to leave out choices that only the first install makes. |
@@ -182,8 +183,6 @@ Copy the `O=` (organization) value from the subject line.
   and skips the install when the download is the same or older (for example,
   after the app updated itself). If it can't tell which version is newer, such
   as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing and reports `skipped`.
-- A `.pkg` can set itself up for the account on the Mac's own screen. DevEx
-  installs nothing when another account logs in there during the download.
 - DevEx looks at the installed app again after the download. It changes nothing
   when the app was updated, removed or installed in the meantime, or started on
   macOS.

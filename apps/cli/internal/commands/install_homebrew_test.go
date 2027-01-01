@@ -267,6 +267,11 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		Expect(out.String()).To(ContainSubstring("This template would stop here: Homebrew isn't installed"))
 		Expect(check(own, fd)).To(Succeed())
 		Expect(check(own)).To(Succeed())
+		other := step("other", "Other", "vendor", "install")
+		other.DependsOn = []string{"homebrew"}
+		Expect(check(added, other)).To(MatchError(ContainSubstring("needs it for Other")))
+		Expect(check(added)).To(MatchError(ContainSubstring("needs it for step homebrew")))
+		Expect(check(own, other)).To(Succeed())
 
 		tools := step("tools", "", "brew", "ensure-installed")
 		Expect(check(tools)).To(MatchError(ContainSubstring("needs it for step tools")))

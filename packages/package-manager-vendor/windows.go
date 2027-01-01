@@ -289,8 +289,6 @@ const (
 	exitRestartRequired  = 3010
 )
 
-func (w windowsOS) account(context.Context, VendorItem) (string, error) { return "", nil }
-
 // run runs the vendor's installer or uninstaller. It asks for administrator
 // rights for that program only. With a certificate, a program that gets those
 // rights must still be signed with it when it starts.

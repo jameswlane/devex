@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -329,22 +330,9 @@ if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
 fi
 exit 1`
 
-// account returns the owner of the Mac's screen for a .pkg file, whose scripts
-// can choose that account, as Homebrew's do.
-func (m macOS) account(ctx context.Context, item VendorItem) (string, error) {
-	if item.kind() != ".pkg" {
-		return "", nil
-	}
-	out, _, err := sdk.RunQuery(ctx, "stat", "-f", "%Su", "/dev/console")
-	if err != nil {
-		return "", fmt.Errorf("look who is logged in on this Mac's screen: %w", err)
-	}
-	return strings.TrimSpace(out), nil
-}
-
 // installPkg installs a copy that only an administrator can change, and only
-// when it still is the file that was checked, has the right signer, and would
-// find the same account on the Mac's screen as before the download.
+// when it still is the file that was checked and has the right signer. A package
+// that chooses an account must still choose the one DevEx runs for.
 const installPkg = `set -eu
 PATH=$1; shift
 stage=$(mktemp -d /var/tmp/devex.XXXXXX)
@@ -359,8 +347,8 @@ if ! pkgutil --check-signature "$stage/download.pkg" | grep -q "^ *1\. Developer
 	echo "the download is not signed by Apple team $4" >&2
 	exit 1
 fi
-if [ "$(stat -f %Su /dev/console)" != "$5" ]; then
-	echo "another account took over this Mac's screen during the download, and the package could set itself up for that one; nothing was installed" >&2
+if [ -n "$6" ] && { [ -e "$6" ] || [ -L "$6" ] || [ "$(stat -f %Su /dev/console)" != "$5" ]; }; then
+	echo "the package would set itself up for another account than $5: the one that is logged in on this Mac's screen, or that $6 names" >&2
 	exit 1
 fi
 installer -pkg "$stage/download.pkg" -target /`
@@ -378,7 +366,7 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, file.account)
+		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile)
 	}
 	replaces, version := "no", ""
 	if file.replaces != nil {
@@ -389,6 +377,18 @@ func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, sco
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {
 	return false, m.changeApp(ctx, item, scope, removeApp, m.appPath(item))
+}
+
+// accountName is the account DevEx works for, also behind sudo.
+func accountName() string {
+	if invoking, err := sdk.InvokingUser(); err == nil && invoking != nil {
+		return invoking.Username
+	}
+	current, err := user.Current()
+	if err != nil {
+		return "" // matches nobody on the screen
+	}
+	return current.Username
 }
 
 func (m macOS) changeApp(ctx context.Context, item VendorItem, scope sdk.OperationScope, script string, args ...string) error {

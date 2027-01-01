@@ -96,9 +96,13 @@ func requireTemplateHomebrew(out io.Writer, planned []templates.PlannedStep, dry
 		// A step that only asks or removes needs no Homebrew and adds none.
 		return slices.Contains([]string{"", sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command)
 	}
-	own := ""
+	own, added := "", ""
 	for _, step := range planned {
-		if !step.Implicit && step.App != nil && homebrew.IsApp(step.App.Name) && installs(step) && step.Request.Command != sdk.CommandUpgrade {
+		switch {
+		case step.App == nil || !homebrew.IsApp(step.App.Name) || !installs(step) || step.Request.Command == sdk.CommandUpgrade:
+		case step.Implicit:
+			added = step.ID
+		default:
 			own = step.ID
 		}
 	}
@@ -109,7 +113,8 @@ func requireTemplateHomebrew(out io.Writer, planned []templates.PlannedStep, dry
 		if !installs(step) || own != "" && templates.WaitsFor(planned, step.ID, own) {
 			continue
 		}
-		if templates.StepProvider(step) != "brew" {
+		// What declares Homebrew as its dependency needs it from any provider.
+		if templates.StepProvider(step) != "brew" && (added == "" || !slices.Contains(step.DependsOn, added)) {
 			continue
 		}
 		if step.App != nil {
@@ -117,6 +122,9 @@ func requireTemplateHomebrew(out io.Writer, planned []templates.PlannedStep, dry
 		} else {
 			need.Apps = append(need.Apps, "step "+step.ID)
 		}
+	}
+	if added != "" && len(need.Apps) == 0 {
+		need.Apps = []string{"step " + added}
 	}
 	if err := need.Refusal(); err != nil && !dryRun {
 		return err

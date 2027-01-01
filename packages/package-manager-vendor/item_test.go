@@ -37,6 +37,7 @@ var _ = Describe("Vendor items", func() {
 		Entry("an application outside the folder", "darwin", "name of an application", func(i *VendorItem) { i.App = "../Tool.app" }),
 		Entry("a package without pkg_id", "darwin", "needs pkg_id", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.pkg" }),
 		Entry("a package with app", "darwin", "takes pkg_id, not app", func(i *VendorItem) { i.URL, i.PkgID = "https://vendor.test/Tool.pkg", "com.tool" }),
+		Entry("an account_file for an application", "darwin", "account_file is the absolute path of a file that a .pkg reads", func(i *VendorItem) { i.AccountFile = "/var/tmp/choice" }),
 		Entry("an option as pkg_id", "darwin", "invalid pkg_id", func(i *VendorItem) { i.PkgID = "--volume" }),
 		Entry("an installer without product", "windows", "needs product", func(i *VendorItem) { i.Product = "" }),
 		Entry("quotation marks", "windows", "quotation marks", func(i *VendorItem) { i.InstallArgs = []string{`/D="x"`} }),
