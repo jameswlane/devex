@@ -370,4 +370,52 @@ var _ = Describe("Runtime logging CLI output", func() {
 		Expect(stdout.String()).To(BeEmpty())
 		Expect(stderr.String()).To(ContainSubstring("invalid log-level"))
 	})
+
+	It("prints no repository log lines during install --dry-run without --verbose (#1723)", func(ctx SpecContext) {
+		home := GinkgoT().TempDir()
+		_, env := isolatedGoRunEnv(home)
+		env = append(env, "NO_COLOR=1")
+
+		wantExit := 0
+		if runtime.GOOS == "windows" && sdk.NewPrivilegeResolver().Elevated {
+			// winget installs at the user scope, so this app needs a regular terminal.
+			wantExit = 3
+		}
+
+		cmd := cliCommand(ctx, "install", "ripgrep", "--dry-run")
+		cmd.Env = env
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		_ = cmd.Run()
+
+		Expect(cmd.ProcessState.ExitCode()).To(Equal(wantExit), "stdout=%s\nstderr=%s", stdout.String(), stderr.String())
+		Expect(stdout.String() + stderr.String()).To(ContainSubstring("Would install ripgrep"))
+
+		errOut := stderr.String()
+		for _, noise := range []string{
+			"Retrieving system configuration",
+			"System configuration retrieved successfully",
+			"Retrieving all system configurations",
+			"System configurations retrieved successfully",
+			"Retrieving app via repository",
+			"App not found",
+			"Listing all apps from repository",
+			"Retrieving all apps from the database",
+			"Apps retrieved successfully",
+			"Apps listed successfully",
+		} {
+			Expect(errOut).NotTo(ContainSubstring(noise), errOut)
+		}
+
+		verboseCmd := cliCommand(ctx, "install", "ripgrep", "--dry-run", "--verbose")
+		verboseCmd.Env = env
+		var verboseStdout, verboseStderr bytes.Buffer
+		verboseCmd.Stdout, verboseCmd.Stderr = &verboseStdout, &verboseStderr
+		_ = verboseCmd.Run()
+
+		Expect(verboseCmd.ProcessState.ExitCode()).To(Equal(wantExit), "stdout=%s\nstderr=%s", verboseStdout.String(), verboseStderr.String())
+		Expect(verboseStderr.String()).To(ContainSubstring("Retrieving system configuration"))
+		Expect(verboseStderr.String()).To(ContainSubstring("Retrieving app via repository"))
+		Expect(verboseStderr.String()).To(ContainSubstring("App not found"))
+	})
 })
