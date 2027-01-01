@@ -143,10 +143,10 @@ var _ = Describe("Git for Windows", func() {
 
 	It("keeps winget's error and says what to do next", func(ctx SpecContext) {
 		setup.Allowed, wingetAdds = true, false
-		recorder.Script("winget", wingetArgs, sdktest.Response{ExitCode: 42, Stdout: "No internet connection"})
+		recorder.Script("winget", wingetArgs, sdktest.Response{ExitCode: 42, Stdout: "Found Git", Stderr: "No internet connection"})
 		err := setup.Run(ctx)
 		Expect(err).To(MatchError(SatisfyAll(
-			ContainSubstring("couldn't install Git for Windows"), ContainSubstring("No internet connection"), ContainSubstring("https://git-scm.com/downloads/win"))))
+			ContainSubstring("couldn't install Git for Windows"), ContainSubstring("Found Git"), ContainSubstring("No internet connection"), ContainSubstring("https://git-scm.com/downloads/win"))))
 		var exit *exec.ExitError
 		Expect(errors.As(err, &exit)).To(BeTrue())
 		Expect(exit.ExitCode()).To(Equal(42))
@@ -179,6 +179,15 @@ var _ = Describe("Git for Windows", func() {
 		found, err := exec.LookPath("git")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(filepath.Dir(found)).To(Equal(gitDir))
+	})
+
+	It("installs nothing when a git program in the current folder hides the others", func(ctx SpecContext) {
+		setup.Allowed = true
+		setup.Provider = winprereq.GitForTest(func(name string) (string, error) {
+			return name, &exec.Error{Name: name, Err: exec.ErrDot}
+		}, func() []string { return []string{gitDir} })
+		Expect(setup.Run(ctx)).To(MatchError(ContainSubstring("go to another folder")))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
 	})
 
 	DescribeTable("says what to do when winget is missing", func(ctx SpecContext, manager, want string) {

@@ -139,15 +139,16 @@ func upperFirst(text string) string {
 // RunNative runs a platform tool and returns what it printed. The error keeps
 // the exit status and everything the tool said.
 func RunNative(ctx context.Context, name string, args ...string) (string, error) {
-	var output, all strings.Builder
+	// Each stream has its own writer, because they can write at the same time.
+	var stdout, stderr strings.Builder
 	cmd := sdk.NewCommandContext(ctx, name, args...)
-	cmd.Stdout = io.MultiWriter(&output, &all)
-	cmd.Stderr = &all
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("%s: %w: %s", strings.Join(append([]string{name}, args...), " "), err, strings.TrimSpace(all.String()))
+		return "", fmt.Errorf("%s: %w: %s", strings.Join(append([]string{name}, args...), " "), err, strings.TrimSpace(stdout.String()+"\n"+stderr.String()))
 	}
-	return strings.TrimSpace(output.String()), nil
+	return strings.TrimSpace(stdout.String()), nil
 }

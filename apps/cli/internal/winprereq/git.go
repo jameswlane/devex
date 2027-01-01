@@ -44,8 +44,13 @@ func NewGit() *Git {
 // terminal was already open. Git found there joins the end of this process's
 // PATH, so that everything DevEx runs finds it too.
 func (g *Git) Check(ctx context.Context) utils.GitStatus {
-	if found, err := g.lookPath(gitForWindows.Binary); err == nil {
+	found, err := g.lookPath(gitForWindows.Binary)
+	if err == nil {
 		return utils.GitStatus{Path: found}
+	}
+	if errors.Is(err, exec.ErrDot) {
+		// This one hides every other Git, and Go refuses to run it.
+		return utils.GitStatus{Reason: "git can't run, because the current folder has a git program of its own", Fix: "go to another folder"}
 	}
 	var broken error
 	for _, dir := range g.dirs() {
