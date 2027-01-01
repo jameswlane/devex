@@ -97,6 +97,30 @@ Store has no metadata to refresh. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas)
 for every operation and a macOS smoke procedure.
 
+## Sleep during installs
+
+A Mac does not go to sleep by itself while DevEx installs something. This covers
+`devex install`, `devex setup`, templates (install and maintain), `devex runs resume`
+and installs that a coding agent starts through MCP. DevEx runs macOS's own
+`/usr/bin/caffeinate -i -s -w <DevEx's process ID>` once per run, and ends it when the
+install succeeds, fails or is canceled. If DevEx crashes or is killed, `caffeinate`
+notices that and ends by itself.
+
+- The display can still turn off, and closing the lid can still put a Mac to sleep.
+- A dry run, and a run that finds everything already installed, do not start it.
+- If `caffeinate` is missing or fails, the install goes on without it and the
+  [log](/files-and-directories) says so.
+
+To turn this off, add this top-level setting to your CLI configuration, such as
+`~/.config/devex/config.yaml`:
+
+```yaml
+keep_awake: false
+```
+
+Or set `DEVEX_KEEP_AWAKE=false`, which takes precedence over the file. The setting has no
+effect on Linux and Windows, where DevEx does not change when the computer sleeps.
+
 ## Managers without plugins
 
 MacPorts has no DevEx plugin yet: a provider is known only when a plugin

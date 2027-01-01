@@ -108,7 +108,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 - [ ] **Launchpad Organization** - App grouping ([#176](https://github.com/jameswlane/devex/issues/176))
 - [ ] **Spotlight Configuration** - Search preferences ([#128](https://github.com/jameswlane/devex/issues/128))
 - [ ] **Git Installation** - Ensure git is available by default ([#129](https://github.com/jameswlane/devex/issues/129))
-- [ ] **Sleep Prevention** - Prevent macOS from sleeping during installs ([#130](https://github.com/jameswlane/devex/issues/130))
+- [x] **Sleep Prevention** - Prevent macOS from sleeping during installs ([#130](https://github.com/jameswlane/devex/issues/130))
 
 ### Development Tools
 - [ ] **Xcode Command Line Tools** - Essential dev tools ([#129](https://github.com/jameswlane/devex/issues/129))

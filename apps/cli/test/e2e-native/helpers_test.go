@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -73,6 +74,47 @@ func (m *machine) devex(args ...string) string {
 	output, err := m.run(m.binary, args...)
 	Expect(err).NotTo(HaveOccurred())
 	return output
+}
+
+// caffeinateProcess matches the caffeinate that DevEx starts in a list of parent
+// process IDs and commands. Homebrew runs its own, with other arguments.
+var caffeinateProcess = regexp.MustCompile(`(?m)^ *(\d+) /usr/bin/caffeinate -i -s -w (\d+)$`)
+
+func caffeinateRuns() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	output, err := exec.Command("/bin/ps", "-axo", "ppid=,args=").Output()
+	if err != nil {
+		return false
+	}
+	match := caffeinateProcess.FindStringSubmatch(string(output))
+	return match != nil && match[1] == match[2]
+}
+
+// watchCaffeinate looks for DevEx's caffeinate until the returned function is
+// called, which reports whether it ran and fails if it is still there.
+func (m *machine) watchCaffeinate() func() bool {
+	stop, seen := make(chan struct{}), make(chan bool)
+	go func() {
+		found := false
+		for {
+			select {
+			case <-stop:
+				seen <- found
+				return
+			case <-time.After(50 * time.Millisecond):
+				found = found || caffeinateRuns()
+			}
+		}
+	}()
+	return func() bool {
+		GinkgoHelper()
+		close(stop)
+		found := <-seen
+		Expect(caffeinateRuns()).To(BeFalse(), "caffeinate must end with the install")
+		return found
+	}
 }
 
 // loginShell is the shell DevEx writes startup lines for: zsh on a Mac, and Git

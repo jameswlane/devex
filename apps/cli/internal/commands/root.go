@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -467,6 +468,7 @@ func setConfigurationDefaults() {
 	viper.SetDefault("skip-plugin-download", false)
 	viper.SetDefault("offline", false)
 	viper.SetDefault("update_check", true)
+	viper.SetDefault(keepawake.Setting, true)
 
 	log.Debug("Configuration defaults set")
 }
