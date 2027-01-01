@@ -159,6 +159,30 @@ func (r *maintenancePlanRecorder) Run(_ context.Context, plan sdk.ExecutionPlan,
 }
 
 var _ = Describe("Package maintenance commands", func() {
+	It("asks winget which instance a dry-run removal would change", func() {
+		ctx := context.Background()
+		config := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, nil)
+		config["visual_studio"] = map[string]any{"components": []string{"android"}}
+		target := newRemovalTarget(ctx, types.AppConfig{Name: "IDE", InstallMethod: "winget", InstallScope: "system", ProviderConfig: config})
+		const command = `setup.exe uninstall --installPath "C:\VS IDE" --quiet --norestart`
+		preview, err := target.previewRemoval(ctx, func(_ context.Context, name string, req sdk.Request) (sdk.Description, error) {
+			Expect(name).To(Equal("package-manager-winget"))
+			Expect(req.Command).To(Equal(sdk.CommandUninstall))
+			Expect(req.Options.Scope).To(Equal("system"))
+			Expect(string(req.Items[0])).To(ContainSubstring("android"))
+			return sdk.Description{
+				Actions: []sdk.PlannedAction{{Detail: command}},
+				Notes:   []string{"System scope requires Run as administrator. A restart may be needed.", "Component: android", command},
+			}, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview).To(Equal(command + "\n  System scope requires Run as administrator. A restart may be needed.\n  Component: android"))
+		_, err = target.previewRemoval(ctx, func(context.Context, string, sdk.Request) (sdk.Description, error) {
+			return sdk.Description{}, errors.New("ambiguous installation")
+		})
+		Expect(err).To(MatchError("ambiguous installation"))
+	})
+
 	It("hides quoted plugin secrets in upgrade and removal previews", func() {
 		const command = `package-manager-demo upgrade --token="first second" "two words"`
 		op, err := planPluginStep("demo", command)
@@ -547,6 +571,17 @@ func main() {
 		Expect(out.String()).To(ContainSubstring("Claude Code manages its own updates; skipped\n"))
 		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "update"`))
 		Expect(recorder.calls).To(BeEmpty())
+	})
+	It("keeps Visual Studio requirements and system scope on winget upgrade", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		plan, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{{Name: "IDE", Install: []types.InstallOption{opt}}})
+		Expect(failures).To(BeEmpty())
+		Expect(plan).To(HaveLen(1))
+		req, err := maintenanceRequest(plan[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Options.Scope).To(Equal("system"))
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"IDE","packages":["Microsoft.VisualStudio.Community"],"visual_studio":{"components":["android"]}}`))
 	})
 	It("rejects shell commands and empty identifiers without a global upgrade", func() {
 		plan, skipped, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{app("bad", "apt", "git; touch marker"), app("empty", "dnf", "")})

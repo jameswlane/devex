@@ -103,6 +103,36 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		DeferCleanup(installers.DisableTestMode)
 	})
 
+	It("asks once about the entire Build Essential item and reports a pending restart in setup", func() {
+		pin("windows")
+		app := shippedApp("development/build-essential.yaml")
+		const id = "Microsoft.VisualStudio.2022.BuildTools"
+		var requests []sdk.Request
+		runProviderRequest = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			requests = append(requests, req)
+			return sdk.Response{Results: []sdk.Result{{Item: id, Status: sdk.StatusInstalled, Data: json.RawMessage(`{"restart_required":true}`)}}}, nil
+		}
+		warnings := map[string]string{}
+		Expect(InstalledApps(WithCheckWarnings(context.Background(), warnings), []types.CrossPlatformApp{app})).To(HaveKeyWithValue(app.Name, true))
+		Expect(warnings[app.Name]).To(ContainSubstring("Restart Windows"))
+		Expect(requests).To(HaveLen(1))
+		Expect(requests[0].Options.Scope).To(Equal("system"))
+		Expect(requests[0].Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(itemKey(requests[0].Items[0])).To(Equal(id))
+		Expect(string(requests[0].Items[0])).To(ContainSubstring("Microsoft.VisualStudio.Component.VC.CMake.Project"))
+	})
+
+	It("keeps winget restart notices visible after the installation screen closes", func() {
+		si := &StreamingInstaller{}
+		_, stderr, finish := si.openLogStreams()
+		_, err := stderr.Write([]byte("progress\rNotice: Restart Windows to finish changes to Git.Git.\n"))
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+		var out bytes.Buffer
+		si.printRestartNotices(&out)
+		Expect(out.String()).To(Equal("Notice: Restart Windows to finish changes to Git.Git.\n"))
+	})
+
 	It("finds the shipped Chrome through winget, whose google-chrome executable Windows never has", func() {
 		pin("windows")
 		chrome := shippedApp("browsers/google-chrome.yaml")

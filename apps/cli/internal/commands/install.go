@@ -984,6 +984,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	defer func() { result = plan.Report(out, result) }()
 	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+		opt := app.SelectedOption()
+		if opt.Provider == "winget" && types.HasStructuredProviderFields(opt.Config) {
+			return false
+		}
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))
 	for _, app := range apps {
@@ -1088,6 +1092,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	for _, app := range tui.InstalledSubset(allApps, installed) {
 		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
+		if opt := app.SelectedOption(); opt.Provider == "winget" && types.HasStructuredProviderFields(opt.Config) {
+			details, _ := describer.describe(ctx, app)
+			printLines(out, details.sideLines)
+		}
 		printLines(out, changes[app.Name])
 	}
 	_, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, willInstall, &hooks, func(line string) { fmt.Fprintln(out, line) })

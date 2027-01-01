@@ -46,6 +46,20 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 		}
 	}
 
+	It("retains Visual Studio requirements when a flag selects the copy", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		cfg := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, map[string]any{"flags": []string{"--scope=machine"}})
+		cfg["visual_studio"] = map[string]any{"components": []string{"android"}}
+		DeferCleanup(SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			Expect(req.Options.Scope).To(Equal("machine"))
+			Expect(req.Items[0]).To(MatchJSON(`{"id":"IDE","packages":["Microsoft.VisualStudio.Community"],"options":{"scope":"machine"},"visual_studio":{"components":["android"]}}`))
+			return sdk.Response{Results: []sdk.Result{{Item: "IDE", Status: sdk.StatusNotInstalled}}}, nil
+		}))
+		installed, known := InstalledOnHost(context.Background(), types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{{Provider: "winget", Config: cfg}}})
+		Expect(known).To(BeTrue())
+		Expect(installed).To(BeFalse())
+	})
+
 	DescribeTable("queries the selected scope (#1619)", func(provider, scope, flag, want string) {
 		opt := types.InstallOption{Provider: provider, Scope: scope, Config: map[string]any{"packages": []string{"cowsay==6.1"}}}
 		if flag != "" {

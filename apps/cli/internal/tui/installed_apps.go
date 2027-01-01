@@ -163,6 +163,10 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 		unresolved = append(unresolved, app)
 	}
 	for _, provider := range structuredProviders(ctx, unresolved) {
+		// winget checks each app below, including its structured requirements.
+		if provider == wingetProvider {
+			continue
+		}
 		for name := range installedProviderApps(ctx, provider, unresolved, warn) {
 			result[name] = true
 		}

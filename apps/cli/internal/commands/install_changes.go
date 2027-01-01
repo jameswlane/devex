@@ -112,6 +112,11 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		Option  types.InstallOption
 		Plugins map[string]map[string]any
 	}{app.SelectedOption(), d.settings})
+	if plugin == "package-manager-winget" {
+		for _, note := range description.Notes {
+			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
+		}
+	}
 	for _, download := range description.Downloads {
 		if checksums := download.Verification.ChecksumURL; checksums != "" {
 			checksums = shownURL(checksums, redact)

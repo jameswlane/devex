@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -24,6 +26,22 @@ import (
 
 type winCallRecord struct {
 	Args []string `json:"args"`
+}
+
+func captureNotice(run func()) string {
+	GinkgoHelper()
+	reader, writer, err := os.Pipe()
+	Expect(err).NotTo(HaveOccurred())
+	defer reader.Close()
+	defer writer.Close()
+	original := os.Stderr
+	defer func() { os.Stderr = original }()
+	os.Stderr = writer
+	run()
+	Expect(writer.Close()).To(Succeed())
+	data, err := io.ReadAll(reader)
+	Expect(err).NotTo(HaveOccurred())
+	return string(data)
 }
 
 type winScriptedResponse struct {
@@ -319,6 +337,20 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		remove := winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval)
 		query := func(id string) []string { return winArgv([]string{"list", "--id", id, "--exact"}, winAgree) }
 
+		for command, args := range map[string][]string{sdk.CommandInstall: install, sdk.CommandUpgrade: upgrade, sdk.CommandUninstall: remove} {
+			for _, code := range []uint32{0x8A150109, 0x8A15010B} {
+				It(fmt.Sprintf("reports successful %s with restart for 0x%X", command, code), func() {
+					script(args, code, "", "")
+					notice := captureNotice(func() {
+						resp, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(command, "", winPkgItems("Git.Git")...))
+						Expect(err).NotTo(HaveOccurred())
+						Expect(resp.Results[0].Changes).To(HaveLen(1))
+					})
+					Expect(notice).To(ContainSubstring("Restart Windows"))
+				})
+			}
+		}
+
 		It("treats PACKAGE_ALREADY_INSTALLED and INSTALL_ALREADY_INSTALLED as success", func() {
 			script(install, 0x8A150061, "", "")
 			_, err := sdktest.RunProvider(context.Background(), plugin, winBuildReq(sdk.CommandInstall, "", winPkgItems("Git.Git", "sharkdp.bat")...))
@@ -354,6 +386,11 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				Expect(uint32(sdk.ExitStatus(err))).To(Equal(hr))
 			},
 			Entry("unknown identifier on install", sdk.CommandInstall, install, uint32(0x8A150014), "no winget package has the identifier Git.Git"),
+			Entry("must restart first", sdk.CommandInstall, install, uint32(0x8A15010A), "nothing was installed for Git.Git. Restart Windows first"),
+			Entry("package in use", sdk.CommandInstall, install, uint32(0x8A150101), "in use"),
+			Entry("file in use", sdk.CommandInstall, install, uint32(0x8A150103), "in use"),
+			Entry("installation in progress", sdk.CommandInstall, install, uint32(0x8A150102), "another installation"),
+			Entry("blocked by policy", sdk.CommandInstall, install, uint32(0x8A15010F), "blocked by policy"),
 			Entry("absent package on uninstall", sdk.CommandUninstall, remove, uint32(0x8A150014), "Git.Git is not installed"),
 			Entry("absent package on upgrade", sdk.CommandUpgrade, upgrade, uint32(0x8A150014), "Git.Git is not installed"),
 			Entry("cancelled installer", sdk.CommandInstall, install, uint32(0x8A15010C), "possibly by a declined UAC prompt"),
@@ -386,6 +423,243 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(resp.MissingItems()).To(Equal([]string{"Missing.Tool"}))
 			Expect(calls()).To(Equal([][]string{machineInstalled, machineAbsent}))
 		})
+	})
+
+	Context("Visual Studio inventory and changes", func() {
+		const (
+			empty = "[]"
+			shell = `{"instanceId":"A","installationPath":"C:\\Build Tools","channelId":"VisualStudio.17.Release","installationVersion":"17.10.1.0","isComplete":true,"isLaunchable":true,"packages":[]}`
+		)
+		query := []string{"-all", "-products", "Microsoft.VisualStudio.Product.BuildTools", "-version", "[17.0,18.0)", "-include", "packages", "-format", "json", "-utf8"}
+		add := "--add " + workload + " --add " + component
+		install := winArgv([]string{"install", "--id", buildTools, "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine", "--override", "--quiet --wait --norestart " + add})
+		modify := []string{"modify", "--installPath", `C:\Build Tools`, "--channelId", "VisualStudio.17.Release", "--quiet", "--norestart"}
+		all := winArgv(modify, strings.Fields(add))
+		partial := winArgv(modify, []string{"--add", component})
+		withIDs := func(ids ...string) string {
+			packages := make([]map[string]string, 0, len(ids))
+			for _, id := range ids {
+				packages = append(packages, map[string]string{"id": strings.ToUpper(id)})
+			}
+			data, err := json.Marshal(packages)
+			if err != nil {
+				panic(err)
+			}
+			return strings.Replace(shell, "[]", string(data), 1)
+		}
+		some := withIDs(workload)
+		complete := withIDs(workload, component)
+		incomplete := strings.Replace(complete, `"isComplete":true`, `"isComplete":false`, 1)
+		pending := strings.Replace(incomplete, `"isLaunchable":true`, `"isLaunchable":false,"isRebootRequired":true`, 1)
+		older := strings.ReplaceAll(strings.ReplaceAll(complete, "17.10", "17.9"), "Build Tools", "Older")
+		inventory := func(instances ...string) string { return "[" + strings.Join(instances, ",") + "]" }
+		var dir string
+		BeforeEach(func() {
+			elevated = true
+			dir = GinkgoT().TempDir()
+			GinkgoT().Setenv("DEVEX_FAKE_STUDIO", dir)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(complete))
+			DeferCleanup(main.UseInstallerDirectory(dir))
+			Expect(os.Link(filepath.Join(fakeBinDir, "winget.exe"), filepath.Join(dir, "setup.exe"))).To(Succeed())
+		})
+		before := func(output string, code uint32) {
+			GinkgoHelper()
+			Expect(os.Link(filepath.Join(dir, "setup.exe"), filepath.Join(dir, "vswhere.exe"))).To(Succeed())
+			script(query, code, output, "")
+		}
+		run := func(command string) (sdk.Response, error) {
+			return sdktest.RunProvider(context.Background(), plugin, studioRequest(command))
+		}
+		DescribeTable("installs exactly the missing IDs and verifies the result",
+			func(start string, args []string, code uint32) {
+				before(start, 0)
+				script(args, code, "", "")
+				notice := captureNotice(func() {
+					resp, err := run(sdk.CommandEnsureInstalled)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(resp.Results).To(ConsistOf(HaveField("Status", sdk.StatusInstalled)))
+				})
+				Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
+				Expect(calls()).To(Equal([][]string{query, args, query}))
+			},
+			Entry("fresh", empty, install, uint32(0)),
+			Entry("winget needs restart", empty, install, uint32(0x8A150109)),
+			Entry("empty shell", inventory(shell), all, uint32(0)),
+			Entry("partly installed", inventory(some), partial, uint32(3010)),
+			Entry("newest numeric version", inventory(strings.Replace(older, strings.ToUpper(component), "other", 1), shell), all, uint32(1641)),
+		)
+		It("bootstraps without vswhere, then discovers the newly installed tool", func() {
+			resp, err := run(sdk.CommandIsInstalled)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.MissingItems()).To(Equal([]string{"Build Essential"}))
+			_, err = run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls()).To(Equal([][]string{install, query}))
+		})
+		It("uses a complete older instance instead of changing a newer one", func() {
+			before(inventory(shell, older), 0)
+			resp, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(calls()).To(Equal([][]string{query}))
+		})
+		It("counts a pending restart and reports it to both visible and silent callers", func() {
+			elevated = false
+			before(inventory(pending), 0)
+			notice := captureNotice(func() {
+				resp, err := run(sdk.CommandIsInstalled)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
+				Expect(resp.Results[0].Data).To(MatchJSON(`{"restart_required":true}`))
+			})
+			Expect(notice).To(ContainSubstring("Restart Windows"))
+		})
+		It("does not count an incomplete instance even when every ID is present", func() {
+			before(inventory(incomplete), 0)
+			resp, err := run(sdk.CommandIsInstalled)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.MissingItems()).To(HaveLen(1))
+			_, err = run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring("incomplete Visual Studio installation")))
+			Expect(calls()).To(Equal([][]string{query, query}))
+		})
+		It("fails by every missing ID after winget exits zero", func() {
+			before(empty, 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(shell))
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(And(ContainSubstring(component), ContainSubstring(workload))))
+			Expect(calls()).To(Equal([][]string{query, install, query}))
+		})
+		It("fails by missing ID after setup exits zero", func() {
+			before(inventory(shell), 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(some))
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring(component)))
+			Expect(calls()).To(Equal([][]string{query, all, query}))
+		})
+		It("modifies an instance that reports no channel", func() {
+			before(inventory(strings.Replace(shell, "VisualStudio.17.Release", "", 1)), 0)
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls()).To(Equal([][]string{query, winArgv(all[:3], all[5:]), query}))
+		})
+		It("uses winget upgrade even when the instance already has the IDs", func() {
+			args := winArgv([]string{"upgrade", "--id", buildTools, "--exact"}, winChange, []string{"--scope", "machine"})
+			script(args, 0x8A15002B, "", "")
+			resp, err := run(sdk.CommandUpgrade)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(calls()).To(Equal([][]string{args}))
+		})
+		remove := []string{"uninstall", "--installPath", `C:\Build Tools`, "--quiet", "--norestart"}
+		DescribeTable("removes the whole instance silently and verifies removal", func(code uint32) {
+			before(inventory(shell), 0)
+			script(remove, code, "", "")
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", empty)
+			notice := captureNotice(func() {
+				resp, err := run(sdk.CommandUninstall)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			})
+			Expect(strings.Contains(notice, "Restart Windows")).To(Equal(code != 0))
+			Expect(calls()).To(Equal([][]string{query, remove, query}))
+		}, Entry("success", uint32(0)), Entry("restart required", uint32(3010)), Entry("restarting", uint32(1641)))
+		It("previews quiet setup uninstall even for a partial instance", func() {
+			elevated = false
+			before(inventory(some), 0)
+			req := studioRequest(sdk.CommandUninstall)
+			desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(desc.Actions[0].Detail).To(ContainSubstring(`setup.exe uninstall --installPath "C:\Build Tools" --quiet --norestart`))
+			req.Options.DryRun = true
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+			Expect(calls()).To(Equal([][]string{query, query}))
+		})
+		It("refuses to remove one of several instances even if only one satisfies the item", func() {
+			before(inventory(shell, older), 0)
+			_, err := run(sdk.CommandUninstall)
+			Expect(err).To(MatchError(And(ContainSubstring(`C:\Build Tools`), ContainSubstring(`C:\Older`))))
+			Expect(calls()).To(Equal([][]string{query}))
+		})
+		It("reports an absent product on uninstall", func() {
+			before(empty, 0)
+			_, err := run(sdk.CommandUninstall)
+			Expect(err).To(MatchError(ContainSubstring("not installed")))
+			Expect(calls()).To(Equal([][]string{query}))
+		})
+		It("reports a cancelled uninstall without pretending the instance is gone", func() {
+			before(inventory(complete), 0)
+			script(remove, 1602, "", "")
+			_, err := run(sdk.CommandUninstall)
+			Expect(err).To(MatchError(ContainSubstring("cancelled")))
+			Expect(calls()).To(Equal([][]string{query, remove}))
+		})
+		It("fails when setup reports success but the instance remains", func() {
+			before(inventory(complete), 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(shell))
+			_, err := run(sdk.CommandUninstall)
+			Expect(err).To(MatchError(ContainSubstring("still installed")))
+			Expect(calls()).To(Equal([][]string{query, remove, query}))
+		})
+		DescribeTable("never treats a failed probe as absence", func(output string, code uint32) {
+			before(output, code)
+			_, err := run(sdk.CommandInstall)
+			Expect(err).To(MatchError(ContainSubstring("vswhere")))
+			Expect(calls()).To(Equal([][]string{query}))
+		}, Entry("bad JSON", "[", uint32(0)), Entry("null", "null", uint32(0)), Entry("failure", empty, uint32(1)))
+		It("does not run an elevated change from an unattended normal terminal", func() {
+			elevated = false
+			before(inventory(some), 0)
+			req := studioRequest(sdk.CommandInstall)
+			req.Options.Unattended = true
+			_, err := plugin.ExecuteRequest(context.Background(), req, nil)
+			Expect(err).To(MatchError(ContainSubstring("Run as administrator")))
+			Expect(calls()).To(Equal([][]string{query}))
+		})
+		It("does nothing after cancellation", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			_, err := plugin.ExecuteRequest(ctx, studioRequest(sdk.CommandInstall), nil)
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(calls()).To(BeEmpty())
+		})
+		DescribeTable("previews from a regular terminal without making changes", func(start, detail string, satisfied bool) {
+			elevated = false
+			if start != "" {
+				before(start, 0)
+			}
+			req := studioRequest(sdk.CommandDescribe)
+			req.TargetCommand = sdk.CommandInstall
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			var desc sdk.Description
+			Expect(json.Unmarshal(resp.Results[0].Data, &desc)).To(Succeed())
+			Expect(desc.AlreadySatisfied).To(Equal(satisfied))
+			for _, text := range []string{detail, component, workload, "Run as administrator", "restart", "System scope"} {
+				Expect(strings.Join(desc.Notes, " ")).To(ContainSubstring(text))
+			}
+			req = studioRequest(sdk.CommandInstall)
+			req.Options.DryRun = true
+			resp, err = sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status == sdk.StatusAlreadyInstalled).To(Equal(satisfied))
+			if start == "" {
+				Expect(calls()).To(BeEmpty())
+			} else {
+				Expect(calls()).To(Equal([][]string{query, query}))
+			}
+		}, Entry("absent", "", "--override", false), Entry("fresh", empty, "--quiet --wait --norestart "+add, false), Entry("shell", inventory(shell), "--norestart "+add, false), Entry("partial", inventory(some), "--norestart --add "+component, false), Entry("complete", inventory(complete), "Already satisfied", true))
+		for code, reason := range map[uint32]string{740: "administrator", 1602: "cancelled", 5004: "cancelled", 1001: "another installation", 1618: "another installation", 1003: "Close it", 8006: "Close it", 5007: "requirements", 8010: "requirements", 9191: `%TEMP%\dd_*.log`, 0x800704C7: "declined"} {
+			It(fmt.Sprintf("explains setup exit %d", code), func() {
+				before(inventory(shell), 0)
+				script(all, code, "", "")
+				_, err := run(sdk.CommandInstall)
+				Expect(err).To(MatchError(ContainSubstring(reason)))
+				Expect(calls()).To(Equal([][]string{query, all}))
+			})
+		}
 	})
 
 	Context("SDK executable launch privilege enforcement", func() {

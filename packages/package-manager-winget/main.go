@@ -182,13 +182,17 @@ func (p *WingetPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.Comman
 	if err != nil {
 		return nil, err
 	}
-	if !p.IsAvailable() {
+	if !p.IsAvailable() && !hasStudio(items) {
 		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
 
 	var alreadyInstalled []sdk.Result
 	var toInstall []WingetItem
 	for _, item := range items {
+		if item.VisualStudio != nil {
+			toInstall = append(toInstall, item)
+			continue
+		}
 		allPresent := true
 		for _, id := range item.effectivePackages() {
 			present, err := p.isPackageInstalled(ctx, req, id)
@@ -242,6 +246,14 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
+			if item.VisualStudio != nil {
+				plan, err := item.planStudio(ctx, command)
+				if err != nil {
+					return nil, err
+				}
+				results = append(results, plan.preview(item))
+				continue
+			}
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
@@ -250,7 +262,7 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 		}
 		return results, nil
 	}
-	if !p.IsAvailable() {
+	if !p.IsAvailable() && !hasStudio(items) {
 		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
 	if sdk.IsUnattended(ctx) && req.scope == "" {
@@ -273,23 +285,24 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
+		if item.VisualStudio != nil && command != sdk.CommandUpgrade {
+			result, err := p.changeStudio(ctx, item, command)
+			if err != nil {
+				return results, err
+			}
+			results = append(results, result)
+			continue
+		}
 		allAlreadyDone := true
 		for _, id := range item.effectivePackages() {
-			argv := []string{verb, "--id", id, "--exact"}
-			if command == sdk.CommandUninstall {
-				// uninstall has no package agreements to accept.
-				argv = append(argv, "--silent", "--accept-source-agreements", "--disable-interactivity")
-			} else {
-				argv = append(argv, packageChange...)
-			}
-			if command == sdk.CommandInstall || command == sdk.CommandEnsureInstalled {
-				// Keep install distinct from upgrade: an installed package is left alone.
-				argv = append(argv, "--no-upgrade")
-			}
-			argv = append(argv, req.scopeArgs()...)
+			argv := req.changeArgs(command, id)
 
 			fmt.Printf("Running winget %s: %s\n", verb, id)
 			err := p.run(ctx, req.privilege(), argv...)
+			if wingetRestart(err) {
+				restartNotice(id)
+				err = nil
+			}
 			if err == nil {
 				allAlreadyDone = false
 				continue
@@ -392,7 +405,7 @@ func (p *WingetPlugin) handleList(ctx context.Context, _ *sdk.CommandContext, it
 	return []sdk.Result{{Item: "winget", Status: sdk.StatusInstalled}}, nil
 }
 
-func (p *WingetPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext, targetCommand string, items []WingetItem, settings WingetSettings) (sdk.Description, error) {
+func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []WingetItem, settings WingetSettings) (sdk.Description, error) {
 	desc := sdk.Description{
 		SchemaVersion: sdk.DescriptionSchemaVersion,
 		Plugin:        "package-manager-winget",
@@ -406,6 +419,9 @@ func (p *WingetPlugin) handleDescribe(_ context.Context, cc *sdk.CommandContext,
 			return sdk.Description{}, err
 		}
 		verb := nativeVerb[targetCommand]
+		if hasStudio(items) {
+			return describeStudio(ctx, desc, req, items)
+		}
 		for _, id := range req.ids {
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,

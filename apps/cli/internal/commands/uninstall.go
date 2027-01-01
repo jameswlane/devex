@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
@@ -259,6 +260,47 @@ func (target removalTarget) preview() string {
 		return "package-manager-" + target.app.InstallMethod + " removes its catalog item"
 	}
 	return "remove " + strings.Join(target.packages, " ")
+}
+
+// An installed winget plugin can preview the actual quiet uninstaller.
+// Only the plugin knows how to select an instance or detect ambiguity.
+func (target removalTarget) previewRemoval(ctx context.Context, describe func(context.Context, string, sdk.Request) (sdk.Description, error)) (string, error) {
+	app := target.app
+	if !target.structured || app.InstallMethod != "winget" {
+		return target.preview(), nil
+	}
+	raw, err := installers.BuildProviderItem(app.Name, app.ProviderConfig)
+	if err != nil {
+		return "", err
+	}
+	req := sdk.NewRequest(sdk.CommandUninstall)
+	req.Items = append(req.Items, raw)
+	req.Options.Scope = app.InstallScope
+	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
+	defer cancel()
+	desc, err := describe(ctx, "package-manager-winget", req)
+	if err != nil {
+		return "", err
+	}
+	if len(desc.Actions) != 1 || desc.Actions[0].Detail == "" {
+		return "", errors.New("winget did not describe the removal command")
+	}
+	command := desc.Actions[0].Detail
+	lines := []string{terminalText(command)}
+	for _, note := range desc.Notes {
+		if note != command {
+			lines = append(lines, terminalText(note))
+		}
+	}
+	return strings.Join(lines, "\n  "), nil
+}
+
+func describeRemoval(ctx context.Context, name string, req sdk.Request) (sdk.Description, error) {
+	plugins, err := bootstrap.NewPluginBootstrap(true)
+	if err != nil {
+		return sdk.Description{}, err
+	}
+	return plugins.DescribePlugin(ctx, name, req)
 }
 
 // Keep the full structured item for source cleanup. A provider may report
@@ -572,7 +614,12 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				failures = append(failures, err)
 				continue
 			}
-			command := target.preview()
+			command, previewErr := target.previewRemoval(ctx, describeRemoval)
+			if previewErr != nil {
+				fmt.Fprintf(out, "Would not remove %s: %v\n", app.Name, previewErr)
+				failures = append(failures, previewErr)
+				continue
+			}
 			if command == "" || app.InstallMethod == "" {
 				failures = append(failures, fmt.Errorf("%s: cannot preview uninstall without an install method and uninstall or install command", app.Name))
 				continue

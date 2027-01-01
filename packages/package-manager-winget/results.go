@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"os"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -17,6 +18,13 @@ const (
 	hrInstallerProhibitsElevation  uint32 = 0x8A150056
 	hrPackageAlreadyInstalled      uint32 = 0x8A150061
 	hrAdminContextActionProhibited uint32 = 0x8A15007D
+	hrPackageInUse                 uint32 = 0x8A150101
+	hrInstallInProgress            uint32 = 0x8A150102
+	hrFileInUse                    uint32 = 0x8A150103
+	hrRestartToFinish              uint32 = 0x8A150109
+	hrRestartFirst                 uint32 = 0x8A15010A
+	hrRestartInitiated             uint32 = 0x8A15010B
+	hrBlockedByPolicy              uint32 = 0x8A15010F
 	hrInstallCancelledByUser       uint32 = 0x8A15010C
 	hrInstallAlreadyInstalled      uint32 = 0x8A15010D
 	// HRESULT_FROM_WIN32(ERROR_CANCELLED): the UAC prompt winget raised for
@@ -46,6 +54,42 @@ func hresult(err error) (uint32, bool) {
 	return uint32(int32(code)), true //nolint:gosec // HRESULTs are 32-bit by definition
 }
 
+func restartNotice(id string) {
+	fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish changes to %s.\n", id)
+}
+
+func wingetRestart(err error) bool {
+	code, ok := hresult(err)
+	return ok && (code == hrRestartToFinish || code == hrRestartInitiated)
+}
+
+func setupResult(err error) (bool, error) {
+	code, ok := hresult(err)
+	if !ok {
+		return false, err
+	}
+	var reason string
+	switch code {
+	case 3010, 1641:
+		return true, nil
+	case 740:
+		return false, sdk.NewAuthorizationRequiredError(visualStudioAdmin, err)
+	case hrElevationCancelled:
+		return false, sdk.NewAuthorizationDeniedError("Windows elevation was declined for Visual Studio", sdk.ExitStatus(err), err)
+	case 1602, 5004:
+		reason = "installation cancelled"
+	case 1001, 1618:
+		reason = "another installation is running"
+	case 1003, 8006:
+		reason = "Visual Studio is in use. Close it and retry"
+	case 5007, 8010:
+		reason = "this computer does not meet the requirements"
+	default:
+		reason = `check the logs in %TEMP%\dd_*.log`
+	}
+	return false, fmt.Errorf("setup.exe for Visual Studio failed with code %d: %s: %w", code, reason, err)
+}
+
 // isAlreadyDone reports a winget result that means the change is already in
 // place: an installed package for install, a current one for upgrade.
 func isAlreadyDone(command string, code uint32) bool {
@@ -73,6 +117,14 @@ func explain(command, id, scope string, err error) error {
 		return fmt.Errorf("winget %s %s failed: %w", nativeVerb[command], id, err)
 	}
 	switch code {
+	case hrRestartFirst:
+		return fmt.Errorf("nothing was installed for %s. Restart Windows first and retry: %w", id, err)
+	case hrPackageInUse, hrFileInUse:
+		return fmt.Errorf("%s or one of its files is in use. Close the application and retry: %w", id, err)
+	case hrInstallInProgress:
+		return fmt.Errorf("another installation is running. Wait for it to finish and retry %s: %w", id, err)
+	case hrBlockedByPolicy:
+		return fmt.Errorf("installation of %s is blocked by policy: %w", id, err)
 	case hrElevationCancelled:
 		return sdk.NewAuthorizationDeniedError(fmt.Sprintf(
 			"Windows elevation was declined for %s; approve the UAC prompt, or run devex from a terminal opened with Run as administrator and use --scope=machine", id),

@@ -131,6 +131,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 					reason = "needs another terminal"
 				}
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command ("+displayText(reason)+")"))
+				if structuredWinget(item.app) {
+					lines = append(lines, m.wingetDetails(item.app)...)
+				}
 				continue
 			}
 			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
@@ -147,7 +150,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				}
 			}
 			lines = append(lines, line)
-			if !m.selections.alreadyInstalled[item.app.Name] {
+			if structuredWinget(item.app) && m.selections.alreadyInstalled[item.app.Name] {
+				lines = append(lines, m.wingetDetails(item.app)...)
+			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
 			}
 		}
@@ -286,6 +291,14 @@ func (m *SetupModel) renderGitDefaultsPreview() string {
 	return b.String()
 }
 
+func (m *SetupModel) wingetDetails(app types.CrossPlatformApp) []string {
+	preview := m.selections.pluginPreviews[wingetPreviewKey(app)]
+	if preview.description != nil && len(preview.description.Notes) > 0 {
+		return renderPluginNotes(preview.description.Notes)
+	}
+	return []string{"      winget (not previewed): " + providerSection(app.SelectedOption().Config)}
+}
+
 // planItemDetails lists what installing a plan item changes: the plugin's own
 // description for plugin steps, or the catalog entry's packages, commands,
 // hooks and files.
@@ -298,6 +311,8 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	pkgs := opt.Packages()
 	flags := opt.Flags()
 	switch {
+	case structuredWinget(item.app):
+		lines = append(lines, m.wingetDetails(item.app)...)
 	case providers.Policy(opt.Provider).Verb != "" && opt.InstallCommand() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case len(pkgs) > 0 && len(flags) > 0:

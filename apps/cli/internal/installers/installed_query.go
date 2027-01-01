@@ -70,25 +70,10 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 	if provider == "" || config.IsBuiltinInstallMethod(provider) || len(opt.Config) == 0 {
 		return false, false
 	}
-	req := sdk.NewRequest(sdk.CommandIsInstalled)
-	// Native scope flags select the copy. Keep the app ID for ResultFor.
-	if len(opt.Flags()) > 0 && providers.Policy(provider).ScopeOption != "" {
-		packages, err := opt.ResolvePackages()
-		if err != nil {
-			return false, false
-		}
-		options, _, scope := sdk.ParseFlagArgs(packageSelectors(provider, packages.Options))
-		req.Options.Scope = scope
-		opt.Config = types.ProviderConfig(packages.Packages, options)
-	}
-	if req.Options.Scope == "" {
-		req.Options.Scope = opt.Scope
-	}
-	raw, err := BuildProviderItem(app.Name, opt.Config)
+	req, err := InstalledItemRequest(app.Name, opt)
 	if err != nil {
 		return false, false
 	}
-	req.Items = append(req.Items, raw)
 	queryCtx, cancel := context.WithTimeout(ctx, systemAccessDescribeTimeout)
 	defer cancel()
 
@@ -109,6 +94,34 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 		exec = readOnly
 	}
 	return installedOnHostWithExecutor(queryCtx, exec, app.Name, provider, opt.Config, req)
+}
+
+// InstalledItemRequest preserves provider fields while translating native
+// scope flags. The caller chooses the ID it will look up in the response.
+func InstalledItemRequest(id string, opt types.InstallOption) (sdk.Request, error) {
+	req := sdk.NewRequest(sdk.CommandIsInstalled)
+	if len(opt.Flags()) > 0 && providers.Policy(opt.Provider).ScopeOption != "" {
+		packages, err := opt.ResolvePackages()
+		if err != nil {
+			return req, err
+		}
+		options, _, scope := sdk.ParseFlagArgs(packageSelectors(opt.Provider, packages.Options))
+		req.Options.Scope = scope
+		if types.HasStructuredProviderFields(opt.Config) {
+			opt = opt.WithPackages(packages.Packages)
+			opt.Config["options"] = options
+		} else {
+			opt.Config = types.ProviderConfig(packages.Packages, options)
+		}
+	}
+	if req.Options.Scope == "" {
+		req.Options.Scope = opt.Scope
+	}
+	raw, err := BuildProviderItem(id, opt.Config)
+	if err == nil {
+		req.Items = append(req.Items, raw)
+	}
+	return req, err
 }
 
 func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryExecutor, appName, provider string, providerConfig map[string]any, req sdk.Request) (installed, known bool) {

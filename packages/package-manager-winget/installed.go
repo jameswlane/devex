@@ -46,13 +46,29 @@ func (p *WingetPlugin) handleIsInstalled(ctx context.Context, cc *sdk.CommandCon
 	if err != nil {
 		return nil, err
 	}
-	if !p.IsAvailable() {
+	if !p.IsAvailable() && !hasStudio(items) {
 		return nil, fmt.Errorf("%s", errMissingWinget)
 	}
 
 	cache := make(map[string]bool, len(req.ids))
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
+		if item.VisualStudio != nil {
+			state, err := item.inspectStudio(ctx)
+			if err != nil {
+				return results, err
+			}
+			result := sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled}
+			if state.installed() {
+				result.Status = sdk.StatusInstalled
+				if state.current.Restart {
+					restartNotice(result.Item)
+					result.Data = []byte(`{"restart_required":true}`)
+				}
+			}
+			results = append(results, result)
+			continue
+		}
 		allPresent := true
 		for _, id := range item.effectivePackages() {
 			present, checked := cache[id]

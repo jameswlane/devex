@@ -17,6 +17,15 @@ import (
 
 type previewSchemaSource struct{}
 
+type studioPreview struct{}
+
+func (studioPreview) DescribePlugin(_ context.Context, name string, req sdk.Request) (sdk.Description, error) {
+	Expect(name).To(Equal("package-manager-winget"))
+	Expect(req.Options.Scope).To(Equal("system"))
+	Expect(req.Items[0]).To(MatchJSON(`{"id":"IDE","packages":["Microsoft.VisualStudio.Community"],"visual_studio":{"components":["android"]}}`))
+	return sdk.Description{Notes: []string{"setup.exe modify --add android", "A restart may be needed."}}, nil
+}
+
 func (previewSchemaSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
 	return map[string]sdk.PluginMetadata{"tool-demo": {PluginInfo: sdk.PluginInfo{Name: "tool-demo", Version: "1.0.0"}}}
 }
@@ -76,6 +85,16 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		}
 		DeferCleanup(func() { ensurePreviewPlugin = originalEnsure })
 		model = &SetupModel{}
+	})
+
+	It("shows the winget plugin's actual modification in setup", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		item := planItem{app: app}
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("android")))
+		model.selections.pluginPreviews = map[string]pluginPreview{wingetPreviewKey(app): previewWinget(context.Background(), studioPreview{}, app)}
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("setup.exe modify --add android")))
 	})
 
 	It("blocks malformed plugin commands at setup preflight", func() {
