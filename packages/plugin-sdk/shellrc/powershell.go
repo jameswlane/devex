@@ -110,6 +110,15 @@ func setting(line string) string {
 	return strings.ToLower(match[1])
 }
 
+// IsAlias reports whether line defines an alias, or the function that stands in
+// for one.
+func (d Dialect) IsAlias(line string) bool {
+	if d.ps {
+		return psAliasName(strings.TrimSpace(line)) != ""
+	}
+	return aliasName(normalize(line)) != ""
+}
+
 // Conflicts reports existing user definitions in the selected dialect.
 func (d Dialect) Conflicts(outside, entry string) bool {
 	if !d.ps {

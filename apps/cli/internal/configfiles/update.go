@@ -12,11 +12,20 @@ const keepChanged = "Keep %s: changed since DevEx copied it"
 
 // Update describes a pass over the copies of an installed application.
 type Update struct {
-	Previous  []types.ConfigFile
+	Previous []types.ConfigFile
+	// Copies, Matches and Problems let a preview identify paths without parsing output.
+	Copies    []File
+	Matches   []string
+	Problems  []Problem
 	Changed   bool
 	Recovered bool
 	Err       error
 	applied   map[int]bool
+}
+
+type Problem struct {
+	Destination string
+	Detail      string
 }
 
 func destinationKey(path string) string {

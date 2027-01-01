@@ -508,7 +508,7 @@ install:
 - **Definition:** The option needs `config_files` or `hooks`, of its own or from the application's root. `themes` alone are not enough, because only the interactive installer applies them. It takes no `config:` section, because there is no package or command to name.
 - **Installed or not:** DevEx counts it as installed once it has applied it. A program of the same name on `PATH`, or the one in `verify.binary`, doesn't count. `devex status` checks that the copied files and the systemd units are still there, and warns when the last install did not finish.
 - **Failures:** A file that can't be copied, or a hook that fails, fails the install, and the next `devex install` tries again. The same goes for a changed configuration.
-- **Changes:** Run `devex install` again to apply a changed configuration, as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
+- **Changes:** Run `devex config apply` (or `devex config apply <name>`) to apply a changed configuration without running hooks or plugins; `devex install` also applies it as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
 - **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application. After `devex uninstall --backup`, `devex rollback` brings the configuration back, also without `--restore-config`.
 - **Templates:** An `app` step supports only the `install` command.
 - **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
@@ -670,7 +670,7 @@ The editor opens every nested application YAML file in the default configuration
 
 ## Application configuration files
 
-Add `config_files` at the application root (or on an individual `install` option to override it for that option). Each entry copies one regular file. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
+Add `config_files` at the application root (or on an individual `install` option to override it for that option). Each entry copies one regular file; DevEx copies files and does not create symbolic links. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
 
 ```yaml
 config_files:
@@ -706,19 +706,21 @@ For an existing plain Neovim configuration (`init.lua` or `init.vim`), DevEx may
 
 ## Updating already-installed applications
 
-`devex install` and `devex setup` apply changed `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
+Run `devex config apply [app...]` to update `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` entries of installed applications without installing packages, running hook commands (`shell`, `copy`, or `sleep`), or calling plugins. `devex install` and `devex setup` apply the same updates when they encounter an already-installed application on the same channel.
 
-This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. Other already-installed applications are skipped.
+This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. `devex config apply` always uses the installed channel, so a changed channel preference causes no switch. Without names, `devex config apply` covers every installed application that your configuration still defines and prints `Skipped <app>: <reason>` for any it cannot update. With names, it refuses the whole request if any named application cannot be updated. Use `--dry-run` to preview changes, and `devex undo` to reverse the last apply (see [`devex config apply`](/docs/cli-reference/config#devex-config-apply) and [`devex undo`](/docs/cli-reference/recovery#configuration-apply-config-apply)).
+
+A file that cannot be copied makes `devex config apply` fail, whereas `devex install` only warns for package-backed applications.
 
 ### Configuration files on update
 
 - **Unchanged DevEx copy:** DevEx replaces its own copy (`Update <path> (replacing DevEx's earlier copy)`) and keeps the `.devex-bak` backup of the original file from the first install.
-- **Edited or deleted copy:** When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it` on every run until the destination matches the new source (or the source matches what DevEx originally copied). When the configured source did not change, DevEx leaves the destination alone without printing a message.
+- **Edited or deleted copy:** DevEx keeps files you edited or deleted. When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it`. When the configured source did not change, DevEx leaves the destination alone without printing a message.
 - **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves an existing file alone and prints `Keep <path>: not copied by DevEx`. When no file is there, DevEx copies it, for example after a file from `requires_any` appears.
 - **New destination:** A destination added to `config_files` is copied as during an install, backing up any existing file with different content first.
 - **Removed mapping:** When a mapping leaves `config_files`, its copied file stays on disk until uninstall.
 - **Same destination twice in one application:** The mappings apply in order, so the last one wins. The backup of the original file stays the first one.
-- **Same destination in two applications:** When two planned applications write different source files to the same destination (through `config_files`, `copy` hooks, or `themes`), interactive `devex install` and `devex setup` let you pick which application's copy to keep and save the choice under `conflict_choices:` (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Without a saved choice, unattended runs warn and keep the last copy, treating the other application's copy like any other file: DevEx backs it up or leaves it as it is, and uninstall can put that copy back instead of your original (the original stays in its `.devex-bak` file).
+- **Same destination in two applications:** When two planned applications write different source files to the same destination (through `config_files`, `copy` hooks, or `themes`), interactive `devex install` and `devex setup` let you pick which application's copy to keep and save the choice under `conflict_choices:` (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Without a saved choice, unattended runs warn and keep the last copy, treating the other application's copy like any other file: DevEx backs it up or leaves it as it is, and uninstall can put that copy back instead of your original (the original stays in its `.devex-bak` file). `devex config validate` (also with `--strict`) and `devex install` and `devex setup` plans name both applications, also when one of them is already installed. `devex config apply`, `devex status`, and `devex inventory` follow a saved choice: they leave out the copies that it doesn't keep.
 - **Interrupted run:** If DevEx is stopped while it replaces a copy, the next run completes the record, so uninstall can still restore the original.
 
 ### Shell startup lines on update

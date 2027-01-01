@@ -196,7 +196,7 @@ devex undo [operation-id] [flags]
 
 | Flag | Short | Type | Default | Description |
 |------|-------|------|---------|-------------|
-| `--force` | `-f` | `bool` | `false` | Skip confirmation prompts (for `add`, `remove`, `init`, and saved choices, does not override modified-file checks) |
+| `--force` | `-f` | `bool` | `false` | Skip confirmation prompts (for `add`, `remove`, `init`, `config apply`, and saved choices, does not override modified-file checks) |
 | `--format` | | `string` | `table` | Output format for list/status (`table`, `json`, `yaml`) |
 | `--limit` | | `int` | `10` | Number of operations to show in list |
 | `--list` | | `bool` | `false` | List available operations to undo |
@@ -257,6 +257,16 @@ Undo fails and explains why when an operation cannot be undone:
 - A command that did not finish recording its changes
 
 Running `devex undo` (or `devex config undo last`) without an ID never skips such a last operation to undo an earlier one; run `devex undo --list` and pass an operation ID instead.
+
+### Configuration Apply (`config apply`)
+
+`devex undo` (or `devex config undo last`) reverses the last `devex config apply`: it restores the previous configuration file copies (putting any displaced original backup back by rename), the previous DevEx startup block, the previous systemd user unit files and enabled/running state, the per-application records, and the saved application definitions.
+
+Before changing anything, undo checks every file (and backup), DevEx startup block, systemd user unit, application record, and saved definition touched by the apply. If any of them changed since the apply, undo refuses and changes nothing, even with `--force`. Lines outside the DevEx block in a startup file may change and are kept. If a `config apply` did not finish, undo refuses to skip past it. `devex undo --dry-run` runs the same checks and lists what undo would put back or remove.
+
+On Windows, this includes the DevEx block in each PowerShell profile. DevEx asks PowerShell for the profile paths first, so undo refuses and changes nothing while PowerShell doesn't answer.
+
+For this, DevEx keeps the earlier contents of the files it replaced in a private snapshot in its state folder (`config-apply/`). `devex undo --list` never prints them. The next `devex config apply` removes the snapshots of operations you already undid.
 
 ### Custom Template Undo
 

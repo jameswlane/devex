@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -60,6 +61,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	for _, plugin := range installers.UnansweredPlugins() {
 		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
 	}
+	b.WriteString(m.renderSharedConfigWarnings(plan))
 
 	toInstall := 0
 	deferred, refused := 0, 0
@@ -247,6 +249,19 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		summary.WriteString("\n" + noteStyle.Render(note))
 	}
 	return b.String(), summary.String()
+}
+
+func (m *SetupModel) renderSharedConfigWarnings(plan []planItem) string {
+	warnings := agentapi.SharedDestinationWarnings(planApps(plan), m.repo)
+	if len(warnings) == 0 {
+		return ""
+	}
+	warningStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B"))
+	var b strings.Builder
+	for _, warning := range warnings {
+		b.WriteString(warningStyle.Render(warning) + "\n\n")
+	}
+	return b.String()
 }
 
 func allUnavailableNote(total, toInstall, skipped, blocked, deferred, refused int) string {

@@ -918,7 +918,7 @@ data:
 
 ### Inventory and Status Checks
 
-Use `devex inventory`, `devex status`, `devex runs audit`, and `devex cache` in scheduled jobs to detect drift, collect structured status output, and monitor cache health:
+Use `devex inventory`, `devex status`, `devex runs audit`, and `devex cache` in scheduled jobs to detect drift, collect structured status output, and monitor cache health. `devex inventory --check` exits non-zero on package drift and on all configuration drift (`config_changed`, `config_edited`, `config_missing`, and `config_unknown`), including files edited on purpose, and also fails if the `applications:` list is invalid.
 
 ```bash
 #!/bin/bash
