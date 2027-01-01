@@ -316,13 +316,13 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	}
 
 	pin := sdk.InstalledPin(item.URL, verification, verified)
-	pin.Version = file.version
 	if found != nil {
 		if reason, known := notNewer(item, file, found); reason != "" {
 			cc.Progress(item.id(), reason, 0)
 			if !known {
 				return sdk.Result{Status: sdk.StatusSkipped, Version: found.version}, nil
 			}
+			pin.Version = found.version
 			record(item, pin)
 			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}, nil
 		}
@@ -355,6 +355,9 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	}
 	if got := now.product.scope; got != "" && got != scope {
 		fmt.Fprintf(os.Stderr, "Warning: the installer for %s used scope %s, not %s; set scope: %s on its catalog entry\n", item.name(), got, scope, got)
+	}
+	if !restart { // until then Windows can list the old version
+		pin.Version = now.version
 	}
 	record(item, pin)
 	result := sdk.Result{Status: sdk.StatusInstalled, Version: now.version, Changes: change(item, "installed", now.version, verified.Detail())}
