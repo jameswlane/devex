@@ -125,13 +125,13 @@ var _ = Describe("Docker backend question (#1740)", func() {
 	})
 	It("repeats in the plan what Docker's installer changes for all users", func() {
 		viper.Set("dry-run", true)
-		const users, hyperV = "adds your account to the docker-users group", "turns on Hyper-V"
+		const users, hyperV = "adds the account that approves the installation to the docker-users group", "turns on Hyper-V"
 		configure("backends: {Docker: docker-vmm}\n")
 		Expect(run("", "Docker")).To(Succeed())
 		Expect(out.String()).NotTo(Or(ContainSubstring(users), ContainSubstring(hyperV)))
 		configure("backends: {Docker: hyper-v}\n")
 		Expect(run("", "Docker")).To(Succeed())
-		Expect(out.String()).To(And(ContainSubstring(users), ContainSubstring(hyperV), ContainSubstring("Windows then needs a restart.")))
+		Expect(out.String()).To(And(ContainSubstring(users), ContainSubstring(hyperV), ContainSubstring("an administrator must add yours")))
 		settings.ApplicationOverrides[0].Install[0].Provider = "winget"
 		settings.ApplicationOverrides[0].Install[0].Config = map[string]any{"packages": []any{"Docker.DockerDesktop"}}
 		configure("backends: {Docker: docker-vmm}\n")

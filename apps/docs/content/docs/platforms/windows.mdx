@@ -822,8 +822,10 @@ DevEx never restarts Windows; it tells you when a restart is needed. DevEx never
 accepts Docker's terms and never opens Docker Desktop. Docker's installer makes
 Docker Desktop open each time you sign in to Windows, and the plan says so; you
 can turn that off in Docker Desktop's settings. When it installs for all users,
-the plan also says that it turns on Hyper-V and adds your account to the
-`docker-users` group. After installation, open
+the plan also says that it turns on Hyper-V and adds the account that approves
+the installation to the `docker-users` group. When that isn't your own account, an
+administrator must add yours with `net localgroup docker-users <user> /add` before
+you can use the Hyper-V backend. After installation, open
 Docker Desktop once and accept its terms if asked
 (`Open Docker Desktop and accept its terms if asked.`). If you install container
 applications while Docker Desktop is starting, DevEx prints
@@ -849,7 +851,7 @@ the ones that work on it.
 | --- | --- | --- | --- | --- |
 | **Docker VMM** (`docker-vmm`) | Docker's own virtual machine, without WSL. Recommended when WSL 2 is not installed. | DevEx turns on two Windows features (Virtual Machine Platform and Windows Hypervisor Platform) as the plan item `Windows Hypervisor Platform` (one administrator prompt). Docker Desktop installs for your account. | May need a restart. | 64-bit Intel and AMD PCs (not Windows on Arm). |
 | **WSL 2** (`wsl-2`) | Docker's default. Uses Windows Subsystem for Linux (WSL), a Microsoft layer that runs Linux on Windows. Recommended on Arm. | DevEx installs WSL and turns on Virtual Machine Platform as the plan item `WSL` (one administrator prompt), without Ubuntu or another Linux distribution. Docker Desktop installs for your account. | Needs a restart. | Windows x64 and Arm64. Not offered when an organization policy turns WSL off. |
-| **Hyper-V** (`hyper-v`) | Windows' own virtual machines. | Docker offers Hyper-V only for all users. Windows asks for administrator approval, Docker's installer turns on Hyper-V, installs Docker Desktop for all users, and adds your account to the `docker-users` group (which lets your account use Docker). | Needs a restart. | 64-bit Intel and AMD PCs on Windows Pro, Enterprise, or Education (not Windows Home or Arm). |
+| **Hyper-V** (`hyper-v`) | Windows' own virtual machines. | Docker offers Hyper-V only for all users. Windows asks for administrator approval, Docker's installer turns on Hyper-V, installs Docker Desktop for all users, and adds the account that approves the installation to the `docker-users` group (which lets it use Hyper-V through Docker). | Needs a restart. | 64-bit Intel and AMD PCs on Windows Pro, Enterprise, or Education (not Windows Home or Arm). |
 
 With `--channel winget`, Docker Desktop installs for all users. Docker's
 installer then turns on the features itself and also turns on Hyper-V where
@@ -874,8 +876,9 @@ Docker Desktop runs Linux containers, so it needs one of these on this PC:
                  without Ubuntu or another distribution, and turns on Virtual
                  Machine Platform. Needs a restart.
   3. Hyper-V     Windows' own virtual machines. Turns on Hyper-V, installs
-                 Docker Desktop for all users and adds your account to the
-                 docker-users group. Needs a restart.
+                 Docker Desktop for all users and adds the account that
+                 approves the installation to the docker-users group. Needs a
+                 restart.
 
   n. Don't install Docker
 

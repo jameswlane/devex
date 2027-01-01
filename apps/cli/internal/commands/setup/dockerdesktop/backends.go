@@ -31,12 +31,16 @@ func InstallNotes(app types.CrossPlatformApp) []string {
 	notes := []string{"Docker's installer makes Docker Desktop open each time you sign in to Windows. You can turn that off in Docker Desktop's settings."}
 	switch opt := app.SelectedOption(); {
 	case opt.SystemRequirements.DesktopBackend == types.BackendHyperV:
-		notes = append(notes, "Docker's installer turns on Hyper-V, installs Docker Desktop for all users and adds your account to the docker-users group. Windows then needs a restart.")
+		notes = append(notes, "Docker's installer turns on Hyper-V, installs Docker Desktop for all users and adds the account that approves the installation to the docker-users group. " + usersGroup)
 	case opt.Provider != types.InstallMethodVendor || opt.Scope == "system":
-		notes = append(notes, "Docker's installer installs Docker Desktop for all users, so it also turns on Hyper-V where Windows has it, and adds your account to the docker-users group. Windows then needs a restart.")
+		notes = append(notes, "Docker's installer installs Docker Desktop for all users, so it also turns on Hyper-V where Windows has it, and adds the account that approves the installation to the docker-users group. " + usersGroup)
 	}
 	return notes
 }
+
+// usersGroup ends the notes about an installation for all users:
+// https://docs.docker.com/desktop/setup/install/windows-permission-requirements/
+const usersGroup = "When that isn't your own account, an administrator must add yours before you can use the Hyper-V backend. Windows needs a restart when Hyper-V wasn't on yet."
 
 // Backends lists what works on this computer, the recommended one first. The
 // list is empty when nothing does, and reason then says why.
@@ -74,7 +78,7 @@ const noBackend = "Docker Desktop can't run on this PC: an organization policy t
 func (p probes) backends(facts windowsFacts, provider string) []Backend {
 	vmm := Backend{types.BackendDockerVMM, "Docker VMM", "Docker's own virtual machine. No WSL. Turns on two Windows features, Virtual Machine Platform and Windows Hypervisor Platform. May need a restart."}
 	wsl := Backend{types.BackendWSL2, "WSL 2", wslEffect}
-	hyperV := Backend{types.BackendHyperV, "Hyper-V", "Windows' own virtual machines. Turns on Hyper-V, installs Docker Desktop for all users and adds your account to the docker-users group. Needs a restart."}
+	hyperV := Backend{types.BackendHyperV, "Hyper-V", "Windows' own virtual machines. Turns on Hyper-V, installs Docker Desktop for all users and adds the account that approves the installation to the docker-users group. Needs a restart."}
 	_, hasHyperV := facts.Features[hyperVFeature]
 	if provider != types.InstallMethodVendor && hasHyperV {
 		const also = " Docker's installer also turns on Hyper-V, because winget installs it for all users."
