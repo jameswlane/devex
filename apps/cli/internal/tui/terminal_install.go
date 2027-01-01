@@ -23,6 +23,7 @@ import (
 var ErrPendingInstalls = errors.New("some applications still need to be installed")
 
 type TerminalPlan struct {
+	Administrator   []string
 	Ready           []types.CrossPlatformApp
 	Present         []string
 	Other, Blocked  []string
@@ -95,7 +96,11 @@ func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, 
 		if err := plan.hookDeferrals[name]; err != nil {
 			reason = err.Error()
 		}
-		issues = append(issues, fmt.Errorf("%s: %s", name, reason))
+		if slices.Contains(plan.Administrator, name) {
+			issues = append(issues, fmt.Errorf("%s: %w", name, installers.ErrAdministratorRights))
+		} else {
+			issues = append(issues, fmt.Errorf("%s: %s", name, reason))
+		}
 	}
 	for _, name := range plan.Blocked {
 		issues = append(issues, fmt.Errorf("%s: blocked by a dependency that needs another terminal", name))
@@ -144,7 +149,7 @@ func planWindowsInstalls(ctx context.Context, apps []types.CrossPlatformApp, rep
 			}
 			resp, err := manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
 			if name == wingetPlugin {
-				reportWingetRestart(ctx, app.Name, resp, nil)
+				reportWingetRestart(ctx, app, resp, nil)
 			}
 			return resp, err
 		})
@@ -183,6 +188,7 @@ func confirmedPackages(ids []string, results []sdk.Result) bool {
 
 func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins map[string]sdk.PluginMetadata, installed func(types.CrossPlatformApp) bool) TerminalPlan {
 	plan := TerminalPlan{elevated: elevated, hookDeferrals: make(map[string]error)}
+	admin := make(map[string]bool)
 	pending := make(map[string]bool)
 	refused := make(map[string]error)
 	candidates := make(map[string]*types.CrossPlatformApp)
@@ -203,12 +209,16 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 		case err == nil && (scope == "" || (scope == sdk.ScopeSystem) == elevated):
 			candidates[app.Name] = &apps[i]
 		case installed(app):
+			// Already satisfied apps need no elevation.
 			plan.Present = append(plan.Present, app.Name)
 			continue
 		case err != nil:
 			refused[app.Name] = err
 		default:
 			pending[app.Name] = true
+			if !elevated && opt.IsVisualStudio() && hook == "" {
+				admin[app.Name] = true
+			}
 			if hook != "" {
 				plan.hookDeferrals[app.Name] = utils.WindowsHookTerminal(hook, elevated)
 			}
@@ -242,6 +252,9 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 			plan.Refused = append(plan.Refused, AppResult{Name: name, Outcome: OutcomeFailed, Err: refused[name]})
 			delete(pending, name)
 		case other:
+			if admin[name] {
+				plan.Administrator = append(plan.Administrator, name)
+			}
 			plan.Other = append(plan.Other, name)
 		case pending[name]:
 			plan.Blocked = append(plan.Blocked, name)
@@ -354,6 +367,11 @@ func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) er
 		p.RefuseDesktop()
 	}
 	if len(p.Other) > 0 {
+		if !p.preview {
+			for _, name := range p.Administrator {
+				fmt.Fprintln(out, OutcomeAdministratorRequired.FailureMessage(name, errors.New("open a terminal with Run as administrator")))
+			}
+		}
 		p.reportTerminals(out)
 	}
 	if len(p.Waiting) > 0 {

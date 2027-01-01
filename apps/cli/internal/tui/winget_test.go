@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
@@ -42,6 +43,39 @@ func wingetApp(name, scope string, config map[string]any) types.CrossPlatformApp
 		Provider: "winget", Scope: scope, Config: config,
 	}}}
 }
+
+var _ = Describe("Visual Studio installation status", func() {
+	It("distinguishes missing administrator rights from an ordinary deferred app", func() {
+		app := wingetApp("IDE", "system", map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}})
+		ordinary := wingetApp("Editor", "system", types.ProviderConfig([]string{"Some.Editor"}, nil))
+		plan := splitTerminalInstalls([]types.CrossPlatformApp{app, ordinary}, false, PreviewPlugins(nil), func(types.CrossPlatformApp) bool { return false })
+		Expect(plan.Administrator).To(Equal([]string{"IDE"}))
+		var out bytes.Buffer
+		Expect(plan.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+		Expect(out.String()).To(ContainSubstring("administrator rights needed IDE:"))
+		Expect(out.String()).NotTo(ContainSubstring("administrator rights needed Editor"))
+	})
+	It("allows two hours for a Visual Studio change and shows the pending restart", func() {
+		app := wingetApp("IDE", "system", map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}})
+		original := runProviderRequest
+		DeferCleanup(func() { runProviderRequest = original })
+		var remaining time.Duration
+		runProviderRequest = func(ctx context.Context, _ string, _ sdk.Request) (sdk.Response, error) {
+			deadline, _ := ctx.Deadline()
+			remaining = time.Until(deadline)
+			return sdk.Response{}, nil
+		}
+		si := &StreamingInstaller{config: DefaultInstallerConfig()}
+		opt := app.SelectedOption()
+		Expect(si.executeInstallCommand(context.Background(), app, &opt)).To(Succeed())
+		Expect(remaining).To(BeNumerically(">", 119*time.Minute))
+		model := NewModel([]types.CrossPlatformApp{app, {Name: "Editor"}})
+		model.Update(AppCompleteMsg{AppName: app.Name, Restart: true})
+		Expect(model.status).To(Equal(RestartMessage(app.Name)))
+		model.Update(AppCompleteMsg{AppName: "Editor"})
+		Expect(model.status).To(Equal(RestartMessage(app.Name)))
+	})
+})
 
 var _ = Describe("Applications their provider lists as installed (#967)", func() {
 	type query struct{ provider, command, scope, items string }

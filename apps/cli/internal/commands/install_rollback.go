@@ -28,11 +28,19 @@ type batchStepExecutor struct {
 	apps     map[string]types.CrossPlatformApp
 	repo     types.Repository
 	settings config.CrossPlatformSettings
+	outcomes *tui.OutcomeRecorder
 }
 
 func (e batchStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
 	app := e.apps[step.ID]
 	err := installApplication(ctx, app, e.settings, e.repo)
+	if app.SelectedOption().IsVisualStudio() {
+		outcome := tui.ChangeFailure(err)
+		if err == nil {
+			outcome = tui.InstalledOutcome(app)
+		}
+		e.outcomes.Record(app.Name, outcome, err)
+	}
 	return nil, err
 }
 func (e batchStepExecutor) PrepareCompensation(ctx context.Context, step templates.PlannedStep) (templateexec.Compensation, error) {
@@ -69,6 +77,13 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 }
 
 func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) (result error) {
+	return runObservedRollback(ctx, out, apps, repo, settings, provider, nil)
+}
+
+func runObservedRollback(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, observe installObserver) (result error) {
+	outcomes := tui.NewOutcomeRecorder()
+	roots := apps
+	defer func() { reportBatchResults(out, roots, outcomes, result, observe) }()
 	if err := channels.CheckRefusedChannelSwitches(repo, apps); err != nil {
 		return err
 	}
@@ -90,7 +105,7 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	}
 	defer store.Close()
 	plan := templates.ExecutionPlan{ID: fmt.Sprintf("app-batch-%d", time.Now().UnixNano()), TemplateID: "app-batch", Action: templates.LifecycleInstall}
-	executor := batchStepExecutor{apps: make(map[string]types.CrossPlatformApp), repo: repo, settings: settings}
+	executor := batchStepExecutor{outcomes: outcomes, apps: make(map[string]types.CrossPlatformApp), repo: repo, settings: settings}
 	for i, app := range apps {
 		legacy := app.ToLegacyAppConfig()
 		cfg := &legacy
@@ -212,6 +227,46 @@ func settleExistingDocker(ctx context.Context, out io.Writer, apps []types.Cross
 		fmt.Fprintf(out, "skipped %s (already installed)\n", app.Name)
 	}
 	return remaining, nil
+}
+
+func reportBatchResults(out io.Writer, apps []types.CrossPlatformApp, outcomes *tui.OutcomeRecorder, err error, observe installObserver) {
+	byName := make(map[string]tui.AppResult)
+	for _, result := range outcomes.Results() {
+		byName[result.Name] = result
+	}
+	for _, app := range apps {
+		item := byName[app.Name]
+		status := batchStatus(app, item, err)
+		switch status {
+		case tui.OutcomeRestartNeeded:
+			fmt.Fprintln(out, tui.RestartMessage(app.Name))
+		case tui.OutcomeAdministratorRequired, tui.OutcomeCanceled:
+			cause := item.Err
+			if cause == nil {
+				cause = err
+			}
+			fmt.Fprintln(out, status.FailureMessage(app.Name, cause))
+		}
+		if observe != nil {
+			observe(app.Name, status.Status(), err)
+		}
+	}
+}
+
+func batchStatus(app types.CrossPlatformApp, item tui.AppResult, err error) tui.AppOutcome {
+	if err == nil {
+		if item.Outcome == tui.OutcomeRestartNeeded {
+			return item.Outcome
+		}
+		return tui.OutcomeInstalled
+	}
+	if item.Err != nil {
+		return item.Outcome
+	}
+	if app.SelectedOption().IsVisualStudio() && item.Name == "" && errors.Is(err, installers.ErrAdministratorRights) {
+		return tui.OutcomeAdministratorRequired
+	}
+	return tui.OutcomeFailed
 }
 
 func reportRollback(out io.Writer, result *templateexec.ExecutionResult) {

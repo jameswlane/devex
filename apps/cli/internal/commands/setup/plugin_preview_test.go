@@ -95,14 +95,20 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		lines := model.planItemDetails(planItem{app: app})
 		Expect(lines).To(ContainElement(And(ContainSubstring("Git.Git"), ContainSubstring("jqlang.jq"), ContainSubstring("--scope=user"))))
 	})
-	It("shows the winget plugin's actual modification in setup", func() {
+	It("shows the Visual Studio modification in setup and preserves offline mode", func() {
+		previous := viper.Get("offline")
+		viper.Set("offline", true)
+		DeferCleanup(func() { viper.Set("offline", previous) })
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
 		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
 		item := planItem{app: app}
 		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("android")))
 		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
-		plugins.Describe = describeStudioItem
+		plugins.Describe = func(name string, req sdk.Request) (sdk.Description, error) {
+			Expect(req.Options.Offline).To(BeTrue())
+			return describeStudioItem(name, req)
+		}
 		model.selections.pluginPreviews = map[string]pluginPreview{wingetPreviewKey(app): previewWinget(context.Background(), plugins, app)}
 		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("setup.exe modify --add android")))
 		model.selections.pluginPreviews[wingetPreviewKey(app)] = previewWinget(context.Background(), testhelper.NewWingetSource(GinkgoT().TempDir(), false), app)
