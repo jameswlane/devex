@@ -216,6 +216,10 @@ var _ = Describe("Docker readiness", func() {
 		state()
 		Expect(script).To(MatchRegexp("Get-Process.+running.+elseif.+Test-Path.+restart"))
 	})
+	It("gives a slow PowerShell more time than docker", func() {
+		Expect(probeLimit("powershell.exe")).To(BeNumerically(">=", 30*time.Second))
+		Expect(probeLimit("docker")).To(Equal(10 * time.Second))
+	})
 	It("keeps stderr out of an answer and adds it to a failure", func() {
 		self, err := os.Executable()
 		Expect(err).NotTo(HaveOccurred())

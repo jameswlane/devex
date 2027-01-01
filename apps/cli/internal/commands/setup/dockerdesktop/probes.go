@@ -35,8 +35,17 @@ func host() probes {
 	}
 }
 
+// probeLimit gives PowerShell longer: on a busy computer its first query takes
+// over ten seconds, and a check that gives up blocks nothing.
+func probeLimit(name string) time.Duration {
+	if name == "powershell.exe" {
+		return 30 * time.Second
+	}
+	return 10 * time.Second
+}
+
 func runProbe(ctx context.Context, name string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, probeLimit(name))
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
