@@ -28,7 +28,7 @@ type TerminalPlan struct {
 	Other, Blocked  []string
 	Waiting         []string
 	WaitReason      string
-	desktopReport   func(io.Writer, error)
+	desktopReport   func(io.Writer, error) bool
 	desktopOutcomes *OutcomeRecorder
 	Refused         []AppResult
 	hookDeferrals   map[string]error
@@ -79,7 +79,7 @@ func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, re
 }
 
 // CheckRollbackTerminals requires the whole batch to be runnable here. A
-// rollback run reinstalls even present packages, except for Linux Docker.
+// rollback run reinstalls even present packages, except for Docker.
 func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) error {
 	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, false)
 	issues := make([]error, 0, len(plan.Refused)+len(plan.Other)+len(plan.Blocked))
@@ -101,6 +101,9 @@ func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, 
 	}
 	if err := errors.Join(issues...); err != nil {
 		return fmt.Errorf("cannot install the rollback batch in this terminal: %w", err)
+	}
+	if err := CheckRollbackDocker(ctx, apps, preview); err != nil {
+		return err
 	}
 	return ctx.Err()
 }
@@ -346,8 +349,8 @@ func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) er
 			result = errors.Join(result, err)
 		}
 	}
-	if p.desktopReport != nil {
-		p.desktopReport(out, result)
+	if p.desktopReport != nil && !p.desktopReport(out, result) {
+		p.RefuseDesktop()
 	}
 	if len(p.Other) > 0 {
 		p.reportTerminals(out)

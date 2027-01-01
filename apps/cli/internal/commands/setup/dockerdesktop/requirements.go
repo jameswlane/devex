@@ -58,7 +58,7 @@ func (p probes) check(ctx context.Context) []Check {
 		return []Check{version, arch}
 	}
 	if p.arch == "arm64" {
-		arch.Message = "Docker Desktop for Windows on Arm is in early access."
+		arch = Check{arch.Name, Warning, "Docker Desktop for Windows on Arm is in early access."}
 	}
 	return p.windowsChecks(ctx, arch)
 }

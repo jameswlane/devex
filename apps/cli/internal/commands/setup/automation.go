@@ -257,6 +257,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		pending := pendingApps(apps, model.selections.alreadyInstalled)
 		planCtx := tui.WithOutcomeRecorder(ctx, model.installation.outcomeRecorder())
 		terminal = planTerminalInstalls(planCtx, pending, repo, manager, viper.GetBool("dry-run"))
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, name := range terminal.Present {
 			model.selections.alreadyInstalled[name] = true
 		}
@@ -265,6 +268,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		terminal.TrackDocker(ctx, present)
 		model.selections.checkWarnings = make(map[string]string)
 		model.installation.failedRequirements = desktopWarnings(ctx, apps, model.selections.alreadyInstalled, model.selections.checkWarnings)
+		if len(model.installation.failedRequirements) > 0 {
+			terminal.RefuseDesktop()
+		}
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
 		model.installation.waitingForDocker = len(terminal.Waiting) > 0

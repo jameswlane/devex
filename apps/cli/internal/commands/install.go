@@ -984,7 +984,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	describer := newInstallDescriber(provider != nil, settings.Plugins)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
-	plan := tui.TerminalPlan{Ready: apps}
+	plan := tui.RollbackPlan(ctx, apps, true)
 	if !rollback {
 		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
 	}
@@ -1067,6 +1067,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 		if reqErr := system.CheckApplicationRequirements(ctx, app.Name, opt.SystemRequirements, func(message string) { fmt.Fprintln(out, message) }); reqErr != nil && opt.SystemRequirements.DockerDesktop {
 			fmt.Fprintf(out, "Cannot install %s via %s until the prerequisites above are met.\n", app.Name, opt.Provider)
+			plan.RefuseDesktop()
 			continue
 		}
 		pre, post, err := hooks.Steps(ctx, app, settings.Plugins)
@@ -1208,8 +1209,13 @@ func reportZshSwitchFailure(goos string, err error) {
 
 // Bind the installed apps' host-specific changes to the same digest for the
 // CLI and MCP. ResolveExecution already fingerprints sources and markers.
-func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformSettings, request agentapi.PlanRequest, policy agentapi.ExecutionPolicy, trust agentapi.ExecutionTrust) (agentapi.ExecutionSnapshot, error) {
+func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformSettings, request agentapi.PlanRequest, policy agentapi.ExecutionPolicy, trust agentapi.ExecutionTrust) (snapshot agentapi.ExecutionSnapshot, result error) {
 	snapshot, err := agentapi.ResolveExecution(ctx, settings, request, policy, trust)
+	if err == nil && policy.RollbackOnFailure {
+		if dockerErr := tui.CheckRollbackDocker(ctx, snapshot.Roots, true); dockerErr != nil {
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("Rollback batch would fail: %v", dockerErr))
+		}
+	}
 	if err != nil || policy.RollbackOnFailure || !slices.ContainsFunc(snapshot.Roots, func(app types.CrossPlatformApp) bool {
 		opt := app.SelectedOption()
 		return tui.CanUpdateInstalled(request.Repo, app) || opt.SystemRequirements.DockerDesktop || (types.CatalogOS() != "linux" && opt.Provider == "docker")
@@ -1219,10 +1225,16 @@ func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformS
 	terminal := planTerminalInstalls(ctx, snapshot.Roots, request.Repo, nil, true)
 	installed := previewSkippedApps(ctx, request.Repo, terminal.Ready, nil, false, true)
 	installed = confirmedInstalledApps(ctx, request.Repo, terminal, installed)
-	desktopPlanWarnings(ctx, &snapshot, terminal, installed)
+	// Docker can start between the plan and its confirmation, so its state stays
+	// out of the digest.
+	defer func() {
+		if result == nil {
+			desktopPlanWarnings(ctx, &snapshot, terminal, installed)
+		}
+	}()
 	apps := tui.InstalledSubset(snapshot.Roots, installed)
 	apps = slices.DeleteFunc(apps, func(app types.CrossPlatformApp) bool { return !tui.CanUpdateInstalled(request.Repo, app) })
-	if len(apps) == 0 && len(terminal.Waiting) == 0 {
+	if len(apps) == 0 {
 		return snapshot, nil
 	}
 	if err := describeInstalledUpdates(ctx, request.Repo, &snapshot, apps, terminal.Ready, installed); err != nil {
@@ -1242,17 +1254,18 @@ func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapsh
 		req := app.SelectedOption().SystemRequirements
 		showReport = showReport || req.DockerDesktop
 		if req.DockerDesktop && !installed[app.Name] {
-			_ = system.CheckApplicationRequirements(ctx, app.Name, req, func(message string) {
+			if err := system.CheckApplicationRequirements(ctx, app.Name, req, func(message string) {
 				snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, message)
-			})
+			}); err != nil {
+				terminal.RefuseDesktop()
+			}
 		}
 	}
 	for i := range snapshot.Plan.Apps {
 		app := &snapshot.Plan.Apps[i]
 		if slices.Contains(terminal.Waiting, app.Name) {
 			app.AlreadyInstalled = false
-			app.UnknownEffects = false
-			app.Effects = []string{"Waiting for Docker: " + terminal.WaitReason}
+			app.Effects = append([]string{"Waiting for Docker: " + terminal.WaitReason}, app.Effects...)
 		}
 	}
 	if showReport {

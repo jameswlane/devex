@@ -279,7 +279,7 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 		return installed
 	}
 	// An older Docker receipt can predate the winget license safeguard.
-	if current.SelectedOption().SystemRequirements.DockerDesktop || selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
+	if (selected.Provider == "winget" && current.SelectedOption().SystemRequirements.DockerDesktop) || selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
 		return current
 	}
 	installed.Install = slices.Clone(installed.Install)

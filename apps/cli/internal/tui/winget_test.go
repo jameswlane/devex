@@ -194,6 +194,18 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		Expect(queries).To(Equal(asked[:1]))
 	})
 
+	It("asks winget about Docker Desktop once, apart from apps with other options", func() {
+		pin("windows")
+		GinkgoT().Setenv("LOCALAPPDATA", pathDir)
+		GinkgoT().Setenv("ProgramFiles", pathDir)
+		listed["Google.Chrome"] = true
+		Expect(installed(shippedApp("development/docker.yaml"), shippedApp("browsers/google-chrome.yaml"))).To(Equal(map[string]bool{"Google Chrome": true}))
+		Expect(queries).To(ConsistOf(
+			query{"winget", sdk.CommandIsInstalled, "", "Docker.DockerDesktop "},
+			query{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "},
+		))
+	})
+
 	It("keeps Chrome in the plan when winget fails to answer about its other ID (#1499)", func() {
 		pin("windows")
 		failure["Google.Chrome.EXE"] = errors.New("exit status 0x8a150001")

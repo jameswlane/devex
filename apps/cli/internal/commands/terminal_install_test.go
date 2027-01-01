@@ -76,7 +76,7 @@ var _ = Describe("Plain terminal selection", func() {
 		desktopPlanWarnings(context.Background(), &snapshot, terminal, nil)
 		app := snapshot.Plan.Apps[0]
 		Expect(app.AlreadyInstalled).To(BeFalse())
-		Expect(app.UnknownEffects).To(BeFalse())
+		Expect(app.UnknownEffects).To(BeTrue())
 		Expect(app.Effects).To(Equal([]string{"Waiting for Docker: Start Docker Desktop."}))
 		Expect(snapshot.Plan.Warnings).To(ContainElement("devex install -- PostgreSQL"))
 	})

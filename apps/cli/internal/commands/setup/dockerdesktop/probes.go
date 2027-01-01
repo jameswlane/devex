@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
 
 type probes struct {
@@ -39,16 +40,21 @@ func runProbe(ctx context.Context, name string, args ...string) ([]byte, error) 
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.WaitDelay = time.Second
-	out, err := cmd.CombinedOutput()
+	// A warning on stderr must not spoil a successful answer.
+	out, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		out = append(out, exit.Stderr...)
 	}
 	return out, err
 }
 
 // Installed also finds a new installation before this terminal's PATH changes.
 func Installed() bool {
-	home, _ := os.UserHomeDir()
+	home, _ := utils.GetHomeDir()
 	switch types.CatalogOS() {
 	case "windows":
 		return binary(os.Getenv("ProgramFiles"), "Docker/Docker/resources/bin/docker.exe") ||
@@ -76,7 +82,7 @@ func readSettings() ([]byte, error) {
 		}
 		dir = filepath.Join(os.Getenv("APPDATA"), "Docker")
 	} else {
-		home, err := os.UserHomeDir()
+		home, err := utils.GetHomeDir()
 		if err != nil {
 			return nil, err
 		}
@@ -155,7 +161,7 @@ const rebootPath = `HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Ba
 
 func (p probes) windowsState(ctx context.Context) Status {
 	out, _ := p.run(ctx, "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-		`if (Test-Path '`+rebootPath+`') {'restart'} elseif (Get-Process -Name 'Docker Desktop','com.docker.backend' -ErrorAction SilentlyContinue) {'running'}`)
+		`if (Get-Process -Name 'Docker Desktop','com.docker.backend' -ErrorAction SilentlyContinue) {'running'} elseif (Test-Path '`+rebootPath+`') {'restart'}`)
 	switch strings.TrimSpace(string(out)) {
 	case "restart":
 		return NeedsRestart

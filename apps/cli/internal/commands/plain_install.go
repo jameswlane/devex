@@ -259,7 +259,8 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		}
 		// A resumed run reinstalls apps it finds present, except a Docker the
 		// batch kept: installing over it would replace the user's daemon.
-		keep := !state.IsResuming(ctx) || installers.IsLinuxDockerOption(app.SelectedOption())
+		opt := app.SelectedOption()
+		keep := !state.IsResuming(ctx) || installers.IsLinuxDockerOption(opt) || opt.SystemRequirements.DockerDesktop
 		if bootstrapErr == nil && ctx.Err() == nil && keep && batch.Preinstalled[app.Name] {
 			return skip(appCtx, app.Name, finishAudit)
 		}

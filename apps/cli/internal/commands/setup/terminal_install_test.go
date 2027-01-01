@@ -113,7 +113,7 @@ var _ = Describe("Setup terminal handoff", func() {
 			view := after.(*SetupModel).renderInstallPlan()
 			Expect(view).To(ContainSubstring("Cannot install: Run wsl --update."))
 			Expect(view).To(ContainSubstring("Total: 0 apps to install, 1 deferred, 1 cannot install"))
-			Expect(view).To(ContainSubstring("waiting for Docker. Start Docker Desktop."))
+			Expect(view).To(ContainSubstring("waiting for Docker. Install Docker Desktop"))
 			Expect(view).NotTo(ContainSubstring("another terminal"))
 			warnings := map[string]string{}
 			desktopWarnings(context.Background(), []types.CrossPlatformApp{desktop}, map[string]bool{"Docker": true}, warnings)

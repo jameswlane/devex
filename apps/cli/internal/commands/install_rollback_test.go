@@ -12,11 +12,13 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -39,6 +41,8 @@ func (r *recordingRollbackInstaller) Uninstall(command string, _ types.Repositor
 func (r *recordingRollbackInstaller) IsInstalled(string) (bool, error) { return false, nil }
 
 var _ = Describe("Rollback application batches", func() {
+	BeforeEach(func() { DeferCleanup(tui.SetDesktopStateForTesting(dockerdesktop.Ready)) })
+
 	DescribeTable("retains normal registration and stops on failure", func(fail bool) {
 		oldPrepare, oldInstall := prepareApplicationInstallers, installApplication
 		oldPath := viper.Get(state.DBPathConfigKey)

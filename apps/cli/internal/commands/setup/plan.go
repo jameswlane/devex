@@ -351,6 +351,9 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 		}
 
 		failed := desktopWarnings(checkCtx, checkable, alreadyInstalled, warnings)
+		if len(failed) > 0 {
+			terminal.RefuseDesktop()
+		}
 		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
 		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)

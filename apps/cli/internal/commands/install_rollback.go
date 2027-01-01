@@ -68,7 +68,7 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 	return nil
 }
 
-func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) error {
+func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider) (result error) {
 	if err := channels.CheckRefusedChannelSwitches(repo, apps); err != nil {
 		return err
 	}
@@ -78,6 +78,8 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	if err := tui.CheckRollbackTerminals(ctx, apps, repo, nil, false); err != nil {
 		return err
 	}
+	desktop := tui.RollbackPlan(ctx, apps, false)
+	defer func() { result = desktop.Report(out, result) }()
 	apps, err := settleExistingDocker(ctx, out, apps, repo, settings.HomeDir)
 	if err != nil || len(apps) == 0 {
 		return err
@@ -105,8 +107,8 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 	}
 	runtime := templateexec.NewExecutionRuntime(store, nil)
 	runtime.Executors[templates.StepTypeApp] = executor
-	result, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{RollbackOnFailure: true})
-	reportRollback(out, result)
+	batch, err := runtime.Execute(ctx, plan, templateexec.ExecuteOptions{RollbackOnFailure: true})
+	reportRollback(out, batch)
 	if err != nil {
 		return err
 	}
@@ -114,8 +116,8 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		outcomes, recoveryErr := runtime.Rollback(cleanupCtx, plan.ID, false)
-		result.Rollback = outcomes
-		reportRollback(out, result)
+		batch.Rollback = outcomes
+		reportRollback(out, batch)
 		recordErr := store.CompleteRun(context.WithoutCancel(ctx), plan.ID, state.RunStatusFailed, cause.Error())
 		return errors.Join(cause, recoveryErr, recordErr)
 	}
@@ -135,7 +137,7 @@ func runRollbackBatch(ctx context.Context, out io.Writer, apps []types.CrossPlat
 }
 
 // existingDockerAction is what an install run does with an application on a
-// Linux host that may already have Docker.
+// host that may already have Docker.
 type existingDockerAction int
 
 const (
@@ -145,7 +147,15 @@ const (
 )
 
 func existingDocker(ctx context.Context, repo types.Repository, app types.CrossPlatformApp) existingDockerAction {
-	if !installers.IsLinuxDockerOption(app.SelectedOption()) || tui.InstallUnfinished(repo, app) {
+	opt := app.SelectedOption()
+	linux := installers.IsLinuxDockerOption(opt)
+	if (!linux && !opt.SystemRequirements.DockerDesktop) || tui.InstallUnfinished(repo, app) {
+		return dockerInstalls
+	}
+	if !linux {
+		if types.CatalogOS() != "linux" && tui.BinaryPresent(opt) {
+			return dockerReady
+		}
 		return dockerInstalls
 	}
 	if ready, known := installers.DockerReady(ctx); known && ready {
@@ -157,8 +167,8 @@ func existingDocker(ctx context.Context, repo types.Repository, app types.CrossP
 	return dockerInstalls
 }
 
-// previewExistingDocker reports what a run would do when this Linux host already
-// has Docker, and whether that replaces the usual install preview.
+// previewExistingDocker reports what a run would do when this host already has
+// Docker, and whether that replaces the usual install preview.
 func previewExistingDocker(ctx context.Context, out io.Writer, repo types.Repository, app types.CrossPlatformApp) bool {
 	switch existingDocker(ctx, repo, app) {
 	case dockerReady:
@@ -183,7 +193,7 @@ func previewExistingDocker(ctx context.Context, out io.Writer, repo types.Reposi
 	return true
 }
 
-// settleExistingDocker returns apps without a Docker that this Linux host
+// settleExistingDocker returns apps without a Docker that this host
 // already has, after repairing its daemon when needed. Docker the user already
 // had is not DevEx's to reinstall, register or roll back.
 func settleExistingDocker(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, homeDir string) ([]types.CrossPlatformApp, error) {

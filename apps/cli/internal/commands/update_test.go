@@ -419,6 +419,13 @@ func main() {
 		Expect(req.Items).To(HaveLen(1))
 		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true}`))
 	})
+	It("keeps the cask name of an older Docker receipt", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		current := app("Docker", "brew", "docker-desktop")
+		current.Install[0].SystemRequirements.DockerDesktop = true
+		resolved := currentDownloadPin(current, app("Docker", "brew", "docker"))
+		Expect(resolved.SelectedOption().Packages()).To(Equal([]string{"docker"}))
+	})
 	It("upgrades the packages a structured definition installs and keeps winget scope", func() {
 		structured := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
 		second := appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--scope", "machine"})

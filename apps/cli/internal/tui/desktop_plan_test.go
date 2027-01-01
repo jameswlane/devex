@@ -74,6 +74,7 @@ var _ = Describe("Docker Desktop installation plan", func() {
 		Expect(p.Report(&out, failure)).To(MatchError(failure))
 		Expect(out.String()).To(ContainSubstring("devex install -- Database"))
 		Expect(out.String()).NotTo(ContainSubstring("is installed"))
+		Expect(out.String()).To(ContainSubstring("Waiting for Docker: Database. " + string(dockerdesktop.NotInstalled)))
 		Expect(waits).To(BeZero())
 	})
 	It("still reports a successful Desktop installation if a different app fails", func() {
@@ -84,6 +85,37 @@ var _ = Describe("Docker Desktop installation plan", func() {
 		var out bytes.Buffer
 		Expect(p.Report(&out, failure)).To(MatchError(failure))
 		Expect(out.String()).To(ContainSubstring("installed but not ready. " + string(state)))
+	})
+	It("drops the next steps of a Desktop that this computer can't run yet", func() {
+		state = dockerdesktop.NotInstalled
+		p := plan([]types.CrossPlatformApp{desktop, db}, true)
+		p.RefuseDesktop()
+		var out bytes.Buffer
+		Expect(p.Report(&out, nil)).To(MatchError(ErrPendingInstalls))
+		Expect(out.String()).NotTo(ContainSubstring("After installing"))
+		Expect(out.String()).To(ContainSubstring("Waiting for Docker: Database. " + string(dockerdesktop.NotInstalled)))
+	})
+	It("leaves a denied socket to sudo on macOS only", func() {
+		state = dockerdesktop.Denied
+		Expect(plan(apps, false).Ready).To(Equal(apps))
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		Expect(plan(apps, false).Waiting).To(HaveLen(3))
+	})
+	It("refuses a rollback batch whose containers would fail", func() {
+		state = dockerdesktop.NeedsStart
+		Expect(CheckRollbackDocker(context.Background(), apps, false)).To(MatchError("cannot install the rollback batch until Docker is ready: Database, Client, Tools. Start Docker Desktop."))
+		Expect(CheckRollbackDocker(context.Background(), []types.CrossPlatformApp{desktop, editor}, false)).To(Succeed())
+		state = dockerdesktop.Ready
+		Expect(CheckRollbackDocker(context.Background(), apps, false)).To(Succeed())
+	})
+	It("reports nothing when the check after the install is canceled", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		desktopState = func(context.Context) dockerdesktop.Status { cancel(); return dockerdesktop.FirstStart }
+		p := RollbackPlan(ctx, []types.CrossPlatformApp{desktop}, false)
+		var out bytes.Buffer
+		Expect(p.Report(&out, nil)).To(Succeed())
+		Expect(out.String()).To(BeEmpty())
 	})
 	It("rechecks the engine after installation", func() {
 		state = dockerdesktop.NotInstalled

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -23,6 +24,8 @@ const exitCodeEnv = "DEVEX_DESKTOP_TEST_EXIT"
 // chosen exit code on every operating system.
 func TestMain(m *testing.M) {
 	if code, err := strconv.Atoi(os.Getenv(exitCodeEnv)); err == nil {
+		fmt.Print("answer")
+		fmt.Fprint(os.Stderr, "noise")
 		os.Exit(code)
 	}
 	os.Exit(m.Run())
@@ -145,7 +148,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	DescribeTable("checks architecture", func(arch string, outcome Outcome) {
 		p.arch = arch
 		Expect(checkOne("architecture").Outcome).To(Equal(outcome))
-	}, Entry("Intel", "amd64", Passed), Entry("Arm", "arm64", Passed), Entry("32 bit", "386", Failed), Entry("unknown", "", Warning))
+	}, Entry("Intel", "amd64", Passed), Entry("Arm, in early access", "arm64", Warning), Entry("32 bit", "386", Failed), Entry("unknown", "", Warning))
 	DescribeTable("checks macOS without Windows probes", func(version string, outcome Outcome) {
 		p.os = darwin
 		p.run = func(_ context.Context, name string, args ...string) ([]byte, error) {
@@ -200,6 +203,30 @@ var _ = Describe("Docker readiness", func() {
 		Expect(state()).To(Equal(NewTerminal))
 		process = "restart"
 		Expect(state()).To(Equal(NeedsRestart))
+	})
+	It("sees a Desktop that is already starting despite a pending restart", func() {
+		var script string
+		run := p.run
+		p.run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			if name == "powershell.exe" {
+				script = args[len(args)-1]
+			}
+			return run(ctx, name, args...)
+		}
+		state()
+		Expect(script).To(MatchRegexp("Get-Process.+running.+elseif.+Test-Path.+restart"))
+	})
+	It("keeps stderr out of an answer and adds it to a failure", func() {
+		self, err := os.Executable()
+		Expect(err).NotTo(HaveOccurred())
+		GinkgoT().Setenv(exitCodeEnv, "0")
+		out, err := runProbe(context.Background(), self)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(out)).To(Equal("answer"))
+		GinkgoT().Setenv(exitCodeEnv, "1")
+		out, err = runProbe(context.Background(), self)
+		Expect(err).To(HaveOccurred())
+		Expect(string(out)).To(Equal("answernoise"))
 	})
 	It("does not treat permission errors as stopped", func() {
 		infoErr = fs.ErrPermission
