@@ -321,22 +321,25 @@ func (c *installedChange) addStage(ctx context.Context, preview *HookPreview, ho
 			return err
 		}
 		steps := preview.shellActions(ctx, addition)
-		if err := c.describeStage(stage, steps); err != nil {
-			return err
-		}
-		if len(steps) > 0 {
-			c.startupChanged = true
-		}
-		if !dry && slices.ContainsFunc(steps, func(step HookStep) bool { return !step.Unchanged }) {
+		// A blocked edition must not stop the other edition's update.
+		blocked := c.describeStage(stage, steps)
+		if !dry && slices.ContainsFunc(steps, func(step HookStep) bool { return !step.Unchanged && step.Error == "" }) {
 			if err := utils.ApplyShellActions(ctx, c.Name, addition); err != nil {
 				return err
 			}
+		}
+		if blocked != nil {
+			return blocked
+		}
+		if len(steps) > 0 {
+			c.startupChanged = true
 		}
 	}
 	return nil
 }
 
 func (c *installedChange) describeStage(stage string, steps []HookStep) error {
+	var failures []error
 	for _, step := range steps {
 		step.Stage = stage
 		c.Steps = append(c.Steps, step)
@@ -344,14 +347,15 @@ func (c *installedChange) describeStage(stage string, steps []HookStep) error {
 			continue
 		}
 		if step.Error != "" {
-			return errors.New(c.redact(step.Error))
+			failures = append(failures, errors.New(c.redact(step.Error)))
+		} else {
+			c.Updated = true
 		}
-		c.Updated = true
 		for _, line := range step.Lines() {
 			c.emit(line)
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func (c *installedChange) finish(ctx context.Context, repo types.Repository, resolve func(string) (shellrc.Actions, error), preview *HookPreview, dry bool) error {

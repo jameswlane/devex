@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/dotfiles"
 
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -149,7 +150,7 @@ func (s *applySnapshot) captureRecords(home string, repo types.Repository) error
 	return nil
 }
 
-func (s *applySnapshot) captureShell(home string) {
+func (s *applySnapshot) captureShell(ctx context.Context, home string) error {
 	// A declared whole-file copy of a startup file is guarded as a copy, also
 	// when the startup file is a link to it.
 	copied := map[string]bool{}
@@ -159,11 +160,18 @@ func (s *applySnapshot) captureShell(home string) {
 			copied[target] = true
 		}
 	}
-	paths := slices.DeleteFunc(setupundo.ShellRCPaths(home), func(path string) bool {
+	// A changed application can also leave a profile written from another shell.
+	profiles := shellrc.SelectedShell(ctx) == shellrc.PowerShell || shellrc.HasProfileHistory(home)
+	paths, err := setupundo.ShellRCPaths(ctx, home, profiles)
+	if err != nil {
+		return fmt.Errorf("snapshot PowerShell profiles: %w", err)
+	}
+	paths = slices.DeleteFunc(paths, func(path string) bool {
 		target, err := filepath.EvalSymlinks(path)
 		return copied[path] || (err == nil && copied[target])
 	})
 	s.startup = setupundo.SnapshotShellRC(paths)
+	return nil
 }
 
 func (u appliedUnits) deactivate(ctx context.Context, name string, dry bool) ([]systemduser.Stopped, error) {
@@ -186,7 +194,7 @@ func (s *applySnapshot) capture(ctx context.Context, home string, repo types.Rep
 			return err
 		}
 	}
-	return s.captureFiles(home, repo, targets)
+	return s.captureFiles(ctx, home, repo, targets)
 }
 
 func (s *applySnapshot) captureApp(ctx context.Context, repo types.Repository, target ApplyTarget) error {
@@ -213,9 +221,11 @@ func (s *applySnapshot) captureApp(ctx context.Context, repo types.Repository, t
 	return nil
 }
 
-func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets []ApplyTarget) error {
+func (s *applySnapshot) captureFiles(ctx context.Context, home string, repo types.Repository, targets []ApplyTarget) error {
 	if slices.ContainsFunc(targets, func(t ApplyTarget) bool { return t.Shell }) {
-		s.captureShell(home)
+		if err := s.captureShell(ctx, home); err != nil {
+			return err
+		}
 	}
 	if err := s.captureRecords(home, repo); err != nil {
 		return err
@@ -388,7 +398,7 @@ func (s *applySnapshot) complete(ctx context.Context, home string, repo types.Re
 	err := configfiles.WithDestinations(dotfiles.ProtectedDirs(home), s.finishFiles)
 	for _, change := range s.startup.Changes() {
 		shell := appliedShell{Change: change}
-		block, shellErr := shell.digest()
+		block, shellErr := shell.digest([]string{change.Path})
 		if shellErr != nil {
 			return false, errors.Join(err, shellErr)
 		}
@@ -480,12 +490,8 @@ func (s *applySnapshot) findBackups(data, before []byte) error {
 
 // digest identifies the current DevEx block. A missing file and a file without
 // a block are the same, because undo leaves the user's own lines in place.
-func (a appliedShell) digest() (string, error) {
-	home, err := utils.GetHomeDir()
-	if err != nil {
-		return "", err
-	}
-	if a.Change.Kind != setupundo.KindShellRC || !slices.Contains(setupundo.ShellRCPaths(home), a.Change.Path) {
+func (a appliedShell) digest(allowed []string) (string, error) {
+	if a.Change.Kind != setupundo.KindShellRC || !slices.Contains(allowed, a.Change.Path) {
 		return "", errors.New("invalid startup file in config apply snapshot")
 	}
 	target, err := filepath.EvalSymlinks(a.Change.Path)
@@ -509,8 +515,8 @@ func blockDigest(entries []string) string {
 	return digestJSON(entries)
 }
 
-func (a appliedShell) check(retry bool) error {
-	block, err := a.digest()
+func (a appliedShell) check(allowed []string, retry bool) error {
+	block, err := a.digest(allowed)
 	if err != nil {
 		return err
 	}
@@ -520,8 +526,33 @@ func (a appliedShell) check(retry bool) error {
 	return changedSince(a.Change.Path)
 }
 
-func (a appliedShell) restore(ctx context.Context) error {
-	if err := a.check(true); err != nil {
+// startupFiles returns the files that the snapshot's blocks may be in. It asks
+// PowerShell only when one of them is in a profile.
+func (s *applySnapshot) startupFiles(ctx context.Context, home string) ([]string, error) {
+	paths, err := setupundo.ShellRCPaths(ctx, home, slices.ContainsFunc(s.Shell, func(a appliedShell) bool {
+		return strings.EqualFold(filepath.Ext(a.Change.Path), ".ps1")
+	}))
+	if err != nil {
+		return nil, fmt.Errorf("find PowerShell profiles: %w", err)
+	}
+	return paths, nil
+}
+
+func (s *applySnapshot) checkShell(ctx context.Context, home string, retry bool) error {
+	allowed, err := s.startupFiles(ctx, home)
+	if err != nil {
+		return err
+	}
+	for _, shell := range s.Shell {
+		if err := shell.check(allowed, retry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a appliedShell) restore(ctx context.Context, allowed []string) error {
+	if err := a.check(allowed, true); err != nil {
 		return err
 	}
 	_, err := restoreSetupChanges(ctx, []setupundo.Change{a.Change})
@@ -578,10 +609,8 @@ func (s *applySnapshot) check(home string, repo types.Repository) error {
 			return changedSince(r.Name + " " + r.Kind + " record")
 		}
 	}
-	for _, shell := range s.Shell {
-		if err := shell.check(s.Restoring); err != nil {
-			return err
-		}
+	if err := s.checkShell(context.Background(), home, s.Restoring); err != nil {
+		return err
 	}
 	if s.Restoring {
 		return nil
@@ -678,6 +707,10 @@ func (um *UndoManager) previewConfigApply(op *UndoOperation) ([]string, error) {
 
 func (s *applySnapshot) restore(home string, repo types.Repository, d configfiles.Destinations) error {
 	ctx := context.Background()
+	startup, err := s.startupFiles(ctx, home)
+	if err != nil {
+		return err
+	}
 	// The datastore comes first: when it can't be written, no file has changed.
 	for name, v := range s.Definitions {
 		if checksum(v.Before) != v.After {
@@ -697,7 +730,7 @@ func (s *applySnapshot) restore(home string, repo types.Repository, d configfile
 		}
 	}
 	for _, shell := range s.Shell {
-		if err := shell.restore(ctx); err != nil {
+		if err := shell.restore(ctx, startup); err != nil {
 			return err
 		}
 	}

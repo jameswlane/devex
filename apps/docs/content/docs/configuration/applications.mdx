@@ -546,7 +546,7 @@ Applications and install options support `hooks.pre_install` and `hooks.post_ins
 - `shell`: script passed intact as one argument to `bash -c`
 - `scope`: `user` (default) or `system`
 - `copy`: mapping with `source` and `destination` (use `$HOME`, not `~`; `destination` must include the file name because a directory is refused; copied under the invoking user; cannot overwrite protected user configuration, including when the destination reaches it through a symlink or when a protected folder such as `~/.ssh` or `~/.config` is itself a symlink, which fails the application's install — use `config_files` instead)
-- `shell_init`: mapping of `bash`, `zsh`, or `fish` to a single startup line
+- `shell_init`: mapping of `bash`, `zsh`, `fish`, or `powershell` (on Windows) to a single startup line
 - `alias`: mapping of alias names to the command each one stands for (see [Aliases](#aliases))
 - `path`: list of directories added to `PATH` through managed shell rc edits
 - `systemd_user`: a unit of your own systemd to install, enable and start (see [systemd user units](#systemd-user-units))
@@ -568,6 +568,7 @@ hooks:
     - shell_init:
         bash: 'eval "$(example init bash)"'
         zsh: 'eval "$(example init zsh)"'
+        powershell: 'Invoke-Expression (& example init powershell | Out-String)'
       alias:
         ex: example --color
       path:
@@ -579,7 +580,7 @@ Each `shell` script is passed intact as one argument to `bash -c`. Quotes, pipes
 
 Hooks default to `scope: user`, using the original invoking account (including when DevEx was launched with `sudo` on Linux or macOS). The SDK passes the target username separately from the script and supplies that account's environment when switching users. `scope: system` must be explicit and contain only a `shell` script; it runs elevated, retaining shell variables and exposing the invoking username through `DEVEX_INVOKING_USER`. Quote it as `"$DEVEX_INVOKING_USER"`. On Linux and macOS, DevEx reads each `shell` hook as Bash does to find the `sudo` calls in it, including quoted forms, `bash -c` and `eval` scripts, here-documents fed to a shell, and a variable such as `SUDO="sudo"` that is used as the command. It asks for `sudo` authorization before the install starts and runs `sudo` in the hook without a password prompt (`sudo -n`). A script that the hook starts with another shell, such as `sh -c`, or that calls `sudo` by its full path uses `sudo` as it is. The word `sudo` in plain text, such as an `echo`, does not count.
 
-On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, `alias`, and `path` hooks work in both regular and elevated terminals without `bash`. Windows has no `systemd_user`:
+On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `shell` hooks depend on the terminal; `copy`, `sleep`, `shell_init`, `alias`, and `path` hooks work in both regular and elevated terminals without `bash`. When `SHELL` is unset on Windows (as in a normal PowerShell or Windows Terminal session), `shell_init`, `alias`, and `path` target PowerShell (each installed edition's profile: PowerShell 7 or later, and Windows PowerShell 5.1). When `SHELL` is set (for example in Git Bash), they target that shell, and `pwsh` or `powershell` also map to PowerShell. See [PowerShell profiles and modules](/docs/platforms/windows#powershell-profiles-and-modules). Windows has no `systemd_user`:
 
 - **`sudo` is refused:** Any `shell` hook that invokes `sudo` is refused during planning and execution with `sudo is not supported on Windows. Open a terminal with Run as administrator for system operations`. Use `scope: system` in an elevated terminal instead.
 - **`bash` on `PATH`:** `shell` hooks require `bash` on `PATH` (for example from Git Bash). Without `bash`, DevEx refuses the application before installing anything.
@@ -591,7 +592,7 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Only `
 
 Use `shell_init`, `alias` and `path` for shell startup configuration. They do not evaluate shell text during installation. Under `sudo`, they go into the startup file of the invoking user's login shell, and DevEx writes that file as the user.
 
-DevEx records the `shell_init` and `alias` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory. When an application's `shell_init` or `alias` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, and fish startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way.
+DevEx records the `shell_init` and `alias` lines and `path` entries each install adds to the DevEx block per application under `shell-lines/` in the state directory (and on Windows, the PowerShell profile paths it touched under `shell-profiles/`). When an application's `shell_init` or `alias` lines or `PATH` entries change, `devex install` and `devex setup` add the new entries and remove the old lines from the DevEx block in bash, zsh, fish, and (on Windows) PowerShell startup files (see [Updating already-installed applications](#updating-already-installed-applications)). Reinstalling an application (for example with `--rollback-on-failure`, or `devex upgrade` for applications with hooks) removes old recorded lines the same way. A `path` directory containing `;` is refused for PowerShell.
 
 Old lines are removed at the end of the run, after all installs finish. An application whose install failed keeps its old lines. If removing old lines fails, the install still counts and prints `Warning: could not remove old startup lines: <reason>`.
 
@@ -614,11 +615,12 @@ hooks:
         gs: git status --short
 ```
 
-Write each alias once, for all shells. bash and zsh get `alias ..='cd ..'`. fish gets an abbreviation, `abbr -a -g -- .. 'cd ..'`, which expands as you type, because fish's own `alias` can run parts of the value at startup.
+Write each alias once, for all shells. bash and zsh get `alias ..='cd ..'`. fish gets an abbreviation, `abbr -a -g -- .. 'cd ..'`, which expands as you type, because fish's own `alias` can run parts of the value at startup. On Windows, PowerShell gets a function (`function <name> { & ([scriptblock]::Create('<value> @args')) @args }`), preceded by `Remove-Item -LiteralPath 'Alias:<name>'` when needed so a built-in alias does not hide the function (skipped for dot-only names such as `..` and `...`).
 
-- **Names** hold letters, digits, and `_ . : , @ % + -`, and don't start with `+` or `-`. Words that startup files use themselves, such as `case`, `export`, or `source`, are refused.
+- **Names** hold letters, digits, and `_ . : , @ % + -`, and don't start with `+` or `-`. Words that startup files use themselves, such as `case`, `export`, or `source`, are refused. For PowerShell, DevEx also refuses names that PowerShell parses as numbers (such as `1`, `1kb`, `0x1f`, `1e3`, `5d`, `.5`), names containing `,` or starting with `@`, and PowerShell keywords (such as `begin`, `process`, `end`, `data`, `filter`, `trap`, `throw`, `try`, `class`, `enum`, `using`, `switch`, `return`, `exit`, `do`, `workflow`, `configuration`).
 - **Values** are a single line without control characters. DevEx quotes them, so the shell runs nothing of a value while it reads the startup file. Variables and `$(...)` are evaluated when you use the alias.
-- **Your own alias wins.** When the startup file already defines the name outside the DevEx block, with `alias` or with fish's `abbr`, DevEx adds nothing and the dry run prints `is already set up`.
+- **Your own function or alias wins.** When the startup file already defines the name outside the DevEx block (with `alias` in bash or zsh, `abbr` in fish, or `function`, `Set-Alias`, `New-Alias`, `sal`, or `nal` in PowerShell), DevEx adds nothing and the dry run prints `is already set up`.
+- **PowerShell pipelines:** Generated PowerShell alias functions forward positional arguments (`@args`) only. Piped input is not passed to the command.
 - **Two applications with the same name:** both lines are in the block, and the last one counts.
 - As with an alias you write by hand, bash and zsh apply it to the lines that follow it in the startup file. Avoid naming one after a command that those lines run.
 - An [organization policy](/docs/guides/security#organization-installation-policies) with `deny_commands` checks the values.
@@ -652,7 +654,7 @@ Without a user systemd, as in a container, in WSL without systemd, on macOS and 
 
 For APT applications (and any provider declaring `refresh_lists`), an app with `pre_install` hooks gets its own `apt-get update` after its hooks and before its install, even if the run already refreshed the package lists or they are younger than `lists_max_age`, because a hook may add a repository. `pre_install` hooks do not need to run `apt-get update` themselves.
 
-`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init`, `alias` and `path` entries, old startup lines that would be removed (`Would remove from <file>: <line>`), each change to a systemd user unit, and `would fail: <reason>` for steps that cannot run. URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
+`devex install --dry-run` lists each `pre_install` and `post_install` hook step in order, including target startup files for `shell_init`, `alias` and `path` entries (for PowerShell on Windows, each installed edition's profile is checked), old startup lines that would be removed (`Would remove from <file>: <line>`), each change to a systemd user unit, and `would fail: <reason>` for steps that cannot run (such as a blocked PowerShell execution policy or downloaded profile). URLs (`[REDACTED_URL]`) and secret-looking values (`[REDACTED]`) are redacted.
 
 ## Overrides
 

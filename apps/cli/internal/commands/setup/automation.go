@@ -171,6 +171,8 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 	switch {
 	case model.installation.hasInstallErrors():
 		fmt.Printf("\nReview the issues above and retry shell configuration.\n")
+	case selectedShell == shellrc.PowerShell:
+		fmt.Println(powerShellHint)
 	case model.shellSwitched:
 		fmt.Printf("\nYour shell has been switched to %s. Please restart your terminal\n", selectedShell)
 		fmt.Printf("or run 'exec %s' to start using your new environment.\n", selectedShell)
@@ -373,7 +375,7 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		fmt.Print("Oh My Zsh, as previewed by the plugin:\n" + preview)
 	}
 	// Use the regular installer system for non-interactive mode
-	model.beginSystemUndo()
+	model.beginSystemUndo(ctx)
 	failures, err := installAutomatedApps(ctx, apps, model.selections.alreadyInstalled, model.installation.outcomeRecorder(), settings, repo)
 	if err != nil {
 		// The apps that did run may have changed startup files.
@@ -636,7 +638,7 @@ func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, set
 		fmt.Print(model.renderOhMyZshPreview())
 	}
 
-	model.beginSystemUndo()
+	model.beginSystemUndo(ctx)
 	installErr := install(ctx, nil)
 	if ctx.Err() != nil || errors.Is(installErr, tui.ErrSudoAuthorization) {
 		// The apps that did run may have changed startup files.

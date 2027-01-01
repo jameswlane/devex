@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -37,18 +38,44 @@ func MergeLegacy(path string, entries, known []string) (bool, error) {
 	return edit(path, entries, known, true)
 }
 
+// PlanMergeLegacy reports the entries that MergeLegacy would add to path
+// without modifying the file.
+func PlanMergeLegacy(path string, entries, known []string) ([]string, error) {
+	editMu.Lock()
+	defer editMu.Unlock()
+	f, err := load(path)
+	if err != nil {
+		return nil, err
+	}
+	updated, unique, managed, err := f.plan(entries, known, true)
+	if err != nil {
+		return nil, err
+	}
+	if updated != f.text {
+		if _, err := f.replaceMode(); err != nil {
+			return nil, err
+		}
+	}
+	existing := make(map[string]bool, len(managed))
+	for _, entry := range managed {
+		existing[f.Key(entry)] = true
+	}
+	return slices.DeleteFunc(unique, func(entry string) bool { return existing[f.Key(entry)] }), nil
+}
+
 // RemoveEntries drops the entries equivalent to one in remove, but to none in
 // keep, from the managed block, and the block itself once it is empty. It
 // returns the dropped entries. Everything else stays as it is and where it is,
 // including identical lines the user keeps outside the block. A dry run only
 // reports.
 func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, error) {
+	key := ForPath(path).Key
 	drop := make(map[string]bool, len(remove))
 	for _, entry := range remove {
-		drop[Key(entry)] = true
+		drop[key(entry)] = true
 	}
 	for _, entry := range keep {
-		delete(drop, Key(entry))
+		delete(drop, key(entry))
 	}
 	delete(drop, "")
 	if len(drop) == 0 {
@@ -56,24 +83,35 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 	}
 	editMu.Lock()
 	defer editMu.Unlock()
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target
-	}
-	original, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-	if err != nil {
+	f, err := load(path)
+	if err != nil || !f.exists {
 		return nil, err
 	}
-	lines := strings.SplitAfter(string(original), "\n")
+	lines := strings.SplitAfter(f.text, "\n")
 	// A damaged block matters only when it may hold one of the entries.
-	if !slices.ContainsFunc(lines, func(line string) bool { return drop[Key(line)] }) {
+	if !slices.ContainsFunc(lines, func(line string) bool { return drop[key(line)] }) {
 		return nil, nil
 	}
-	if _, _, err := split(string(original), nil); err != nil {
+	if _, _, err := split(f.text, nil); err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	updated, removed := f.withoutEntries(lines, drop)
+	if len(removed) == 0 {
+		return nil, nil
+	}
+	if dryRun {
+		if _, err := f.replaceMode(); err != nil {
+			return nil, err
+		}
+		return removed, nil
+	}
+	if err := f.save(updated); err != nil {
+		return nil, err
+	}
+	return removed, nil
+}
+
+func (f rcFile) withoutEntries(lines []string, drop map[string]bool) (string, []string) {
 	var updated, block strings.Builder
 	var removed []string
 	inBlock, dropped, kept := false, false, false
@@ -92,7 +130,7 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 			}
 		case !inBlock:
 			updated.WriteString(line)
-		case drop[Key(line)]:
+		case drop[f.Key(line)]:
 			dropped = true
 			removed = append(removed, trimmed)
 		default:
@@ -100,17 +138,7 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 			block.WriteString(line)
 		}
 	}
-	if len(removed) == 0 || dryRun {
-		return removed, nil
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if err := write(path, original, true, info.Mode().Perm(), updated.String()); err != nil {
-		return nil, err
-	}
-	return removed, nil
+	return updated.String(), removed
 }
 
 // OnlyBlock reports whether path holds nothing outside a well-formed managed
@@ -119,11 +147,14 @@ func RemoveEntries(path string, remove, keep []string, dryRun bool) ([]string, e
 func OnlyBlock(path string) (bool, error) {
 	editMu.Lock()
 	defer editMu.Unlock()
-	content, err := os.ReadFile(path)
+	f, err := load(path)
+	if err == nil && !f.exists {
+		return false, &os.PathError{Op: "open", Path: path, Err: os.ErrNotExist}
+	}
 	if err != nil {
 		return false, err
 	}
-	outside, _, err := split(string(content), nil)
+	outside, _, err := split(f.text, nil)
 	if err != nil {
 		return false, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -135,17 +166,11 @@ func OnlyBlock(path string) (bool, error) {
 func Read(path string) (exists bool, entries []string, err error) {
 	editMu.Lock()
 	defer editMu.Unlock()
-	if target, evalErr := filepath.EvalSymlinks(path); evalErr == nil {
-		path = target
+	f, err := load(path)
+	if err != nil || !f.exists {
+		return f.exists, nil, err
 	}
-	content, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return false, nil, nil
-	}
-	if err != nil {
-		return false, nil, err
-	}
-	_, entries, err = split(string(content), nil)
+	_, entries, err = split(f.text, nil)
 	if err != nil {
 		return true, nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -256,79 +281,128 @@ func Conflicts(outside, entry string) bool {
 	return false
 }
 
+// blockPosition is where a PowerShell profile's block starts in the text outside
+// it, or -1. Lines after the block may use what it defines, so it stays there.
+// The other shells get their block at the end, as always.
+func (f rcFile) blockPosition(known []string) int {
+	if !f.ps {
+		return -1
+	}
+	offset := 0
+	for _, line := range strings.SplitAfter(f.text, "\n") {
+		if strings.TrimSpace(line) == Start {
+			before, _, err := split(f.text[:offset], known)
+			if err != nil {
+				return -1
+			}
+			return len(before)
+		}
+		offset += len(line)
+	}
+	return -1
+}
+
 func edit(path string, entries, known []string, merge bool) (bool, error) {
 	editMu.Lock()
 	defer editMu.Unlock()
-	// Follow existing symlinks so dotfile-manager links survive atomic replacement.
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target
-	}
-	original, err := os.ReadFile(path)
-	exists := err == nil
-	if err != nil && !os.IsNotExist(err) {
+	f, err := load(path)
+	if err != nil {
 		return false, err
 	}
-	mode := os.FileMode(0600)
-	if exists {
-		info, statErr := os.Stat(path)
-		if statErr != nil {
-			return false, statErr
-		}
-		mode = info.Mode().Perm()
+	updated, _, _, err := f.plan(entries, known, merge)
+	if err != nil || updated == f.text {
+		return false, err
 	}
-	outside, managed, err := split(string(original), known)
-	if err != nil {
-		return false, fmt.Errorf("read %s: %w", path, err)
-	}
-	if merge {
-		entries = append(managed, entries...)
-	}
-	unique := make([]string, 0, len(entries))
-	seen := make(map[string]bool)
-	for _, entry := range entries {
-		entry = strings.TrimSpace(entry)
-		key := Key(entry)
-		if key == "" || seen[key] || Conflicts(outside, entry) {
-			continue
-		}
-		if strings.Contains(entry, "\n") || entry == Start || entry == End {
-			return false, fmt.Errorf("shell rc entries must be single lines without block markers")
-		}
-		seen[key] = true
-		unique = append(unique, entry)
-	}
-	updated := outside
-	if len(unique) > 0 {
-		if updated != "" && !strings.HasSuffix(updated, "\n") {
-			updated += "\n"
-		}
-		updated += Start + "\n" + Comment + "\n" + strings.Join(unique, "\n") + "\n" + End + "\n"
-	}
-	if updated == string(original) {
-		return false, nil
-	}
-	if err := write(path, original, exists, mode, updated); err != nil {
+	if err := f.save(updated); err != nil {
 		return false, err
 	}
 	return true, nil
 }
+
+// plan returns the file's text with entries in its block, the entries in that
+// block, and those that are in it now.
+func (f rcFile) plan(entries, known []string, merge bool) (updated string, unique, managed []string, err error) {
+	outside, managed, err := split(f.text, known)
+	if err != nil {
+		return "", nil, nil, fmt.Errorf("read %s: %w", f.path, err)
+	}
+	if merge {
+		entries = append(slices.Clone(managed), entries...)
+	}
+	if unique, err = f.selectEntries(outside, entries); err != nil {
+		return "", nil, nil, err
+	}
+	updated = outside
+	if len(unique) > 0 {
+		block := strings.Join([]string{Start, Comment, strings.Join(unique, f.newline), End, ""}, f.newline)
+		if at := f.blockPosition(known); at >= 0 {
+			updated = outside[:at] + block + outside[at:]
+		} else {
+			if updated != "" && !strings.HasSuffix(updated, "\n") {
+				updated += f.newline
+			}
+			updated += block
+		}
+	}
+	return updated, unique, managed, nil
+}
+
+func (f rcFile) selectEntries(outside string, entries []string) ([]string, error) {
+	unique := make([]string, 0, len(entries))
+	seen := make(map[string]bool)
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		key := f.Key(entry)
+		if key == "" || seen[key] || f.Conflicts(outside, entry) {
+			continue
+		}
+		if strings.Contains(entry, "\n") || (f.ps && strings.Contains(entry, "\r")) || entry == Start || entry == End {
+			return nil, fmt.Errorf("shell rc entries must be single lines without block markers")
+		}
+		if f.ps && f.bom == "" && strings.IndexFunc(entry, func(r rune) bool { return r >= utf8.RuneSelf }) >= 0 {
+			return nil, fmt.Errorf("cannot write non-ASCII entries because Windows PowerShell 5.1 may misread them. Save the profile as UTF-8 with BOM")
+		}
+		if f.ps && !utf8.ValidString(entry) {
+			return nil, fmt.Errorf("invalid UTF-8 in PowerShell profile entry")
+		}
+		seen[key] = true
+		unique = append(unique, entry)
+	}
+	return unique, nil
+}
+
+const backupMark = ".devex-bak-"
 
 // write atomically replaces path with updated, backing up an existing file once.
 func write(path string, original []byte, exists bool, mode os.FileMode, updated string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
+	var backup string // the one this call makes
 	if exists {
-		backups, globErr := filepath.Glob(path + ".devex-bak-*")
-		if globErr != nil {
-			return globErr
+		// The directory's name can hold a bracket, so this can't be a glob.
+		siblings, err := os.ReadDir(filepath.Dir(path))
+		if err != nil {
+			return err
 		}
-		if len(backups) == 0 {
-			if err := backupOriginal(path, original, mode); err != nil {
+		prefix := filepath.Base(path) + backupMark
+		if !slices.ContainsFunc(siblings, func(e os.DirEntry) bool { return strings.HasPrefix(e.Name(), prefix) }) {
+			if backup, err = backupOriginal(path, original, mode); err != nil {
 				return err
 			}
 		}
 	}
+	if err := replace(path, mode, updated); err != nil {
+		if backup != "" {
+			// The file is unchanged. A leftover would stop a later, newer backup.
+			_ = os.Remove(backup)
+		}
+		return err
+	}
+	return nil
+}
+
+func replace(path string, mode os.FileMode, updated string) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), ".devex-rc-*")
 	if err != nil {
 		return err
@@ -349,17 +423,14 @@ func write(path string, original []byte, exists bool, mode os.FileMode, updated 
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := os.Rename(temp.Name(), path); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(temp.Name(), path)
 }
 
-func backupOriginal(path string, original []byte, mode os.FileMode) error {
-	prefix := filepath.Base(path) + ".devex-bak-" + time.Now().UTC().Format("20060102T150405.000000000Z") + "-"
+func backupOriginal(path string, original []byte, mode os.FileMode) (string, error) {
+	prefix := filepath.Base(path) + backupMark + time.Now().UTC().Format("20060102T150405.000000000Z") + "-"
 	backup, err := os.CreateTemp(filepath.Dir(path), prefix)
 	if err != nil {
-		return fmt.Errorf("create rc backup: %w", err)
+		return "", fmt.Errorf("create rc backup: %w", err)
 	}
 	if err = backup.Chmod(mode); err == nil {
 		_, err = backup.Write(original)
@@ -371,17 +442,20 @@ func backupOriginal(path string, original []byte, mode os.FileMode) error {
 	if err != nil || closeErr != nil {
 		_ = os.Remove(backup.Name())
 		if err != nil {
-			return fmt.Errorf("write rc backup: %w", err)
+			return "", fmt.Errorf("write rc backup: %w", err)
 		}
-		return closeErr
+		return "", closeErr
 	}
-	return nil
+	return backup.Name(), nil
 }
 
 // PathEntry returns a shell-native guard that also works in nested shells.
 func PathEntry(shell, dir string) (string, error) {
 	if strings.TrimSpace(dir) == "" || strings.ContainsAny(dir, "\r\n") {
 		return "", fmt.Errorf("invalid PATH directory")
+	}
+	if shell == "powershell" {
+		return pathGuard(dir)
 	}
 	if len(dir) > 1 {
 		dir = strings.TrimSuffix(dir, "/")

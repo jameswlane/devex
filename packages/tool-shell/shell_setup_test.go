@@ -94,9 +94,23 @@ var _ = Describe("Shell Setup", func() {
 			})
 		})
 
+		Context("for powershell", func() {
+			It("should return powershell-specific configurations", func() {
+				configs := plugin.GetShellConfigs("powershell")
+
+				Expect(configs).To(HaveLen(5))
+				configString := strings.Join(configs, "\n")
+				Expect(configString).To(ContainSubstring("function ll"))
+				Expect(configString).To(ContainSubstring("Get-ChildItem -Force"))
+				Expect(configString).To(ContainSubstring("function .."))
+				Expect(configString).To(ContainSubstring("function ..."))
+				Expect(configString).To(ContainSubstring("Set-PSReadLineOption -HistoryNoDuplicates"))
+			})
+		})
+
 		Context("for unsupported shells", func() {
 			It("should return empty array for unknown shell", func() {
-				configs := plugin.GetShellConfigs("powershell")
+				configs := plugin.GetShellConfigs("csh")
 				Expect(configs).To(BeEmpty())
 			})
 		})

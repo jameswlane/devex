@@ -451,7 +451,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		}))
 	})
 
-	It("undoes the plugin's clone and new defaults with the setup rc snapshot", func() {
+	It("undoes the plugin's clone and new defaults with the setup rc snapshot", func(ctx SpecContext) {
 		zshrc := filepath.Join(home, ".zshrc")
 		original := "export EDITOR=vim\n"
 		Expect(os.WriteFile(zshrc, []byte(original), 0o600)).To(Succeed())
@@ -459,7 +459,7 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		defaults := filepath.Join(devexpaths.ForHome(home).Data, "defaults", "zsh")
 		revision := strings.Repeat("d", 40)
 		model := newOhMyZshTestModel(home, "zsh", true)
-		model.beginSystemUndo()
+		model.beginSystemUndo(ctx)
 		// What the plugin does and reports, without running git.
 		Expect(os.MkdirAll(framework, 0o700)).To(Succeed())
 		Expect(os.WriteFile(filepath.Join(framework, sdk.CreatedMarker), []byte(sdk.CreatedMarkerContent(revision)), 0o600)).To(Succeed())

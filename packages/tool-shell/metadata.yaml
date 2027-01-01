@@ -42,6 +42,8 @@ supports:
   bash_configuration: true
   zsh_configuration: true
   fish_configuration: true
+  powershell_configuration: true
+  powershell_modules: true
   shell_detection: true
   profile_setup: true
   aliases: true
@@ -53,5 +55,6 @@ tags:
   - shell
   - bash
   - zsh
+  - powershell
   - configuration
   - cross-platform

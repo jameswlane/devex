@@ -25,3 +25,20 @@ applications:
       post_install:
         - scope: system
           shell: mkdir -p "$HOME/native-e2e" && echo ran > "$HOME/native-e2e/system-hook"
+  - name: native-powershell
+    description: PowerShell startup entries for both console hosts
+    category: Utilities
+    install:
+      - provider: winget
+        platforms: [windows]
+        scope: system
+        winget:
+          packages: [sharkdp.hexyl]
+        hooks:
+          post_install:
+            - shell_init:
+                powershell: "$env:DEVEX_NATIVE = 'ready'"
+              alias:
+                native-test: Write-Output called
+              path:
+                - ~/.local/share/native-e2e/bin

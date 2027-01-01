@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/gitsettings"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
@@ -86,12 +87,17 @@ type Change struct {
 }
 
 // ShellRCPaths returns the rc files setup and its plugins may manage.
-func ShellRCPaths(home string) []string {
-	return []string{
+func ShellRCPaths(ctx context.Context, home string, profiles bool) ([]string, error) {
+	paths := []string{
 		filepath.Join(home, ".bashrc"),
 		filepath.Join(home, ".zshrc"),
 		filepath.Join(home, ".config", "fish", "config.fish"),
 	}
+	if profiles {
+		found, err := shellrc.Profiles(ctx, home)
+		return append(paths, found...), err
+	}
+	return paths, nil
 }
 
 type rcState struct {
@@ -285,13 +291,14 @@ func Decode(value any) ([]Change, error) {
 type GitRestorer func(ctx context.Context, key, value, installed string, unset bool) (string, error)
 
 // RestoreWithMessages undoes changes newest first and returns messages
-// for the user. Shell rc changes may only target the rc files under home. Every
+// for the user. Shell rc changes may only target known startup files. Every
 // restore is idempotent, so a partly failed undo can be retried; restore keeps
 // going after a failure and returns every failure.
 func RestoreWithMessages(ctx context.Context, run Runner, home string, changes []Change, restoreGit GitRestorer) ([]string, error) {
-	allowed := ShellRCPaths(home)
+	profiles := slices.ContainsFunc(changes, func(c Change) bool { return c.Kind == KindShellRC && strings.EqualFold(filepath.Ext(c.Path), ".ps1") })
+	allowed, queryErr := ShellRCPaths(ctx, home, profiles)
 	var messages []string
-	var errs []error
+	errs := []error{queryErr}
 	for i := len(changes) - 1; i >= 0; i-- {
 		change := changes[i]
 		var err error

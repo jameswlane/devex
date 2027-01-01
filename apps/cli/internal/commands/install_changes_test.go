@@ -100,6 +100,39 @@ var _ = Describe("Visual Studio install preview", func() {
 	})
 })
 
+var _ = Describe("PowerShell modules in an install preview", func() {
+	It("names every module that is installed or removed", func() {
+		for _, detail := range []string{
+			"install PowerShell module posh-git 1.1.0 for PowerShell 7 (scope CurrentUser, repository PSGallery)",
+			"uninstall DevEx-managed PowerShell module Old 1.0.0 from PowerShell 7 (scope CurrentUser)",
+		} {
+			action := sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "module", Scope: sdk.ScopeUser, Detail: detail}
+			Expect(sideChangeLine(powerShellModulesCommand, action, true)).To(Equal("Would " + detail))
+			Expect(sideChangeLine(sdk.CommandInstall, action, true)).To(BeEmpty())
+		}
+	})
+
+	It("fails when a module would, and keeps the other changes", func() {
+		install := sdk.PlannedAction{Kind: sdk.ActionPackage, Detail: "install PowerShell module posh-git"}
+		description := sdk.Description{Command: powerShellModulesCommand, Actions: []sdk.PlannedAction{
+			{Kind: sdk.ActionPackage, Detail: "fail: PSGallery is not trusted"}, install, {Kind: sdk.ActionPackage, Detail: "fail: secret is missing"},
+		}}
+		redact := func(text string) string { return strings.ReplaceAll(text, "secret", "[REDACTED]") }
+		actions, err := moduleRefusal(description, redact)
+		Expect(actions).To(HaveExactElements(install))
+		Expect(refusedReason(err)).To(Equal("PSGallery is not trusted; [REDACTED] is missing"))
+
+		description.Actions = description.Actions[1:2]
+		actions, err = moduleRefusal(description, redact)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actions).To(HaveExactElements(install))
+		description = sdk.Description{Command: sdk.CommandInstall, Actions: []sdk.PlannedAction{{Detail: "fail: only text"}}}
+		actions, err = moduleRefusal(description, redact)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actions).To(Equal(description.Actions))
+	})
+})
+
 const installChangesConfig = `applications:
   - name: py
     description: Needs a system library
@@ -141,6 +174,17 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: othersource}]}}
+  - name: modules
+    description: PowerShell modules, one of which would fail
+    category: Development
+    install:
+      - provider: plugin
+        platforms: [linux]
+        scope: user
+        plugin:
+          packages: [package-manager-mise, powershell-modules, apply]
+          options:
+            uninstall_command: package-manager-mise powershell-modules remove
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -197,7 +241,7 @@ const installChangesConfig = `applications:
 // and python a system library too. $HOME/.ready means both are there already.
 const describingPlugin = `#!/bin/sh
 if [ "$1" = --plugin-info ]; then
- echo '{"name":"package-manager-mise","version":"1.0.0","api_version":2,"supports_describe":true,"provides":["mise"],"schemas":["item"],"commands":[{"name":"install"},{"name":"ensure-installed"}]}'
+ echo '{"name":"package-manager-mise","version":"1.0.0","api_version":2,"supports_describe":true,"provides":["mise"],"schemas":["item"],"commands":[{"name":"install"},{"name":"ensure-installed"},{"name":"powershell-modules"}]}'
  exit 0
 fi
 request=$(cat "$2")
@@ -240,6 +284,10 @@ if [ ! -e "$HOME/.ready" ]; then
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
  case "$request" in *python*) actions="$actions,{\"kind\":\"package\",\"target\":\"libsqlite3-0\",\"scope\":\"system\",\"detail\":\"install native runtime dependency libsqlite3.so.0 with apt-get\"}";; esac
 fi
+case "$request" in *'"target_command":"powershell-modules"'*)
+ command=powershell-modules
+ actions='{"kind":"package","target":"Good@1.0.0","scope":"user","detail":"install PowerShell module Good 1.0.0"},{"kind":"package","target":"Bad","scope":"user","detail":"fail: Bad needs Other"}';;
+esac
 echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]$downloads$notes}}" > "$4"
 `
 
@@ -417,6 +465,13 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(output).NotTo(Or(ContainSubstring("hunter"), MatchRegexp("Would install (refused|dependent|noted|replaced)")))
 	})
 
+	It("names the modules that change beside the one that would fail", func() {
+		output, err := execute(context.Background(), "modules")
+		Expect(err).To(MatchError("these applications would fail: modules"))
+		Expect(output).To(ContainSubstring("Would install PowerShell module Good 1.0.0\nmodules would fail: Bad needs Other\n"))
+		Expect(output).NotTo(ContainSubstring("Would install modules"))
+	})
+
 	It("refuses an app for another terminal that needs a refused one (#1694)", func() {
 		installPlugin()
 		original := planTerminalInstalls
@@ -466,7 +521,7 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		cmd.SetOut(&out)
 		cmd.SetErr(GinkgoWriter)
 		cmd.SetArgs([]string{"setup", "--dry-run", "--non-interactive", "--config", configFile})
-		Expect(cmd.ExecuteContext(context.Background())).To(MatchError("these applications would fail: refused, noted, replaced, dependent"))
+		Expect(cmd.ExecuteContext(context.Background())).To(MatchError("these applications would fail: modules, refused, noted, replaced, dependent"))
 		Expect(out.String()).To(And(ContainSubstring("Would install js "), ContainSubstring("refused would fail: tool URL [REDACTED_URL] must be pinned\n")))
 	})
 

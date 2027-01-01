@@ -241,21 +241,26 @@ var _ = Describe("Theme Step Navigation", func() {
 	})
 
 	Context("when handling Windows platform", func() {
-		It("should skip shell step on Windows", func() {
+		It("offers PowerShell on Windows without asking about Oh My Zsh", func() {
 			model := &SetupModel{
-				step: StepShell,
+				step: StepDatabases,
 				system: SystemInfo{
+					shells:           supportedShells("windows"),
 					detectedPlatform: platform.DetectionResult{OS: "windows", DesktopEnv: ""},
 				},
 				repo:     mocks.NewMockRepository(),
 				settings: config.CrossPlatformSettings{},
 			}
 
-			// The view should automatically redirect to next step on Windows
-			_ = model.View().Content // View method has side effects, but we don't need to check the output
-
-			// Verify Windows platform is handled
-			Expect(model.system.detectedPlatform.OS).To(Equal("windows"), "Should handle Windows platform")
+			model.nextStep()
+			Expect(model.step).To(Equal(StepShell))
+			Expect(model.View().Content).To(ContainSubstring("powershell"))
+			model.selections.selectedShell = len(model.system.shells) - 1
+			model.nextStep()
+			Expect(model.step).To(Equal(StepTheme))
+			model.prevStep()
+			Expect(model.step).To(Equal(StepShell))
+			Expect(model.cursor).To(Equal(model.selections.selectedShell))
 		})
 	})
 

@@ -326,7 +326,7 @@ var _ = Describe("Shell Detection and Default Selection", func() {
 				SystemType: "shells",
 			})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(options).To(HaveLen(3))
+			Expect(options).To(HaveLen(len(SupportedShells)))
 
 			var bashOpt, zshOpt types.QuestionOption
 			for _, opt := range options {
