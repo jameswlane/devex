@@ -33,6 +33,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/help"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -580,6 +581,9 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
 	}
 
+	// This run includes the channel switches in prepare. It ends before
+	// switchToZsh, which can wait for a password.
+	ctx, release := keepawake.NewRun(ctx)
 	var initErr error
 	initialize := func() error {
 		initErr = prepareApplicationInstallers(ctx, provider)
@@ -598,7 +602,9 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return switches.prepareChannelSwitches(ctx, out, ready, repo)
 	}
 	outcomes := tui.NewOutcomeRecorder()
-	if err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare); err != nil {
+	err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare)
+	release()
+	if err != nil {
 		if initErr != nil || errors.Is(err, tui.ErrPendingInstalls) {
 			return err
 		}

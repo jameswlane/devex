@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/scheduler"
@@ -97,6 +98,8 @@ func runPlainInstall(ctx context.Context, out io.Writer, apps []types.CrossPlatf
 type installObserver func(app, status string, err error)
 
 func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, provider pluginBootstrapProvider, observe installObserver, allowChannelSwitch bool) (result error) {
+	ctx, release := keepawake.NewRun(ctx)
+	defer release()
 	if observe == nil {
 		observe = func(string, string, error) {}
 	}

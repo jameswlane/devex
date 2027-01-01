@@ -55,7 +55,7 @@ Run plugin commands with `devex plugin run desktop-gnome <command> [value] [--fl
 
 ### Preview Settings
 
-With `--dry-run`, a command that changes settings does nothing and prints no preview. Use `describe` to print exact planned commands as JSON without changing anything:
+With `--dry-run`, a command that changes settings does nothing and prints no preview. `install-extensions --dry-run` is the exception: it lists each file it would save and each command it would run, and refuses an `--expected-plan` that is out of date. Use `describe` to print exact planned commands as JSON without changing anything:
 
 ```bash
 devex plugin run desktop-gnome describe
@@ -90,6 +90,7 @@ file, for example `extensions.json`:
   "extensions": [
     {
       "uuid": "dash-to-dock@micxgx.gmail.com",
+      "name": "Dash to Dock",
       "settings": [
         {"schema": "org.gnome.shell.extensions.dash-to-dock", "key": "dock-position", "value": "'BOTTOM'"}
       ]
@@ -97,6 +98,11 @@ file, for example `extensions.json`:
   ]
 }
 ```
+
+`name` is optional. With a name, the plan, the progress and the status show
+`Dash to Dock (dash-to-dock@micxgx.gmail.com)`; without one they show the UUID.
+A name is one line of visible characters. It is part of the plan, so a changed
+name needs a new preview and a new hash.
 
 Use the version from `gnome-shell --version`. For offline installation add
 `"archive": "./extension.zip"` to an entry. Relative archive paths are relative
@@ -114,8 +120,8 @@ HASH=$(python3 -c 'import hashlib; print(hashlib.sha256(open("plan.json","rb").r
 devex plugin run desktop-gnome install-extensions --extensions=extensions.json --expected-plan="$HASH"
 ```
 
-The preview contains `extension-bundle` records (UUID, source, SHA-256, Shell
-compatibility version), followed by exact native install, enable and settings
+The preview contains `extension-bundle` records (UUID or `name (UUID)`, source,
+SHA-256, Shell compatibility version), followed by exact native install, enable and settings
 arguments. Bundle records describe cache writes; they are not executable commands.
 Preview fetches remote metadata/archives into memory; it never persists them.
 Under organization `sources` rules, `install-extensions` and this preview need

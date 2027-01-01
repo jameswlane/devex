@@ -13,6 +13,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/system"
@@ -559,6 +560,9 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 			continue
 		}
 		si.batch.mark(&si.batch.batchInstalled, app.Name)
+	}
+	if slices.ContainsFunc(allowedApps, func(app types.CrossPlatformApp) bool { return !si.batch.has(si.batch.preinstalled, app.Name) }) {
+		keepawake.Start(ctx)
 	}
 	if err := si.repairExistingDocker(ctx, allowedApps, homeDir); err != nil {
 		return err
