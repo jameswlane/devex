@@ -237,6 +237,34 @@ restart. Each change saves a backup for `--restore`. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
 for every key.
 
+## Wallpaper and screen saver
+
+Set the `wallpaper` section in `~/.config/devex/config/system/macos/config.yaml`, and
+leave out what you don't want to set:
+
+```yaml
+wallpaper:
+  image: ~/Pictures/wallpaper.heic
+  scaling: fill # fill, fit, stretch or center
+  screensaver: Flurry # macOS 26 or later
+```
+
+```bash
+devex plugin run system-setup wallpaper          # preview
+devex plugin run system-setup wallpaper --apply
+```
+
+The wallpaper works on macOS 13 and later, for every connected display, in the Space
+that you are in. The screen saver needs macOS 26 or later, because older versions have
+no supported way that works. macOS asks once whether your terminal may control System
+Events for it. DevEx can't set when the screen saver starts.
+
+Each apply saves the previous settings for `--restore`. macOS doesn't report an aerial,
+album or color as wallpaper, so `--restore` can't bring those back. Choose them again in
+**System Settings**. See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
+for the details.
+
 ## Managers without plugins
 
 MacPorts has no DevEx plugin yet: a provider is known only when a plugin

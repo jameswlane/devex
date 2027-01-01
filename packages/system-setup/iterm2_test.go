@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"os/user"
 	"path/filepath"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -28,10 +27,7 @@ var _ = Describe("iTerm2 profiles", func() {
 
 	BeforeEach(func() {
 		testhost.SkipOnWindows(GinkgoT(), "the iTerm2 configuration uses POSIX paths")
-		home = GinkgoT().TempDir()
-		for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "DEVEX_CONFIG_DIR", "DEVEX_DATA_DIR", "DEVEX_STATE_DIR", "DEVEX_CACHE_DIR", "DEVEX_DRY_RUN"} {
-			GinkgoT().Setenv(key, "")
-		}
+		home, adapter = useMacHome()
 		folder = filepath.Join(home, "Library", "Application Support", "iTerm2", "DynamicProfiles")
 		settings = map[string]any{"New Bookmarks": []any{map[string]any{"Name": "Mine", "Guid": "MINE-1"}}}
 		readErr = nil
@@ -43,19 +39,6 @@ var _ = Describe("iTerm2 profiles", func() {
 				return nil, readErr
 			}
 			return plist.Marshal(settings, plist.XMLFormat)
-		}
-		adapter = &recordingPrivilegeAdapter{}
-		oldAdapter, oldResolver := sdk.DefaultPrivilegeAdapter, sdk.NewPrivilegeResolver
-		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter, sdk.NewPrivilegeResolver = oldAdapter, oldResolver })
-		sdk.DefaultPrivilegeAdapter = adapter
-		sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver {
-			return sdk.PrivilegeResolver{
-				CurrentUser: func() (*user.User, error) {
-					return &user.User{Username: "alice", Uid: "501", Gid: "20", HomeDir: home}, nil
-				},
-				LookupUser: func(string) (*user.User, error) { return nil, errors.New("unexpected account lookup") },
-				Getenv:     func(string) string { return "" },
-			}
 		}
 	})
 	AfterEach(func() {

@@ -64,7 +64,7 @@ Handles OS-specific system configuration.
 
 **Plugin**: `system-setup`
 
-**Commands**: `configure`, `apply`, `validate`, `dock`, `spotlight`, `iterm2`, `backup`
+**Commands**: `configure`, `apply`, `validate`, `dock`, `spotlight`, `iterm2`, `wallpaper`, `backup`
 
 ## Plugin Discovery and Loading
 

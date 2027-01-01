@@ -271,6 +271,71 @@ doesn't change the default profile.
   `devex plugin run system-setup iterm2 --restore=<file>` puts them back, and
   removes `devex.json` if there were none. Reruns without a change write nothing.
 
+## 🖼️ Wallpaper and screen saver
+
+`devex plugin run system-setup wallpaper` sets the macOS wallpaper and screen saver
+from the `wallpaper:` section of `system/macos/config.yaml`. It reads the same files
+as `dock`, and `--config=FILE` reads another file. The shipped default is
+`wallpaper: null`, so nothing changes until you set it.
+
+```yaml
+wallpaper:
+  image: ~/Pictures/wallpaper.heic   # absolute, or starts with ~/
+  scaling: fill                      # fill, fit, stretch or center
+  screensaver: Flurry                # macOS 26 or later
+```
+
+```bash
+devex plugin run system-setup wallpaper          # preview
+devex plugin run system-setup wallpaper --apply
+```
+
+| Setting | macOS | How |
+| --- | --- | --- |
+| `image`, `scaling` | 13 and later | [`NSWorkspace`](https://developer.apple.com/documentation/appkit/nsworkspace), Apple's public interface for the wallpaper |
+| `screensaver` | 26 and later | `current screen saver` of System Events, Apple's scripting interface |
+
+- Leave out what you don't want to set. `scaling` needs `image`; without `scaling`,
+  each display keeps the scaling that it has.
+- The image goes on every connected display. Keep it where it is: macOS reads it from
+  there.
+- `screensaver` is a name, such as `Flurry`, `Arabesque`, `Drift`, `Hello` or
+  `Tahoe Night`. On an older macOS, DevEx stops and changes nothing.
+- macOS asks once whether your terminal may control System Events. That is only for
+  `screensaver`, also in a preview. If you refused it, allow it in **System Settings >
+  Privacy & Security > Automation**. Nothing needs administrator rights.
+- DevEx doesn't touch the files where macOS stores these choices.
+- Unknown keys, a missing image, a file that macOS can't read as an image and an
+  unknown screen saver stop the command before it changes anything.
+- Run it while you are logged in on the Mac's own screen. Without a display, such
+  as over SSH to a Mac where nobody is logged in, DevEx can't set the wallpaper.
+- Without `--apply` the command only prints what is set now and what would change.
+  `--dry-run` works as for `dock`. A rerun without a change does nothing.
+- **Going back.** Each apply first saves what it replaces to
+  `~/.local/share/devex/backups/system/wallpaper-<time>.json`.
+  `devex plugin run system-setup wallpaper --restore=<file>` puts it back. It skips,
+  with a warning, a display that isn't connected, a picture that is gone and a screen
+  saver that is gone.
+
+What DevEx doesn't do, because Apple has no supported way for it:
+
+- **Other Spaces.** The wallpaper changes in the Space that you are in. Other Spaces
+  can keep their picture. To change them all, turn on **Show on all Spaces** in
+  **System Settings > Wallpaper** afterwards, or run the command in each Space.
+- **Aerials, albums, colors and shuffle as wallpaper.** DevEx can't choose them, and
+  macOS doesn't say that one of them is in use: it reports a still picture.
+  `--restore` puts back that picture, so choose an aerial, album or color again in
+  **System Settings**.
+- **The screen saver before macOS 26.** macOS 14 rebuilt screen savers. It
+  [no longer reads](https://developer.apple.com/forums/thread/739314) the
+  `com.apple.screensaver` settings that scripts used to write, which were never
+  documented, and is reported to ignore System Events too. DevEx was not tried on
+  macOS 15.
+- **When the screen saver starts, and its options.** System Events has a property for
+  the time, but macOS 26 answers it with an error. Apple documents only a
+  [configuration profile](https://developer.apple.com/documentation/devicemanagement/screensaveruser)
+  for it, which a person or a device management service has to install.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS

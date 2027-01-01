@@ -108,15 +108,7 @@ func (p *SystemSetupPlugin) handleIterm2(ctx context.Context, cc *sdk.CommandCon
 	dryRun := settings.DryRun || (cc != nil && cc.Options.DryRun)
 	if dryRun || (!settings.Apply && settings.Restore == "") {
 		fmt.Printf("\nApplying this saves the current DevEx profiles in %s first\n", backups)
-		if dryRun {
-			fmt.Println("Dry run: the iTerm2 profiles were not changed")
-		} else {
-			hint := "devex plugin run system-setup iterm2 --apply"
-			if settings.Config != "" {
-				hint += " --config " + shellQuote(settings.Config)
-			}
-			fmt.Printf("To apply these changes, run: %s\n", hint)
-		}
+		printNextStep(dryRun, "iterm2", settings.Config, "Dry run: the iTerm2 profiles were not changed")
 		return []sdk.Result{{Item: "iterm2", Status: sdk.StatusPlanned}}, nil
 	}
 
@@ -151,12 +143,7 @@ func (p *SystemSetupPlugin) describeIterm2(ctx context.Context, items []SystemIt
 	if err != nil {
 		return sdk.Description{}, err
 	}
-	desc := sdk.Description{
-		SchemaVersion: sdk.DescriptionSchemaVersion,
-		Plugin:        p.Info().Name,
-		Command:       "iterm2",
-		Actions:       []sdk.PlannedAction{},
-	}
+	desc := p.newDescription("iterm2")
 	plan, err := p.planIterm2(ctx, paths, settings)
 	switch {
 	case err != nil:
