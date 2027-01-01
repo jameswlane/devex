@@ -92,7 +92,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 ### Package Managers Status
 - [x] **Homebrew** - ✅ Basic implementation **NEEDS TESTING** ([#109](https://github.com/jameswlane/devex/issues/109))
-- [ ] **MacPorts** - Alternative package manager (lower priority) ([#124](https://github.com/jameswlane/devex/issues/124))
+- [x] **MacPorts** - 🧪 Experimental plugin, an alternative to Homebrew ([#124](https://github.com/jameswlane/devex/issues/124))
 - [x] **Mac App Store (mas)** - 🧪 Experimental plugin for App Store installations ([#110](https://github.com/jameswlane/devex/issues/110))
 
 ### macOS Implementation Milestones
@@ -112,8 +112,8 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 ### Development Tools
 - [ ] **Xcode Command Line Tools** - Essential dev tools ([#129](https://github.com/jameswlane/devex/issues/129))
-- [ ] **iTerm2 Configuration** - Terminal setup ([#131](https://github.com/jameswlane/devex/issues/131))
-- [ ] **Desktop & Screensaver** - Theme management ([#132](https://github.com/jameswlane/devex/issues/132))
+- [x] **iTerm2 Configuration** - Terminal setup ([#131](https://github.com/jameswlane/devex/issues/131))
+- [x] **Desktop & Screensaver** - Wallpaper and screen saver ([#132](https://github.com/jameswlane/devex/issues/132))
 
 ### Implementation Requirements
 ```yaml
@@ -153,7 +153,7 @@ install:
 - [ ] **Handle Windows UAC** - Admin elevation and user-scope installations ([#133](https://github.com/jameswlane/devex/issues/133))
 
 ### Windows-Specific Features
-- [ ] **Windows Features** - Enable/disable optional features ([#134](https://github.com/jameswlane/devex/issues/134))
+- [x] **Windows Features** - Turn optional features and capabilities on or off and start listed services via `devex plugin run system-setup features`, with preview, restart reporting, and `--restore` ([#134](https://github.com/jameswlane/devex/issues/134))
 - [ ] **PowerShell Configuration** - Profile and modules ([#135](https://github.com/jameswlane/devex/issues/135))
 - [ ] **Windows Terminal** - Configuration and themes ([#136](https://github.com/jameswlane/devex/issues/136))
 

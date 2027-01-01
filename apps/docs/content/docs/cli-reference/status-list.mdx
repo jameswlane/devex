@@ -118,6 +118,7 @@ Each dependency is checked the same way as `devex status --app <dependency>`, us
 A check that can't run adds an issue with the reason, so that it does not look like a check that found nothing. One failed check does not hide what the others found:
 
 - `repository-status failed: <reason>` and `security-updates failed: <reason>` come from the package manager.
+  A package manager that takes longer than 20 seconds for one of these is stopped, for example while it waits for a repository that doesn't answer. Status then says so, and for a minute it skips the same query for other applications of that package manager.
 - `Failed to check <subject>: <reason>` comes from the other checks. For example, your user may not read the system's journal or a configuration file, or a server asks for a password.
 
 These issues make the application `warning`, not `error`.

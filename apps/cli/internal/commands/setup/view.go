@@ -551,6 +551,8 @@ func (m *SetupModel) renderCompletion() string {
 		s += m.renderSetupHints()
 	}
 
+	s += m.renderGnomeExtensionsLeft()
+
 	if logFile := log.GetLogFile(); logFile != "" {
 		s += fmt.Sprintf("📋 Installation logs: %s\n", logFile)
 		s += "   (Submit this file for debugging if you encounter issues)\n\n"

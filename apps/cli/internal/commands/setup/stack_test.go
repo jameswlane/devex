@@ -111,12 +111,12 @@ var _ = Describe("Stack step (#864)", func() {
 		model, _ = model.handleSpace() // runtimes: mise
 
 		viper.Set("dry-run", true)
-		Expect(model.saveStackChoice()).To(Succeed())
+		Expect(model.saveChoices(nil)).To(Succeed())
 		_, err := os.Stat(channels.UserConfigPath(homeDir))
 		Expect(os.IsNotExist(err)).To(BeTrue())
 
 		viper.Set("dry-run", false)
-		Expect(model.saveStackChoice()).To(Succeed())
+		Expect(model.saveChoices(nil)).To(Succeed())
 		data, err := os.ReadFile(channels.UserConfigPath(homeDir))
 		Expect(err).NotTo(HaveOccurred())
 		var written map[string]any
@@ -126,7 +126,7 @@ var _ = Describe("Stack step (#864)", func() {
 
 	It("does not save a stack the user left unchanged", func() {
 		model := stackModel()
-		Expect(model.saveStackChoice()).To(Succeed())
+		Expect(model.saveChoices(nil)).To(Succeed())
 		_, err := os.Stat(channels.UserConfigPath(homeDir))
 		Expect(os.IsNotExist(err)).To(BeTrue())
 	})

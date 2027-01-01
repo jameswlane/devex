@@ -147,7 +147,9 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 			// Even offline bootstrap can create plugin state or execute local plugins.
 			// Preview commands resolve their plans without initializing the runtime.
 			if viper.GetBool("dry-run") {
-				if isAgentPluginCommand(cmd) {
+				// Status and inventory only ask the installed plugins what is
+				// there. Without them, every application looks broken.
+				if isAgentPluginCommand(cmd) || cmd.Name() == "status" && cmd.Parent() == cmd.Root() || cmd.Name() == "inventory" {
 					return runtime.discoverLocalPlugins(cmd.Context())
 				}
 				return nil

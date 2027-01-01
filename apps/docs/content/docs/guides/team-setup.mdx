@@ -197,6 +197,8 @@ devex config team status
 devex config inheritance
 ```
 
+To replace the whole team layer later, run the sync again with `--force`. DevEx clones the repository first and keeps the previous directory as a backup, whose path it prints. Add `--dry-run` to see what it would do.
+
 `--from-user` leaves out your `machines/` folder, because it describes your own machines. Everyone can keep [settings for one machine](/configuration#settings-for-one-machine) in their user configuration.
 
 The same team directory can hold an organization `policy.yaml` that allows or denies applications, install methods and sources. See [Organization Installation Policies](/docs/guides/security#organization-installation-policies).
@@ -417,6 +419,8 @@ devex upgrade --dry-run
 devex update --non-interactive
 devex upgrade --non-interactive
 ```
+
+The dry runs ask the installed plugins about each operation. When a plugin refuses one, the dry run prints `<manager> <action>: <reason>` with the plugin's redacted reason and exits nonzero, as the real run would.
 
 ## Troubleshooting Team Issues
 

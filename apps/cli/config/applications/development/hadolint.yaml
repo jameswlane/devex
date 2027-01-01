@@ -1,0 +1,38 @@
+# Upstream: https://github.com/hadolint/hadolint#install
+name: hadolint
+description: Dockerfile linter that checks best practices
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: hadolint
+install:
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    nixpkgs:
+      packages: [hadolint]
+      options:
+        uninstall_command: hadolint
+  # On other Linux distributions the install page only has an install script. mise
+  # installs the same release binary without it, but hadolint doesn't document mise.
+  - provider: mise
+    platforms: [linux]
+    mise:
+      tools:
+        - tool: hadolint
+          version: latest
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [hadolint]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [hadolint.hadolint]
+      options:
+        uninstall_command: hadolint.hadolint

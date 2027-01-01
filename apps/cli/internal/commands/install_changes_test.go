@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -147,6 +148,44 @@ const installChangesConfig = `applications:
       - provider: script
         platforms: [linux]
         script: {options: {command: "true", uninstall_command: "true"}}
+  - name: refused
+    description: Its plugin refuses it
+    category: Development
+    install:
+      - provider: mise
+        platforms: [linux]
+        hooks: {pre_install: [{shell: "echo before-refused"}], post_install: [{shell: "echo after-refused"}]}
+        mise: {tools: [{tool: refused}]}
+  - name: noted
+    description: Its plugin notes that it fails
+    category: Development
+    install:
+      - provider: mise
+        platforms: [linux]
+        hooks: {pre_install: [{shell: "echo before-noted"}], post_install: [{shell: "echo after-noted"}]}
+        mise: {tools: [{tool: noted}]}
+  - name: replaced
+    description: Another source is in its way
+    category: Development
+    install:
+      - provider: mise
+        platforms: [linux]
+        hooks: {pre_install: [{shell: "echo before-replaced"}], post_install: [{shell: "echo after-replaced"}]}
+        mise: {tools: [{tool: replaced}]}
+  - name: crashed
+    description: Its plugin crashes
+    category: Development
+    install:
+      - provider: mise
+        platforms: [linux]
+        hooks: {pre_install: [{shell: "echo before-crashed"}], post_install: [{shell: "echo after-crashed"}]}
+        mise: {tools: [{tool: crashed}]}
+  - name: dependent
+    description: Needs an app that its plugin refuses
+    category: Development
+    depends_on: [refused]
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: node}]}}
 `
 
 // describingPlugin is a mise plugin whose tools all need the activation line,
@@ -164,6 +203,18 @@ case "$request" in
 *) echo ran >> "$HOME/ran"; exit 1;;
 esac
 case "$request" in *undescribed*) exit 3;; *'"tool":"slow"'*) touch "$HOME/asked"; exec sleep 20;; esac
+case "$request" in
+*'"tool":"refused"'*)
+ echo '{"type":"result","item":"refused","status":"failed","error":"tool URL https://me:hunter66@vendor.test/x?token=hunter77 must be pinned"}' > "$4"
+ echo "Error: tool must be pinned" >&2
+ exit 1;;
+*'"tool":"crashed"'*) echo "Error: panic" >&2; exit 2;;
+esac
+notes=
+case "$request" in
+*'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
+*'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
+esac
 command=install
 case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
 actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
@@ -180,7 +231,7 @@ if [ ! -e "$HOME/.ready" ]; then
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
  case "$request" in *python*) actions="$actions,{\"kind\":\"package\",\"target\":\"libsqlite3-0\",\"scope\":\"system\",\"detail\":\"install native runtime dependency libsqlite3.so.0 with apt-get\"}";; esac
 fi
-echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]$downloads}}" > "$4"
+echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]$downloads$notes}}" > "$4"
 `
 
 var _ = Describe("What a dry run says an install changes beside the app (#1570)", func() {
@@ -325,11 +376,6 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(text).NotTo(MatchRegexp(`Would install js .*(describe|unknown)`))
 	})
 
-	It("downloads no plugin when told not to", func() {
-		Expect(run("js", "--skip-plugin-download")).To(MatchRegexp(`Would install js .*can't describe its work\)`))
-		Expect(downloads.Load()).To(BeZero())
-	})
-
 	installPlugin := func() {
 		GinkgoHelper()
 		plugins, err := bootstrap.NewPluginBootstrap(false)
@@ -337,6 +383,79 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		_, err = plugins.EnsurePluginWithContext(context.Background(), "package-manager-mise")
 		Expect(err).NotTo(HaveOccurred())
 	}
+
+	It("gives the plugin's reason for refusing an app, and fails (#1694)", func() {
+		output, err := execute(context.Background(), "js", "dependent", "refused", "noted", "replaced")
+		Expect(err).To(MatchError("these applications would fail: refused, dependent, noted, replaced"))
+		Expect(output).To(And(
+			ContainSubstring("Would install js "),
+			ContainSubstring("refused would fail: tool URL [REDACTED_URL] must be pinned\n"),
+			ContainSubstring("dependent would fail: dependency refused cannot be installed\n"),
+			ContainSubstring("noted would fail: its source is taken\n"),
+			ContainSubstring("replaced would fail: source \"a\" duplicates"),
+		))
+		// A pre-install hook runs before the plugin refuses the app.
+		Expect(output).To(And(ContainSubstring("echo before-refused"), Not(ContainSubstring("echo after-"))))
+		Expect(output).NotTo(Or(ContainSubstring("hunter"), MatchRegexp("Would install (refused|dependent|noted|replaced)")))
+	})
+
+	It("refuses an app for another terminal that needs a refused one (#1694)", func() {
+		installPlugin()
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			ready := slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return app.Name != "refused" })
+			return tui.TerminalPlan{Ready: ready, Other: []string{"js", "dependent"}}
+		}
+		output, err := execute(context.Background(), "js", "dependent")
+		Expect(err).To(MatchError("these applications would fail: refused, dependent"))
+		Expect(output).To(And(
+			ContainSubstring("dependent would fail: dependency refused cannot be installed\n"),
+			MatchRegexp("(?m)^.*devex install .*js"),
+			Not(MatchRegexp("(?m)^.*devex install .*dependent")),
+		))
+	})
+
+	It("names the refusals in the JSON plan, and fails (#1694)", func() {
+		output, err := execute(context.Background(), "js", "dependent", "--format", "json")
+		Expect(err).To(MatchError("these applications would fail: refused, dependent"))
+		var plan jsonPlan
+		Expect(json.Unmarshal([]byte(output), &plan)).To(Succeed())
+		apps := map[string]plannedInstall{}
+		for _, app := range plan.Apps {
+			apps[app.Name] = app
+		}
+		Expect(apps["js"].Refused).To(BeEmpty())
+		Expect(apps["refused"].Refused).To(Equal("tool URL [REDACTED_URL] must be pinned"))
+		Expect(apps["refused"].Effects).To(HaveExactElements("pre_install_hooks"))
+		Expect(apps["dependent"].Effects).To(BeEmpty())
+		Expect(apps["refused"].UnknownEffects).To(BeFalse())
+		Expect(apps["refused"].Hooks).To(HaveExactElements(HaveField("Command", "echo before-refused")))
+		Expect(apps["dependent"].Refused).To(Equal("dependency refused cannot be installed"))
+		Expect(plan.Warnings).To(BeEmpty())
+		Expect(plan.Digest).NotTo(BeEmpty())
+	})
+
+	It("keeps the note for a plugin that crashes instead of answering", func() {
+		Expect(run("crashed")).To(MatchRegexp(`Would install crashed .*; its plugin can't describe its work\)`))
+	})
+
+	It("previews an application list of setup with its refusals, and fails (#1694)", func() {
+		installPlugin()
+		out.Reset()
+		viper.Reset()
+		cmd := newRootCmd("test", mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, rootOptions{})
+		cmd.SetOut(&out)
+		cmd.SetErr(GinkgoWriter)
+		cmd.SetArgs([]string{"setup", "--dry-run", "--non-interactive", "--config", configFile})
+		Expect(cmd.ExecuteContext(context.Background())).To(MatchError("these applications would fail: refused, noted, replaced, dependent"))
+		Expect(out.String()).To(And(ContainSubstring("Would install js "), ContainSubstring("refused would fail: tool URL [REDACTED_URL] must be pinned\n")))
+	})
+
+	It("downloads no plugin when told not to", func() {
+		Expect(run("js", "--skip-plugin-download")).To(MatchRegexp(`Would install js .*can't describe its work\)`))
+		Expect(downloads.Load()).To(BeZero())
+	})
 
 	It("asks the installed plugin instead of fetching one", func() {
 		installPlugin()

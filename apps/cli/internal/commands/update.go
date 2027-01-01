@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -44,10 +45,19 @@ type packageMaintenanceOperation struct {
 	// items carries provider-owned catalog items (opt.Config) for providers
 	// whose plugins take structured items; the plugin resolves what to upgrade.
 	items []json.RawMessage
+	// apps are the catalog apps an upgrade covers.
+	apps []maintainedApp
 	// app and step are set for an app a plugin step installs: step is its
 	// options.upgrade_command.
 	app  string
 	step string
+}
+
+// maintainedApp is an app of an upgrade, with the request items that stand for
+// it: its packages, or its own name when it goes as one provider item.
+type maintainedApp struct {
+	app   types.CrossPlatformApp
+	items []string
 }
 
 // label names the operation in results: the app for a plugin step, otherwise
@@ -183,6 +193,16 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		for _, failure := range failures {
 			cmd.PrintErrln(failure)
 		}
+		if viper.GetBool("dry-run") {
+			var refusals []error
+			if plan, refusals, err = acceptedMaintenance(cmd.Context(), action, plan, settings.Plugins); err != nil {
+				return err
+			}
+			for _, refusal := range refusals {
+				cmd.PrintErrln(refusal)
+			}
+			failures = append(failures, refusals...)
+		}
 		for _, op := range plan {
 			cmd.Println("Plugin invocation: " + maintenanceInvocation(op))
 		}
@@ -245,9 +265,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			response, err := executor.RunPluginWithIO(ctx, op.plugin(), req, sdk.OperationIO{Stdin: cmd.InOrStdin(), Stdout: cmd.OutOrStdout(), Stderr: cmd.ErrOrStderr()})
 			// Also after a failure, for the apps that were upgraded before it.
-			if len(op.items) > 0 {
-				recordUpgrades(ctx, cmd, repo, apps, response)
-			}
+			recordUpgrades(ctx, cmd, repo, op, response)
 			if err == nil {
 				err = response.Err()
 			}
@@ -386,15 +404,19 @@ func runHookUpgrades(ctx context.Context, cmd *cobra.Command, upgrades []hookUpg
 }
 
 // recordUpgrades refreshes the install record of each app that a plugin
-// upgraded from its provider section.
-func recordUpgrades(ctx context.Context, cmd *cobra.Command, repo types.Repository, apps []types.CrossPlatformApp, response sdk.Response) {
-	for _, app := range apps {
-		result, ok := response.ResultFor(app.Name)
-		if !ok || result.Status != sdk.StatusUpgraded {
-			continue
-		}
-		if err := inventory.RecordUpgrade(ctx, repo, app, sdk.InstalledChecksum(result)); err != nil {
-			cmd.PrintErrf("Warning: could not record the upgrade of %s: %v\n", app.Name, err)
+// upgraded, so that inventory compares with the version installed now. An app
+// counts when any of its packages was upgraded.
+func recordUpgrades(ctx context.Context, cmd *cobra.Command, repo types.Repository, op packageMaintenanceOperation, response sdk.Response) {
+	for _, maintained := range op.apps {
+		for _, item := range maintained.items {
+			result, ok := response.ResultFor(item)
+			if !ok || result.Status != sdk.StatusUpgraded {
+				continue
+			}
+			if err := inventory.RecordUpgrade(ctx, repo, maintained.app, sdk.InstalledChecksum(result)); err != nil {
+				cmd.PrintErrf("Warning: could not record the upgrade of %s: %v\n", maintained.app.Name, err)
+			}
+			break
 		}
 	}
 }
@@ -453,6 +475,7 @@ type maintenanceGroupKey struct {
 func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]packageMaintenanceOperation, []string, []error) {
 	grouped := map[maintenanceGroupKey][]string{}
 	structured := map[maintenanceGroupKey][]json.RawMessage{}
+	maintained := map[maintenanceGroupKey][]maintainedApp{}
 	var steps []packageMaintenanceOperation
 	var skipped []string
 	var failures []error
@@ -511,6 +534,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			}
 			grouped[key] = append(grouped[key], app.Name)
 			structured[key] = append(structured[key], raw)
+			maintained[key] = append(maintained[key], maintainedApp{app: app, items: []string{app.Name}})
 			continue
 		}
 		if policy.RefreshPin {
@@ -538,6 +562,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		}
 		key := maintenanceGroupKey{manager: opt.Provider, scope: scope}
 		grouped[key] = append(grouped[key], packages...)
+		maintained[key] = append(maintained[key], maintainedApp{app: app, items: packages})
 	}
 	keys := make([]maintenanceGroupKey, 0, len(grouped))
 	for key := range grouped {
@@ -577,6 +602,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			scope:    scope,
 			args:     args,
 			items:    structured[key],
+			apps:     maintained[key],
 		})
 	}
 	return append(plan, steps...), skipped, failures
@@ -597,6 +623,82 @@ func planPluginStep(app, command string) (packageMaintenanceOperation, error) {
 		return packageMaintenanceOperation{}, fmt.Errorf("%s: upgrade_command must name a %s plugin, got %q", app, providers.PluginPrefix+"*", plugin)
 	}
 	return packageMaintenanceOperation{manager: manager, command: args[0], args: args, app: app, step: command}, nil
+}
+
+// previewMaintenance answers checkedMaintenanceRequest from the plugins on this
+// machine, because a dry run installs and updates none.
+type previewMaintenance struct{ *bootstrap.PreviewPlugins }
+
+func (p previewMaintenance) EnsureMaintenancePlugin(_ context.Context, name string) (sdk.PluginMetadata, error) {
+	return p.Metadata(name, "")
+}
+
+func (p previewMaintenance) EnsurePluginVersionWithContext(_ context.Context, name, minVersion string) (sdk.PluginMetadata, error) {
+	return p.Metadata(name, minVersion)
+}
+
+func (p previewMaintenance) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	return p.DryRun(ctx, name, req, sdk.PluginRunOptions{IO: streams})
+}
+
+// acceptedMaintenance asks the installed plugins about each operation of a dry
+// run. It returns the operations they accept, and why they refuse the others
+// or single items. An operation that no plugin can describe is accepted.
+func acceptedMaintenance(ctx context.Context, action string, plan []packageMaintenanceOperation, settings map[string]map[string]any) (accepted []packageMaintenanceOperation, refusals []error, err error) {
+	previews, previewErr := bootstrap.NewPreviewPlugins(false)
+	if previewErr != nil {
+		log.Debug("Plugins can't describe this dry run", "error", previewErr)
+		return plan, nil, nil
+	}
+	needs := map[string][]string{}
+	for _, op := range plan {
+		needs[op.plugin()] = append(needs[op.plugin()], "")
+	}
+	previews.Prepare(ctx, needs)
+	for _, op := range plan {
+		reasons, whole := maintenanceRefusals(ctx, previews, op, settings)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		for _, reason := range reasons {
+			refusals = append(refusals, fmt.Errorf("%s %s: %s", op.label(), action, reason))
+		}
+		if !whole {
+			accepted = append(accepted, op)
+		}
+	}
+	return accepted, refusals, nil
+}
+
+// maintenanceRefusals returns why op's plugin refuses it, and whether it
+// refuses all of it.
+func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins, op packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
+	meta, err := previews.Metadata(op.plugin(), "")
+	if err != nil || op.step == "" && meta.Catalog == nil {
+		return nil, false // the real run installs or updates it first
+	}
+	req, err := checkedMaintenanceRequest(ctx, previewMaintenance{previews}, op)
+	if errors.Is(err, bootstrap.ErrPluginNotInstalled) {
+		return nil, false
+	}
+	if err != nil {
+		return []string{err.Error()}, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
+	defer cancel()
+	items := installpreview.ItemNames(req)
+	redact := installpreview.Redactor(req, settings)
+	description, err := previews.Describe(ctx, op.plugin(), req)
+	if reason := refusedReason(installpreview.Refusal(err, redact, items...)); reason != "" {
+		return []string{reason}, true
+	}
+	refused := installpreview.NotedRefusals(description, redact, items...)
+	for _, item := range items {
+		if reason := refused[item]; reason != "" {
+			reasons = append(reasons, item+": "+reason)
+		}
+	}
+	return reasons, len(reasons) > 0 && len(reasons) == len(items)
 }
 
 // Registry metadata supports planning. The executable must independently

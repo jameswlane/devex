@@ -1,0 +1,67 @@
+# Upstream: https://taskfile.dev/installation/
+name: Task
+description: Task runner and build tool that reads a Taskfile
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+# No verify.binary: Taskwarrior also installs a command named task.
+install:
+  # Task's own apt repository, which its setup script (setup.deb.sh) adds. Its package
+  # conflicts with Debian's package taskwarrior.
+  - provider: apt
+    platforms: [ubuntu]
+    official: true
+    system_requirements:
+      conflicting_packages: [taskwarrior]
+    apt:
+      packages: [task]
+      sources:
+        - name: task
+          uri: https://dl.cloudsmith.io/public/task/task/deb/ubuntu
+          suites: ["{codename}"]
+          components: [main]
+          key_url: https://dl.cloudsmith.io/public/task/task/gpg.046FD1186CA342F0.key
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
+          key_fingerprint: D19803B9E1AA18999752F1CA046FD1186CA342F0
+      options:
+        uninstall_command: task
+  - provider: apt
+    platforms: [debian]
+    official: true
+    system_requirements:
+      conflicting_packages: [taskwarrior]
+    apt:
+      packages: [task]
+      sources:
+        - name: task
+          uri: https://dl.cloudsmith.io/public/task/task/deb/debian
+          suites: ["{codename}"]
+          components: [main]
+          key_url: https://dl.cloudsmith.io/public/task/task/gpg.046FD1186CA342F0.key
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
+          key_fingerprint: D19803B9E1AA18999752F1CA046FD1186CA342F0
+      options:
+        uninstall_command: task
+  # Task lists mise, but the community maintains it. Don't use the packages named task
+  # of Fedora and Arch: they are Taskwarrior. Task is go-task there, and so is its
+  # command, which breaks scripts that call task.
+  - provider: mise
+    platforms: [linux]
+    mise:
+      tools:
+        - tool: task
+          version: latest
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [go-task]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Task.Task]
+      options:
+        uninstall_command: Task.Task

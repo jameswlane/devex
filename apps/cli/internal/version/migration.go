@@ -3,8 +3,10 @@ package version
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -20,21 +22,9 @@ func (vm *VersionManager) MigrateTo(target string) error {
 		return err
 	}
 	defer release()
-	current, err := vm.GetCurrentVersion()
+	current, path, err := vm.planMigration(target)
 	if err != nil {
-		return fmt.Errorf("nothing was changed: %w", err)
-	}
-	path, err := vm.findMigrationPath(current.Version, target)
-	if err != nil {
-		return fmt.Errorf("nothing was changed: %w", err)
-	}
-	if len(path) == 0 {
-		return fmt.Errorf("already at version %s", target)
-	}
-	for _, m := range path {
-		if m.Script != "" {
-			return fmt.Errorf("%s, so nothing was changed", scriptIssue)
-		}
+		return err
 	}
 	history, err := vm.GetHistory()
 	if err != nil {
@@ -58,6 +48,52 @@ func (vm *VersionManager) MigrateTo(target string) error {
 	return changes.revert(bm, safety.ID, err)
 }
 
+// planMigration returns the current version and the migrations from it to target.
+func (vm *VersionManager) planMigration(target string) (*VersionInfo, []*Migration, error) {
+	current, err := vm.GetCurrentVersion()
+	if err != nil {
+		return nil, nil, fmt.Errorf("nothing was changed: %w", err)
+	}
+	path, err := vm.findMigrationPath(current.Version, target)
+	if err != nil {
+		return nil, nil, fmt.Errorf("nothing was changed: %w", err)
+	}
+	if len(path) == 0 {
+		return nil, nil, fmt.Errorf("already at version %s", target)
+	}
+	for _, m := range path {
+		if m.Script != "" {
+			return nil, nil, fmt.Errorf("%s, so nothing was changed", scriptIssue)
+		}
+	}
+	return current, path, nil
+}
+
+// PreviewMigration returns the migrations MigrateTo would apply and the files
+// they would change. It makes the edits in memory, so it fails where they would.
+func (vm *VersionManager) PreviewMigration(target string) ([]*Migration, []string, error) {
+	_, path, err := vm.planMigration(target)
+	if err != nil {
+		return nil, nil, err
+	}
+	root, err := os.OpenRoot(vm.configDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("nothing was changed: %w", err)
+	}
+	defer root.Close()
+	changes := migrationChanges{preview: map[string]*yaml.Node{}}
+	for _, m := range path {
+		if err := changes.applyStep(root, m); err != nil {
+			return nil, nil, fmt.Errorf("nothing was changed: failed to migrate from %s to %s: %w", m.FromVersion, m.ToVersion, err)
+		}
+	}
+	var files []string
+	for _, name := range slices.Sorted(maps.Keys(changes.preview)) {
+		files = append(files, filepath.Join(vm.configDir, name))
+	}
+	return path, files, nil
+}
+
 func (c *migrationChanges) revert(bm *backup.BackupManager, id string, cause error) error {
 	kept := errors.Is(cause, errHistoryKept)
 	for _, snapshot := range c.backups {
@@ -79,6 +115,8 @@ func (c *migrationChanges) revert(bm *backup.BackupManager, id string, cause err
 type migrationChanges struct {
 	touched []backup.File
 	backups []string
+	// preview holds the edited files of a dry run, which writes none.
+	preview map[string]*yaml.Node
 }
 
 func (c *migrationChanges) apply(vm *VersionManager, bm *backup.BackupManager, history *VersionHistory, path []*Migration) error {
@@ -110,6 +148,10 @@ func (c *migrationChanges) applyStep(root *os.Root, m *Migration) error {
 		}
 		name = filepath.Clean(filepath.FromSlash(name + ".yaml"))
 		doc := edits[name]
+		if doc == nil && c.preview[name] != nil {
+			doc = c.preview[name]
+			edits[name] = doc
+		}
 		if doc == nil {
 			err := withConfigFile(root, name, func(folder *os.Root, file string) error {
 				var readErr error
@@ -125,6 +167,10 @@ func (c *migrationChanges) applyStep(root *os.Root, m *Migration) error {
 		if err := change.edit(doc.Content[0], keys); err != nil {
 			return fmt.Errorf("failed to apply change at %s: %w", change.Path, err)
 		}
+	}
+	if c.preview != nil {
+		maps.Copy(c.preview, edits)
+		return nil
 	}
 	return c.writeFiles(root, names, edits)
 }

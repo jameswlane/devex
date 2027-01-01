@@ -1,0 +1,31 @@
+# Upstream: https://github.com/rhysd/actionlint/blob/main/docs/install.md
+name: actionlint
+description: Static checker for GitHub Actions workflow files
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: actionlint
+install:
+  # The install page lists mise. It installs the binary of the GitHub release.
+  - provider: mise
+    platforms: [linux]
+    official: true
+    mise:
+      tools:
+        - tool: actionlint
+          version: latest
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [actionlint]
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [rhysd.actionlint]
+      options:
+        uninstall_command: rhysd.actionlint

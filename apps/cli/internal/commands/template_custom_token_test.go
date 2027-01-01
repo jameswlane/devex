@@ -140,7 +140,7 @@ var _ = Describe("Private custom templates", func() {
 		work, web := GinkgoT().TempDir(), GinkgoT().TempDir()
 		git := func(args ...string) {
 			GinkgoHelper()
-			output, err := exec.Command("git", append([]string{"-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput()
+			output, err := exec.Command("git", testhelper.GitArgs(work, append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)...).CombinedOutput()
 			Expect(err).NotTo(HaveOccurred(), string(output))
 		}
 		GinkgoT().Setenv("GIT_CONFIG_GLOBAL", os.DevNull)

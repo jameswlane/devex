@@ -145,9 +145,7 @@ func (m *SetupModel) handleDown() (*SetupModel, tea.Cmd) {
 	case StepGitConfig:
 		maxItems = 4 // Identity, SSH choice and key path
 	case StepConfirmation:
-		if !m.selections.skipDefaultApps {
-			maxItems = len(m.getDefaultApps())
-		}
+		maxItems = len(m.confirmationRows(m.installPlan()))
 	default:
 		return m, nil // No navigation needed for other steps
 	}

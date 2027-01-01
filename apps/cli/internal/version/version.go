@@ -128,15 +128,7 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 		return nil, err
 	}
 	defer release()
-	current, err := vm.GetCurrentVersion()
-	if err != nil {
-		return nil, err
-	}
-	history, err := vm.GetHistory()
-	if err != nil {
-		return nil, err
-	}
-	next, err := history.nextNumber(current.Version)
+	history, next, err := vm.nextVersion()
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +147,25 @@ func (vm *VersionManager) UpdateVersion(description string, changes []string) (*
 		return nil, err
 	}
 	return info, nil
+}
+
+// NextVersion returns the number UpdateVersion would give the next version.
+func (vm *VersionManager) NextVersion() (string, error) {
+	_, next, err := vm.nextVersion()
+	return next, err
+}
+
+func (vm *VersionManager) nextVersion() (*VersionHistory, string, error) {
+	current, err := vm.GetCurrentVersion()
+	if err != nil {
+		return nil, "", err
+	}
+	history, err := vm.GetHistory()
+	if err != nil {
+		return nil, "", err
+	}
+	next, err := history.nextNumber(current.Version)
+	return history, next, err
 }
 
 func (vm *VersionManager) record(bm *backup.BackupManager, history *VersionHistory, number, description string, changes []string) (*VersionInfo, error) {

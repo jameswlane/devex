@@ -13,9 +13,11 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/remoterun"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -110,7 +112,7 @@ and dry-run in the config file.`,
 			printRemotePlan(cmd, target.Host, plan)
 			if dryRun {
 				fmt.Fprintln(cmd.OutOrStdout(), "Dry run: nothing was installed.")
-				return nil
+				return installpreview.Result(plan.Refused())
 			}
 			if err := confirmRemote(cmd, yes, target.Host); err != nil {
 				return err
@@ -190,6 +192,11 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 			printInstalledChanges(stderr, app.InstalledChanges)
 			continue
 		}
+		if app.Refused != "" {
+			fmt.Fprintf(stderr, "  %s would fail: %s\n", app.Name, terminalText(app.Refused))
+			printRemoteHooks(stderr, app.Hooks)
+			continue
+		}
 		fmt.Fprintf(stderr, "  install %s (%s)", app.Name, app.Method)
 		if len(app.Effects) > 0 {
 			fmt.Fprintf(stderr, "; effects: %s", strings.Join(app.Effects, ", "))
@@ -202,11 +209,7 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 		}
 		fmt.Fprintln(stderr)
 		printInstalledChanges(stderr, app.InstalledChanges)
-		for _, step := range app.Hooks {
-			for _, line := range step.Lines() {
-				fmt.Fprintln(stderr, "  "+line)
-			}
-		}
+		printRemoteHooks(stderr, app.Hooks)
 	}
 	if len(plan.DependencyOrder) > 0 {
 		fmt.Fprintf(stderr, "  order: %s\n", strings.Join(plan.DependencyOrder, ", "))
@@ -219,6 +222,14 @@ func printRemotePlan(cmd *cobra.Command, host string, plan remoterun.Plan) {
 	}
 	for _, warning := range plan.Warnings {
 		fmt.Fprintf(stderr, "  warning: %s\n", warning)
+	}
+}
+
+func printRemoteHooks(out io.Writer, steps []tui.HookStep) {
+	for _, step := range steps {
+		for _, line := range step.Lines() {
+			fmt.Fprintln(out, "  "+line)
+		}
 	}
 }
 

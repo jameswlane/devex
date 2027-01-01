@@ -1,0 +1,71 @@
+# Upstream: https://www.jetbrains.com/help/toolbox-app/installation.html
+name: JetBrains Toolbox
+description: Installs and updates JetBrains IDEs
+category: Development Tools
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+setup_hint: "On Linux, run /opt/jetbrains-toolbox/bin/jetbrains-toolbox once to add it to the menu."
+install:
+  - provider: curlpipe
+    platforms: ['linux/amd64:glibc']
+    official: true
+    curlpipe:
+      url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612.tar.gz
+      destination: /opt/jetbrains-toolbox
+      extract_path: jetbrains-toolbox-3.10.2.90612
+      installed_binary: /opt/jetbrains-toolbox/bin/jetbrains-toolbox
+      verification:
+        policy: required
+        checksum_url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612.tar.gz.sha256
+      options:
+        # Toolbox writes these two launchers at its first start. Its settings and
+        # the IDEs it installed, in ~/.local/share/JetBrains, stay.
+        uninstall_command: |
+          set -eu
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO rm -rf /opt/jetbrains-toolbox
+          for folder in .local/share/applications .config/autostart; do
+            launcher="$HOME/$folder/jetbrains-toolbox.desktop"
+            if grep -q '^Exec=/opt/jetbrains-toolbox/' "$launcher" 2>/dev/null; then rm -f "$launcher"; fi
+          done
+  - provider: curlpipe
+    platforms: ['linux/arm64:glibc']
+    official: true
+    curlpipe:
+      url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612-arm64.tar.gz
+      destination: /opt/jetbrains-toolbox
+      extract_path: jetbrains-toolbox-3.10.2.90612-arm64
+      installed_binary: /opt/jetbrains-toolbox/bin/jetbrains-toolbox
+      verification:
+        policy: required
+        checksum_url: https://download.jetbrains.com/toolbox/jetbrains-toolbox-3.10.2.90612-arm64.tar.gz.sha256
+      options:
+        # Toolbox writes these two launchers at its first start. Its settings and
+        # the IDEs it installed, in ~/.local/share/JetBrains, stay.
+        uninstall_command: |
+          set -eu
+          SUDO=""
+          if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+          $SUDO rm -rf /opt/jetbrains-toolbox
+          for folder in .local/share/applications .config/autostart; do
+            launcher="$HOME/$folder/jetbrains-toolbox.desktop"
+            if grep -q '^Exec=/opt/jetbrains-toolbox/' "$launcher" 2>/dev/null; then rm -f "$launcher"; fi
+          done
+  # JetBrains names neither Homebrew nor winget on its install page. Both
+  # download the installer from JetBrains' own server.
+  - provider: brew
+    platforms: [macos]
+    self_updating: true
+    brew:
+      packages: [jetbrains-toolbox]
+      cask: true
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [JetBrains.Toolbox]
+      options:
+        flags: [--scope=user]
+        uninstall_command: JetBrains.Toolbox

@@ -31,10 +31,11 @@ func (m *SetupModel) confirmationKeyHelp() string {
 	if m.selections.skipDefaultApps {
 		toggle = "include"
 	}
+	prefix, start := "", "Enter to start installation, "
 	if m.selections.planChecking {
-		return fmt.Sprintf("Checking installation plan... Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+		prefix, start = "Checking installation plan... ", ""
 	}
-	return fmt.Sprintf("Use ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel, Enter to start installation, 'd' to %s all default tools, 'p' to go back, or 'q' to quit.", toggle)
+	return fmt.Sprintf("%sUse ↑/↓ to navigate, PgUp/PgDn to scroll, Space to skip/include the highlighted default, 'c' to switch channel for a default or dependency, %s'd' to %s all default tools, 'p' to go back, or 'q' to quit.", prefix, start, toggle)
 }
 
 // renderInstallPlanParts splits the plan into the scrollable body and the
@@ -42,6 +43,10 @@ func (m *SetupModel) confirmationKeyHelp() string {
 // come from the same plan the installer runs.
 func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	plan := m.installPlan()
+	var highlighted planItem
+	if m.step == StepConfirmation {
+		highlighted = m.confirmationRow(plan)
+	}
 	noteStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
 	cursorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
 	errorStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))
@@ -77,7 +82,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 
 		var lines []string
 		count := 0
-		for itemIndex, item := range items {
+		for _, item := range items {
 			if item.group != group {
 				continue
 			}
@@ -89,9 +94,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				if excluded {
 					line = "  [ ] " + item.app.Name
 				}
-				if m.step == StepConfirmation && itemIndex == m.cursor {
-					line = cursorMark + cursorStyle.Render("> "+strings.TrimPrefix(line, " "))
-				}
+			}
+			if highlighted.group == group && highlighted.app.Name == item.app.Name && item.app.Name != "" {
+				line = cursorMark + cursorStyle.Render("> "+strings.TrimPrefix(line, " "))
 			}
 			if excluded {
 				lines = append(lines, line+noteStyle.Render(" — skipped"))
@@ -180,6 +185,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	}
 
 	b.WriteString("⚙️  Also:\n")
+	m.renderDependencyChoices(&b, plan)
 	if needsListUpdate {
 		b.WriteString("  • Update package lists once\n")
 	}
@@ -189,6 +195,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		fmt.Fprintf(&b, "  • Theme preference: %s\n", theme)
 	}
 	b.WriteString(m.renderDesktopPreview())
+	b.WriteString(m.renderGnomeExtensionsPreview())
 	b.WriteString(m.renderAIAgentsPreview())
 
 	b.WriteString(m.renderGitIdentityPreview())

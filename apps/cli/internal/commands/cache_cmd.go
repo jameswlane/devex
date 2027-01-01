@@ -250,6 +250,9 @@ Until the next install, a .deb upgrade that fails partway then has no copy of
 the previous version to go back to. Records of what is installed are kept.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if dryRunRequested() {
+				return previewCacheClear(settings)
+			}
 			if !force {
 				confirmed, err := askToConfirm(cmd.Context(), "This will remove all cached items. Are you sure? (y/N): ", "--force")
 				if err != nil {
@@ -281,6 +284,23 @@ the previous version to go back to. Records of what is installed are kept.`,
 	return cmd
 }
 
+func previewCacheClear(settings config.CrossPlatformSettings) error {
+	cacheManager, err := cache.NewCacheManager(settings)
+	if err != nil {
+		return fmt.Errorf("failed to initialize cache manager: %w", err)
+	}
+	files, err := cacheManager.PreviewClear()
+	if err != nil {
+		return fmt.Errorf("failed to clear cache: %w", err)
+	}
+	if len(files) == 0 {
+		fmt.Println("The cache is empty.")
+	}
+	printFileList(os.Stdout, "Would delete", files)
+	noteSystemArtifacts("checked", "clear", "clear")
+	return nil
+}
+
 // newCacheRemoveCmd creates the cache remove command
 func newCacheRemoveCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	return &cobra.Command{
@@ -294,6 +314,22 @@ func newCacheRemoveCmd(repo types.Repository, settings config.CrossPlatformSetti
 			cacheManager, err := cache.NewCacheManager(settings)
 			if err != nil {
 				return fmt.Errorf("failed to initialize cache manager: %w", err)
+			}
+
+			if dryRunRequested() {
+				entries, err := cacheManager.ListCacheEntries(nil)
+				if err != nil {
+					return fmt.Errorf("failed to read the cache: %w", err)
+				}
+				for _, entry := range entries {
+					if entry.Key == key {
+						fmt.Printf("Would remove cache entry '%s' (%s).\n", key, formatBytes(entry.Size))
+						return nil
+					}
+				}
+				fmt.Printf("Cache entry '%s' not found.\n", key)
+				noteSystemArtifacts("checked", "remove", "remove")
+				return nil
 			}
 
 			removed, err := cacheManager.DeleteCacheEntry(key)

@@ -36,26 +36,17 @@ func (vm *VersionManager) RollbackLocked(target string) (*RollbackResult, error)
 		return nil, err
 	}
 	defer release()
-	versions, err := vm.ListVersions()
+	bm := backup.NewBackupManager(vm.baseDir)
+	plan, info, older, err := vm.planRollback(bm, target)
 	if err != nil {
 		return nil, err
 	}
-	target = canonical(target)
-	index := slices.IndexFunc(versions, func(v *VersionInfo) bool { return canonical(v.Version) == target })
-	if index < 0 {
-		return nil, fmt.Errorf("version %s not found in history. Use 'devex config version list' to see available versions", target)
-	}
-	info := versions[index]
-	bm := backup.NewBackupManager(vm.baseDir)
-	plan, err := planRollback(bm, info, versions[:index])
-	if err != nil {
-		return nil, fmt.Errorf("nothing was rolled back: %w", err)
-	}
+	target = plan.Version
 	if err := plan.apply(bm, info.BackupID); err != nil {
 		return nil, err
 	}
 	info.Version = target
-	if err := vm.saveState(&VersionHistory{Current: info, Previous: versions[index+1:]}); err != nil {
+	if err := vm.saveState(&VersionHistory{Current: info, Previous: older}); err != nil {
 		if plan.BackupID == "" {
 			return nil, err
 		}
@@ -65,6 +56,30 @@ func (vm *VersionManager) RollbackLocked(target string) (*RollbackResult, error)
 		return nil, fmt.Errorf("%w, the files from before the rollback were put back", err)
 	}
 	return plan, nil
+}
+
+// PreviewRollback returns what RollbackToVersion would do, and changes nothing.
+func (vm *VersionManager) PreviewRollback(target string) (*RollbackResult, error) {
+	plan, _, _, err := vm.planRollback(backup.NewBackupManager(vm.baseDir), target)
+	return plan, err
+}
+
+// planRollback also returns the target version and the ones older than it.
+func (vm *VersionManager) planRollback(bm *backup.BackupManager, target string) (*RollbackResult, *VersionInfo, []*VersionInfo, error) {
+	versions, err := vm.ListVersions()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	target = canonical(target)
+	index := slices.IndexFunc(versions, func(v *VersionInfo) bool { return canonical(v.Version) == target })
+	if index < 0 {
+		return nil, nil, nil, fmt.Errorf("version %s not found in history. Use 'devex config version list' to see available versions", target)
+	}
+	plan, err := planRollback(bm, versions[index], versions[:index])
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("nothing was rolled back: %w", err)
+	}
+	return plan, versions[index], versions[index+1:], nil
 }
 
 func planRollback(bm *backup.BackupManager, info *VersionInfo, newer []*VersionInfo) (*RollbackResult, error) {

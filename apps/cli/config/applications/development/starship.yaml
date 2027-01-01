@@ -1,0 +1,147 @@
+# Upstream: https://starship.rs/guide/
+name: Starship
+description: Fast and customizable prompt for any shell
+category: Utilities
+role: system-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Open a new terminal to see the prompt. Its symbols need a Nerd Font."
+verify:
+  binary: starship
+install:
+  - provider: apt
+    platforms: [debian@>=13, ubuntu@>=25.04]
+    official: true
+    hooks:
+      post_install: &starship-init
+        - shell_init:
+            bash: 'eval "$(starship init bash)"'
+            zsh: 'eval "$(starship init zsh)"'
+            fish: 'starship init fish | source'
+    apt:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  # Older releases have no package. This is the archive that Starship's install script
+  # downloads, always the latest release, checked against its published checksum.
+  - provider: curlpipe
+    platforms: [debian@<13/amd64, ubuntu@<25.04/amd64, amzn/amd64]
+    official: true
+    hooks:
+      post_install: *starship-init
+    curlpipe:
+      url: https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-musl.tar.gz
+      destination: /usr/local/bin
+      verification:
+        policy: required
+        checksum_url: https://github.com/starship/starship/releases/latest/download/starship-x86_64-unknown-linux-musl.tar.gz.sha256
+      installed_binary: starship
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/starship; else sudo rm -f /usr/local/bin/starship; fi
+  - provider: curlpipe
+    platforms: [debian@<13/arm64, ubuntu@<25.04/arm64, amzn/arm64]
+    official: true
+    hooks:
+      post_install: *starship-init
+    curlpipe:
+      url: https://github.com/starship/starship/releases/latest/download/starship-aarch64-unknown-linux-musl.tar.gz
+      destination: /usr/local/bin
+      verification:
+        policy: required
+        checksum_url: https://github.com/starship/starship/releases/latest/download/starship-aarch64-unknown-linux-musl.tar.gz.sha256
+      installed_binary: starship
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/starship; else sudo rm -f /usr/local/bin/starship; fi
+  - provider: dnf
+    platforms: [fedora@>=43, centos@>=9, rhel@>=9]
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: dnf install -y 'dnf-command(copr)'
+        - scope: system
+          shell: dnf copr enable -y atim/starship
+      post_install: *starship-init
+    dnf:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: pacman
+    platforms: [arch, manjaro]
+    official: true
+    hooks:
+      post_install: *starship-init
+    pacman:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: zypper
+    platforms: [opensuse, opensuse-tumbleweed, opensuse-leap, suse]
+    official: true
+    hooks:
+      post_install: *starship-init
+    zypper:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: emerge
+    platforms: [gentoo]
+    official: true
+    hooks:
+      post_install: *starship-init
+    emerge:
+      packages: [app-shells/starship]
+      options:
+        uninstall_command: app-shells/starship
+  - provider: xbps
+    platforms: [void]
+    official: true
+    hooks:
+      post_install: *starship-init
+    xbps:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    hooks:
+      post_install: *starship-init
+    apk:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: nixpkgs
+    platforms: [nixos]
+    official: true
+    hooks:
+      post_install: *starship-init
+    nixpkgs:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  # The install page doesn't list the Solus package.
+  - provider: eopkg
+    platforms: [solus]
+    hooks:
+      post_install: *starship-init
+    eopkg:
+      packages: [starship]
+      options:
+        uninstall_command: starship
+  - provider: brew
+    platforms: [macos]
+    official: true
+    hooks:
+      post_install: *starship-init
+    brew:
+      packages: [starship]
+  # shell_init has no PowerShell, so follow the guide to add the prompt to $PROFILE.
+  - provider: winget
+    platforms: [windows]
+    official: true
+    winget:
+      packages: [Starship.Starship]
+      options:
+        uninstall_command: Starship.Starship

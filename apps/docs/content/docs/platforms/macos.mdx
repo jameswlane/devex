@@ -1,12 +1,12 @@
 ---
 title: macOS Support
-description: Experimental Homebrew and Mac App Store (mas) integration on macOS.
+description: Experimental Homebrew, Mac App Store (mas) and MacPorts integration on macOS.
 ---
 
 # macOS Support
 
-macOS integration is **experimental**. Homebrew and Mac App Store plugins exist, but this is not
-a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
+macOS integration is **experimental**. Homebrew, Mac App Store and MacPorts plugins
+exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
 checks do not validate native macOS behavior.
 
 ## Git on a fresh Mac
@@ -152,6 +152,47 @@ Store has no metadata to refresh. See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mas)
 for every operation and a macOS smoke procedure.
 
+## MacPorts: experimental
+
+The `package-manager-macports` plugin installs, checks, upgrades and removes
+ports through [MacPorts](https://www.macports.org). DevEx uses it only for an
+application that names it, and no application in the default catalog does:
+
+```yaml
+# applications/development/vim.yaml
+name: Vim
+description: Highly configurable text editor
+category: Development Tools
+default: false
+install:
+  - provider: macports
+    platforms: [macos]
+    macports:
+      packages: [vim+python312]
+```
+
+- **Install MacPorts yourself.** DevEx does not install it. Get the
+  [installer for your macOS version](https://www.macports.org/install.php). After a
+  macOS upgrade, MacPorts needs the version for the new macOS, and your ports need
+  a [migration](https://trac.macports.org/wiki/Migration). Until then `port`
+  fails, and DevEx shows its message.
+- **Variants are part of the package name.** `vim+python312` is installed only when
+  Vim is active with the `python312` variant. Other variants may be on as well, so
+  plain `vim` matches any active build. Status, install, upgrade and uninstall all
+  follow this rule.
+- **Update and upgrade are separate.** `devex update` runs `port selfupdate`, which
+  refreshes the list of ports and MacPorts itself. `devex upgrade` changes the
+  installed ports, and does not refresh the list first.
+- **Administrator rights.** Installs, upgrades, updates and removals ask for them.
+  Status checks, searches and lists do not.
+- **Homebrew on the same Mac.** Both can install the same commands and libraries, and
+  the order of `PATH` decides which one runs. DevEx warns about this once, at the first
+  install through MacPorts, and does not change `PATH`.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-macports)
+for every operation, its limits and a macOS smoke procedure.
+
 ## Sleep during installs
 
 A Mac does not go to sleep by itself while DevEx installs something. This covers
@@ -211,16 +252,59 @@ With `--rollback-on-failure`, DevEx refuses a batch with container applications
 until Docker is ready, and installs nothing. Install Docker Desktop first, then
 run the batch.
 
-## Managers without plugins
+## iTerm2 profiles
 
-MacPorts has no DevEx plugin yet: a provider is known only when a plugin
-declaring it is in the CLI's registry index or installed locally, so catalog
-entries naming `provider: macports` are reported as an unknown provider.
-Provider checks are skipped when the CLI knows no providers at all (for example
-a first offline run with no cached index); see
-[`devex config validate`](/cli-reference/config#devex-config-validate).
+`devex install iterm2` installs iTerm2 through Homebrew Cask. DevEx can also add
+profiles and color schemes to it. Set the `iterm2` section in
+`~/.config/devex/config/system/macos/config.yaml`:
 
-- [MacPorts plugin #124](https://github.com/jameswlane/devex/issues/124)
+```yaml
+iterm2:
+  profiles:
+    - name: DevEx
+      file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+      colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+      parent: Default
+```
+
+```bash
+devex plugin run system-setup iterm2          # preview
+devex plugin run system-setup iterm2 --apply
+```
+
+DevEx writes one file of its own in iTerm2's dynamic profiles folder. It doesn't
+change your other profiles or iTerm2's preferences, and iTerm2 doesn't need a
+restart. Each change saves a backup for `--restore`. See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
+for every key.
+
+## Wallpaper and screen saver
+
+Set the `wallpaper` section in `~/.config/devex/config/system/macos/config.yaml`, and
+leave out what you don't want to set:
+
+```yaml
+wallpaper:
+  image: ~/Pictures/wallpaper.heic
+  scaling: fill # fill, fit, stretch or center
+  screensaver: Flurry # macOS 26 or later
+```
+
+```bash
+devex plugin run system-setup wallpaper          # preview
+devex plugin run system-setup wallpaper --apply
+```
+
+The wallpaper works on macOS 13 and later, for every connected display, in the Space
+that you are in. The screen saver needs macOS 26 or later, because older versions have
+no supported way that works. macOS asks once whether your terminal may control System
+Events for it. DevEx can't set when the screen saver starts.
+
+Each apply saves the previous settings for `--restore`. macOS doesn't report an aerial,
+album or color as wallpaper, so `--restore` can't bring those back. Choose them again in
+**System Settings**. See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
+for the details.
 
 ## Deferred integration
 

@@ -209,10 +209,213 @@ spotlight:
   ignores `.metadata_never_index` files in directories on macOS 27, so DevEx
   does not use them.
 
+## 🖥️ iTerm2 profiles and color schemes
+
+`devex plugin run system-setup iterm2` adds profiles to iTerm2 from the `iterm2:`
+section of `system/macos/config.yaml`. It reads the same files as `dock`, and
+`--config=FILE` reads another file. The shipped default is `iterm2: null`, so
+nothing changes until you set it.
+
+This example works as it is. It uses a profile and a color scheme that DevEx
+ships in `system/macos/iterm2/`:
+
+```yaml
+iterm2:
+  profiles:
+    - name: DevEx         # required; the name that iTerm2 shows
+      file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+      colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+      parent: Default     # the profile that supplies every other setting
+```
+
+```bash
+devex install iterm2                          # Homebrew cask
+devex plugin run system-setup iterm2          # preview
+devex plugin run system-setup iterm2 --apply
+```
+
+Then choose the profile in iTerm2 under **Profiles**. To start with it, select it
+in **Settings > Profiles** and choose **Other Actions > Set as Default**. DevEx
+doesn't change the default profile.
+
+- **`file`** is a profile that iTerm2 saved: **Settings > Profiles > Other
+  Actions > Save Profile as JSON**. Its name, Guid, parent and place in iTerm2
+  are replaced.
+- **`colors`** is an `.itermcolors` file. It replaces all the colors in `file`. A
+  scheme with light and dark colors keeps both. Colors that the scheme leaves out
+  come from the parent.
+- **`parent`** is the name of any other profile. Without it, iTerm2 uses its
+  default profile. The preview warns when there is no profile with that name.
+- Paths are absolute or start with `~/`. Unknown keys, a missing file, a file of
+  another kind and a name that is listed twice stop the command before it changes
+  anything.
+- **Where it goes.** DevEx writes one file of its own, `devex.json`, in iTerm2's
+  [dynamic profiles](https://iterm2.com/documentation-dynamic-profiles.html)
+  folder: `~/Library/Application Support/iTerm2/DynamicProfiles`, or the folder set
+  in iTerm2's advanced settings. Your own profiles, other dynamic profiles and
+  iTerm2's preferences file stay as they are; DevEx only reads them. If
+  `devex.json` has a profile that DevEx did not write, DevEx stops.
+- **No restart.** A running iTerm2 reads the folder again as soon as it changes.
+- **Changes in iTerm2.** iTerm2 doesn't save changes to a dynamic profile, unless
+  you allow it to. The next `--apply` then replaces them. Change the
+  configuration instead, or duplicate the profile in iTerm2.
+- **Color presets.** The colors are part of the profile. They don't appear in
+  iTerm2's own list of color presets, because that list is in the preferences file.
+- **Removing.** A profile that you take off the list is removed at the next
+  `--apply`. `profiles: []` removes them all. `iterm2: null` changes nothing.
+  A profile with a new name is a new profile for iTerm2.
+- Without `--apply` the command only prints each profile that is new, changed
+  (with the names of its settings) or removed. `--dry-run` works as for `dock`.
+- **Going back.** Each change first saves DevEx's previous profiles to
+  `~/.local/share/devex/backups/system/iterm2-<time>.json`.
+  `devex plugin run system-setup iterm2 --restore=<file>` puts them back, and
+  removes `devex.json` if there were none. Reruns without a change write nothing.
+
+## 🖼️ Wallpaper and screen saver
+
+`devex plugin run system-setup wallpaper` sets the macOS wallpaper and screen saver
+from the `wallpaper:` section of `system/macos/config.yaml`. It reads the same files
+as `dock`, and `--config=FILE` reads another file. The shipped default is
+`wallpaper: null`, so nothing changes until you set it.
+
+```yaml
+wallpaper:
+  image: ~/Pictures/wallpaper.heic   # absolute, or starts with ~/
+  scaling: fill                      # fill, fit, stretch or center
+  screensaver: Flurry                # macOS 26 or later
+```
+
+```bash
+devex plugin run system-setup wallpaper          # preview
+devex plugin run system-setup wallpaper --apply
+```
+
+| Setting | macOS | How |
+| --- | --- | --- |
+| `image`, `scaling` | 13 and later | [`NSWorkspace`](https://developer.apple.com/documentation/appkit/nsworkspace), Apple's public interface for the wallpaper |
+| `screensaver` | 26 and later | `current screen saver` of System Events, Apple's scripting interface |
+
+- Leave out what you don't want to set. `scaling` needs `image`; without `scaling`,
+  each display keeps the scaling that it has.
+- The image goes on every connected display. Keep it where it is: macOS reads it from
+  there.
+- `screensaver` is a name, such as `Flurry`, `Arabesque`, `Drift`, `Hello` or
+  `Tahoe Night`. On an older macOS, DevEx stops and changes nothing.
+- macOS asks once whether your terminal may control System Events. That is only for
+  `screensaver`, also in a preview. If you refused it, allow it in **System Settings >
+  Privacy & Security > Automation**. Nothing needs administrator rights.
+- DevEx doesn't touch the files where macOS stores these choices.
+- Unknown keys, a missing image, a file that macOS can't read as an image and an
+  unknown screen saver stop the command before it changes anything.
+- Run it while you are logged in on the Mac's own screen. Without a display, such
+  as over SSH to a Mac where nobody is logged in, DevEx can't set the wallpaper.
+- Without `--apply` the command only prints what is set now and what would change.
+  `--dry-run` works as for `dock`. A rerun without a change does nothing.
+- **Going back.** Each apply first saves what it replaces to
+  `~/.local/share/devex/backups/system/wallpaper-<time>.json`.
+  `devex plugin run system-setup wallpaper --restore=<file>` puts it back. It skips,
+  with a warning, a display that isn't connected, a picture that is gone and a screen
+  saver that is gone.
+
+What DevEx doesn't do, because Apple has no supported way for it:
+
+- **Other Spaces.** The wallpaper changes in the Space that you are in. Other Spaces
+  can keep their picture. To change them all, turn on **Show on all Spaces** in
+  **System Settings > Wallpaper** afterwards, or run the command in each Space.
+- **Aerials, albums, colors and shuffle as wallpaper.** DevEx can't choose them, and
+  macOS doesn't say that one of them is in use: it reports a still picture.
+  `--restore` puts back that picture, so choose an aerial, album or color again in
+  **System Settings**.
+- **The screen saver before macOS 26.** macOS 14 rebuilt screen savers. It
+  [no longer reads](https://developer.apple.com/forums/thread/739314) the
+  `com.apple.screensaver` settings that scripts used to write, which were never
+  documented, and is reported to ignore System Events too. DevEx was not tried on
+  macOS 15.
+- **When the screen saver starts, and its options.** System Events has a property for
+  the time, but macOS 26 answers it with an error. Apple documents only a
+  [configuration profile](https://developer.apple.com/documentation/devicemanagement/screensaveruser)
+  for it, which a person or a device management service has to install.
+
+## 🪟 Windows features
+
+`devex plugin run system-setup features` turns Windows optional features and
+capabilities on or off and starts listed services, using the `features:`
+section of `system/windows/config.yaml`. DevEx reads
+`%APPDATA%\DevEx\config\system\windows\config.yaml` first, then the shipped
+defaults; `--config=FILE` reads another file. The shipped default is
+`features: null`, so nothing changes until you set it.
+
+```yaml
+features:
+  optional:               # feature name: true (on) or false (off)
+    VirtualMachinePlatform: true
+  capabilities:           # capability name (or prefix before ~): true or false
+    OpenSSH.Server: true
+  services:               # started now and set to start with Windows
+    - sshd
+```
+
+- `optional` and `capabilities` turn each named item on (`true`) or off
+  (`false`). `services` sets each listed service to start with Windows and
+  starts it now. Anything not listed is left alone.
+- A capability name may leave out everything from the first `~` when only one
+  capability matches (for example `OpenSSH.Server` instead of
+  `OpenSSH.Server~~~~0.0.1.0`). If several capabilities share the prefix, DevEx
+  asks for the full name.
+- Unknown keys under `features:`, missing `true`/`false` values, wildcards, and
+  duplicate entries (including a short and full name for the same capability)
+  are refused before Windows is changed.
+- Without `--apply`, the command only prints the plan. `--dry-run`,
+  `DEVEX_DRY_RUN=true`, or `dry-run: true` in the CLI config preview even with
+  `--apply`. Passing `--dry-run=false` overrides `DEVEX_DRY_RUN` and the config
+  file, while a global `devex --dry-run plugin run ...` always previews.
+- A normal terminal can preview optional features and services, but Windows
+  does not report capability states without administrator rights. Open a
+  terminal with **Run as administrator** to see the exact plan.
+- `--apply` and `--restore` require a terminal opened with **Run as
+  administrator**. Without administrator rights, nothing changes; DevEx does
+  not open a UAC prompt.
+- Only items that differ from the current state are changed.
+- When a change needs a restart, DevEx reports it as its own `restart` result
+  and never restarts Windows. Restart Windows yourself, then run the command
+  again to check that the changes are active (and to start any listed service
+  that waited for the restart).
+- Windows can switch related optional features and capabilities along with a
+  listed one. DevEx compares Windows before and after the run, and reports and
+  records those changes too. A service that Windows starts as a dependency of a
+  listed service is reported, but not recorded, so `--restore` does not stop
+  it.
+- Turning an item off also removes its services (for example `sshd` with
+  `OpenSSH.Server`). DevEx records how `sshd` was set, and any other service
+  that goes away during the run. `--restore` sets them again after turning the
+  item back on. Other services that Windows only removes after a restart are not
+  recorded.
+- Enabling `OpenSSH.Server` causes Windows to add the firewall rule
+  `OpenSSH-Server-In-TCP` (TCP port 22). If that run added the rule, DevEx
+  records it and `--restore` removes it. If DevEx turned `OpenSSH.Server` off
+  when the rule was not there before, `--restore` turns `OpenSSH.Server` back
+  on and removes the firewall rule Windows adds with it, so the port stays
+  closed as it was. DevEx itself never adds a firewall rule.
+- Enabling capabilities downloads them from Windows Update, which can take
+  several minutes.
+- Each `--apply` that changes something writes
+  `%LOCALAPPDATA%\DevEx\backups\system\features-<time>.json`. Undo those
+  changes with `devex plugin run system-setup features --restore=<file>` in an
+  administrator terminal. Restore runs in reverse order and skips any service
+  whose startup type was changed since DevEx set it. If the state after a
+  change cannot be read, DevEx reports the item as failed and keeps it in the
+  record.
+- For manual follow-up or recovery, open **Settings > System > Optional
+  features** or run `optionalfeatures.exe`.
+- Supports Windows 10 1809 or later and Windows 11. Available feature and
+  capability names depend on the Windows edition; a name the edition does not
+  have is reported as failed while the remaining items are still applied.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS
 - **macOS**: System preferences and Homebrew integration
+- **Windows**: Optional features, capabilities, and services (Windows 10 1809+ and Windows 11)
 - **Container**: Docker and Podman environment setup
 
 ## 📄 License

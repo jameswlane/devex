@@ -57,13 +57,16 @@ func optionDependencyTargets(opt InstallOption) []string {
 		}
 	}
 	add(stringValue(opt.Config, "package"))
-	for _, tool := range optionMiseTools(opt.Config) {
+	for _, tool := range ToolNames(opt.Config, false) {
 		add(tool)
 	}
 	return targets
 }
 
-func optionMiseTools(cfg map[string]any) []string {
+// ToolNames returns the names in a provider section's tools list (mise). With
+// kept it returns the shared runtimes, which set keep_on_uninstall: true, and
+// without it the tools the application owns.
+func ToolNames(cfg map[string]any, kept bool) []string {
 	if cfg == nil {
 		return nil
 	}
@@ -73,7 +76,7 @@ func optionMiseTools(cfg map[string]any) []string {
 	}
 	var tools []string
 	extract := func(entry map[string]any) {
-		if keep, _ := entry["keep_on_uninstall"].(bool); keep {
+		if keep, _ := entry["keep_on_uninstall"].(bool); keep != kept {
 			return
 		}
 		if name := strings.TrimSpace(stringValue(entry, "tool")); name != "" {

@@ -180,7 +180,7 @@ channels:
   neovim: apt-ppa # Requires an Ubuntu platform match (Ubuntu or Ubuntu-based distributions); errors on other platforms when resolving Neovim
 ```
 
-See [Stack & Channels](/configuration/stack) for the full precedence rules, starter roles, `official`/`native` selectors, and status drift checks. You can also override preferences for a single invocation with `--channel <name>` (on `devex install` and `devex setup`) or `DEVEX_CHANNEL=<name>`. During interactive `devex setup`, press `c` on a highlighted application to cycle through its available channels.
+See [Stack & Channels](/configuration/stack) for the full precedence rules, starter roles, `official`/`native` selectors, and status drift checks. You can also override preferences for a single invocation with `--channel <name>` (on `devex install` and `devex setup`) or `DEVEX_CHANNEL=<name>`. During interactive `devex setup`, press `c` on a highlighted application—or on a multi-channel dependency on the Confirmation screen—to cycle through its available channels.
 
 ## AI Coding Agents
 
@@ -247,6 +247,32 @@ Desktop GUI harnesses (`Orca`, `Superset`, `Conductor`, `cmux`) declare `desktop
 | OpenChamber | `mise node@24 npm:@openchamber/web@latest` (depends on `Node.js`) | `brew --cask openchamber` | `winget OpenChamber.OpenChamber` | Bundles OpenCode server; binds `127.0.0.1:3000` by default; optional `openchamber startup enable` |
 | Paseo | `mise node@24 npm:@getpaseo/cli@latest` (depends on `Node.js`) | `brew --cask paseo` | `winget Paseo.Paseo` | Local daemon binds `127.0.0.1:6767` by default; start with `paseo` or `paseo daemon start` |
 | amux | User-scope Rust build from a pinned `mixpeek/amux` commit + disabled `amux-server.service` (`127.0.0.1:8824`) | User-scope Rust build from `mixpeek/amux` | Unsupported | Requires `git`, `tmux`, and `Rust`; uninstall keeps `~/.amux`; `devex upgrade` rebuilds when the pinned commit changes and leaves a checkout it did not create alone |
+
+## Desktop Apps
+
+Everyday desktop apps (`role: desktop-apps`) are opt-in (`default: false`). Install one with `devex install Slack`. All of them declare `desktop_environments: [graphical]`, so DevEx skips them on a Linux computer without a desktop.
+
+The Linux channel is the vendor's own and is the one marked official. The Homebrew and winget entries are marked official only where the vendor names them; they download from the vendor's server either way.
+
+| App | Linux | macOS | Windows | Notes |
+| --- | --- | --- | --- | --- |
+| ChatGPT | `apt chatgpt` (OpenAI's signed repo, `amd64`/`arm64`; Ubuntu 24.04+ or Debian 13+) | `brew --cask chatgpt` | `winget OpenAI.ChatGPT` | Linux app in preview; needs an account |
+| Cider | `apt cider` (signed `repo.cider.sh` repo, `amd64`/`arm64`; Debian/Ubuntu) | Unsupported | Unsupported | The download is free, but the app needs a paid license and an Apple Music subscription |
+| Claude Desktop | `apt claude-desktop` (Anthropic's signed repo, `amd64`/`arm64`; Ubuntu 22.04+ or Debian 12+) | `brew --cask claude` | `winget Anthropic.Claude` | Linux app in beta; needs an account |
+| Flatseal | `flatpak com.github.tchx84.Flatseal` | Unsupported | Unsupported | Reviews and changes the permissions of Flatpak apps |
+| Forge Sparks | `flatpak com.mardojai.ForgeSparks` | Unsupported | Unsupported | Needs an account on GitHub, GitLab, Gitea or Forgejo |
+| Gear Lever | `flatpak it.mijorus.gearlever` | Unsupported | Unsupported | Adds AppImages to the menu. The author has suspended development for now |
+| GNOME Boxes | `flatpak org.gnome.Boxes` | Unsupported | Unsupported | Creates and runs virtual machines |
+| JetBrains Toolbox | Pinned tarball (`amd64`/`arm64`, glibc, checked against JetBrains' SHA-256 file) in `/opt/jetbrains-toolbox` | `brew --cask jetbrains-toolbox` | `winget JetBrains.Toolbox` | Run `/opt/jetbrains-toolbox/bin/jetbrains-toolbox` once to add it to the applications menu |
+| LocalSend | `flatpak org.localsend.localsend_app` | `brew --cask localsend` | `winget LocalSend.LocalSend` | LocalSend names all three channels |
+| Remmina | `flatpak org.remmina.Remmina` | Unsupported | Unsupported | Remote desktop client for RDP, VNC, SSH and SPICE |
+| Slack | `apt slack-desktop` (Slack's signed repo, `amd64`; Debian/Ubuntu) | `brew --cask slack` | `winget SlackTechnologies.Slack` | Linux app in beta; needs an account. DevEx turns off the package's own job that adds the repo a second time, in `/etc/default/slack` |
+| Warehouse | `flatpak io.github.flattool.Warehouse` | Unsupported | Unsupported | Manages installed Flatpak apps, their data and remotes |
+| Zoom | `deb zoom` (Zoom's latest `.deb`, `amd64`; Debian/Ubuntu) | `brew --cask zoom` | `winget Zoom.Zoom` (needs an elevated terminal) | **The Linux download is not checked**: Zoom publishes no checksum or signature for it |
+
+The Flatpak apps come from Flathub, where their developers publish them. DevEx installs Flatpak first if it is missing, and adds the Flathub remote.
+
+Uninstalling removes the app, and the apt source and key DevEx added. It keeps your data, such as `~/.config/Slack`, `~/.zoom`, the IDEs and settings in `~/.local/share/JetBrains` and each Flatpak app's folder in `~/.var/app`. The shared Flatpak runtimes and the Flathub remote stay too.
 
 ### Homebrew formulae, Casks, and taps
 
@@ -387,6 +413,8 @@ install:
 
 Before DevEx runs the plugin, organization `sources` policy checks the option's `url`, `verification.checksum_url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or `signature_url` is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. A `curlpipe` item that sets `latest: true` isn't pinned by its `signature_url`: every upgrade checks the signature again and re-runs its script, or reinstalls its release archive when that is installed. For an item with `checksum_url` and no `sha256`, upgrade fetches the checksum file and reinstalls only when it lists another checksum than the one recorded at install, so a URL that always serves the latest release is downloaded only when it changed. An installed item with no recorded pin is reinstalled once. A pinned `curlpipe` item without `installed_binary` counts as installed only when its pin was recorded. Upgrade leaves `deb` and `appimage` items and pinned `curlpipe` items alone when they are not installed. It downloads installed unpinned `deb` and `appimage` items again, and skips the reinstall when the file is byte for byte the one already installed. An unpinned `curlpipe` script is re-run on every upgrade, installed or not. `self_updating` options are skipped.
 
+When several `deb` items are upgraded in one run, each one is downloaded, checked and installed on its own: one that fails is reported, and the others are still upgraded.
+
 If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks and checksum files cannot be used offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache. `devex cache clear` (and `devex cache cleanup` for files past age or size limits) removes cached artifacts and keeps the recorded pins; once a `.deb` download is removed, a failed upgrade can't go back to that version.
 
 ### Docker containers
@@ -482,6 +510,31 @@ install:
 - **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application. After `devex uninstall --backup`, `devex rollback` brings the configuration back, also without `--restore-config`.
 - **Templates:** An `app` step supports only the `install` command.
 - **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
+
+## Command-Line Tools
+
+These tools ship opt-in (`default: false`) under `applications/development/`. Install one with `devex install ShellCheck`, or several with `devex install yamllint yamlfmt`. An option is marked `official` only when the tool's own install page documents it, or names the npm or PyPI package that `mise` installs, and on each host at most one option is.
+
+| Tool | Linux | macOS | Windows | Notes |
+| --- | --- | --- | --- | --- |
+| 7zip | `apt 7zip` (`p7zip-full` on Debian 12 and Ubuntu 22.04), `dnf 7zip` (from EPEL on Enterprise Linux), `7zip` on Arch, openSUSE, Gentoo, Solus, Void and Alpine | `brew sevenzip` | `winget 7zip.7zip` | The command is `7z`; it is `7zz` on macOS and NixOS, and not on `PATH` on Windows |
+| act | Release archive in `/usr/local/bin` on Debian, Ubuntu, Fedora and RHEL (official), `pacman act` (official) | `brew act` (official) | `winget nektos.act` (official) | Installs Docker first. Unsupported where DevEx can't install Docker. Uninstall keeps Docker |
+| action-validator | `mise action-validator` (official) | `mise action-validator` (official) | Unsupported | The project has no Windows release |
+| actionlint | `mise actionlint` (official) | `brew actionlint` (official) | `winget rhysd.actionlint` (official) | |
+| Biome | `mise biome`; `pacman biome` on Arch | `brew biome` (official) | `winget BiomeJS.Biome` (official) | A project should still pin its own version |
+| CodeRabbit CLI | `https://cli.coderabbit.ai/install.sh` (official) | `brew --cask coderabbit` (official) | `https://cli.coderabbit.ai/install.ps1` (official) | The Linux script needs `cmp`, `git`, `openssl` and `unzip`. Linux needs glibc, Windows needs amd64. Sign in with `coderabbit auth login` |
+| golangci-lint | `mise golangci-lint` | `brew golangci-lint` (official) | `mise golangci-lint` | `mise` installs the release binary that the project recommends |
+| hadolint | `mise hadolint` | `brew hadolint` (official) | `winget hadolint.hadolint` (official) | |
+| Lefthook | `apt lefthook` from Lefthook's repository (official); `mise lefthook` on other distributions | `brew lefthook` (official) | `winget evilmartians.lefthook` (official) | |
+| ShellCheck | `apt shellcheck`, `dnf ShellCheck` (from EPEL on Enterprise Linux), `zypper ShellCheck`, `shellcheck` on other distributions | `brew shellcheck` (official) | `winget koalaman.shellcheck` (official) | Official on the distributions that the project lists, so not on Alpine and Void |
+| Starship | `starship` from the distribution (official); the release archive on Debian 12, Ubuntu before 25.04 and Amazon Linux (official); COPR `atim/starship` on Fedora 43 and Enterprise Linux 9 or later (official) | `brew starship` (official) | `winget Starship.Starship` (official) | Adds the line for bash, zsh or fish to the startup file. In PowerShell, add it yourself |
+| Syncthing | `apt syncthing` from Syncthing's repository (official); `syncthing` on Fedora 43 or later, Enterprise Linux 10, Arch and openSUSE | `brew --cask syncthing-app` (official) | `winget Syncthing.Syncthing` | On Linux it runs as the user service `syncthing.service`, so it needs a user systemd. On Windows, start it yourself |
+| Task | `apt task` from Task's repository (official); `mise task` on other distributions | `brew go-task` (official) | `winget Task.Task` (official) | Conflicts with Taskwarrior on Debian and Ubuntu, which also has the command `task` |
+| tree | `tree` from the distribution | `brew tree` | Unsupported | Windows has its own `tree` command |
+| uv | `mise uv` | `mise uv` | `mise uv` | One copy, shared with the Python applications. Uninstall keeps it while one of them is installed |
+| Vercel CLI | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | `mise node@24 npm:vercel` (official; `npm` and `pnpm` alt) | Sign in with `vercel login`. Uninstall keeps Node.js |
+| yamlfmt | `mise yamlfmt` (`pacman` alt) | `mise yamlfmt` (`brew` alt) | `mise yamlfmt` | |
+| yamllint | `yamllint` from the distribution (from EPEL on Enterprise Linux); `mise uv@latest pipx:yamllint` on openSUSE and Amazon Linux | `brew yamllint` (official) | `mise uv@latest pipx:yamllint` (official) | Uninstall keeps `uv`, which other applications share |
 
 ## Custom install hooks
 

@@ -1,6 +1,7 @@
 package recovery_test
 
 import (
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
 	"github.com/jameswlane/devex/apps/cli/internal/filelock"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
@@ -155,4 +157,26 @@ var _ = Describe("Recovery options", func() {
 		Entry("before it restores a backup", "restore-recent-backup", "something failed"),
 		Entry("before it resets the configuration", "reset-config-defaults", "validation failed"),
 	)
+
+	It("reads the last failed run without changing or creating the database (#1695)", func() {
+		ctx := context.Background()
+		path := state.DefaultDBPath(os.Getenv("HOME"))
+		Expect(recovery.LastFailedRun(ctx)).To(BeNil())
+		Expect(path).NotTo(BeAnExistingFile())
+
+		store, err := state.OpenBoltStore(path, 0o600)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.CreateRun(ctx, state.TemplateRun{ID: "run-1", TemplateID: "databases", Status: state.RunStatusRunning, StartedAt: time.Unix(1, 0)})).To(Succeed())
+		Expect(store.CompleteRun(ctx, "run-1", state.RunStatusFailed, "no space left")).To(Succeed())
+		Expect(store.Close()).To(Succeed())
+		before, err := os.ReadFile(path)
+		Expect(err).NotTo(HaveOccurred())
+
+		GinkgoT().Setenv("TMPDIR", GinkgoT().TempDir())
+		failed, err := recovery.LastFailedRun(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed.Error).To(ContainSubstring("no space left"))
+		Expect(os.ReadFile(path)).To(Equal(before))
+		Expect(os.ReadDir(os.Getenv("TMPDIR"))).To(BeEmpty(), "the copy must be gone")
+	})
 })

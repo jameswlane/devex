@@ -61,7 +61,7 @@ func (m *SetupModel) installSelectedApps() {
 		return
 	}
 
-	if err := m.saveStackChoice(); err != nil {
+	if err := m.saveChoices(plan); err != nil {
 		m.installation.addError(err.Error())
 		return
 	}

@@ -1,7 +1,7 @@
 # DevEx Permissive Security Configuration
 # This configuration allows most operations while blocking only the most
 # dangerous commands. Suitable for personal development environments.
-# Documentation: https://docs.devex.sh/security/permissive
+# Documentation: https://docs.devex.sh/guides/customization#security-and-compliance
 # Permissive security level - allows most operations
 level: 2 # Permissive
 # Disable enterprise mode (not needed for permissive)

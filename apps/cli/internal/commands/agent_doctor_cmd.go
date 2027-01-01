@@ -113,6 +113,10 @@ gemini) return guidance for environment variables or the vendor's own flow.`, st
 				}
 				return fmt.Errorf("%s does not have a CLI login handoff: %s", spec.Name, guidance)
 			}
+			if dryRunRequested() {
+				_, err := fmt.Fprintf(cmd.OutOrStdout(), "Would run: %s %s\n", binaryPath, strings.Join(spec.LoginArgs, " "))
+				return err
+			}
 			return runner(cmd.Context(), binaryPath, spec.LoginArgs, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}

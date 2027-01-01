@@ -124,69 +124,73 @@ func extractDebVerification(item DebItem, _ DebSettings) (sdk.ArtifactVerificati
 // handleUpgrade reinstalls a package pinned by checksum or signature when the
 // catalog moved it to a new pin. It downloads unpinned packages again, whose
 // URL names the vendor's current release, and reinstalls them when the file
-// changed. A failed upgrade leaves the old version installed.
+// changed. A failed upgrade leaves the old version installed. Each package is
+// upgraded on its own, so one that fails does not stop the others.
 func (d *DebInstaller) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []DebItem, settings DebSettings) ([]sdk.Result, error) {
 	if len(items) == 0 {
 		return nil, fmt.Errorf("no packages specified")
 	}
-	var results []sdk.Result
-	var reinstall []DebItem
+	results := make([]sdk.Result, 0, len(items))
+	var failures []error
 	for _, item := range items {
-		v, err := extractDebVerification(item, settings)
+		if err := ctx.Err(); err != nil {
+			return results, err
+		}
+		result, err := d.upgradeItem(ctx, cc, item, settings)
 		if err != nil {
-			return nil, err
+			result = sdk.Result{Item: item.itemID(), Status: sdk.StatusFailed, Error: err.Error()}
+			failures = append(failures, fmt.Errorf("%s: %w", item.itemID(), err))
 		}
-		// A local .deb named on the command line is installed as asked.
-		if item.URL == "" {
-			reinstall = append(reinstall, item)
-			continue
-		}
-		installed := true
+		results = append(results, result)
+	}
+	return results, errors.Join(failures...)
+}
+
+func (d *DebInstaller) upgradeItem(ctx context.Context, cc *sdk.CommandContext, item DebItem, settings DebSettings) (sdk.Result, error) {
+	result := sdk.Result{Item: item.itemID()}
+	v, err := extractDebVerification(item, settings)
+	if err != nil {
+		return result, err
+	}
+	// A local .deb named on the command line is installed as asked.
+	if item.URL != "" {
 		for _, pkg := range item.effectivePackages() {
-			ok, err := d.isPackageInstalled(ctx, pkg)
+			installed, err := d.isPackageInstalled(ctx, pkg)
 			if err != nil {
-				return nil, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
+				return result, fmt.Errorf("failed to check installation status of %s: %w", pkg, err)
 			}
-			installed = installed && ok
-		}
-		// Upgrade never installs an absent package. An unpinned URL is
-		// mutable (for example releases/latest), so fetching it again is the
-		// upgrade.
-		if !installed {
-			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
-			continue
+			// Upgrade never installs an absent package. An unpinned URL is
+			// mutable (for example releases/latest), so fetching it again is
+			// the upgrade.
+			if !installed {
+				result.Status = sdk.StatusNotInstalled
+				return result, nil
+			}
 		}
 		pin, err := sdk.LatestPin(ctx, item.URL, v, sdk.FetchOptionsFrom(cc))
 		if err != nil {
-			return nil, fmt.Errorf("failed to check %s for an upgrade: %w", item.itemID(), err)
+			return result, fmt.Errorf("failed to check for an upgrade: %w", err)
 		}
-		if !pin.IsPinned() {
-			reinstall = append(reinstall, item)
-			continue
-		}
-		decision, err := sdk.DecideArtifactUpgrade(pluginName, item.itemID(), pin, installed)
-		if err != nil {
-			return nil, err
-		}
-		switch decision {
-		case sdk.UpgradeNotInstalled:
-			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusNotInstalled})
-		case sdk.UpgradeSkip:
-			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
-		default:
-			reinstall = append(reinstall, item)
+		if pin.IsPinned() {
+			decision, err := sdk.DecideArtifactUpgrade(pluginName, item.itemID(), pin, true)
+			if err != nil {
+				return result, err
+			}
+			if decision == sdk.UpgradeSkip {
+				result.Status = sdk.StatusAlreadyInstalled
+				return result, nil
+			}
 		}
 	}
-	if len(reinstall) == 0 {
-		return results, nil
+	results, err := d.installItems(ctx, cc, []DebItem{item}, settings, true)
+	if err != nil {
+		return result, err
 	}
-	installed, err := d.installItems(ctx, cc, reinstall, settings, true)
-	for i := range installed {
-		if installed[i].Status == sdk.StatusInstalled {
-			installed[i].Status = sdk.StatusUpgraded
-		}
+	result = results[0]
+	if result.Status == sdk.StatusInstalled {
+		result.Status = sdk.StatusUpgraded
 	}
-	return append(results, installed...), err
+	return result, nil
 }
 
 // handleInstall installs .deb packages with dependency resolution.

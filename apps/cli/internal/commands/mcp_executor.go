@@ -88,6 +88,9 @@ func (e *mcpExecutor) ResolveInstall(ctx context.Context, request agentapi.PlanR
 }
 
 func (e *mcpExecutor) Install(ctx context.Context, snapshot agentapi.ExecutionSnapshot) ([]mcpserver.Outcome, error) {
+	if dryRunRequested() {
+		return nil, errors.New("invalid_request: dry-run is set; the MCP server cannot execute an install")
+	}
 	if err := channels.CheckRefusedChannelSwitches(e.repo, snapshot.Roots); err != nil {
 		return nil, err
 	}
@@ -295,7 +298,7 @@ func (e *mcpExecutor) PlanUninstall(ctx context.Context, names []string, options
 }
 
 func (e *mcpExecutor) Uninstall(ctx context.Context, targets []mcpserver.UninstallTarget, options mcpserver.UninstallOptions) ([]mcpserver.Outcome, error) {
-	if viper.GetBool("dry-run") {
+	if dryRunRequested() {
 		return nil, errors.New("invalid_request: dry-run is set; the MCP server cannot execute an uninstall")
 	}
 	_, settings, _, err := configuredApplications(ctx, e.settings)

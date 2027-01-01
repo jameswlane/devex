@@ -1,0 +1,86 @@
+# Upstream: https://yamllint.readthedocs.io/en/stable/quickstart.html
+name: yamllint
+description: Linter for YAML files
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+verify:
+  binary: yamllint
+install:
+  - provider: apt
+    platforms: [debian, ubuntu]
+    official: true
+    apt:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  # Versioned so it doesn't match Amazon Linux, which has no yamllint package.
+  - provider: dnf
+    platforms: [fedora@>=43]
+    official: true
+    dnf:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  # Enterprise Linux has the package in EPEL.
+  - id: dnf-el
+    provider: dnf
+    platforms: [centos@>=9, rocky@>=9, almalinux@>=9]
+    official: true
+    hooks:
+      pre_install:
+        - scope: system
+          shell: dnf install -y epel-release
+    dnf:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  - provider: apk
+    platforms: [alpine]
+    official: true
+    apk:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  # The install page doesn't list the packages of Arch, Gentoo and NixOS.
+  - provider: pacman
+    platforms: [arch, manjaro]
+    pacman:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  - provider: emerge
+    platforms: [gentoo]
+    emerge:
+      packages: [dev-util/yamllint]
+      options:
+        uninstall_command: dev-util/yamllint
+  - provider: nixpkgs
+    platforms: [nixos]
+    nixpkgs:
+      packages: [yamllint]
+      options:
+        uninstall_command: yamllint
+  - provider: brew
+    platforms: [macos]
+    official: true
+    brew:
+      packages: [yamllint]
+  # The install page's other way is `pip install --user yamllint`. mise's pipx
+  # backend installs that same PyPI package, in an environment of its own with uv, so
+  # it is marked official like the catalog's other npm and PyPI packages.
+  # openSUSE gets it too: its package is named after one Python version, such as
+  # python313-yamllint, which changes with the release.
+  - provider: mise
+    platforms: [windows, amzn, opensuse, opensuse-tumbleweed, opensuse-leap, suse]
+    official: true
+    mise:
+      tools:
+        - tool: uv
+          version: latest
+          keep_on_uninstall: true
+        - tool: yamllint
+          backend: pipx
+          version: latest

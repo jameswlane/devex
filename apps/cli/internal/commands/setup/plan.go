@@ -202,21 +202,6 @@ func (m *SetupModel) splitsByTerminal() bool {
 	return types.CatalogOS() == "windows"
 }
 
-func (m *SetupModel) clampConfirmationCursor() {
-	if m.step != StepConfirmation {
-		return
-	}
-	maxCursor := len(m.getDefaultApps()) - 1
-	switch {
-	case m.selections.skipDefaultApps || maxCursor < 0:
-		m.cursor = 0
-	case m.cursor > maxCursor:
-		m.cursor = maxCursor
-	case m.cursor < 0:
-		m.cursor = 0
-	}
-}
-
 func deferredReasons(plan tui.TerminalPlan) map[string]string {
 	if len(plan.Other) == 0 && len(plan.Blocked) == 0 && len(plan.Waiting) == 0 {
 		return nil
@@ -299,7 +284,6 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 		m.refreshInstalledApps()
 		return nil
 	}
-	m.clampConfirmationCursor()
 	gen := m.selections.planGeneration
 	m.selections.planChecking = true
 	m.selections.alreadyInstalled = nil
@@ -316,6 +300,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	ctx, cancel := context.WithTimeout(ctx, confirmationCheckTimeout)
 	m.selections.planCancel = cancel
 	plan := m.installPlan()
+	m.restoreConfirmationCursor(plan, planItem{})
 	repo := m.repo
 	plugins := m.pluginBootstrap
 	settings := m.settings
@@ -374,8 +359,6 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 // refreshInstalledApps records which planned apps are already installed so the
 // Confirmation screen can show them as skipped, matching what the installer does.
 func (m *SetupModel) refreshInstalledApps() {
-	m.clampConfirmationCursor()
-
 	ctx := m.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -392,4 +375,5 @@ func (m *SetupModel) refreshInstalledApps() {
 	ctx = tui.WithCheckWarnings(ctx, m.selections.checkWarnings)
 	m.selections.alreadyInstalled = tui.SkippableInstalledApps(m.repo, checkable, installedAppsCheck(ctx, checkable))
 	m.refreshPluginPreviews(ctx, plan)
+	m.restoreConfirmationCursor(plan, planItem{})
 }

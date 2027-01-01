@@ -86,9 +86,11 @@ func showable(category string, err error) error {
 }
 
 type PlanRequest struct {
-	Names               []string
-	Categories          []string
-	Channel             string
+	Names      []string
+	Categories []string
+	Channel    string
+	// AppChannels overrides channels: for dependencies and sandbox prerequisites.
+	AppChannels         map[string]string
 	RecordedChannel     func(types.CrossPlatformApp) string
 	Repo                types.Repository
 	RefuseChannelSwitch bool
@@ -167,9 +169,10 @@ type PlannedApp struct {
 // SelectionResult holds the applications selected for installation together
 // with the merged settings and any skip notices emitted during filtering.
 type SelectionResult struct {
-	Apps     []types.CrossPlatformApp
-	Settings config.CrossPlatformSettings
-	Warnings []string
+	Apps      []types.CrossPlatformApp
+	Settings  config.CrossPlatformSettings
+	Warnings  []string
+	requested map[string]bool
 }
 
 // HeadlessSkipMessage formats the user-facing skip notice emitted when an
@@ -211,7 +214,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	// Dependencies expand first, so an agent installed as a dependency also
 	// gets its sandbox prerequisites. Both expansions skip graphical apps on
 	// headless Linux hosts before resolving or visiting them.
-	prereqPrefs := planChannelPreferences(r).WithoutExplicitChannel()
+	prereqPrefs := r.dependencyPreferences()
 	var prereqWarnings []string
 	appendPrereqWarnings := func(warnings []string) {
 		for _, warning := range warnings {
@@ -258,13 +261,18 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 			warnings = append(warnings, warning)
 		}
 	}
+	requested := make(map[string]bool, len(filtered))
+	for _, app := range filtered {
+		requested[normalizeInstallLookup(app.Name)] = true
+	}
 	if !r.SkipChannels && r.RecordedChannel == nil {
-		warnings = append(warnings, stackNotes(expanded, filtered, planChannelPreferences(r), prereqPrefs)...)
+		warnings = append(warnings, stackNotes(expanded, requested, planChannelPreferences(r), prereqPrefs)...)
 	}
 	return SelectionResult{
-		Apps:     expanded,
-		Settings: s,
-		Warnings: warnings,
+		Apps:      expanded,
+		Settings:  s,
+		Warnings:  warnings,
+		requested: requested,
 	}, nil
 }
 
@@ -272,11 +280,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 // its role has no option for it here so stack.default placed it. Requested
 // apps resolved with rootPrefs; dependencies and prerequisites with
 // addedPrefs, as expansion resolved them.
-func stackNotes(planned, requested []types.CrossPlatformApp, rootPrefs, addedPrefs channels.Preferences) []string {
-	isRequested := map[string]bool{}
-	for _, app := range requested {
-		isRequested[normalizeInstallLookup(app.Name)] = true
-	}
+func stackNotes(planned []types.CrossPlatformApp, isRequested map[string]bool, rootPrefs, addedPrefs channels.Preferences) []string {
 	var notes []string
 	for _, app := range planned {
 		prefs := addedPrefs

@@ -79,8 +79,9 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 		case "d":
 			if m.step == StepConfirmation {
+				row := m.confirmationRow(m.installPlan())
 				m.selections.skipDefaultApps = !m.selections.skipDefaultApps
-				return m, m.refreshConfirmation()
+				return m, m.refreshAt(row)
 			}
 
 		case "c":
@@ -99,14 +100,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.cycleAppChannel(apps[m.cursor])
 				}
 			case StepConfirmation:
-				if !m.selections.skipDefaultApps {
-					apps := m.getDefaultApps()
-					if m.cursor >= 0 && m.cursor < len(apps) {
-						if m.cycleAppChannel(apps[m.cursor]) {
-							return m, m.refreshConfirmation()
-						}
-					}
-				}
+				return m, m.cycleConfirmationChannel()
 			}
 
 		case "p":
@@ -123,6 +117,8 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.step != StepConfirmation || msg.generation != m.selections.planGeneration {
 			return m, nil
 		}
+		plan := m.installPlan()
+		row := m.confirmationRow(plan)
 		m.selections.planChecking = false
 		m.selections.alreadyInstalled = msg.alreadyInstalled
 		m.selections.checkWarnings = msg.checkWarnings
@@ -133,6 +129,7 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.installation.deferredApps = msg.terminalPlan.DeferredApps()
 		m.installation.deferredReasons = deferredReasons(msg.terminalPlan)
 		m.installation.waitingForDocker = len(msg.terminalPlan.Waiting) > 0
+		m.restoreConfirmationCursor(plan, row)
 		return m, nil
 
 	case PluginInstallMsg:

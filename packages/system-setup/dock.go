@@ -264,11 +264,19 @@ func loadDockConfig(explicit string, paths sdk.Paths) (*DockConfig, string, erro
 	return &cfg, path, nil
 }
 
-// loadMacOSSection returns the first non-null section named key from the
-// explicit file, else the user override, else the shipped defaults, after
-// checking its keys against allowed. A nil node means none is set.
 func loadMacOSSection(explicit string, paths sdk.Paths, key string, allowed []string) (*yaml.Node, string, error) {
-	candidates := []string{userMacOSConfigPath(paths), filepath.Join(paths.Defaults(), "system", "macos", "config.yaml")}
+	return loadSystemSection(explicit, paths, "macos", key, allowed)
+}
+
+// loadSystemSection returns the first non-null section named key from the
+// explicit file, else the user override for platform, else the shipped
+// defaults, after checking its keys against allowed. A nil node means none is
+// set.
+func loadSystemSection(explicit string, paths sdk.Paths, platform, key string, allowed []string) (*yaml.Node, string, error) {
+	candidates := []string{
+		filepath.Join(paths.Config, "config", "system", platform, "config.yaml"),
+		filepath.Join(paths.Defaults(), "system", platform, "config.yaml"),
+	}
 	if explicit != "" {
 		candidates = []string{explicit}
 	}

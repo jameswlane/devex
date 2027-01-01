@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/backup"
+	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/templates/customundo"
 	"github.com/jameswlane/devex/apps/cli/internal/version"
 )
 
@@ -69,39 +71,15 @@ func (um *UndoManager) changesSince(operation, backupID string) ([]FileChange, e
 	return changes, nil
 }
 
-// undoChanges puts back the files that op changed. It refuses to if one of
-// them has been changed again, because that would lose the later change. The
-// caller holds the configuration lock.
+// undoChanges puts back the files that op changed. The caller holds the
+// configuration lock.
 func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error {
-	current, err := um.backupManager.Checksums(backup.EveryPart())
+	restore, remove, err := um.planChanges(op)
 	if err != nil {
-		return fmt.Errorf("failed to read the configuration: %w", err)
-	}
-	stored, err := um.backupManager.BackupChecksums(op.BackupID)
-	if err != nil {
-		return fmt.Errorf("nothing was undone: %w", err)
-	}
-	var restore, remove, changed []backup.File
-	for _, change := range op.Changes {
-		switch now := current[change.File]; {
-		case now == "" && change.Before != "" && um.onDisk(change.File):
-			changed = append(changed, change.File)
-		case now == change.Before: // nothing to put back
-		case now != change.After:
-			changed = append(changed, change.File)
-		case change.Before == "":
-			remove = append(remove, change.File)
-		case stored[change.File] != change.Before:
-			return fmt.Errorf("nothing was undone, because backup %s no longer holds %s as it was before %q", op.BackupID, change.Path, op.Description)
-		default:
-			restore = append(restore, change.File)
-		}
-	}
-	if len(changed) > 0 {
-		return fmt.Errorf("nothing was undone, because these files have changed since and undo would lose that:%s\nbackup %s holds the files from before %q", um.fileList("", changed), op.BackupID, op.Description)
+		return err
 	}
 	if len(restore)+len(remove) == 0 {
-		result.Message = fmt.Sprintf("Nothing to put back for %q: its files are already as they were before", op.Description)
+		result.Message = nothingToPutBack(op)
 		return nil
 	}
 
@@ -117,6 +95,93 @@ func (um *UndoManager) undoChanges(op *UndoOperation, result *UndoResult) error 
 	result.RestoredFrom = "backup"
 	result.Message = fmt.Sprintf("Undid %q with backup %s%s%s", op.Description, op.BackupID, um.fileList("Put back", restore), um.fileList("Removed", remove))
 	return nil
+}
+
+func nothingToPutBack(op *UndoOperation) string {
+	return fmt.Sprintf("Nothing to put back for %q: its files are already as they were before", op.Description)
+}
+
+// planChanges lists the files to put back and to remove. It refuses to undo op
+// if one of its files has been changed again, because that would lose the later
+// change.
+func (um *UndoManager) planChanges(op *UndoOperation) (restore, remove []backup.File, err error) {
+	current, err := um.backupManager.Checksums(backup.EveryPart())
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read the configuration: %w", err)
+	}
+	stored, err := um.backupManager.BackupChecksums(op.BackupID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("nothing was undone: %w", err)
+	}
+	var changed []backup.File
+	for _, change := range op.Changes {
+		switch now := current[change.File]; {
+		case now == "" && change.Before != "" && um.onDisk(change.File):
+			changed = append(changed, change.File)
+		case now == change.Before: // nothing to put back
+		case now != change.After:
+			changed = append(changed, change.File)
+		case change.Before == "":
+			remove = append(remove, change.File)
+		case stored[change.File] != change.Before:
+			return nil, nil, fmt.Errorf("nothing was undone, because backup %s no longer holds %s as it was before %q", op.BackupID, change.Path, op.Description)
+		default:
+			restore = append(restore, change.File)
+		}
+	}
+	if len(changed) > 0 {
+		return nil, nil, fmt.Errorf("nothing was undone, because these files have changed since and undo would lose that:%s\nbackup %s holds the files from before %q", um.fileList("", changed), op.BackupID, op.Description)
+	}
+	return restore, remove, nil
+}
+
+// Preview says what UndoOperation would do. It changes nothing, and fails where
+// UndoOperation would refuse.
+func (um *UndoManager) Preview(operationID string) (string, error) {
+	op, err := um.findUndoable(operationID)
+	if err != nil {
+		return "", err
+	}
+	summary := fmt.Sprintf("Would undo %q", op.Description)
+	switch {
+	case op.Operation == setupundo.Operation:
+		changes, err := setupundo.Decode(op.Metadata[setupundo.MetadataKey])
+		if err != nil {
+			return "", err
+		}
+		for _, change := range changes {
+			summary += "\n  Restore " + cmp.Or(change.Description, change.Path, change.Kind)
+		}
+	case customundo.Handles(op.Operation):
+		change, err := customundo.Decode(op.Metadata[customundo.MetadataKey])
+		if err != nil {
+			return "", err
+		}
+		if err := change.Check(); err != nil {
+			return "", fmt.Errorf("can't undo the change of template %s: %w", change.ID, err)
+		}
+		summary += "\n  Put back template " + change.ID + " in " + filepath.Join(change.CustomDir, change.Dir)
+	case changesFiles(op.Operation):
+		restore, remove, err := um.planChanges(op)
+		if err != nil {
+			return "", err
+		}
+		if len(restore)+len(remove) == 0 {
+			return nothingToPutBack(op), nil
+		}
+		summary += " with backup " + op.BackupID + um.fileList("Put back", restore) + um.fileList("Remove", remove)
+	default:
+		if _, err := um.backupManager.PreviewRestore(op.BackupID); err == nil {
+			return summary + ": restore backup " + op.BackupID, nil
+		} else if op.VersionFrom == "" {
+			return "", fmt.Errorf("can't restore backup, and no version is available: %w", err)
+		}
+		if _, err := um.versionManager.PreviewRollback(op.VersionFrom); err != nil {
+			return "", err
+		}
+		summary += ": restore version " + op.VersionFrom
+	}
+	return summary, nil
 }
 
 // onDisk reports whether something is at the path of file. The checksums miss

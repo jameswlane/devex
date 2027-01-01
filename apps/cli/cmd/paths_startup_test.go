@@ -20,6 +20,20 @@ var _ = Describe("Startup dry-run preview policy", func() {
 		Expect(explicit([]string{"paths", "--dry-run"})).To(BeTrue())
 		Expect(explicit([]string{"--", "--dry-run"})).To(BeFalse())
 	})
+
+	DescribeTable("honors a dry run typed for the plugin of plugin run", func(env string, dry bool, args ...string) {
+		GinkgoT().Setenv("DEVEX_DRY_RUN", env)
+		Expect(startupDryRun(append([]string{"plugin", "run"}, args...))).To(Equal(dry))
+	},
+		Entry("after the command", "", true, "tool-git", "sync", "--dry-run"),
+		Entry("with a value", "", true, "tool-git", "sync", "--dry-run=true"),
+		Entry("with a value the plugin refuses", "", true, "tool-git", "sync", "--dry-run=maybe"),
+		Entry("off, against the environment", "true", false, "tool-git", "sync", "--dry-run=false"),
+		Entry("off, against DevEx's own flag", "", true, "--dry-run", "tool-git", "sync", "--dry-run=false"),
+		Entry("on, against DevEx's own flag", "", true, "--dry-run=false", "tool-git", "sync", "--dry-run"),
+		Entry("as an operand", "", false, "tool-git", "sync", "--", "--dry-run"),
+		Entry("not at all", "", false, "tool-git", "sync"),
+	)
 })
 
 var _ = Describe("Startup routes with an unknown flag", func() {

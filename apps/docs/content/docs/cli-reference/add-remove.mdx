@@ -53,7 +53,7 @@ devex add [application-name] [flags]
 
 ### Interactive Mode
 
-When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Esc` leaves the search or clears it, and quits when there is none.
+When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Enter` applies the search, and picks the highlighted application when you press it again. `Esc` leaves the search or clears it, and quits when there is none.
 
 ### Non-Interactive Mode
 
@@ -252,7 +252,7 @@ DevEx analyzes dependencies before removal to prevent breaking your environment.
 
 ### Interactive Mode
 
-When run without an application name, `devex remove` opens an interactive list of configured applications. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
+When run without an application name, `devex remove` opens an interactive list of configured applications. Searching it works as in `devex add`. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
 
 ### Non-Interactive Mode
 
@@ -334,7 +334,7 @@ The command processes all requested applications and returns a nonzero exit code
 
 Category names match case-insensitively against resolved application definitions, so use the full category name, such as "Development Tools". Category selection skips applications known to belong to another category. If a tracked application's definition cannot be resolved and its category is unknown, the command warns and leaves it installed without failing the category operation. Restore its saved definition or pass its original configuration to resolve it, or select it explicitly with `--app` to diagnose the error. Resolution failures for applications known to belong to the requested category still return a nonzero exit code.
 
-`devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
+`devex uninstall` keeps a provider's own tool (mise, Docker) while tracked applications still install through that provider, and names them: `mise is still used to install Node.js, Go; uninstall them first or in the same command, or pass --force`. The same goes for a runtime that applications share through `mise`, such as uv or Node.js. Removing the tool in the same command as the applications that use it removes the tool after they are removed successfully; if one of them fails, the tool stays. `--force` removes the tool anyway.
 
 Before removing applications installed through system package managers, DevEx asks the system package manager for installed packages that depend on each package being removed, leaving out packages removed in the same command. Critical system packages and critical dependents block removal unless `--force` is set; other dependents are listed together as one warning (or as info with `--cascade`). If a query fails, DevEx prints `Dependents of <packages> were not checked: <reason>` and continues. `--dry-run` does not query package managers, so it reports that dependents were not checked. Applications a plugin removes with its own command, such as Docker on Fedora and Arch, are not checked either, and DevEx says so. Currently, `--cascade` allows noncritical dependency conflicts but does not add dependent applications to the removal list. Select dependents explicitly with `--apps` when removing them. `--remove-orphans` requests `autoremove` from the system provider after at least one successful removal. DevEx reports when the provider cannot perform cleanup.
 

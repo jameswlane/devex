@@ -147,6 +147,33 @@ func appListStyles(isDark bool, title lipgloss.Style) list.Styles {
 	return styles
 }
 
+// appListAction is what a key does in an application list.
+type appListAction int
+
+const (
+	appListNavigate appListAction = iota // the list handles the key itself
+	appListPick
+	appListQuit
+)
+
+// appListKey returns what a key does in l, and prepares l for it. The filter
+// field takes q as text, and Enter applies the filter. Esc leaves the field, or
+// clears the filter it set, before it quits.
+func appListKey(l *list.Model, msg tea.KeyPressMsg) appListAction {
+	name := msg.String()
+	switch {
+	case name == "ctrl+c":
+		return appListQuit
+	case l.SettingFilter():
+		interaction.PrepareBackspace(&l.FilterInput, msg)
+	case name == "enter":
+		return appListPick
+	case name == "q", name == "esc" && !l.IsFiltered():
+		return appListQuit
+	}
+	return appListNavigate
+}
+
 func (m AddModel) Init() tea.Cmd {
 	return tea.RequestBackgroundColor
 }
@@ -165,26 +192,16 @@ func (m AddModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		// The filter field takes q as text. Esc leaves the field, or clears the
-		// filter it set, before it quits.
-		filtering := m.list.SettingFilter()
-		if filtering {
-			interaction.PrepareBackspace(&m.list.FilterInput, msg)
-		}
-		switch name := msg.String(); name {
-		case "ctrl+c", "q", "esc":
-			if (filtering && name != "ctrl+c") || (m.list.IsFiltered() && name == "esc") {
-				break
-			}
+		switch appListKey(&m.list, msg) {
+		case appListQuit:
 			m.quitting = true
 			return m, tea.Quit
 
-		case "enter":
-			item, ok := m.list.SelectedItem().(AppItem)
-			if ok {
+		case appListPick:
+			if item, ok := m.list.SelectedItem().(AppItem); ok {
 				m.choice = item.app.Name
+				return m, tea.Quit
 			}
-			return m, tea.Quit
 		}
 	}
 
