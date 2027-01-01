@@ -119,8 +119,15 @@ func checkChannelPolicy(ctx context.Context, policy *security.OrgPolicy, app typ
 
 // Validate before setting DryRun so a real switch can update an older plugin
 // for a new item field. The plugin itself only receives a dry run.
-func validateChannelRequest(ctx context.Context, opt types.InstallOption, name string, req sdk.Request, preview bool) error {
-	if preview || testMode || providerRequestRunnerForTesting != nil || !UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
+func validateChannelRequest(ctx context.Context, opt types.InstallOption, name string, req sdk.Request, plugins *bootstrap.PreviewPlugins) error {
+	if plugins != nil {
+		if !opt.IsVisualStudio() {
+			return nil
+		}
+		// An older plugin would accept the request and drop the workloads.
+		return CheckVisualStudio(ctx, plugins.Source(name), req, true)
+	}
+	if testMode || providerRequestRunnerForTesting != nil || !UsesStructuredProviderItem(ctx, opt.Provider, opt.Config) {
 		return nil
 	}
 	_, _, failed, err := ValidateProviderRequest(ctx, pluginBootstrap, name, req)
@@ -167,7 +174,7 @@ func checkPluginInstall(ctx context.Context, app types.CrossPlatformApp, policy 
 	if len(opt.Hooks.PreInstall) > 0 {
 		opts.Env = []string{"DEVEX_PRE_INSTALL_HOOKS=1"}
 	}
-	if err := validateChannelRequest(ctx, opt, name, req, preview != nil); err != nil {
+	if err := validateChannelRequest(ctx, opt, name, req, preview); err != nil {
 		return err
 	}
 	req.Options.DryRun = true

@@ -2,6 +2,8 @@ package tui
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/spf13/viper"
 )
 
 const (
@@ -24,6 +27,17 @@ const (
 // packageQuery asks a provider that takes package names, such as winget,
 // whether opt's packages are installed at the scope opt installs them at.
 func packageQuery(opt types.InstallOption) (sdk.Request, error) {
+	if pkgs := opt.Packages(); len(pkgs) > 0 && opt.IsVisualStudio() {
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		// The schema gate may update a stale plugin only during a live install.
+		req.Options.DryRun = viper.GetBool("dry-run")
+		req.Options.Scope = opt.Scope
+		raw, err := installers.BuildProviderItem(pkgs[0], opt.Config)
+		if err == nil {
+			req.Items = append(req.Items, raw)
+		}
+		return req, err
+	}
 	req, err := installers.PackageInstallRequest(opt.Provider, "", opt.Packages(), opt.Flags())
 	if err != nil {
 		return sdk.Request{}, err
@@ -50,6 +64,10 @@ func providerLists(opt types.InstallOption, run func(sdk.Request) (sdk.Response,
 	}
 	if confirmedPackages(opt.Packages(), resp.Results) {
 		return true, nil
+	}
+	if opt.IsVisualStudio() {
+		// A copy listed by package ID alone cannot confirm provider requirements.
+		return false, nil
 	}
 	for _, id := range opt.InstalledIDs() {
 		other := types.InstallOption{Provider: opt.Provider, Config: types.ProviderConfig([]string{id}, nil)}
@@ -85,6 +103,23 @@ func WithCheckWarnings(ctx context.Context, warnings map[string]string) context.
 
 func warnWingetCheck(ctx context.Context, name string, err error, warn func(string, string)) {
 	key, msg := installers.WingetCheckWarning(name, err)
+	reportWingetCheck(ctx, key, msg, warn)
+}
+
+// The check runs silently, so carry a pending restart into the same visible
+// output as other check notices, including setup's confirmation screen.
+func reportWingetRestart(ctx context.Context, name string, resp sdk.Response, warn func(string, string)) {
+	for _, result := range resp.Results {
+		var data struct {
+			Restart bool `json:"restart_required"`
+		}
+		if len(result.Data) > 0 && json.Unmarshal(result.Data, &data) == nil && data.Restart {
+			reportWingetCheck(ctx, wingetPlugin+":"+name, fmt.Sprintf("Notice: Restart Windows to finish changes to %s.", name), warn)
+		}
+	}
+}
+
+func reportWingetCheck(ctx context.Context, key, msg string, warn func(string, string)) {
 	if warnings, ok := ctx.Value(checkWarningsKey{}).(map[string]string); ok {
 		warnings[strings.TrimPrefix(key, wingetPlugin+":")] = msg
 		installers.WarnUnansweredPluginOnce(io.Discard, key, msg)
@@ -120,7 +155,11 @@ func installedWingetApps(ctx context.Context, apps []types.CrossPlatformApp, war
 				check = installers.WithPluginStreams(check, func() (sdk.OperationIO, func()) {
 					return sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}, nil
 				})
-				return runProviderRequest(check, wingetProvider, req)
+				resp, err := runProviderRequest(check, wingetProvider, req)
+				mu.Lock()
+				reportWingetRestart(ctx, app.Name, resp, warn)
+				mu.Unlock()
+				return resp, err
 			})
 			mu.Lock()
 			defer mu.Unlock()
@@ -165,6 +204,9 @@ func PreviewPlugins(plugins map[string]sdk.PluginMetadata) map[string]sdk.Plugin
 // a mise that winget installed after this terminal started, whose folder is not
 // on PATH here yet.
 func BinaryPresent(opt types.InstallOption) bool {
+	if opt.IsVisualStudio() {
+		return false
+	}
 	return presence.BinaryInstalled(opt) || (opt.InstalledBinary() == "mise" && wingetMisePresent())
 }
 

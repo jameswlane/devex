@@ -10,12 +10,20 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
 
 type previewSchemaSource struct{}
+
+func describeStudioItem(name string, req sdk.Request) (sdk.Description, error) {
+	Expect(name).To(Equal("package-manager-winget"))
+	Expect(req.Options.Scope).To(Equal("system"))
+	Expect(req.Items[0]).To(MatchJSON(`{"id":"IDE","packages":["Microsoft.VisualStudio.Community"],"visual_studio":{"components":["android"]}}`))
+	return sdk.Description{Notes: []string{"setup.exe modify --add android", "A restart may be needed."}}, nil
+}
 
 func (previewSchemaSource) InstalledPlugins(context.Context) map[string]sdk.PluginMetadata {
 	return map[string]sdk.PluginMetadata{"tool-demo": {PluginInfo: sdk.PluginInfo{Name: "tool-demo", Version: "1.0.0"}}}
@@ -76,6 +84,34 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		}
 		DeferCleanup(func() { ensurePreviewPlugin = originalEnsure })
 		model = &SetupModel{}
+	})
+
+	It("keeps legacy winget fields in the ordinary setup plan", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		cfg := types.ProviderConfig([]string{"Git.Git", "jqlang.jq"}, map[string]any{"flags": []string{"--scope=user"}})
+		cfg["scope"] = "user"
+		cfg["query"] = "git"
+		app := types.CrossPlatformApp{Name: "Tools", Install: []types.InstallOption{{Provider: "winget", Config: cfg}}}
+		lines := model.planItemDetails(planItem{app: app})
+		Expect(lines).To(ContainElement(And(ContainSubstring("Git.Git"), ContainSubstring("jqlang.jq"), ContainSubstring("--scope=user"))))
+	})
+	It("shows the winget plugin's actual modification in setup", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		item := planItem{app: app}
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("android")))
+		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
+		plugins.Describe = describeStudioItem
+		model.selections.pluginPreviews = map[string]pluginPreview{wingetPreviewKey(app): previewWinget(context.Background(), plugins, app)}
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("setup.exe modify --add android")))
+		model.selections.pluginPreviews[wingetPreviewKey(app)] = previewWinget(context.Background(), testhelper.NewWingetSource(GinkgoT().TempDir(), false), app)
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("devex plugin update package-manager-winget")))
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) {
+			return sdk.Description{}, errors.New("vswhere failed")
+		}
+		model.selections.pluginPreviews[wingetPreviewKey(app)] = previewWinget(context.Background(), plugins, app)
+		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("vswhere failed")))
 	})
 
 	It("blocks malformed plugin commands at setup preflight", func() {

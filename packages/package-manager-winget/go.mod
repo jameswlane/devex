@@ -6,6 +6,7 @@ require (
 	github.com/jameswlane/devex/packages/plugin-sdk v0.0.1
 	github.com/onsi/ginkgo/v2 v2.41.1
 	github.com/onsi/gomega v1.47.7
+	golang.org/x/sys v0.51.0
 )
 
 require (
@@ -22,7 +23,6 @@ require (
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.65.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.54.0 // indirect
 )

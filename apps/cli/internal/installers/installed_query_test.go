@@ -4,6 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"gopkg.in/yaml.v3"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -45,6 +50,47 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 			}},
 		}
 	}
+
+	It("refuses to trust a Visual Studio shell reported by a package-only plugin", func() {
+		cfg := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, nil)
+		cfg["visual_studio"] = map[string]any{"components": []string{"android"}}
+		raw, err := BuildProviderItem("IDE", cfg)
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		req.Items = append(req.Items, raw)
+		for _, compatible := range []bool{false, true} {
+			plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), compatible)
+			installed, known := installedOnHostWithExecutor(context.Background(), plugins, "IDE", "winget", cfg, req)
+			Expect(known).To(Equal(compatible))
+			Expect(installed).To(Equal(compatible))
+		}
+	})
+	It("never updates an older plugin to answer whether Visual Studio is installed", func() {
+		cfg := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, nil)
+		cfg["visual_studio"] = map[string]any{"components": []string{"android"}}
+		raw, err := BuildProviderItem("IDE", cfg)
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		req.Items = append(req.Items, raw)
+		plugins := &updatingWinget{WingetSource: testhelper.NewWingetSource(GinkgoT().TempDir(), false)}
+		_, known := installedOnHostWithExecutor(context.Background(), plugins, "IDE", "winget", cfg, req)
+		Expect(known).To(BeFalse())
+		Expect(plugins.updates).To(BeZero())
+	})
+	It("validates Build Essential against the real Visual Studio item schema", func() {
+		data, err := fs.ReadFile(os.DirFS("../../config/applications/development"), "build-essential.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		var app types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		Expect(app.SelectedOption().IsVisualStudio()).To(BeTrue())
+		ctx := context.Background()
+		path := buildPluginBinary(ctx, "../../../../packages/package-manager-winget", "winget-plugin")
+		exec := newRealPluginSchemaExecutor(GinkgoT().TempDir(), wingetPluginName, path)
+		req, err := BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(CheckVisualStudio(ctx, exec, req, true)).To(Succeed())
+	})
 
 	DescribeTable("queries the selected scope (#1619)", func(provider, scope, flag, want string) {
 		opt := types.InstallOption{Provider: provider, Scope: scope, Config: map[string]any{"packages": []string{"cowsay==6.1"}}}
@@ -200,3 +246,14 @@ var _ = Describe("InstalledOnHost (#1272)", func() {
 		Expect(aptExec.calls).To(Equal(1))
 	})
 })
+
+// updatingWinget counts the updates that an online check could start.
+type updatingWinget struct {
+	*testhelper.WingetSource
+	updates int
+}
+
+func (w *updatingWinget) UpdatePluginForItems(context.Context, string, string, sdk.Request) (bool, error) {
+	w.updates++
+	return false, nil
+}

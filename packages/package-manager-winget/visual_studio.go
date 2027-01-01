@@ -1,0 +1,193 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+const visualStudioAdmin = "Visual Studio requires administrator rights. Set scope: system on the install option and run DevEx from a terminal opened with Run as administrator"
+
+// VisualStudio lists the packages that must coexist in a single instance.
+type VisualStudio struct {
+	Workloads  []string `json:"workloads,omitempty" devex:"description=Microsoft.VisualStudio.Workload.* IDs to install and verify"`
+	Components []string `json:"components,omitempty" devex:"description=Component IDs to install and verify including any required recommended components"`
+}
+
+// Reject misspelled keys and unchecked installer options even in direct requests.
+func (vs *VisualStudio) UnmarshalJSON(data []byte) error {
+	type fields VisualStudio
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*fields)(vs))
+}
+
+type product struct{ id, version string }
+
+var products = func() map[string]product {
+	table := make(map[string]product)
+	for _, edition := range []string{"BuildTools", "Community", "Professional", "Enterprise"} {
+		id := "Microsoft.VisualStudio.Product." + edition
+		table["Microsoft.VisualStudio.2022."+edition] = product{id, "[17.0,18.0)"}
+		table["Microsoft.VisualStudio."+edition] = product{id, "[18.0,)"}
+	}
+	return table
+}()
+
+var studioChannel = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9._-]*$")
+
+var studioID = regexp.MustCompile(`^[A-Za-z0-9]+(\.[A-Za-z0-9]+)*$`)
+
+func (vs VisualStudio) ids() []string { return slices.Concat(vs.Workloads, vs.Components) }
+
+func (vs VisualStudio) validate(pkgs []string) error {
+	if len(pkgs) != 1 || products[pkgs[0]].id == "" {
+		return fmt.Errorf("visual_studio requires exactly one supported package: %s", strings.Join(slices.Sorted(maps.Keys(products)), ", "))
+	}
+	if len(vs.Workloads)+len(vs.Components) == 0 || (vs.Workloads != nil && len(vs.Workloads) == 0) || (vs.Components != nil && len(vs.Components) == 0) {
+		return errors.New("visual_studio requires at least one workload or component; omit empty lists")
+	}
+	seen := map[string]bool{}
+	for i, id := range vs.ids() {
+		if len(id) > 128 || !studioID.MatchString(id) {
+			return fmt.Errorf("invalid Visual Studio ID %q: use up to 128 letters, digits and dots with no empty segments", id)
+		}
+		key := strings.ToLower(id)
+		workload := strings.HasPrefix(key, "microsoft.visualstudio.workload.")
+		if i < len(vs.Workloads) && !workload {
+			return fmt.Errorf("visual_studio.workloads requires Microsoft.VisualStudio.Workload.* IDs, got %q", id)
+		}
+		if i >= len(vs.Workloads) && workload {
+			return fmt.Errorf("put %q in visual_studio.workloads instead of components", id)
+		}
+		if seen[key] {
+			return fmt.Errorf("duplicate Visual Studio ID %q", id)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+type instance struct {
+	ID         string `json:"instanceId"`
+	Path       string `json:"installationPath"`
+	Version    string `json:"installationVersion"`
+	Channel    string `json:"channelId"`
+	Complete   bool   `json:"isComplete"`
+	Launchable bool   `json:"isLaunchable"`
+	Restart    bool   `json:"isRebootRequired"`
+	Packages   []struct {
+		ID string `json:"id"`
+	} `json:"packages"`
+}
+
+type studioState struct {
+	current   *instance
+	instances []instance
+	missing   []string
+	installer string
+}
+
+func (s studioState) installed() bool {
+	return s.current != nil && len(s.missing) == 0 && (s.current.Complete || s.current.Restart)
+}
+
+func (in instance) missing(ids []string) []string {
+	present := make(map[string]bool, len(in.Packages))
+	for _, pkg := range in.Packages {
+		present[strings.ToLower(pkg.ID)] = true
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return present[strings.ToLower(id)] })
+}
+
+// vswhere reports dotted numeric versions, including a fourth build segment.
+func newer(a, b string) bool {
+	left, right := strings.Split(a, "."), strings.Split(b, ".")
+	return slices.CompareFunc(left, right, func(x, y string) int {
+		x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+		if len(x) != len(y) {
+			return len(x) - len(y)
+		}
+		return strings.Compare(x, y)
+	}) > 0
+}
+
+var locateInstaller = installerDirectory
+
+func (i WingetItem) inspectStudio(ctx context.Context) (studioState, error) {
+	ids := i.VisualStudio.ids()
+	state := studioState{missing: ids}
+	if err := ctx.Err(); err != nil {
+		return state, err
+	}
+	dir, err := locateInstaller()
+	if err != nil {
+		return state, fmt.Errorf("locate Visual Studio Installer: %w", err)
+	}
+	if dir == "" {
+		return state, nil
+	}
+	state.installer = filepath.Join(dir, "setup.exe")
+	where := filepath.Join(dir, "vswhere.exe")
+	if _, err := os.Stat(where); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Stat(state.installer); err == nil {
+				return state, fmt.Errorf("cannot tell whether %s is installed: vswhere.exe is missing from %s. Repair Visual Studio Installer, then retry", i.itemID(), dir)
+			}
+			return state, nil
+		}
+		return state, fmt.Errorf("locate vswhere.exe: %w", err)
+	}
+	prod := products[i.effectivePackages()[0]]
+	args := []string{"-all", "-products", prod.id, "-version", prod.version, "-include", "packages", "-format", "json", "-utf8"}
+	var out bytes.Buffer
+	err = sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: queryPrivilege(request{})}, Name: where, Args: args}, sdk.OperationIO{Stdout: &out, Stderr: os.Stderr})
+	if ctx.Err() != nil {
+		return state, ctx.Err()
+	}
+	if err != nil {
+		return state, fmt.Errorf("vswhere.exe failed: %w", err)
+	}
+	return state.selectInstance(out.Bytes())
+}
+
+func (s studioState) selectInstance(data []byte) (studioState, error) {
+	ids := s.missing
+	var instances []instance
+	if err := json.Unmarshal(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")), &instances); err != nil {
+		return s, fmt.Errorf("invalid vswhere JSON: %w", err)
+	}
+	if instances == nil {
+		return s, errors.New("invalid vswhere JSON: expected an array of instances")
+	}
+	s.instances = instances
+	for index := range instances {
+		in := &instances[index]
+		if in.ID == "" || in.Version == "" {
+			return s, errors.New("invalid vswhere JSON: missing instanceId or installationVersion")
+		}
+		if !filepath.IsAbs(in.Path) || strings.Contains(in.Path, `"`) || strings.IndexFunc(in.Path, unicode.IsControl) >= 0 {
+			return s, fmt.Errorf("invalid vswhere installationPath for %s", in.ID)
+		}
+		if in.Channel != "" && !studioChannel.MatchString(in.Channel) {
+			return s, fmt.Errorf("invalid vswhere channelId for %s", in.ID)
+		}
+		missing := in.missing(ids)
+		satisfied := len(missing) == 0 && (in.Complete || in.Restart)
+		if s.current == nil || (!s.installed() && (satisfied || newer(in.Version, s.current.Version))) {
+			s.current, s.missing = in, missing
+		}
+	}
+	return s, nil
+}

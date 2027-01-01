@@ -159,6 +159,48 @@ func (r *maintenancePlanRecorder) Run(_ context.Context, plan sdk.ExecutionPlan,
 }
 
 var _ = Describe("Package maintenance commands", func() {
+	It("preserves the ordinary winget preview and package upgrade with native fields", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		cfg := types.ProviderConfig([]string{"Git.Git", "jqlang.jq"}, map[string]any{"uninstall_command": "other.id", "flags": []string{"--scope=user"}})
+		cfg["scope"] = "user"
+		cfg["query"] = "git"
+		target := newRemovalTarget(context.Background(), types.AppConfig{Name: "Tools", InstallMethod: "winget", ProviderConfig: cfg})
+		preview, err := target.previewRemoval(context.Background(), nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview).To(Equal("remove Git.Git jqlang.jq"))
+		packages, scope, err := maintenancePackages(types.InstallOption{Provider: "winget", Config: cfg})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(packages).To(Equal([]string{"Git.Git", "jqlang.jq"}))
+		Expect(scope).To(Equal("--scope=user"))
+	})
+	It("asks winget which instance a dry-run removal would change", func() {
+		ctx := context.Background()
+		config := types.ProviderConfig([]string{"Microsoft.VisualStudio.Community"}, nil)
+		config["visual_studio"] = map[string]any{"components": []string{"android"}}
+		target := newRemovalTarget(ctx, types.AppConfig{Name: "IDE", InstallMethod: "winget", InstallScope: "system", ProviderConfig: config})
+		const command = `setup.exe uninstall --installPath "C:\VS IDE" --quiet --norestart`
+		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
+		plugins.Describe = func(name string, req sdk.Request) (sdk.Description, error) {
+			Expect(name).To(Equal("package-manager-winget"))
+			Expect(req.Command).To(Equal(sdk.CommandUninstall))
+			Expect(req.Options.Scope).To(Equal("system"))
+			Expect(string(req.Items[0])).To(ContainSubstring("android"))
+			return sdk.Description{
+				Actions: []sdk.PlannedAction{{Detail: command}},
+				Notes:   []string{"System scope requires Run as administrator. A restart may be needed.", "Component: android", command},
+			}, nil
+		}
+		preview, err := target.previewRemoval(ctx, plugins)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(preview).To(Equal(command + "\n  System scope requires Run as administrator. A restart may be needed.\n  Component: android"))
+		_, err = target.previewRemoval(ctx, testhelper.NewWingetSource(GinkgoT().TempDir(), false))
+		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
+		resp := sdk.Response{Results: []sdk.Result{{Item: "IDE", Status: sdk.StatusRemoved}}}
+		Expect(target.removed(false, resp)).To(BeTrue())
+		resp.Results[0].Status = sdk.StatusNotInstalled
+		Expect(target.removed(true, resp)).To(BeFalse())
+	})
+
 	It("hides quoted plugin secrets in upgrade and removal previews", func() {
 		const command = `package-manager-demo upgrade --token="first second" "two words"`
 		op, err := planPluginStep("demo", command)
@@ -547,6 +589,24 @@ func main() {
 		Expect(out.String()).To(ContainSubstring("Claude Code manages its own updates; skipped\n"))
 		Expect(out.String()).To(ContainSubstring(`devex-plugin-package-manager-apt "update"`))
 		Expect(recorder.calls).To(BeEmpty())
+	})
+	It("requires system scope before dropping Visual Studio fields for a package upgrade", func() {
+		for _, scope := range []string{"", "user"} {
+			opt := types.InstallOption{Provider: "winget", Scope: scope, Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+			_, _, err := maintenancePackages(opt)
+			Expect(err).To(MatchError(ContainSubstring("scope: system")))
+		}
+	})
+	It("upgrades the Visual Studio package at system scope through ordinary winget", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.Community"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		plan, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{{Name: "IDE", Install: []types.InstallOption{opt}}})
+		Expect(failures).To(BeEmpty())
+		Expect(plan).To(HaveLen(1))
+		req, err := maintenanceRequest(plan[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Options.Scope).To(Equal("system"))
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Microsoft.VisualStudio.Community","packages":["Microsoft.VisualStudio.Community"],"options":{"scope":"system"}}`))
 	})
 	It("rejects shell commands and empty identifiers without a global upgrade", func() {
 		plan, skipped, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{app("bad", "apt", "git; touch marker"), app("empty", "dnf", "")})

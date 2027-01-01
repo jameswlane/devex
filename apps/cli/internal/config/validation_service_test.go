@@ -155,6 +155,17 @@ var _ = Describe("Shared semantic validation", func() {
 			}
 		}
 	})
+	It("only warns about system scope while the provider's metadata is missing", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "winget", Plugin: "package-manager-winget", Platforms: []string{"windows"}}))
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "terminal.yaml")
+		write(path, "name: terminal\ndescription: Terminal\ncategory: Tools\ninstall:\n  - provider: winget\n    scope: system\n    winget:\n      packages: [Microsoft.WindowsTerminal]\n")
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Severity", config.SeverityWarning), HaveField("Message", ContainSubstring("devex plugin update package-manager-winget")))))
+		Expect(result.Diagnostics).NotTo(ContainElement(HaveField("Message", ContainSubstring("Unsupported scope"))))
+		Expect(result.Valid).To(BeTrue(), "%v", result.Diagnostics)
+	})
 	It("reports native dependencies as infos even in strict mode", func() {
 		settings.ApplicationOverrides = []types.CrossPlatformApp{{
 			Name:      "terminal",

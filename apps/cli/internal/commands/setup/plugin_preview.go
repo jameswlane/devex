@@ -11,6 +11,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
@@ -126,6 +127,10 @@ func computeInstalledChanges(ctx context.Context, repo types.Repository, setting
 func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {
 	previews := map[string]pluginPreview{}
 	for _, item := range plan {
+		if item.channelErr == nil && item.app.SelectedOption().IsVisualStudio() && plugins != nil {
+			previews[wingetPreviewKey(item.app)] = previewWinget(ctx, plugins, item.app)
+			continue
+		}
 		if item.pluginStep == nil || item.channelErr != nil || skip[item.app.Name] {
 			continue
 		}
@@ -139,6 +144,23 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 		previews[ohMyZsh.key()] = previewPluginStepWith(ctx, plugins, homeDir, *ohMyZsh)
 	}
 	return previews
+}
+
+func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + app.Name }
+
+func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app types.CrossPlatformApp) pluginPreview {
+	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
+	defer cancel()
+	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+	if err != nil {
+		return previewFailure("invalid winget item", err)
+	}
+	req.Options.Scope = app.SelectedOption().Scope
+	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
+	if err != nil {
+		return previewFailure("winget preview unavailable", err)
+	}
+	return pluginPreview{description: &desc}
 }
 
 // previewPluginStep installs or updates the step's plugin, then describes the

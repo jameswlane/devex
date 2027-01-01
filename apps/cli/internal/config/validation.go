@@ -121,7 +121,8 @@ func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt 
 		}
 	}
 	policy := providers.PolicyForScope(opt.Provider, opt.Scope)
-	supportsSystem := policy.ScopeOption != "" && slices.Contains(policy.Choices[policy.ScopeOption], "system")
+	// Without the provider's metadata, whether it supports system scope is unknown.
+	supportsSystem := !policy.Known || (policy.ScopeOption != "" && slices.Contains(policy.Choices[policy.ScopeOption], "system"))
 	if opt.Scope != "" && opt.Scope != "user" && (opt.Scope != "system" || !supportsSystem) {
 		v.addError(filename, field+".scope", fmt.Sprintf("Unsupported scope %q for %s", opt.Scope, opt.Provider), nil)
 	}

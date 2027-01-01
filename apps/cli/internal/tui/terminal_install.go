@@ -125,7 +125,16 @@ func planWindowsInstalls(ctx context.Context, apps []types.CrossPlatformApp, rep
 			return false
 		}
 		listed, err := listedByProvider(ctx, opt, name, func(check context.Context, req sdk.Request) (sdk.Response, error) {
-			return manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
+			if opt.IsVisualStudio() {
+				if err := installers.CheckTerminalVisualStudio(check, manager, req, preview); err != nil {
+					return sdk.Response{}, err
+				}
+			}
+			resp, err := manager.Run(sdk.WithUnattended(check), name, req, sdk.PluginRunOptions{IO: sdk.OperationIO{Stdout: io.Discard, Stderr: io.Discard}})
+			if name == wingetPlugin {
+				reportWingetRestart(ctx, app.Name, resp, nil)
+			}
+			return resp, err
 		})
 		if err != nil && ctx.Err() == nil && name == wingetPlugin {
 			warnWingetCheck(ctx, app.Name, err, nil)

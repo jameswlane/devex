@@ -62,8 +62,7 @@ type installedPluginQueryExecutor interface {
 
 // InstalledOnHost asks the provider plugin for app.SelectedOption() whether
 // app is currently installed on the host. It queries only an already installed
-// plugin that advertises is-installed and never downloads, updates, or
-// schema-checks plugins.
+// plugin that advertises is-installed. Visual Studio also needs a compatible schema.
 func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed, known bool) {
 	opt := app.SelectedOption()
 	provider := strings.TrimSpace(opt.Provider)
@@ -72,7 +71,7 @@ func InstalledOnHost(ctx context.Context, app types.CrossPlatformApp) (installed
 	}
 	req := sdk.NewRequest(sdk.CommandIsInstalled)
 	// Native scope flags select the copy. Keep the app ID for ResultFor.
-	if len(opt.Flags()) > 0 && providers.Policy(provider).ScopeOption != "" {
+	if !opt.IsVisualStudio() && len(opt.Flags()) > 0 && providers.Policy(provider).ScopeOption != "" {
 		packages, err := opt.ResolvePackages()
 		if err != nil {
 			return false, false
@@ -121,6 +120,11 @@ func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryE
 		return false, false
 	}
 	return queryInstalledStatus(ctx, appName, pluginName, func() (sdk.Response, error) {
+		if (types.InstallOption{Provider: provider, Config: providerConfig}).IsVisualStudio() {
+			if err := CheckVisualStudio(ctx, exec, req, true); err != nil {
+				return sdk.Response{}, err
+			}
+		}
 		return runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
 	})
 }

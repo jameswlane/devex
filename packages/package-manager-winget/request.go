@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -11,8 +12,9 @@ import (
 // WingetItem is the per-item payload accepted by the winget plugin.
 type WingetItem struct {
 	sdk.PackagesItem
-	Scope string `json:"scope,omitempty"`
-	Query string `json:"query,omitempty"`
+	Scope        string        `json:"scope,omitempty"`
+	Query        string        `json:"query,omitempty"`
+	VisualStudio *VisualStudio `json:"visual_studio,omitempty" devex:"description=Required workloads and components for one Visual Studio product at system scope"`
 }
 
 func (i WingetItem) effectivePackages() []string {
@@ -73,7 +75,11 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			return req, err
 		}
 	}
-	if settings.Scope != "" {
+	// A global default cannot opt a Visual Studio install into administrator
+	// access. It still holds for the other items.
+	declared := scopeSet
+	others := len(items) == 0 || slices.ContainsFunc(items, func(item WingetItem) bool { return item.VisualStudio == nil })
+	if settings.Scope != "" && others {
 		if err := applyScope(settings.Scope); err != nil {
 			return req, err
 		}
@@ -82,11 +88,18 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 	seen := make(map[string]bool)
 	for _, item := range items {
 		if item.Scope != "" {
+			if item.VisualStudio != nil {
+				return req, fmt.Errorf("visual_studio requires scope: system on the install option, outside winget")
+			}
 			if err := applyScope(item.Scope); err != nil {
 				return req, err
 			}
+			declared = true
 		}
 		for k, v := range item.Options {
+			if item.VisualStudio != nil {
+				return req, fmt.Errorf("visual_studio does not accept options.%s: use scope: system on the install option and let Visual Studio Installer remove the whole product", k)
+			}
 			if k != "scope" {
 				return req, fmt.Errorf("unsupported option %q: only --scope=user or --scope=machine is accepted", k)
 			}
@@ -99,6 +112,11 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			}
 		}
 		pkgs := item.effectivePackages()
+		if item.VisualStudio != nil {
+			if err := item.VisualStudio.validate(pkgs); err != nil {
+				return req, err
+			}
+		}
 		if len(pkgs) == 0 {
 			return req, fmt.Errorf("invalid winget package identifier %q: use the exact Id column from winget search, such as Git.Git or 9NBLGGH4NNS1", item.ID)
 		}
@@ -110,6 +128,9 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 		}
 	}
 
+	if hasStudio(items) && cc != nil && !cc.Options.DryRun && nativeVerb[cc.Request.Command] != "" && (!declared || req.scope != "machine") {
+		return req, sdk.NewAuthorizationRequiredError(visualStudioAdmin, nil)
+	}
 	if err := validateIDs(req.ids); err != nil {
 		return req, err
 	}
@@ -121,6 +142,20 @@ func (r request) scopeArgs() []string {
 		return nil
 	}
 	return []string{"--scope", r.scope}
+}
+
+func (r request) changeArgs(command, id string) []string {
+	verb := nativeVerb[command]
+	argv := []string{verb, "--id", id, "--exact"}
+	if command == sdk.CommandUninstall {
+		argv = append(argv, "--silent", "--accept-source-agreements", "--disable-interactivity")
+	} else {
+		argv = append(argv, packageChange...)
+	}
+	if verb == "install" {
+		argv = append(argv, "--no-upgrade")
+	}
+	return append(argv, r.scopeArgs()...)
 }
 
 // privilege is system scope only for an explicit machine-scope request. Without

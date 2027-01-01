@@ -63,6 +63,7 @@ type StreamingInstaller struct {
 	performanceAnalyzer *performance.PerformanceAnalyzer // Performance analysis and warnings
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
+	restartNotices      []string
 	inBatch             bool
 	registered          []types.CrossPlatformApp
 	batch               batchRunState         // Shared batch state across apps in one run
@@ -1095,6 +1096,11 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 
 		// Clean up ANSI escape sequences and control characters
 		line = cleanTerminalOutput(line)
+		if source == "STDERR" && strings.HasPrefix(line, "Notice: Restart Windows ") {
+			si.postInstallMutex.Lock()
+			si.restartNotices = append(si.restartNotices, line)
+			si.postInstallMutex.Unlock()
+		}
 
 		// Skip empty lines and apt database reading progress
 		if strings.TrimSpace(line) == "" {
@@ -1368,6 +1374,8 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	// Create streaming installer with context
 	installer := NewStreamingInstaller(p, repo, ctx, settings)
 	installer.precheck = &precheck
+	// The full-screen log disappears as soon as the worker finishes.
+	defer installer.printRestartNotices(tuiErrWriter)
 	defer installer.cancel() // Ensure cleanup
 
 	return runInstallationProgram(ctx, cancel, m, p, func() error {
@@ -1385,6 +1393,12 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 		}
 		return err
 	})
+}
+
+func (si *StreamingInstaller) printRestartNotices(out io.Writer) {
+	for _, notice := range si.restartNotices {
+		fmt.Fprintln(out, notice)
+	}
 }
 
 // handleThemeSelection uses the global theme preference instead of prompting for individual apps

@@ -108,6 +108,15 @@ var _ = Describe("Stack detection", func() {
 		Expect(suggestions[2].App).To(Equal("Docker"))
 	})
 
+	It("does not suggest Visual Studio for make, which it lacks", func() {
+		option := types.InstallOption{Provider: "winget", Platforms: []string{"linux", "macos", "windows"}, Config: map[string]any{"visual_studio": map[string]any{}}}
+		visualStudio := []types.CrossPlatformApp{{Name: "Build Essential", Install: []types.InstallOption{option}}}
+		found := []stackdetect.Technology{{Name: "Make", Confidence: 9}, {Name: "CMake", Confidence: 9}}
+		Expect(stackdetect.Suggest(found[:1], visualStudio, nil)).To(BeEmpty())
+		Expect(stackdetect.Suggest(found, visualStudio, nil)).To(HaveExactElements(HaveField("Technologies", []string{"CMake"})))
+		Expect(stackdetect.Suggest(found[:1], []types.CrossPlatformApp{{Name: "Build Essential"}}, nil)).To(HaveLen(1))
+	})
+
 	It("skips mapped applications that are not in the catalog", func() {
 		suggestions := stackdetect.Suggest([]stackdetect.Technology{{Name: "Rust", Confidence: 10}}, nil, nil)
 		Expect(suggestions).To(BeEmpty())

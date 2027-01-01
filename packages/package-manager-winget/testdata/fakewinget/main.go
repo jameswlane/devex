@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
 type callRecord struct {
@@ -41,6 +42,13 @@ func main() {
 		}
 	}
 
+	// A successful change can alter the inventory the next vswhere call sees.
+	if dir := os.Getenv("DEVEX_FAKE_STUDIO"); dir != "" {
+		if err := studioCall(dir); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
 	respPath := os.Getenv("DEVEX_FAKE_WINGET_RESPONSES")
 	if respPath == "" {
 		return
@@ -69,6 +77,37 @@ func main() {
 			os.Exit(int(resp.ExitCode))
 		}
 	}
+}
+
+func studioCall(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	switch filepath.Base(os.Args[0]) {
+	case "vswhere.exe":
+		if _, err := root.Stat("changed"); err == nil {
+			if os.Getenv("DEVEX_FAKE_AFTER_FAILURE") == "1" {
+				return fmt.Errorf("simulated vswhere failure")
+			}
+			fmt.Print(os.Getenv("DEVEX_FAKE_AFTER"))
+			os.Exit(0)
+		}
+	case "winget", "winget.exe", "setup.exe":
+		if len(os.Args) > 1 && os.Args[1] == "list" {
+			return nil
+		}
+		for _, name := range []string{"setup.exe", "vswhere.exe"} {
+			if _, err := root.Stat(name); os.IsNotExist(err) {
+				if err := root.Link("fake.exe", name); err != nil {
+					return err
+				}
+			}
+		}
+		return root.WriteFile("changed", nil, 0o600)
+	}
+	return nil
 }
 
 func equalArgs(left, right []string) bool {

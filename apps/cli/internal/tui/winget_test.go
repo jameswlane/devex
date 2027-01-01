@@ -17,8 +17,10 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -101,6 +103,67 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		}
 		installers.EnableTestMode()
 		DeferCleanup(installers.DisableTestMode)
+	})
+
+	It("preserves winget scope flags, two packages and installed_ids for other structured fields", func() {
+		pin("windows")
+		for _, key := range []string{"scope", "query"} {
+			opt := types.InstallOption{Provider: "winget", Config: map[string]any{key: "user", "packages": []string{"Git.Git", "jqlang.jq"}, "installed_ids": []string{"Alternate.ID"}, "options": map[string]any{"flags": []string{"--scope=user"}}}}
+			var scopes []string
+			found, err := providerLists(opt, func(req sdk.Request) (sdk.Response, error) {
+				scopes = append(scopes, req.Options.Scope)
+				if len(scopes) == 1 {
+					Expect(req.Items).To(HaveLen(2))
+					return sdk.Response{}, nil
+				}
+				Expect(itemKey(req.Items[0])).To(Equal("Alternate.ID"))
+				return sdk.Response{Results: []sdk.Result{{Item: "Alternate.ID", Status: sdk.StatusInstalled}}}, nil
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(found).To(BeTrue())
+			Expect(scopes).To(Equal([]string{"user", ""}))
+		}
+	})
+	It("marks only the Visual Studio probe as read-only for the schema gate during dry run", func() {
+		pin("windows")
+		previous := viper.GetBool("dry-run")
+		viper.Set("dry-run", true)
+		DeferCleanup(func() { viper.Set("dry-run", previous) })
+		req, err := packageQuery(shippedApp("development/build-essential.yaml").SelectedOption())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Options.DryRun).To(BeTrue())
+		old, err := packageQuery(wingetApp("git", "user", types.ProviderConfig([]string{"Git.Git"}, nil)).SelectedOption())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(old.Options.DryRun).To(BeFalse())
+	})
+	It("asks once about the entire Build Essential item and reports a pending restart in setup", func() {
+		pin("windows")
+		app := shippedApp("development/build-essential.yaml")
+		const id = "Microsoft.VisualStudio.2022.BuildTools"
+		var requests []sdk.Request
+		runProviderRequest = func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			requests = append(requests, req)
+			return sdk.Response{Results: []sdk.Result{{Item: id, Status: sdk.StatusInstalled, Data: json.RawMessage(`{"restart_required":true}`)}}}, nil
+		}
+		warnings := map[string]string{}
+		Expect(InstalledApps(WithCheckWarnings(context.Background(), warnings), []types.CrossPlatformApp{app})).To(HaveKeyWithValue(app.Name, true))
+		Expect(warnings[app.Name]).To(ContainSubstring("Restart Windows"))
+		Expect(requests).To(HaveLen(1))
+		Expect(requests[0].Options.Scope).To(Equal("system"))
+		Expect(requests[0].Command).To(Equal(sdk.CommandIsInstalled))
+		Expect(itemKey(requests[0].Items[0])).To(Equal(id))
+		Expect(string(requests[0].Items[0])).To(ContainSubstring("Microsoft.VisualStudio.Component.VC.CMake.Project"))
+	})
+
+	It("keeps winget restart notices visible after the installation screen closes", func() {
+		si := &StreamingInstaller{}
+		_, stderr, finish := si.openLogStreams()
+		_, err := stderr.Write([]byte("progress\rNotice: Restart Windows to finish changes to Git.Git.\n"))
+		Expect(err).NotTo(HaveOccurred())
+		finish()
+		var out bytes.Buffer
+		si.printRestartNotices(&out)
+		Expect(out.String()).To(Equal("Notice: Restart Windows to finish changes to Git.Git.\n"))
 	})
 
 	It("finds the shipped Chrome through winget, whose google-chrome executable Windows never has", func() {
@@ -317,6 +380,41 @@ var _ = Describe("The scope a preview shows for winget (#957)", func() {
 		Entry("regular terminal", false, "Unscoped", "Machine"),
 		Entry("elevated terminal", true, "Machine", "Unscoped"),
 	)
+})
+
+var _ = Describe("Visual Studio installed checks", Ordered, func() {
+	var home, dir string
+	BeforeAll(func() {
+		home = testhost.TempDir(GinkgoT())
+		dir = filepath.Join(home, "plugins")
+		Expect(testhelper.BuildOldWinget(context.Background(), dir)).To(Succeed())
+	})
+	It("refuses the old plugin in host queries, setup and terminal planning", func() {
+		ctx := context.Background()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", home)
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		app := shippedApp("development/build-essential.yaml")
+		apps := []types.CrossPlatformApp{app}
+		plugins, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.UsePluginBootstrap(plugins))
+		installed, known := installers.InstalledOnHost(ctx, app)
+		Expect(known).To(BeFalse())
+		Expect(installed).To(BeFalse())
+		warnings := map[string]string{}
+		Expect(InstalledApps(WithCheckWarnings(ctx, warnings), apps)).To(BeEmpty())
+		Expect(warnings[app.Name]).To(ContainSubstring("devex plugin update package-manager-winget"))
+		if runtime.GOOS == "windows" {
+			if sdk.NewPrivilegeResolver().Elevated {
+				apps[0].Install[0].Scope = "user"
+			}
+			warnings = map[string]string{}
+			plan := PlanTerminalInstalls(WithCheckWarnings(ctx, warnings), apps, nil, sdk.NewExecutableManager(dir), true)
+			Expect(plan.Present).To(BeEmpty())
+			Expect(warnings[app.Name]).To(ContainSubstring("devex plugin update package-manager-winget"))
+		}
+	})
 })
 
 var _ = Describe("A Chrome the current terminal can't install (#1499)", Ordered, func() {

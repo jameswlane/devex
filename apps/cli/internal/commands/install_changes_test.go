@@ -23,13 +23,81 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// cancelOn cancels when it sees text.
+type cancelOn struct {
+	text   string
+	cancel context.CancelFunc
+}
+
+func (c cancelOn) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), c.text) {
+		c.cancel()
+	}
+	return len(data), nil
+}
+
+var _ = Describe("Visual Studio install preview", func() {
+	It("reports a cancellation while it describes an installed product", func() {
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Present: []string{"IDE"}}
+		}
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.2022.BuildTools"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		err := previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, cancelOn{"Already installed: IDE", cancel}, nil)
+		Expect(ctx.Err()).To(HaveOccurred(), "the preview never listed the app as installed")
+		Expect(err).To(MatchError(context.Canceled))
+	})
+
+	It("rejects a plugin whose schema only knows packages", func() {
+		ctx := context.Background()
+		home := GinkgoT().TempDir()
+		dir := filepath.Join(home, "plugins")
+		Expect(testhelper.BuildOldWinget(ctx, dir)).To(Succeed())
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		GinkgoT().Setenv("DEVEX_DATA_DIR", home)
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		opt := types.InstallOption{Provider: "winget", Scope: "system", Config: map[string]any{"packages": []string{"Microsoft.VisualStudio.2022.BuildTools"}, "visual_studio": map[string]any{"components": []string{"android"}}}}
+		app := types.CrossPlatformApp{Name: "IDE", Install: []types.InstallOption{opt}}
+		d := newInstallDescriber(false, nil)
+		d.prepare(ctx, []types.CrossPlatformApp{app})
+		changes, err := d.describe(ctx, app)
+		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
+		Expect(changes.actions).To(BeEmpty())
+		Expect(changes.sideLines).To(ContainElement(ContainSubstring("devex plugin update package-manager-winget")))
+
+		By("keeping the JSON plan, with the reason as a warning")
+		snapshot := agentapi.ExecutionSnapshot{Roots: []types.CrossPlatformApp{app}}
+		snapshot.Plan.Apps = []agentapi.PlannedApp{{Name: app.Name, UnknownEffects: true}}
+		planned := []plannedInstall{{PlannedApp: snapshot.Plan.Apps[0]}}
+		Expect(describePlannedInstalls(ctx, mocks.NewMockRepository(), &snapshot, planned, newInstallDescriber(false, nil))).To(Succeed())
+		Expect(planned[0].UnknownEffects).To(BeTrue())
+		Expect(planned[0].Changes).To(BeEmpty())
+		Expect(snapshot.Plan.Warnings).To(ContainElement(And(ContainSubstring("preview IDE: "), ContainSubstring("devex plugin update package-manager-winget"))))
+
+		By("refusing a channel switch that the old plugin would accept")
+		previews, err := bootstrap.NewPreviewPlugins(false)
+		Expect(err).NotTo(HaveOccurred())
+		previews.Prepare(ctx, map[string][]string{"package-manager-winget": {""}})
+		err = installers.CheckChannelInstall(ctx, app, nil, config.CrossPlatformSettings{HomeDir: home}, true, previews)
+		Expect(err).To(MatchError(ContainSubstring("does not understand \"visual_studio\"")))
+	})
+})
 
 const installChangesConfig = `applications:
   - name: py

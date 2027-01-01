@@ -879,6 +879,10 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if err != nil && app.SelectedOption().IsVisualStudio() {
+			// The effects stay unknown, as in the text preview, which shows this reason too.
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
+		}
 		if err == nil {
 			planned[i].Changes = changes.actions
 			planned[i].ChecksumFiles = changes.checksumFiles
@@ -992,6 +996,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	defer func() { result = plan.Report(out, result) }()
 	installed := previewSkippedApps(ctx, repo, plan.Ready, switches, rollback, !interaction.IsInteractiveMode())
 	describer.prepare(ctx, slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+		opt := app.SelectedOption()
+		if opt.IsVisualStudio() {
+			return false
+		}
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))
 	for _, app := range apps {
@@ -1103,6 +1111,13 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	for _, app := range tui.InstalledSubset(allApps, installed) {
 		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
+		if opt := app.SelectedOption(); opt.IsVisualStudio() {
+			details, _ := describer.describe(ctx, app) // sideLines hold the reason of a failure
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			printLines(out, details.sideLines)
+		}
 		printLines(out, changes[app.Name])
 	}
 	_, warnings := tui.PreviewOldStartupLines(ctx, repo, settings, willInstall, &hooks, func(line string) { fmt.Fprintln(out, line) })

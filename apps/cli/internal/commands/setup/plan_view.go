@@ -132,6 +132,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 					reason = "needs another terminal"
 				}
 				lines = append(lines, line+noteStyle.Render(" — deferred to a follow-up command ("+displayText(reason)+")"))
+				if item.app.SelectedOption().IsVisualStudio() {
+					lines = append(lines, m.wingetDetails(item.app)...)
+				}
 				continue
 			}
 			if changes := m.selections.installedChanges[item.app.Name]; len(changes) > 0 {
@@ -148,7 +151,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				}
 			}
 			lines = append(lines, line)
-			if !m.selections.alreadyInstalled[item.app.Name] {
+			if item.app.SelectedOption().IsVisualStudio() && m.selections.alreadyInstalled[item.app.Name] {
+				lines = append(lines, m.wingetDetails(item.app)...)
+			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
 			}
 		}
@@ -287,6 +292,17 @@ func (m *SetupModel) renderGitDefaultsPreview() string {
 	return b.String()
 }
 
+func (m *SetupModel) wingetDetails(app types.CrossPlatformApp) []string {
+	preview := m.selections.pluginPreviews[wingetPreviewKey(app)]
+	if preview.description != nil && len(preview.description.Notes) > 0 {
+		return renderPluginNotes(preview.description.Notes)
+	}
+	if preview.reason != "" {
+		return []string{"      " + displayText(preview.reason)}
+	}
+	return []string{"      winget (not previewed): " + providerSection(app.SelectedOption().Config)}
+}
+
 // downloadChecks says how a provider checks the download that a catalog entry
 // names, or "" when the entry asks for no check.
 func downloadChecks(section map[string]any) string {
@@ -321,6 +337,8 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 	pkgs := opt.Packages()
 	flags := opt.Flags()
 	switch {
+	case item.app.SelectedOption().IsVisualStudio():
+		lines = append(lines, m.wingetDetails(item.app)...)
 	case providers.Policy(opt.Provider).Verb != "" && opt.InstallCommand() != "":
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, opt.InstallCommand()))
 	case len(pkgs) > 0 && len(flags) > 0:

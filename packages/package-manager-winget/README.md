@@ -28,7 +28,7 @@ identifier. This plugin is experimental and runs only on Windows.
     `--scope=machine` / `--scope=system` (Administrator terminal) so winget
     never blocks on a UAC prompt.
 
-When winget is missing, every operation fails with
+When a command needs winget and cannot find it, it fails with
 `winget is not installed or not on PATH; install or update App Installer from the Microsoft Store (https://aka.ms/getwinget), then open a new terminal and retry`.
 
 ## Quick start
@@ -99,6 +99,10 @@ for these results (values from winget's `AppInstallerErrors.h`):
 
 | HRESULT | Meaning | Plugin result |
 | --- | --- | --- |
+| `0x8A150109`, `0x8A15010B` | Restart required or started | Install, upgrade and uninstall succeed with a restart notice |
+| `0x8A15010A` | Restart required before installation | Nothing was installed. Restart Windows and retry. |
+| `0x8A150101`, `0x8A150103` | Package or file in use | Close the application and retry. |
+| `0x8A150102`, `0x8A15010F` | Another installation is running or policy blocks the install | Error that identifies the cause |
 | `0x8A150061` `PACKAGE_ALREADY_INSTALLED`, `0x8A15010D` `INSTALL_ALREADY_INSTALLED` | Already installed | `install` succeeds and says to use `upgrade` |
 | `0x8A15002B` `UPDATE_NOT_APPLICABLE` | No newer version | `upgrade` succeeds as already up to date |
 | `0x8A150014` `NO_APPLICATIONS_FOUND` | No such package | `is-installed` reports `not_installed` (nonzero via `devex plugin run`); other commands name the unknown or absent identifier |
@@ -182,6 +186,63 @@ first; only if that is not listed does it ask the plugin for each
 `installed_ids` entry without a scope, so a copy at any scope counts. Install,
 upgrade, and uninstall always use the ID in `packages`, so DevEx never
 installs, upgrades, or removes a copy under another ID.
+
+## Visual Studio workloads and components
+
+Build Essential uses Visual Studio 2022 Build Tools for compatibility with
+versions of node-gyp that cannot detect Visual Studio 2026.
+
+```yaml
+install:
+  - provider: winget
+    platforms: [windows]
+    official: true
+    scope: system
+    system_requirements:
+      min_disk_space_mb: 10240
+    winget:
+      packages: [Microsoft.VisualStudio.2022.BuildTools]
+      visual_studio:
+        workloads: [Microsoft.VisualStudio.Workload.VCTools]
+        components:
+          - Microsoft.VisualStudio.Component.VC.Tools.x86.x64
+          - Microsoft.VisualStudio.Component.Windows11SDK.26100
+          - Microsoft.VisualStudio.Component.VC.CMake.Project
+```
+
+Choose one package. Use `Microsoft.VisualStudio.2022.<Edition>` for version
+17 or `Microsoft.VisualStudio.<Edition>` for version 18 or later. The editions
+are `BuildTools`, `Community`, `Professional` and `Enterprise`.
+
+Set `scope: system` on the install option. With `visual_studio`, omit
+`winget.options.flags` and `winget.options.uninstall_command`. DevEx chooses
+the installer switches and removes the product through Visual Studio Installer.
+
+Supply at least one ID and omit unused lists. Workload IDs start with
+`Microsoft.VisualStudio.Workload.`. Component IDs can be a single word, such
+as `android`. Use up to 128 ASCII letters, digits and dots per ID, with no
+empty segments or duplicates. Case does not affect comparisons. List each
+recommended component you need so DevEx can check it after installation.
+The plugin accepts neither `include_recommended` nor raw installer switches.
+
+Run `devex install "Build Essential" --dry-run` from any terminal to
+see the command and required IDs. For changes, open the terminal with
+**Run as administrator**. DevEx checks the selected product with `vswhere.exe`.
+One complete instance must contain every ID. An instance waiting for a
+restart also counts when every ID is present.
+
+For a new installation, the plugin builds winget's `--override` argument
+from the checked list. For an existing installation it runs
+`setup.exe modify` on the newest matching instance and adds only missing
+IDs. `setup.exe` writes its log to `%TEMP%\dd_*.log`, not to the terminal.
+DevEx checks again after either command and reports anything still
+missing. Upgrade uses winget. Uninstall uses the Visual Studio Installer
+in quiet mode and removes the **whole product**, including workloads and
+components outside this list. DevEx verifies that removal finished. If
+several installations match, it lists their paths and leaves them alone.
+
+When `setup.exe` is there but `vswhere.exe` is missing, DevEx cannot tell what
+is installed. It then stops instead of installing or uninstalling.
 
 ## Tests
 
