@@ -1540,10 +1540,14 @@ func leftInPlace(resp sdk.Response) string {
 
 // desktopData names the data that removing app deletes as well, if any.
 func desktopData(app types.AppConfig) string {
-	if !strings.EqualFold(app.Name, "docker") || app.InstallMethod != types.InstallMethodVendor && app.InstallMethod != "winget" {
+	if !isDockerDesktop(app) {
 		return ""
 	}
 	return dockerdesktop.Data()
+}
+
+func isDockerDesktop(app types.AppConfig) bool {
+	return strings.EqualFold(app.Name, "docker") && (app.InstallMethod == types.InstallMethodVendor || app.InstallMethod == "winget")
 }
 
 // checkDesktopData stops an uninstall on Windows that deletes more than the

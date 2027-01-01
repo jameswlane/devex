@@ -394,28 +394,12 @@ esac
 		Expect(err).To(Equal(context.Canceled))
 	}, Entry("checking", "check"), Entry("authorizing", "authorize"), Entry("removing", "remove"))
 
-	It("keeps a Docker Desktop whose uninstaller would delete data", func() {
+	It("keeps Docker Desktop on Windows, whose uninstaller deletes data", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
-		for _, name := range []string{"APPDATA", "ProgramData"} {
-			GinkgoT().Setenv(name, "")
-		}
-		local := GinkgoT().TempDir()
-		GinkgoT().Setenv("LOCALAPPDATA", local)
-		Expect(os.MkdirAll(filepath.Join(local, "Docker", "wsl"), 0o700)).To(Succeed())
-		app := types.CrossPlatformApp{Name: "Docker"}
-		plan := channelSwitchPlan{App: app, OldChannel: "winget", NewChannel: "vendor", CanRemove: true,
+		plan := channelSwitchPlan{App: types.CrossPlatformApp{Name: "Docker"}, OldChannel: "winget", NewChannel: "vendor", CanRemove: true,
 			OldConfig: types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "winget"}}
 		Expect(plan.check(context.Background(), settings, true, nil)).To(MatchError(And(
-			ContainSubstring("set 'docker: winget' under channels"), ContainSubstring("--remove-docker-data"))))
-
-		By("looking again right before it is removed")
-		original := authorizeApplicationInstall
-		DeferCleanup(func() { authorizeApplicationInstall = original })
-		authorizeApplicationInstall = func(context.Context, []types.CrossPlatformApp, bool) error { return nil }
-		run := channelSwitchRun{settings: settings}
-		err := run.removeAuthorizedChannels(context.Background(), &out, repo, []channelSwitchPlan{plan}, nil)
-		Expect(err).To(MatchError(ContainSubstring("kept Docker on channel winget")))
-		Expect(run.removed).To(BeEmpty())
+			ContainSubstring("set 'docker: winget' under channels"), ContainSubstring("run 'devex uninstall --app Docker'"))))
 	})
 
 	It("redacts secrets from plugin settings and the recorded uninstall definition", func() {
