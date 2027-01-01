@@ -602,9 +602,9 @@ add a distribution afterwards, run `wsl --list --online`, then
   rights stops before it changes anything. Checks and previews need no rights.
 - **Restart.** DevEx never restarts Windows. It tells you when a restart is
   needed and reports `restart_required`.
-- **Uninstall.** DevEx turns off only the features it turned on. It removes WSL
-  only when it installed it and WSL has no Linux distributions, because their
-  files would be lost.
+- **Uninstall.** DevEx turns off only the features it turned on. It never
+  removes WSL, because every account on the PC uses the same one. To remove it
+  yourself, run `wsl --uninstall`.
 
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
