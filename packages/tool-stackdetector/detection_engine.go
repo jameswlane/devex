@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -66,6 +69,24 @@ func (sc *statCache) stat(path string) (os.FileInfo, error) {
 	return info, err
 }
 
+// failures returns a message for each path in dir whose lookup failed, other than
+// because nothing is there.
+func (sc *statCache) failures(dir string) []string {
+	sc.mutex.RLock()
+	defer sc.mutex.RUnlock()
+	var messages []string
+	for path, result := range sc.cache {
+		if result.err != nil && !errors.Is(result.err, fs.ErrNotExist) {
+			name, err := filepath.Rel(dir, path)
+			if err != nil {
+				name = path
+			}
+			messages = append(messages, unreadMessage(name, result.err))
+		}
+	}
+	return messages
+}
+
 // fileExists checks if a file exists using cached stat results
 func (sc *statCache) fileExists(path string) bool {
 	_, err := sc.stat(path)
@@ -107,6 +128,7 @@ func (p *StackDetectorPlugin) detectStack(dir string) (detected []Technology, un
 
 	// Content-based detection (for more specific technologies)
 	contentDetections, unread := p.detectByContent(dir, cache)
+	unread = append(unread, cache.failures(dir)...)
 	detected = append(detected, contentDetections...)
 
 	// Remove duplicates and sort by confidence
@@ -338,13 +360,25 @@ func (p *StackDetectorPlugin) detectByDirectories(dir string, cache *statCache) 
 // detectByContent performs content-based detection for more specific
 // identification. It also returns a message for each file it could not read.
 func (p *StackDetectorPlugin) detectByContent(dir string, cache *statCache) (detected []Technology, unread []string) {
-	for _, detect := range []func(string, *statCache) ([]Technology, error){
-		p.detectFromPackageJson,
-		p.detectFromPyproject,
+	for _, manifest := range []struct {
+		name   string
+		detect func([]byte) ([]Technology, error)
+	}{
+		{"package.json", p.detectFromPackageJson},
+		{"pyproject.toml", p.detectFromPyproject},
 	} {
-		technologies, err := detect(dir, cache)
+		if !cache.fileExists(filepath.Join(dir, manifest.name)) {
+			continue
+		}
+		content, err := readManifest(dir, manifest.name)
 		if err != nil {
-			unread = append(unread, unreadMessage(dir, err))
+			unread = append(unread, unreadMessage(manifest.name, err))
+			continue
+		}
+		technologies, err := manifest.detect(content)
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("Could not parse %s: %v", manifest.name, err))
+			continue
 		}
 		detected = append(detected, technologies...)
 	}
@@ -355,17 +389,40 @@ func (p *StackDetectorPlugin) detectByContent(dir string, cache *statCache) (det
 	return detected, unread
 }
 
-// detectFromPyproject detects Poetry from its table in pyproject.toml, a file
-// that every other Python build tool uses too.
-func (p *StackDetectorPlugin) detectFromPyproject(dir string, cache *statCache) ([]Technology, error) {
-	path := filepath.Join(dir, "pyproject.toml")
-	if !cache.fileExists(path) {
-		return nil, nil
-	}
-	content, err := os.ReadFile(path)
+// maxManifestBytes is far more than a manifest that a person writes needs.
+const maxManifestBytes = 10 << 20
+
+// readManifest reads a file of the project. The project can be someone else's,
+// so a link may not lead out of it, a pipe may not block the scan, and a huge
+// file may not fill the memory.
+func readManifest(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	file, err := root.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	content, err := io.ReadAll(io.LimitReader(file, maxManifestBytes+1))
+	if err == nil && len(content) > maxManifestBytes {
+		err = fmt.Errorf("larger than %d MiB", maxManifestBytes>>20)
+	}
+	return content, err
+}
+
+// detectFromPyproject detects Poetry from its table in pyproject.toml, a file
+// that every other Python build tool uses too.
+func (p *StackDetectorPlugin) detectFromPyproject(content []byte) ([]Technology, error) {
 	if !poetryTable.Match(content) {
 		return nil, nil
 	}
@@ -398,20 +455,11 @@ func (m packageManifest) has(name string) bool {
 }
 
 // detectFromPackageJson detects every framework that package.json depends on.
-func (p *StackDetectorPlugin) detectFromPackageJson(dir string, cache *statCache) ([]Technology, error) {
-	packagePath := filepath.Join(dir, "package.json")
-	if !cache.fileExists(packagePath) {
-		return nil, nil
-	}
-
-	content, err := os.ReadFile(packagePath)
-	if err != nil {
-		return nil, err
-	}
+func (p *StackDetectorPlugin) detectFromPackageJson(content []byte) ([]Technology, error) {
 	var manifest packageManifest
 	// Node.js accepts a byte order mark at the start of the file.
 	if err := json.Unmarshal(bytes.TrimPrefix(content, []byte("\xef\xbb\xbf")), &manifest); err != nil {
-		return nil, &fs.PathError{Op: "parse", Path: packagePath, Err: err}
+		return nil, err
 	}
 
 	// Look for popular frameworks in dependencies

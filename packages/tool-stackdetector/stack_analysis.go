@@ -142,21 +142,13 @@ func (p *StackDetectorPlugin) performProjectAnalysis(ctx context.Context, dir st
 	return analysis, nil
 }
 
-// unreadMessage says which file of the project could not be used, and why.
-func unreadMessage(dir string, err error) string {
+// unreadMessage says which file of the project could not be read, and why.
+func unreadMessage(name string, err error) string {
 	var pathErr *fs.PathError
-	if !errors.As(err, &pathErr) {
-		return fmt.Sprintf("Could not read a file: %v", err)
+	if errors.As(err, &pathErr) { // it repeats the path
+		err = pathErr.Err
 	}
-	name := pathErr.Path
-	if relative, relErr := filepath.Rel(dir, name); relErr == nil {
-		name = relative
-	}
-	action := "read"
-	if pathErr.Op == "parse" {
-		action = "parse"
-	}
-	return fmt.Sprintf("Could not %s %s: %v", action, name, pathErr.Err)
+	return fmt.Sprintf("Could not read %s: %v", name, err)
 }
 
 // maxSkippedNames limits how many skipped entries a message names.
@@ -191,12 +183,16 @@ func (p *StackDetectorPlugin) analyzeDependencies(dir string) (dependencies []De
 
 	for _, file := range sortedKeys(depAnalyzers) {
 		path := filepath.Join(dir, file)
-		if _, err := os.Stat(path); err != nil {
+		_, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		deps, err := depAnalyzers[file](path)
+		var deps []Dependency
+		if err == nil {
+			deps, err = depAnalyzers[file](path)
+		}
 		if err != nil {
-			unread = append(unread, unreadMessage(dir, err))
+			unread = append(unread, unreadMessage(file, err))
 			continue
 		}
 		dependencies = append(dependencies, deps...)
@@ -207,7 +203,7 @@ func (p *StackDetectorPlugin) analyzeDependencies(dir string) (dependencies []De
 
 // analyzePackageJson extracts dependencies from package.json
 func (p *StackDetectorPlugin) analyzePackageJson(path string) ([]Dependency, error) {
-	content, err := os.ReadFile(path)
+	content, err := readManifest(filepath.Split(path))
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +228,7 @@ func (p *StackDetectorPlugin) analyzePackageJson(path string) ([]Dependency, err
 
 // analyzeRequirementsTxt extracts dependencies from requirements.txt
 func (p *StackDetectorPlugin) analyzeRequirementsTxt(path string) ([]Dependency, error) {
-	content, err := os.ReadFile(path)
+	content, err := readManifest(filepath.Split(path))
 	if err != nil {
 		return nil, err
 	}
@@ -403,8 +399,13 @@ func hasCI(dir string) bool {
 		}
 	}
 	// GitHub keeps the folder when the last workflow is deleted from it.
-	workflows, _ := filepath.Glob(filepath.Join(dir, ".github", "workflows", "*.y*ml"))
-	return len(workflows) > 0
+	workflows, err := os.ReadDir(filepath.Join(dir, ".github", "workflows"))
+	if err != nil { // a folder that can't be read is no reason to recommend CI
+		return !errors.Is(err, fs.ErrNotExist)
+	}
+	return slices.ContainsFunc(workflows, func(file fs.DirEntry) bool {
+		return slices.Contains([]string{".yml", ".yaml"}, filepath.Ext(file.Name()))
+	})
 }
 
 // generateRecommendations creates recommendations based on analysis
@@ -474,7 +475,7 @@ func (p *StackDetectorPlugin) identifyIssues(dir string, analysis *ProjectAnalys
 		case errors.Is(err, fs.ErrNotExist):
 			issues = append(issues, fmt.Sprintf("Missing %s file", file))
 		case err != nil:
-			issues = append(issues, unreadMessage(dir, err))
+			issues = append(issues, unreadMessage(file, err))
 		}
 	}
 

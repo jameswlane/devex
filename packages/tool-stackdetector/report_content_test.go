@@ -89,6 +89,12 @@ var _ = Describe("Report content", func() {
 		Entry("with Jenkins", "Jenkinsfile", false),
 	)
 
+	It("finds CI in a folder whose name has special characters", func() {
+		folder := filepath.Join(project, "demo [old]")
+		writeProject(folder, map[string]string{".github/workflows/ci.yaml": "x"})
+		Expect(report(folder).Recommendations).NotTo(ContainElement(ContainSubstring("continuous integration")))
+	})
+
 	It("detects every framework in package.json, in the same order each time", func() {
 		writeProject(project, map[string]string{"package.json": `{
 			"name": "express",

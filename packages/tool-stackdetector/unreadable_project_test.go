@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -141,6 +143,59 @@ var _ = Describe("A project that cannot be read", func() {
 	It("says that package.json is not valid", func() {
 		writeProject(project, map[string]string{"package.json": `{"dependencies": {"react": `})
 		Expect(report(project).Issues).To(ConsistOf(HavePrefix("Could not parse package.json: ")))
+	})
+
+	DescribeTable("does not read a manifest that could block the scan or that is outside the project",
+		func(create func(path string), reason string) {
+			if runtime.GOOS == "windows" {
+				Skip("needs pipes and symbolic links")
+			}
+			for _, name := range []string{"package.json", "pyproject.toml", "requirements.txt"} {
+				path := filepath.Join(project, name)
+				create(path)
+				done := make(chan main.StackReport, 1)
+				go func() {
+					defer GinkgoRecover()
+					done <- report(project)
+				}()
+				var result main.StackReport
+				Eventually(done).WithTimeout(10 * time.Second).Should(Receive(&result))
+				Expect(result.Issues).To(ConsistOf("Could not read " + name + ": " + reason))
+				Expect(os.Remove(path)).To(Succeed())
+			}
+		},
+		Entry("a pipe", func(path string) { Expect(exec.Command("mkfifo", path).Run()).To(Succeed()) }, "not a regular file"),
+		Entry("a link out of the project", func(path string) {
+			outside := filepath.Join(GinkgoT().TempDir(), "private")
+			Expect(os.WriteFile(outside, []byte("secret\n"), 0o600)).To(Succeed())
+			Expect(os.Symlink(outside, path)).To(Succeed())
+		}, "path escapes from parent"),
+		Entry("a huge file", func(path string) {
+			Expect(os.WriteFile(path, nil, 0o600)).To(Succeed())
+			Expect(os.Truncate(path, 1<<30)).To(Succeed())
+		}, "larger than 10 MiB"),
+	)
+
+	It("reads a manifest behind a link inside the project", func() {
+		if runtime.GOOS == "windows" {
+			Skip("needs a symbolic link")
+		}
+		writeProject(project, map[string]string{"shared/package.json": `{"dependencies": {"vue": "3"}}`})
+		Expect(os.Symlink(filepath.Join("shared", "package.json"), filepath.Join(project, "package.json"))).To(Succeed())
+		result := report(project)
+		Expect(result.Issues).To(BeEmpty())
+		Expect(result.Technologies).To(ContainElement(HaveField("Name", "Vue.js")))
+	})
+
+	It("names every file whose lookup fails", func() {
+		if runtime.GOOS == "windows" {
+			Skip("needs a symbolic link")
+		}
+		for _, name := range []string{"package.json", "Cargo.toml", "pom.xml"} {
+			Expect(os.Symlink(name, filepath.Join(project, name))).To(Succeed())
+		}
+		Expect(report(project).Issues).To(ConsistOf(
+			HavePrefix("Could not read package.json: "), HavePrefix("Could not read Cargo.toml: "), HavePrefix("Could not read pom.xml: ")))
 	})
 
 	It("does not call a file missing when its check fails", func() {

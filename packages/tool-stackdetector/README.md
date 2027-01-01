@@ -59,7 +59,7 @@ devex detect apply --dry-run
 
 `report --format=json` writes only the JSON report to stdout (progress goes to stderr). The report has `project_path`, `technologies` (`name`, `category`, `confidence` 1-10, `description`, `files`), `dependencies`, `project_size`, `recommendations`, `issues` and `summary`. `devex detect` reads this report.
 
-A project folder that can't be read gives a failed result that names the folder. This is the case when its files can't be listed or can't be opened. An unreadable file or folder inside a readable project doesn't stop the analysis: `issues` names it, and a warning on stderr does too. `project_size` counts the lines of the code files, blank lines and comments included. It leaves out hidden folders, `node_modules`, `vendor`, `target` and `dist`.
+A project folder that can't be read gives a failed result that names the folder. This is the case when its files can't be listed or can't be opened. Inside a readable project, a folder or file that the analysis needs but can't read doesn't stop it: `issues` names it, and a warning on stderr does too. The analysis reads `package.json`, `pyproject.toml`, `requirements.txt` and the code files. It counts other files without opening them. It reads these three manifests only when they are regular files of up to 10 MiB inside the project. `project_size` counts the lines of the code files, blank lines and comments included. It leaves out hidden folders, `node_modules`, `vendor`, `target` and `dist`.
 
 ## 🚀 Platform Support
 
