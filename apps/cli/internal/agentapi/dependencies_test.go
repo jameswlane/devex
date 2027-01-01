@@ -58,6 +58,17 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		}
 		Expect(os.WriteFile(filepath.Join(bin, binary), []byte("#!/bin/sh\n"+strings.Join(exit, "")), 0o755)).To(Succeed())
 	}
+	It("includes dependencies found on PATH on a fresh system", func(ctx SpecContext) {
+		onPath("tmux")
+		request := agentapi.PlanRequest{Names: []string{"amux"}}
+		apps, _, err := agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).NotTo(ContainElement("tmux"))
+		request.FreshSystem = true
+		apps, _, err = agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{"tmux", "Rust", "amux"}))
+	})
 	selectNames := func(repo types.Repository, names ...string) []string {
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})
 		Expect(err).NotTo(HaveOccurred())

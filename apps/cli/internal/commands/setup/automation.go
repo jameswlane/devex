@@ -798,7 +798,7 @@ func printSetupHints(apps []types.CrossPlatformApp, printed []string) {
 // installs an explicit application list. The model's default selections aren't
 // installed then, so --channel must not reach the prerequisites through them.
 func (m *SetupModel) gitHostPrerequisiteApps() ([]types.CrossPlatformApp, error) {
-	host := &SetupModel{repo: m.repo, settings: m.settings, system: m.system}
+	host := &SetupModel{freshSystem: m.freshSystem, repo: m.repo, settings: m.settings, system: m.system}
 	host.selections.stack = m.selections.stack
 	host.selections.skipDefaultApps = true
 	plan := host.resolvePlanDependencies(host.hostRequirements(map[string]bool{}))

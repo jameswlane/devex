@@ -35,7 +35,7 @@ func (m *SetupModel) planningCopy() *SetupModel {
 		m.dependencyPresent = map[string]bool{}
 	}
 	return &SetupModel{ctx: m.ctx, repo: m.repo, settings: m.settings, system: m.system, git: m.git,
-		selections: m.selections, dependencyPresent: m.dependencyPresent, pluginBootstrap: m.pluginBootstrap}
+		freshSystem: m.freshSystem, selections: m.selections, dependencyPresent: m.dependencyPresent, pluginBootstrap: m.pluginBootstrap}
 }
 
 // themedRecords reads the theme selected in the wizard as the saved one,

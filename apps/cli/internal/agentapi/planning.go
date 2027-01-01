@@ -87,9 +87,11 @@ func showable(category string, err error) error {
 }
 
 type PlanRequest struct {
-	Names      []string
-	Categories []string
-	Channel    string
+	// FreshSystem includes dependencies even when already installed on this computer.
+	FreshSystem bool
+	Names       []string
+	Categories  []string
+	Channel     string
 	// AppChannels overrides channels: while evaluating answers to prompts.
 	AppChannels         map[string]string
 	Choices             []channels.ConflictChoice
@@ -234,7 +236,7 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	// gets its sandbox prerequisites. Both expansions skip graphical apps on
 	// headless Linux hosts before resolving or visiting them.
 	prereqPrefs := r.dependencyPreferences()
-	withDependencies, depWarnings, err := expandDependencies(ctx, filtered, s, prereqPrefs, r.Repo)
+	withDependencies, depWarnings, err := expandDependencies(ctx, filtered, s, prereqPrefs, r)
 	if err != nil {
 		return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 	}
@@ -249,7 +251,7 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}
 		prereqWarnings = append(prereqWarnings, skipped...)
-		ordered, skippedDeps, err := expandDependencies(ctx, withPrerequisites, s, prereqPrefs, r.Repo)
+		ordered, skippedDeps, err := expandDependencies(ctx, withPrerequisites, s, prereqPrefs, r)
 		if err != nil {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: err.Error(), cause: err}
 		}

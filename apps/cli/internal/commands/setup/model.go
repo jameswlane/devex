@@ -255,6 +255,7 @@ type SetupModel struct {
 	// this host when first checked, so later installPlan calls (including the
 	// post-install change inventory) keep the plan the user confirmed.
 	dependencyPresent map[string]bool
+	freshSystem       bool
 }
 
 // Init satisfies the tea.Model interface
