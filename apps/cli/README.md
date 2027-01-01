@@ -115,7 +115,7 @@ setup:
   shell: fish
 ```
 
-The supported values are `bash`, `zsh`, and `fish`. `--shell` takes precedence over `DEVEX_SETUP_SHELL` and the `setup.shell` configuration key.
+The supported values are `bash`, `zsh`, `fish`, and `powershell` on Windows. `--shell` takes precedence over `DEVEX_SETUP_SHELL` and the `setup.shell` configuration key. For install hooks (`shell_init`, `alias`, and `path`), leaving `SHELL` unset on Windows targets PowerShell (each installed edition's profile).
 
 ## 🚀 Quick Start
 

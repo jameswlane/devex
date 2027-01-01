@@ -40,7 +40,7 @@ devex setup [flags]
 - `--no-defaults` - Skip the default tools; install only what you select
 - `--non-interactive` - Run in non-interactive mode
 - `--setup-config <path|url>` - Path or URL of a custom setup workflow file
-- `--shell <shell>` - Shell for automated setup (`bash`, `zsh`, `fish`)
+- `--shell <shell>` - Shell for automated setup (`bash`, `zsh`, `fish`, and `powershell` on Windows)
 - `--skip-default <strings>` - Skip a default tool by name
 - `--windows-prerequisites <strings>` - On Windows, fix prerequisites without asking (`developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all`)
 - `-v, --verbose` - Enable verbose output
