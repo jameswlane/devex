@@ -388,6 +388,9 @@ applications:
 		Entry("a hook's shell setup", func(a *types.AppConfig) {
 			a.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{"bash": "{{ inputs.postgres_name }}"}}}
 		}, "post_install: shell text"),
+		Entry("a hook's alias", func(a *types.AppConfig) {
+			a.PostInstall = []types.InstallCommand{{Alias: map[string]string{"x": "{{ inputs.postgres_name }}"}}}
+		}, "post_install: shell text"),
 		Entry("shell updates", func(a *types.AppConfig) { a.ShellUpdates = []string{"{{ inputs.postgres_name }}"} }, "shell_updates: shell text"),
 		Entry("a resource", func(a *types.AppConfig) {
 			a.PostInstall = []types.InstallCommand{{Shell: "echo {{ resource.x.external_id }}"}}

@@ -158,6 +158,8 @@ func (f *Font) Validate() error {
 type InstallCommand struct {
 	ShellInit map[string]string `mapstructure:"shell_init" yaml:"shell_init,omitempty"`
 	Path      []string          `mapstructure:"path" yaml:"path,omitempty"`
+	// Alias maps the names of shell aliases to what they stand for.
+	Alias map[string]string `mapstructure:"alias" yaml:"alias,omitempty" json:"Alias,omitempty"`
 	// Scope defaults to user; system explicitly requests the SDK elevation policy.
 	Scope string       `mapstructure:"scope" yaml:"scope,omitempty"`
 	Shell string       `mapstructure:"shell" yaml:"shell,omitempty"`

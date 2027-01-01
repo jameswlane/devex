@@ -61,7 +61,7 @@ afterwards. If a hook changed one, through a computed path or an external script
 DevEx restores the original content, mode and owner (or removes a file the hook
 created) and fails the app, even when the hook is optional. It refuses to restore
 through a parent directory the hook replaced and reports that file instead. There is no trusted escape hatch: move such
-changes into `shell_init`, `path` or `config_files`. System-level effects outside
+changes into `shell_init`, `alias`, `path` or `config_files`. System-level effects outside
 the user's home still require human scope review. Never move a
 forbidden write into a script or disguise its path to bypass validation. Config
 file destinations must belong to the selected app.

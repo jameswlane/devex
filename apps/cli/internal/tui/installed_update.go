@@ -351,14 +351,14 @@ func updatedDefinition(saved types.CrossPlatformApp, next types.Hooks, files []t
 func mergeStartup(old, next []types.InstallCommand) []types.InstallCommand {
 	var merged []types.InstallCommand
 	for _, hook := range old {
-		hook.ShellInit, hook.Path = nil, nil
+		hook.ShellInit, hook.Path, hook.Alias = nil, nil, nil
 		if hook.Shell != "" || hook.Copy != nil || hook.Sleep != 0 {
 			merged = append(merged, hook)
 		}
 	}
 	for _, hook := range next {
-		if len(hook.ShellInit)+len(hook.Path) > 0 {
-			merged = append(merged, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path})
+		if hook.HasShellActions() {
+			merged = append(merged, types.InstallCommand{ShellInit: hook.ShellInit, Path: hook.Path, Alias: hook.Alias})
 		}
 	}
 	return merged

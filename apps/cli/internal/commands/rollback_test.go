@@ -350,6 +350,14 @@ var _ = Describe("Uninstall backup round trip", func() {
 		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("export DEMO=2"))
 		Expect(savedContent(filepath.Join(home, ".zshrc"))).To(And(ContainSubstring("export DEMO=1"), Not(ContainSubstring("DEMO=zsh"))))
 	})
+	It("puts back the aliases of an application (#849)", func() {
+		app.Hooks.PostInstall = []types.InstallCommand{{Alias: map[string]string{"LL": "ls -la"}}}
+		Expect(shellrc.InstallHook(shellrc.WithShell(ctx, "bash"), app.Name, app.Hooks.PostInstall[0])).To(Succeed())
+		Expect(uninstall(true)).To(Succeed())
+		Expect(savedContent(filepath.Join(home, ".bashrc"))).NotTo(ContainSubstring("LL"))
+		Expect(run(true, false)).To(Succeed())
+		Expect(savedContent(filepath.Join(home, ".bashrc"))).To(ContainSubstring("alias LL='ls -la'\n"))
+	})
 	DescribeTable("reinstates tracking from the saved definition and receipt", func(changed bool) {
 		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
 		Expect(tui.RecordLifecycle(repo, app.Name, !changed)).To(Succeed())

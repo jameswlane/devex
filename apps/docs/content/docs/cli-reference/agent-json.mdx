@@ -109,7 +109,7 @@ status and config-show contracts remain unchanged.
       "required": ["stage", "action"],
       "properties": {
         "stage": {"enum": ["pre_install", "post_install"]},
-        "action": {"enum": ["shell", "shell_init", "shell_remove", "path", "copy", "sleep"]},
+        "action": {"enum": ["shell", "shell_init", "alias", "shell_remove", "path", "copy", "sleep"]},
         "scope": {"type": "string"},
         "elevate": {"type": "boolean"},
         "command": {"type": "string"},
@@ -208,7 +208,7 @@ are not tracked by the current loader.
 Each `apps` entry may also include five optional fields: `already_installed`
 (`true` when the application is already installed, in which case `effects` is
 `[]` and `changes`, `checksum_files` and `hooks` are omitted), `installed_changes` (a list of
-strings describing pending `config_files`, `shell_init`, and `path` updates for
+strings describing pending `config_files`, `shell_init`, `alias`, and `path` updates for
 an already-installed DevEx application, omitted when there are none; see
 [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)),
 `changes`, `checksum_files` (the addresses of the checksum files the downloads

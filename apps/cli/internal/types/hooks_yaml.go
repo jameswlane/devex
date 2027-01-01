@@ -54,6 +54,7 @@ func (h *Hooks) UnmarshalYAML(value *yaml.Node) error {
 var installCommandKeys = map[string]bool{
 	"shell_init": true,
 	"path":       true,
+	"alias":      true,
 	"scope":      true,
 	"shell":      true,
 	"copy":       true,
@@ -63,6 +64,7 @@ var installCommandKeys = map[string]bool{
 type rawInstallCommand struct {
 	ShellInit map[string]string `yaml:"shell_init,omitempty"`
 	Path      []string          `yaml:"path,omitempty"`
+	Alias     map[string]string `yaml:"alias,omitempty"`
 	Scope     string            `yaml:"scope,omitempty"`
 	Shell     string            `yaml:"shell,omitempty"`
 	Copy      *CopyCommand      `yaml:"copy,omitempty"`
