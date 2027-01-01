@@ -297,7 +297,7 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 	elevated := sdk.NewPrivilegeResolver().Elevated
 	if scope == sdk.ScopeSystem && (!elevated || certificate != nil) {
 		if !elevated {
-			fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s. Once you agree, stopping DevEx doesn't stop it.\n", item.name())
+			fmt.Fprintf(os.Stderr, "Windows asks for administrator rights for %s. If you stop DevEx after you agree, it can stop halfway or go on without DevEx.\n", item.name())
 		}
 		var result struct {
 			Code     int  `json:"code"`
@@ -306,7 +306,8 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 		}
 		if err := w.script(ctx, elevatedScript, map[string]any{"name": name, "arguments": commandLine(args), "certificate": certificate}, &result); err != nil {
 			if ctx.Err() != nil {
-				// Without administrator rights DevEx can't stop it.
+				// Ctrl-C can reach it through a shared terminal, but without
+				// administrator rights DevEx can't stop it or wait for it.
 				return false, fmt.Errorf("%w: %w", errStillRunning, err)
 			}
 			return false, fmt.Errorf("start %s: %w", name, err)
