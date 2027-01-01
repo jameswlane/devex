@@ -56,7 +56,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 **🔴 Priority 6: Windows - PARTIAL SUPPORT**
 - [x] **Windows Package Manager (winget)** - 🧪 Experimental plugin ([#111](https://github.com/jameswlane/devex/issues/111))
 - [x] **Chocolatey** - 🧪 Experimental plugin ([#112](https://github.com/jameswlane/devex/issues/112))
-- [ ] **Scoop** - ❌ Missing ([#113](https://github.com/jameswlane/devex/issues/113))
+- [x] **Scoop** - 🧪 Experimental plugin ([#113](https://github.com/jameswlane/devex/issues/113))
 
 #### Core Installation Features
 - [ ] **Configuration Files** - Copy and process app configs ([#97](https://github.com/jameswlane/devex/issues/97))
@@ -137,19 +137,19 @@ install:
 
 ## 🪟 Phase 3: Windows Support (Priority 6)
 
-**Current Status:** 🔴 Experimental winget and Chocolatey plugins; Scoop and Windows integration still missing
+**Current Status:** 🔴 Experimental winget, Chocolatey and Scoop plugins; Windows integration still missing
 
 ### Package Managers Status
 - [x] **Windows Package Manager (winget)** - 🧪 Experimental plugin ([#111](https://github.com/jameswlane/devex/issues/111))
 - [x] **Chocolatey** - 🧪 Experimental plugin, an alternative to winget ([#112](https://github.com/jameswlane/devex/issues/112))
-- [ ] **Scoop** - ❌ **MISSING** **MEDIUM PRIORITY** ([#113](https://github.com/jameswlane/devex/issues/113))
+- [x] **Scoop** - 🧪 Experimental plugin ([#113](https://github.com/jameswlane/devex/issues/113))
 
 ### Windows Implementation Milestones
 
 **Milestone 3.1: Core Windows Package Management**
 - [x] **Implement winget installer** - Microsoft's official package manager (Windows 10 v1809+/Windows 11) ([#111](https://github.com/jameswlane/devex/issues/111))
 - [x] **Implement Chocolatey installer** - Community package manager (broader Windows support) ([#112](https://github.com/jameswlane/devex/issues/112))
-- [ ] **Implement Scoop installer** - User-scope package manager ([#113](https://github.com/jameswlane/devex/issues/113))
+- [x] **Implement Scoop installer** - User-scope package manager ([#113](https://github.com/jameswlane/devex/issues/113))
 - [ ] **Handle Windows UAC** - Admin elevation and user-scope installations ([#133](https://github.com/jameswlane/devex/issues/133))
 
 ### Windows-Specific Features
@@ -167,7 +167,7 @@ install:
 ### Implementation Requirements
 ```yaml
 # Example Windows app configuration (applications/development/vscode.yaml)
-# Planned providers such as Scoop will be added as additional entries in install:.
+# No catalog entry uses Chocolatey or Scoop; they are available for user configurations.
 # Registry changes, such as showing file extensions in Explorer, are planned too.
 name: Visual Studio Code
 description: Source-code editor developed by Microsoft
@@ -357,7 +357,7 @@ These are high-impact, low-effort improvements that can be implemented quickly:
 **🔴 Priority 6: Enable Windows (Estimated: 3-4 weeks)**
 1. **winget installer** (12-20 hours) - Primary package manager ([#111](https://github.com/jameswlane/devex/issues/111))
 2. **Chocolatey installer** - Done: experimental plugin ([#112](https://github.com/jameswlane/devex/issues/112))
-3. **Scoop installer** (6-12 hours) - User-scope ([#113](https://github.com/jameswlane/devex/issues/113))
+3. **Scoop installer** - Done: experimental user-scope plugin ([#113](https://github.com/jameswlane/devex/issues/113))
 
 ### ⚡ **Critical Bug Fixes (All Platforms)**
 

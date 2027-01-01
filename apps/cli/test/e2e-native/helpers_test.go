@@ -311,9 +311,9 @@ func sourceRegistry(directory string) *httptest.Server {
 	GinkgoHelper()
 	entries, err := os.ReadDir(directory)
 	Expect(err).NotTo(HaveOccurred(), "DEVEX_E2E_PLUGINS must hold the plugins built from source")
-	platform := runtime.GOOS + "-" + runtime.GOARCH
-	manifests, err := providers.ReadMetadataDir("../../../../packages")
+	manifests, err := providers.ReadMetadataDir(filepath.Join(directory, "..", "metadata"))
 	Expect(err).NotTo(HaveOccurred())
+	platform := runtime.GOOS + "-" + runtime.GOARCH
 	built, files := map[string]sdk.PluginMetadata{}, map[string]string{}
 	for _, entry := range entries {
 		path := filepath.Join(directory, entry.Name())
@@ -321,9 +321,10 @@ func sourceRegistry(directory string) *httptest.Server {
 		Expect(err).NotTo(HaveOccurred(), "read metadata of %s", path)
 		var plugin sdk.PluginInfo
 		Expect(json.Unmarshal(output, &plugin)).To(Succeed())
-		Expect(manifests).To(HaveKey(plugin.Name))
-		info := manifests[plugin.Name]
+		info, ok := manifests[plugin.Name]
+		Expect(ok).To(BeTrue(), "missing metadata.yaml for %s", plugin.Name)
 		info.PluginInfo = plugin
+		info.Supports.Catalog = plugin.Catalog
 		stat, err := entry.Info()
 		Expect(err).NotTo(HaveOccurred())
 		info.Binaries = map[string]sdk.PlatformBinary{platform: {Checksum: checksum(path), Size: stat.Size(), OS: runtime.GOOS, Arch: runtime.GOARCH}}
@@ -339,7 +340,7 @@ func sourceRegistry(directory string) *httptest.Server {
 		},
 		ModifyResponse: func(response *http.Response) error { return useBuiltCatalogs(response, built) },
 	}
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rest, ok := strings.CutPrefix(r.URL.Path, "/api/v1/plugins/")
 		if !ok {
 			upstream.ServeHTTP(w, r)
@@ -354,14 +355,17 @@ func sourceRegistry(directory string) *httptest.Server {
 		case action == "download/"+platform:
 			http.ServeFile(w, r, files[name])
 		default:
-			info.Binaries = maps.Clone(info.Binaries)
-			binary := info.Binaries[platform]
-			binary.URL = fmt.Sprintf("http://%s/api/v1/plugins/%s/download/%s", r.Host, name, platform)
-			info.Binaries[platform] = binary
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(info)
 		}
 	}))
+	for name, info := range built {
+		binary := info.Binaries[platform]
+		binary.URL = fmt.Sprintf("http://%s/api/v1/plugins/%s/download/%s", server.Listener.Addr(), name, platform)
+		info.Binaries[platform] = binary
+	}
+	server.Start()
+	return server
 }
 
 func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetadata) error {
@@ -373,12 +377,15 @@ func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetada
 		return err
 	}
 	data, _ := index["data"].(map[string]any)
-	plugins, _ := data["plugins"].([]any)
-	unpublished := maps.Clone(built)
+	plugins, ok := data["plugins"].([]any)
+	if !ok {
+		return fmt.Errorf("registry response has no data.plugins array")
+	}
+	missing := maps.Clone(built)
 	for _, entry := range plugins {
 		plugin, _ := entry.(map[string]any)
 		name, _ := plugin["name"].(string)
-		delete(unpublished, name)
+		delete(missing, name)
 		if info := built[name]; info.Catalog != nil {
 			supports, _ := plugin["supports"].(map[string]any)
 			if supports == nil {
@@ -388,11 +395,18 @@ func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetada
 			plugin["supports"] = supports
 		}
 	}
-	// Plugins under test may not have a release in the public index yet.
-	for _, name := range slices.Sorted(maps.Keys(unpublished)) {
-		plugins = append(plugins, unpublished[name])
+	// Before a plugin's first release the public index has no entry to patch.
+	if page := response.Request.URL.Query().Get("page"); page == "" || page == "1" {
+		for _, name := range slices.Sorted(maps.Keys(missing)) {
+			info := missing[name]
+			// The public index carries the catalog under supports. Only a
+			// probe of the executable should reveal commands and schemas.
+			info.Catalog, info.Commands, info.Schemas = nil, nil, nil
+			info.SupportsDescribe = false
+			plugins = append(plugins, info)
+		}
+		data["plugins"] = plugins
 	}
-	data["plugins"] = plugins
 	body, err := json.Marshal(index)
 	if err != nil {
 		return err
@@ -403,3 +417,45 @@ func useBuiltCatalogs(response *http.Response, built map[string]sdk.PluginMetada
 	response.Header.Set("Content-Length", fmt.Sprint(len(body)))
 	return nil
 }
+
+var _ = Describe("Native plugin registry", func() {
+	index := func(body string) *http.Response {
+		recorder := httptest.NewRecorder()
+		_, err := recorder.WriteString(body)
+		Expect(err).NotTo(HaveOccurred())
+		response := recorder.Result()
+		response.Request = httptest.NewRequest(http.MethodGet, "/api/v1/registry?page=1", nil)
+		return response
+	}
+
+	It("adds an unpublished provider and refreshes the catalog of a released one exactly once", func() {
+		response := index(`{"data":{"plugins":[{"name":"released","supports":{"detect":["original"]}}]}}`)
+		policy := &sdk.CatalogPolicy{Maintenance: []string{"update"}}
+		built := map[string]sdk.PluginMetadata{
+			"released": {PluginInfo: sdk.PluginInfo{Name: "released", Catalog: policy}},
+			"new": {
+				PluginInfo: sdk.PluginInfo{Name: "new", Provides: []string{"new"}, Catalog: policy},
+				Supports:   sdk.PluginSupport{Catalog: policy},
+				Type:       "package-manager", Platforms: []string{"windows"}, Priority: 20,
+			},
+		}
+		Expect(useBuiltCatalogs(response, built)).To(Succeed())
+		defer response.Body.Close()
+		var result sdk.RegistryResponse
+		Expect(json.NewDecoder(response.Body).Decode(&result)).To(Succeed())
+		Expect(result.Data.Plugins).To(HaveLen(2))
+		released, added := result.Data.Plugins[0], result.Data.Plugins[1]
+		Expect(released.Supports.Detect).To(Equal([]string{"original"}))
+		Expect(released.Supports.Catalog).To(Equal(policy))
+		Expect(added.Supports.Catalog).To(Equal(policy))
+		Expect(added.Provides).To(Equal([]string{"new"}))
+		Expect(added.Platforms).To(Equal([]string{"windows"}))
+		Expect(added.Priority).To(Equal(20))
+	})
+
+	It("rejects a malformed index instead of hiding it with the built plugins", func() {
+		response := index(`{"data":{}}`)
+		defer response.Body.Close()
+		Expect(useBuiltCatalogs(response, nil)).To(MatchError("registry response has no data.plugins array"))
+	})
+})

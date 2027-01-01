@@ -53,16 +53,20 @@ PowerShell script never reaches `bash`.
 ## Experimental managers and missing plugins
 
 DNF, YUM, Pacman, Yay, Zypper, Homebrew, Mac App Store (`mas`), MacPorts,
-`winget`, Chocolatey, `npm`, `pnpm` and the other implemented managers have plugins and are listed with
+`winget`, Chocolatey, Scoop, `npm`, `pnpm` and the other implemented managers have plugins and are listed with
 limitations and tracking links in the [matrix](/platforms). On Windows,
 `winget` also supports Visual Studio workloads, components, Windows SDK
 versions, and signed Marketplace extensions (see
 [Windows Support](/platforms/windows#visual-studio-workloads-and-components))
 and treats winget's restart-needed results as success with a restart notice
-(see [winget](/platforms/windows#winget)). Scoop
-has no plugin yet: a provider is known only when a plugin declaring
-it is in the CLI's registry index or installed locally, so a catalog entry
-naming it is reported as an unknown provider. Provider checks are skipped when
+(see [winget](/platforms/windows#winget)). Chocolatey installs system-wide from an
+administrator terminal (see [Chocolatey](/platforms/windows#chocolatey-experimental)),
+and Scoop installs for the current user from a normal terminal (see
+[Scoop](/platforms/windows#scoop)).
+
+A provider is known only when a plugin declaring it is in the CLI's registry
+index or installed locally; otherwise a catalog entry naming it is reported as an
+unknown provider. Provider checks are skipped when
 the CLI knows no providers at all (for example a first offline run with no
 cached index); see
 [`devex config validate`](/cli-reference/config#devex-config-validate).
