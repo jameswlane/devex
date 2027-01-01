@@ -240,14 +240,14 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 			}
 
 			if viper.GetBool("rollback-on-failure") && !dryRun {
-				selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, agentapi.PlanRequest{
+				selection, proceed, err := selectInstallProviders(ctx, cmd, settings, dryRun, getPluginBootstrap, agentapi.PlanRequest{
 					Names:               args,
 					Categories:          categories,
 					Channel:             channel,
 					Repo:                repo,
 					RefuseChannelSwitch: true,
 				})
-				if err != nil {
+				if err != nil || !proceed {
 					return err
 				}
 				if len(args)+len(categories) == 0 {
@@ -262,12 +262,13 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				fmt.Fprintln(cmd.ErrOrStderr(), rollbackEnabledNotice)
 				return runRollbackBatch(ctx, cmd.ErrOrStderr(), selection.Apps, repo, selection.Settings, getPluginBootstrap)
 			}
-			// Only the preview gets here: the real rollback run returned above.
-			if viper.GetBool("rollback-on-failure") {
-				ctx = context.WithValue(ctx, rollbackPreviewKey{}, true)
-				return executeInstallWithChannelPolicy(ctx, args, categories, channel, true, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
+			if dryRun {
+				if viper.GetBool("rollback-on-failure") {
+					ctx = context.WithValue(ctx, rollbackPreviewKey{}, true)
+				}
+				return executeInstallWithOutputAndChannel(ctx, args, categories, channel, verbose, true, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
 			}
-			return executeInstallWithOutputAndChannel(ctx, args, categories, channel, verbose, dryRun, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
+			return executeInstallWithChannelPolicy(ctx, cmd, args, categories, channel, false, verbose, false, repo, settings, cmd.OutOrStdout(), getPluginBootstrap)
 		},
 		SilenceUsage: true, // Prevent usage spam on runtime errors
 	}
@@ -300,11 +301,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 }
 
 func executeInstallWithOutputAndChannel(ctx context.Context, apps, categories []string, channel string, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
-	return executeInstallWithChannelPolicy(ctx, apps, categories, channel, false, verbose, dryRun, repo, settings, out, provider)
+	return executeInstallWithChannelPolicy(ctx, nil, apps, categories, channel, ctx.Value(rollbackPreviewKey{}) != nil, verbose, dryRun, repo, settings, out, provider)
 }
 
 // executeInstallWithChannelPolicy selects and installs or previews apps.
-func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
+func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, apps, categories []string, channel string, refuseChannelSwitch, verbose, dryRun bool, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
 	_, span := tracer.Start(ctx, "install_command",
 		trace.WithAttributes(
 			attribute.StringSlice("apps", apps),
@@ -336,20 +337,25 @@ func executeInstallWithChannelPolicy(ctx context.Context, apps, categories []str
 		return fmt.Errorf("invalid inputs: %w", err)
 	}
 
-	selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, agentapi.PlanRequest{
+	request := agentapi.PlanRequest{
 		Names:               apps,
 		Categories:          categories,
 		Channel:             channel,
 		Repo:                repo,
 		RefuseChannelSwitch: refuseChannelSwitch,
-	})
-	if err != nil {
+	}
+	selection, proceed, err := selectInstallProviders(ctx, cmd, settings, dryRun, provider, request)
+	if err != nil || !proceed {
 		return err
 	}
 	if len(apps)+len(categories) == 0 {
 		defer reportDroppedApps(out, repo, selection)
 	}
-	return executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
+	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
+	if err == nil && dryRun && interaction.IsInteractiveMode() {
+		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
+	}
+	return err
 }
 
 func reportDroppedApps(out io.Writer, repo types.Repository, selection agentapi.SelectionResult) {
@@ -606,7 +612,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return switches.prepareChannelSwitches(ctx, out, ready, repo)
 	}
 	outcomes := tui.NewOutcomeRecorder()
-	err := tui.StartInstallationWithPreparation(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare)
+	err := startInteractiveInstall(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare)
 	release()
 	if err != nil {
 		if initErr != nil || errors.Is(err, tui.ErrPendingInstalls) {

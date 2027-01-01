@@ -840,20 +840,22 @@ func lookupAppChannel(app types.CrossPlatformApp, appChannels map[string]string)
 			normalized[key] = val
 		}
 	}
-	if ch, ok := normalized[normalizeAppKey(app.Name)]; ok {
-		return ch, true
-	}
-	slug := strings.ReplaceAll(normalizeAppKey(app.Name), " ", "-")
-	if ch, ok := normalized[slug]; ok {
-		return ch, true
-	}
-	cmd := strings.TrimSpace(app.SelectedOption().InstallCommand())
-	if cmd != "" && !strings.ContainsAny(cmd, " \t") {
-		if ch, ok := normalized[normalizeAppKey(cmd)]; ok {
+	for _, key := range appChannelKeys(app) {
+		if ch, ok := normalized[key]; ok {
 			return ch, true
 		}
 	}
 	return "", false
+}
+
+func appChannelKeys(app types.CrossPlatformApp) []string {
+	name := normalizeAppKey(app.Name)
+	keys := []string{name, strings.ReplaceAll(name, " ", "-")}
+	cmd := strings.TrimSpace(app.SelectedOption().InstallCommand())
+	if cmd != "" && !strings.ContainsAny(cmd, " \t") {
+		keys = append(keys, normalizeAppKey(cmd))
+	}
+	return keys
 }
 
 func normalizeAppKey(name string) string {
