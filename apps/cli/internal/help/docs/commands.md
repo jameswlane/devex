@@ -543,7 +543,7 @@ devex completion powershell > devex.ps1
 
 ### `devex help`
 
-Show help information with the interactive viewer or search topics.
+Show help information with the interactive viewer or search topics. In non-interactive mode (`--non-interactive`, `DEVEX_NONINTERACTIVE=1`, or `non-interactive: true` in `config.yaml`) it prints the command list instead.
 
 ```bash
 devex help [command|topic] [flags]
