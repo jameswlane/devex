@@ -53,3 +53,16 @@ spotlight: null
 #       colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
 #       parent: Default
 iterm2: null
+# Wallpaper and screen saver, applied with
+# `devex plugin run system-setup wallpaper --apply` (preview without --apply).
+# Nothing changes unless you set this section in
+# ~/.config/devex/config/system/macos/config.yaml. The image goes on every
+# connected display, in the Space that you are in. scaling is fill, fit, stretch
+# or center; without it, each display keeps its own. screensaver is the name of a
+# screen saver, and needs macOS 26 or later. Leave out what you don't want to set.
+#
+# wallpaper:
+#   image: ~/Pictures/wallpaper.heic
+#   scaling: fill
+#   screensaver: Flurry
+wallpaper: null
