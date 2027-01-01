@@ -12,12 +12,17 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+// startEnv is the environment from before a spec isolates the home folder. Go
+// would otherwise download its modules there, as files the cleanup can't delete.
+var startEnv = os.Environ()
+
 // BuildOldWinget builds a package-only plugin for commands and TUI specs.
 func BuildOldWinget(ctx context.Context, dir string) error {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "go", "build", "-o", Executable(dir, "devex-plugin-package-manager-winget"), "../testhelper/testdata/oldwinget") //nolint:gosec // fixed fixture in this repository
+	cmd.Env = startEnv
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("build fixture: %s: %w", out, err)
 	}
