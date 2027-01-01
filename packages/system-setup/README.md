@@ -506,12 +506,13 @@ defender:
 
 - Paths must be full paths on a local drive or start with `~\` for your home
   folder.
-- DevEx refuses whole drives, your home folder, other users' home folders, the
-  shared `Public` folder, any folder that contains them, system folders
+- DevEx refuses whole drives, home, downloads, and temp folders of every
+  account on the PC (moved downloads and temp folders of another account while
+  that account is signed in), the shared `Public` folder, system folders
   (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData`, and their
-  environment equivalents), downloads and temp folders (including moved
-  downloads, `TEMP`/`TMP`, and any path with a `downloads`, `temp`, or `tmp`
-  segment), wildcards, environment or PowerShell variables, network and
+  environment equivalents), any folder that contains them, the place a
+  protected folder leads to, any path with a `downloads`, `temp`, or `tmp`
+  segment, wildcards, environment or PowerShell variables, network and
   relative paths, files, and links or junctions that lead to a different path.
 - One refused entry, unknown key, empty entry, or duplicate entry refuses the
   whole configuration before anything changes.
@@ -521,23 +522,33 @@ defender:
   `features`.
 - `--apply` and `--restore` require a terminal opened with **Run as
   administrator**. Without administrator rights, nothing changes; DevEx does
-  not open a UAC prompt.
+  not open a UAC prompt. If you work in a standard account and open the
+  administrator terminal with another account, pass your config file with
+  `--config=FILE`; `~` and the record folder then belong to the administrator
+  account.
 - A normal terminal cannot see existing Defender exclusions, so it cannot tell
   whether a listed folder is already excluded.
 - Exclusions that were already present before DevEx ran are not recorded and
-  are never removed.
+  are never removed. Once a recorded exclusion is found gone during an
+  `--apply` or `--restore`, DevEx forgets it so a later `--restore` does not
+  remove one you added yourself.
 - Each `--apply` that adds exclusions writes
   `%LOCALAPPDATA%\DevEx\backups\system\defender-<time>.json`. Remove only the
   exclusions from that run with
   `devex plugin run system-setup defender --restore=<file>` in an administrator
-  terminal.
+  terminal. `--restore` removes only DevEx's own exclusion; another exclusion
+  (for example of a parent folder) can still cover the folder.
 - Removing a folder from the configuration does not remove its exclusion.
   Instead, DevEx warns about folders it excluded earlier and prints the
   `Remove-MpPreference -ExclusionPath` command to run in an administrator
-  terminal.
+  terminal. The same applies if a run stops halfway: DevEx cannot tell who
+  added the exclusion, so it names the folder with the removal command and does
+  not remove it with `--restore`.
 - An organization policy (such as `DisableLocalAdminMerge`) or Tamper
   Protection can block local exclusions; DevEx reports the failure and never
-  marks a blocked exclusion as applied.
+  marks a blocked exclusion as applied. If Windows or an organization policy
+  (`HideExclusionsFromLocalAdmins`) hides the list of exclusions from
+  administrators, DevEx stops and changes nothing.
 - For manual recovery, open **Windows Security > Virus & threat protection >
   Manage settings > Exclusions**.
 - Supports Windows 10 1809 or later and Windows 11 with Microsoft Defender as
