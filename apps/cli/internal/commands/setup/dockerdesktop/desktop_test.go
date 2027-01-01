@@ -182,8 +182,9 @@ var _ = Describe("Desktop prerequisites", func() {
 		if !hyperV {
 			delete(facts.Features, hyperVFeature)
 		}
-		var found []string
-		for _, option := range p.backends(facts, "vendor") {
+		options := p.backends(facts, "vendor")
+		found := make([]string, 0, len(options))
+		for _, option := range options {
 			found = append(found, option.Name)
 		}
 		Expect(found).To(Equal(names))

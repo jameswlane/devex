@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
@@ -77,7 +78,7 @@ func CheckTerminalVisualStudio(ctx context.Context, manager *sdk.ExecutableManag
 var (
 	ErrInstallCancelled    = errors.New("installer cancelled")
 	ErrAdministratorRights = errors.New("administrator rights needed")
-	pendingRestarts         sync.Map
+	pendingRestarts        sync.Map
 )
 
 // Keep the provider's message and error chain, including native exit codes.
@@ -132,6 +133,14 @@ func StudioChange(resp sdk.Response, name string, err error) (bool, error) {
 // Windows, besides winget for Visual Studio.
 func notesRestarts(plugin string) bool {
 	return plugin == providers.PluginPrefix+types.InstallMethodVendor || plugin == providers.PluginPrefix+types.InstallMethodWindowsFeature
+}
+
+// AsksForRestart reports whether a change by this provider finishes only after
+// Windows restarts.
+func AsksForRestart(provider string, resp sdk.Response) bool {
+	return notesRestarts(providers.PluginPrefix+provider) && slices.ContainsFunc(resp.Results, func(result sdk.Result) bool {
+		return result.Status != sdk.StatusFailed && readStudioResult(result).Restart
+	})
 }
 
 // noteChanges keeps what the results of a change say about a restart.

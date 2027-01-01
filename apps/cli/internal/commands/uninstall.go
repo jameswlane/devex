@@ -809,6 +809,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		restart := false
 		if target.visualStudio() {
 			restart, err = installers.StudioChange(uninstallResp, app.Name, err)
+		} else {
+			restart = installers.AsksForRestart(app.InstallMethod, uninstallResp)
 		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {
@@ -827,6 +829,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			if !stopServices {
 				// The application is still there, so undo the stop for its backup.
 				failures = append(failures, startUnits(ctx, app.Name, stopped)...)
+			}
+			continue
+		}
+		if reason := leftInPlace(uninstallResp); reason != "" {
+			// Nothing was DevEx's to undo, so it no longer tracks the item either.
+			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(reason))
+			skipped++
+			removed[strings.ToLower(app.Name)] = true
+			if err := clearUninstallRecords(repo, app.Name); err != nil {
+				failures = append(failures, fmt.Errorf("%s: failed to clear installation records: %w", app.Name, err))
 			}
 			continue
 		}
@@ -1510,6 +1522,20 @@ func handleOrphanRemoval(ctx context.Context) {
 		return
 	}
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
+}
+
+// leftInPlace returns why a plugin removed nothing although the item is there,
+// such as a Windows feature that was on before DevEx.
+func leftInPlace(resp sdk.Response) string {
+	for _, result := range resp.Results {
+		if result.Status != sdk.StatusSkipped || result.Error == "" {
+			return ""
+		}
+	}
+	if len(resp.Results) == 0 {
+		return ""
+	}
+	return resp.Results[0].Error
 }
 
 // checkDesktopData stops an uninstall on Windows that deletes more than the

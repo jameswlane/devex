@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
@@ -230,6 +231,35 @@ var _ = Describe("Docker application catalog", func() {
 		},
 		Entry("Homebrew", "darwin", "brew", "cask", true),
 		Entry("winget", "windows", "winget", "leave_terms", true),
+	)
+
+	DescribeTable("gives Docker's installer the chosen backend, and plans what it needs as its own item (#1740)",
+		func(channel, backend, scope string, arguments []any, needs []string) {
+			DeferCleanup(types.PinCatalogOSForTesting("windows"))
+			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+			app, err := docker.WithChannel(channel)
+			Expect(err).NotTo(HaveOccurred())
+			app.Backend = backend
+			opt := app.SelectedOption()
+			Expect(opt.Scope).To(Equal(scope))
+			Expect(opt.DependsOn).To(Equal(needs))
+			if channel == "winget" {
+				passed, _ := opt.Config["backend"].(string)
+				Expect(passed).To(Equal(arguments[0]))
+				return
+			}
+			Expect(opt.Config["install_args"]).To(Equal(arguments))
+			upgrade := opt.Config["upgrade_args"].([]any)
+			Expect(upgrade).NotTo(ContainElement(HavePrefix("--backend")), "an upgrade keeps the backend")
+			Expect(slices.Contains(upgrade, any("--user"))).To(Equal(scope == "user"))
+			app.Backend = ""
+			Expect(app.SelectedOption().Config["install_args"]).To(ContainElement("--backend=wsl-2"), "the catalog entry stays as it is")
+		},
+		Entry("Docker VMM", "vendor", types.BackendDockerVMM, "user", []any{"install", "--quiet", "--user", "--backend=docker-vmm"}, []string{"Windows Hypervisor Platform"}),
+		Entry("WSL 2", "vendor", types.BackendWSL2, "user", []any{"install", "--quiet", "--user", "--backend=wsl-2"}, []string{"WSL"}),
+		Entry("Hyper-V, for all users only", "vendor", types.BackendHyperV, "system", []any{"install", "--quiet", "--backend=hyper-v"}, nil),
+		Entry("winget with Docker VMM", "winget", types.BackendDockerVMM, "", []any{"docker-vmm"}, nil),
+		Entry("winget with WSL 2, its default", "winget", types.BackendWSL2, "", []any{""}, []string{"WSL"}),
 	)
 
 	It("leaves Docker's terms to the user in every install option", func() {

@@ -40,8 +40,9 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		model = after.(*SetupModel)
 	}
 	names := func() []string {
-		var found []string
-		for _, item := range model.installPlan() {
+		plan := model.installPlan()
+		found := make([]string, 0, len(plan))
+		for _, item := range plan {
 			found = append(found, item.app.Name)
 		}
 		return found
