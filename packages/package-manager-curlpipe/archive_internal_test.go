@@ -396,7 +396,7 @@ var _ = Describe("curlpipe release archives", func() {
 			Expect(os.Symlink(outside, filepath.Join(destination, "data"))).To(Succeed())
 			files := tree("v1")
 			files["tool/evil"] = "->data"
-			Expect(install(sdk.CommandInstall, url1, files)).To(MatchError(ContainSubstring("points to nothing in the archive")))
+			Expect(install(sdk.CommandInstall, url1, files)).To(MatchError(ContainSubstring("does not point to")))
 			Expect(os.ReadDir(destination)).To(HaveLen(1))
 		})
 
@@ -416,12 +416,12 @@ var _ = Describe("curlpipe release archives", func() {
 				Expect(left).To(BeEmpty())
 			}
 		},
-			Entry("absolute", "tool/evil", "->/etc/passwd", "points outside"),
-			Entry("above the archive", "tool/evil", "->../../../etc", "points outside"),
-			Entry("above extract_path", "tool/evil", "->../other", "points outside"),
-			Entry("above by way of a folder that isn't there", "tool/evil", "->missing/../../../etc", "points outside"),
-			Entry("above by way of another link", "tool/a/evil", "->../lib/current/../../..", "points outside"),
-			Entry("to itself", "tool/evil", "->evil", "points outside"),
+			Entry("absolute", "tool/evil", "->/etc/passwd", "does not point to"),
+			Entry("above the archive", "tool/evil", "->../../../etc", "does not point to"),
+			Entry("above extract_path", "tool/evil", "->../other", "does not point to"),
+			Entry("above by way of a folder that isn't there", "tool/evil", "->missing/../../../etc", "does not point to"),
+			Entry("above by way of another link", "tool/a/evil", "->../lib/current/../../..", "does not point to"),
+			Entry("to itself", "tool/evil", "->evil", "does not point to"),
 			Entry("member below a link", "tool/legal/evil", "x", "below the link member"),
 			Entry("hard link", "tool/evil", "=>tool/bin/devex-fixture-tool", "hard link"),
 			Entry("pipe", "tool/evil", "|", "hard link or device"),

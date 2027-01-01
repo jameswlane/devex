@@ -111,12 +111,12 @@ tar --no-same-owner -xf "$archive" -C "$stage/new" "$@"
 find "$stage/new" -type l > "$stage/links"
 root="$(cd -P "$stage/new" && pwd)"
 while IFS= read -r l; do
-  target="$(readlink -f "$l")" || target=""
+  # Some versions of readlink also resolve a target that is missing.
+  target="$([ -e "$l" ] && readlink -f "$l")" || target=""
   case "$target/" in
     "$root"/*) ;;
-    *) echo "link member ${l#"$stage/new/"} points outside the archive" >&2; exit 1 ;;
+    *) echo "link member ${l#"$stage/new/"} does not point to a file or folder in the archive" >&2; exit 1 ;;
   esac
-  if [ ! -e "$l" ]; then echo "link member ${l#"$stage/new/"} points to nothing in the archive" >&2; exit 1; fi
 done < "$stage/links"
 # Parents come before their children, so a directory that is new to $dest
 # moves as a whole and its children are then already gone from new/.
