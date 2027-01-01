@@ -94,6 +94,15 @@ var _ = Describe("Replacing the team configuration (#1695)", func() {
 		expectLeftovers(1)
 	})
 
+	It("asks for git when it is missing, and leaves the folder alone", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		_, err := sync(repo)
+		Expect(err).To(MatchError(exec.ErrNotFound))
+		Expect(err).To(MatchError(ContainSubstring(`git is required; install it, for example with "devex install git"`)))
+		Expect(os.ReadFile(filepath.Join(teamDir, "notes.txt"))).To(BeEquivalentTo("keep me"))
+		expectLeftovers(1)
+	})
+
 	It("fails without --force when the folder has files", func() {
 		err := syncTeamConfig(context.Background(), settings, repo, "main", false)
 		Expect(err).To(MatchError(ContainSubstring("nothing was synced")))

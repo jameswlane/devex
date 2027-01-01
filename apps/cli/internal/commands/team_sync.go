@@ -143,7 +143,11 @@ func moveToBackup(dir string) (string, error) {
 func teamBackupDir(dir, date string) string { return dir + ".backup-" + date }
 
 func runGit(ctx context.Context, out, errOut io.Writer, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		return fmt.Errorf("git is required; install it, for example with \"devex install git\": %w", err)
+	}
+	cmd := exec.CommandContext(ctx, git, args...)
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	return cmd.Run()
