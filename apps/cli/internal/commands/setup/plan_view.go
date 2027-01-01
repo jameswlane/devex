@@ -298,6 +298,11 @@ func downloadChecks(section map[string]any) string {
 	if json.Unmarshal(data, &verification) != nil {
 		return ""
 	}
+	// The options override the verification block, as in the install.
+	options, _ := section["options"].(map[string]any)
+	if verification, err = sdk.VerificationFromOptions(verification, options); err != nil {
+		return ""
+	}
 	if verification.SHA256 == "" && verification.ChecksumURL == "" && verification.SignatureURL == "" {
 		return ""
 	}
