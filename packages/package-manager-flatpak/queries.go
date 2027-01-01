@@ -24,9 +24,12 @@ func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.C
 		return nil, fmt.Errorf("invalid package name %q", name)
 	}
 
-	args := []string{"info"}
+	// flatpak translates the labels of its other info output.
+	args := []string{"info", "--show-origin"}
 	query := outputAsInvokingUser
-	if target, ok := newInstallationChooser(cc, settings).chooseForInfo(ctx, items[0].Options, name); ok {
+	chooser := newInstallationChooser(cc, settings)
+	target, ok := chooser.chooseForInfo(ctx, items[0].Options, name)
+	if ok {
 		args = append(args, string(target))
 		query = target.output
 	}
@@ -43,9 +46,28 @@ func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.C
 		}
 		return nil, sdk.QueryError("flatpak "+strings.Join(args, " "), reason, err)
 	}
+	official, err := chooser.fromFlathub(ctx, target, strings.TrimSpace(output))
+	if err != nil {
+		return nil, err
+	}
 	var issues []string
-	if strings.Contains(output, "Origin:") && !strings.Contains(output, "flathub") {
+	if !official {
 		issues = append(issues, fmt.Sprintf("Flatpak package %s not from official Flathub repository", name))
 	}
 	return sdk.QueryResult(name, issues, nil)
+}
+
+// fromFlathub reports whether the remote an app came from is Flathub. An app
+// installed from a .flatpakref file has a remote of its own, such as
+// "gimp-origin", with Flathub's URL.
+func (c *installationChooser) fromFlathub(ctx context.Context, i installation, origin string) (bool, error) {
+	if strings.Contains(origin, flathubName) {
+		return true, nil
+	}
+	remotes, err := c.remotesOf(ctx, i)
+	if err != nil {
+		return false, err
+	}
+	found, _ := findRemote(remotes, origin)
+	return sameURL(found.url, flathubRepository), nil
 }

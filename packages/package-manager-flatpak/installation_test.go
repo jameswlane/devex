@@ -134,7 +134,8 @@ var _ = Describe("Flatpak installation", func() {
 			flatpakCall{args: "info SCOPE org.example.App"}),
 		Entry("repository-status", func() *sdktest.RequestBuilder { return appRequest(sdk.CommandRepositoryStatus) }, nil,
 			flatpakCall{args: listRefs},
-			flatpakCall{args: "info SCOPE org.example.App"}),
+			flatpakCall{args: "info --show-origin SCOPE org.example.App"},
+			flatpakCall{args: listRemotes}),
 		Entry("search", func() *sdktest.RequestBuilder { return appRequest("search") }, nil,
 			flatpakCall{args: "search SCOPE org.example.App"}),
 	)
@@ -182,12 +183,15 @@ var _ = Describe("Flatpak installation", func() {
 			recorder.Script("flatpak", flatpakCall{args: listRemotes}.argv(scope), sdktest.Response{Stdout: "flathub\n"})
 			recorder.Script("flatpak", flatpakCall{args: listRefs}.argv(scope), sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
 		}
-		for _, command := range []string{"info", sdk.CommandRepositoryStatus} {
+		for command, args := range map[string][]string{
+			"info":                      {"info", "--system", exampleApp},
+			sdk.CommandRepositoryStatus: {"info", "--show-origin", "--system", exampleApp},
+		} {
 			recorder.Reset()
 			_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest(command).Build())
 			Expect(err).NotTo(HaveOccurred())
 			calls := recorder.Calls("flatpak")
-			Expect(calls[len(calls)-1]).To(Equal(sdktest.Call{Args: []string{"info", "--system", exampleApp}}))
+			Expect(calls[len(calls)-1]).To(Equal(sdktest.Call{Args: args}))
 		}
 	})
 
@@ -268,6 +272,20 @@ var _ = Describe("Flatpak installation", func() {
 		Expect(err).To(MatchError(ContainSubstring("failed to check whether org.example.App is installed")))
 	})
 
+	It("reports the apps it updated when the other installation fails", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
+		recorder.Script("flatpak", flatpakCall{args: listRefs}.argv("system"), sdktest.Response{Stdout: "org.example.Broken\t1.0\n"})
+		recorder.Script("flatpak", flatpakCall{args: listRefs}.argv("user"), sdktest.Response{Stdout: exampleApp + "\t1.0\n"})
+		recorder.Script("flatpak", []string{"update", "--system", "-y", "org.example.Broken"}, sdktest.Response{ExitCode: 1})
+
+		resp, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), flatpakPkgReq(sdk.CommandUpgrade, "org.example.Broken", exampleApp))
+		Expect(err).To(MatchError(ContainSubstring("org.example.Broken: exit status 1")))
+		Expect(resp.Results).To(HaveExactElements(
+			And(HaveField("Item", "org.example.Broken"), HaveField("Status", sdk.StatusFailed)),
+			And(HaveField("Item", exampleApp), HaveField("Status", sdk.StatusUpgraded)),
+		))
+	})
+
 	It("updates each installation in use and describes the same scopes", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		system := []string{"list", "--all", "--system", "--columns=application,version"}
@@ -307,7 +325,7 @@ var _ = Describe("Flatpak installation", func() {
 
 	It("gives Flatpak's reason when it can't read the invoking user's app under sudo", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
-		recorder.Script("flatpak", []string{"info", exampleApp}, sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"})
+		recorder.Script("flatpak", []string{"info", "--show-origin", exampleApp}, sdktest.Response{ExitCode: 1, Stderr: "error: not installed\n"})
 		elevateUnderSudo("alice")
 		_, err := sdktest.RunProvider(context.Background(), main.NewFlatpakPlugin(), appRequest(sdk.CommandRepositoryStatus).Build())
 		Expect(err).To(MatchError(ContainSubstring("error: not installed")))
@@ -328,7 +346,7 @@ var _ = Describe("Flatpak installation", func() {
 			{Args: asAlice("remote-list")},
 			{Args: asAlice("remote-list", "--user", "--show-disabled", "--columns=name,url,options")},
 			{Args: asAlice("list", "--all", "--user", "--columns=application,version")},
-			{Args: asAlice("info", exampleApp)},
+			{Args: asAlice("info", "--show-origin", exampleApp)},
 		}))
 	})
 })
