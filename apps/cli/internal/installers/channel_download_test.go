@@ -111,6 +111,21 @@ var _ = Describe("Channel download checks", func() {
 		Entry("signature", "/tool.sig", "signature unavailable (HTTP 404 Not Found)"),
 	)
 
+	It("finds a missing verification file while the download's server is slow", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/tool" {
+				<-r.Context().Done()
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		DeferCleanup(server.Close)
+		config := map[string]any{"url": server.URL + "/tool", "checksum_url": server.URL + "/SHA256SUMS"}
+		Expect(checkChannelDownloads(context.Background(), config, []sdk.PlannedDownload{{
+			URL: server.URL + "/tool", Verification: sdk.ArtifactVerification{ChecksumURL: server.URL + "/SHA256SUMS"},
+		}})).To(MatchError(ContainSubstring("checksum file unavailable")))
+	})
+
 	It("doesn't judge a URL that needs its credentials or query", func() {
 		server := httptest.NewServer(http.NotFoundHandler())
 		DeferCleanup(server.Close)
