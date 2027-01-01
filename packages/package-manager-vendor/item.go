@@ -20,6 +20,8 @@ type VendorItem struct {
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
 	PkgID        string                   `json:"pkg_id,omitempty" devex:"description=Receipt the .pkg file leaves, as pkgutil --pkgs lists it (macOS)"`
+	AccountFile  string                   `json:"account_file,omitempty" devex:"description=Set it for a .pkg that sets itself up for the account on the Mac's screen: the property list in which an administrator can name another one. DevEx installs the package only for the account that runs DevEx, and names it there while the installer runs (macOS)"`
+	AccountKey   string                   `json:"account_key,omitempty" devex:"description=Key in account_file that holds the account's name (macOS)"`
 	Product      string                   `json:"product,omitempty" devex:"description=Name of the application in the Installed apps list (Windows)"`
 	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
 	// UpgradeArgs leave out what only the first install decides, such as the
@@ -112,6 +114,10 @@ func (i VendorItem) validate(goos string) error {
 		problem = "a .pkg file needs pkg_id, the receipt it leaves"
 	case kind == ".pkg" && i.App != "":
 		problem = "a .pkg file takes pkg_id, not app"
+	case i.AccountFile != "" && (kind != ".pkg" || !path.IsAbs(i.AccountFile)):
+		problem = "account_file is the absolute path of a file that a .pkg reads"
+	case (i.AccountFile == "") != (i.AccountKey == ""):
+		problem = "account_file and account_key belong together"
 	case (kind == ".exe" || kind == ".msi") && strings.TrimSpace(i.Product) == "":
 		problem = "an installer needs product, its name in the Installed apps list"
 	}

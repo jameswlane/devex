@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -133,7 +134,13 @@ func exists(path string) bool {
 
 // ready refuses to replace or remove an application that runs, or one that
 // somebody else signed.
-func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, _ sdk.OperationScope) error {
+func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) error {
+	if item.AccountFile != "" && exists(item.AccountFile) {
+		return fmt.Errorf("%s already chooses an account for %s's package, so DevEx doesn't install it; ask this Mac's administrator", item.AccountFile, item.name())
+	}
+	if err := canAsk(ctx, item, scope); err != nil {
+		return err
+	}
 	if item.App == "" {
 		return nil
 	}
@@ -159,6 +166,47 @@ func (m macOS) ready(ctx context.Context, item VendorItem, _ *installation, _ sd
 		return fmt.Errorf("%s is not signed by Apple team %s, so DevEx leaves it alone", path, item.Publisher)
 	}
 	return nil
+}
+
+// canAsk refuses a change that needs an administrator where nobody can be asked.
+// macOS shows its prompt only to an account that is logged in on the screen, and
+// an unattended run needs a sudo that asks for nothing.
+func canAsk(ctx context.Context, item VendorItem, scope sdk.OperationScope) error {
+	if scope != sdk.ScopeSystem || sdk.NewPrivilegeResolver().Elevated {
+		return nil
+	}
+	if sdk.IsUnattended(ctx) {
+		err := run(ctx, scope, "/bin/sh", "-c", ":")
+		if err != nil && ctx.Err() == nil {
+			return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
+		}
+		return ctx.Err()
+	}
+	if !onScreen(ctx) {
+		return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and macOS can't ask for one in this session, such as one over ssh; run the command in Terminal on the Mac itself", nil)
+	}
+	return ctx.Err()
+}
+
+var auditSession = regexp.MustCompile(`(?m)^\s*asid = (\d+)`)
+
+// onScreen reports whether macOS can show this process a dialog. tmux started
+// from Terminal doesn't say that it is in the session on the Mac's screen
+// (Aqua), but it has that session's number.
+func onScreen(ctx context.Context) bool {
+	name, _, err := sdk.RunQuery(ctx, "launchctl", "managername")
+	if name = strings.TrimSpace(name); err != nil || name == "" || name == "Aqua" {
+		return true
+	}
+	session := func(target string) string {
+		out, _, err := sdk.RunQuery(ctx, "launchctl", "print", target)
+		if found := auditSession.FindStringSubmatch(out); err == nil && found != nil {
+			return found[1]
+		}
+		return ""
+	}
+	screen := session(fmt.Sprintf("gui/%d", os.Getuid()))
+	return screen != "" && screen == session(fmt.Sprintf("pid/%d", os.Getpid()))
 }
 
 // notarizedBy is a code signing requirement: signed by team with an Apple
@@ -330,7 +378,9 @@ fi
 exit 1`
 
 // installPkg installs a copy that only an administrator can change, and only
-// when it still is the file that was checked and has the right signer.
+// when it still is the file that was checked and has the right signer. A package
+// that chooses an account must still choose the one DevEx runs for, also when
+// somebody else takes the screen while it installs.
 const installPkg = `set -eu
 PATH=$1; shift
 stage=$(mktemp -d /var/tmp/devex.XXXXXX)
@@ -344,6 +394,15 @@ fi
 if ! pkgutil --check-signature "$stage/download.pkg" | grep -q "^ *1\. Developer ID Installer: .*($4) *\$"; then
 	echo "the download is not signed by Apple team $4" >&2
 	exit 1
+fi
+if [ -n "$6" ] && { [ -e "$6" ] || [ -L "$6" ] || [ "$(stat -f %Su /dev/console)" != "$5" ]; }; then
+	echo "the package would set itself up for another account than $5: the one that is logged in on this Mac's screen, or that $6 names" >&2
+	exit 1
+fi
+if [ -n "$6" ]; then
+	# Fails when another program made the file just now.
+	(umask 077; set -C; printf '%s' "$7" >"$6")
+	trap 'rm -rf "$stage" "$6"' EXIT
 fi
 installer -pkg "$stage/download.pkg" -target /`
 
@@ -360,7 +419,14 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher)
+		if !sdk.IsUnattended(ctx) {
+			fmt.Fprintf(os.Stderr, "macOS asks for an administrator to install %s. Once you agree, stopping DevEx doesn't stop Apple's installer.\n", item.name())
+		}
+		err := m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile, accountChoice(item.AccountKey))
+		if ctx.Err() != nil {
+			err = fmt.Errorf("stopped waiting for Apple's installer, which can still finish: %w", ctx.Err())
+		}
+		return false, err
 	}
 	replaces, version := "no", ""
 	if file.replaces != nil {
@@ -371,6 +437,32 @@ func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, sco
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {
 	return false, m.changeApp(ctx, item, scope, removeApp, m.appPath(item))
+}
+
+// accountChoice is a property list that names the account DevEx works for.
+func accountChoice(key string) string {
+	var text strings.Builder
+	escape := func(value string) {
+		_ = xml.EscapeText(&text, []byte(value)) // a Builder never fails
+	}
+	text.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>")
+	escape(key)
+	text.WriteString("</key><string>")
+	escape(accountName())
+	text.WriteString("</string></dict></plist>\n")
+	return text.String()
+}
+
+// accountName is the account DevEx works for, also behind sudo.
+func accountName() string {
+	if invoking, err := sdk.InvokingUser(); err == nil && invoking != nil {
+		return invoking.Username
+	}
+	current, err := user.Current()
+	if err != nil {
+		return "" // matches nobody on the screen
+	}
+	return current.Username
 }
 
 func (m macOS) changeApp(ctx context.Context, item VendorItem, scope sdk.OperationScope, script string, args ...string) error {
