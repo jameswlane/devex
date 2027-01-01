@@ -282,6 +282,16 @@ var _ = Describe("Windows features", func() {
 			Expect(pc.runs).To(HaveLen(1))
 		})
 
+		It("forgets features that somebody turned off, before it asks", func() {
+			record(platform)
+			pc.declined = true
+			_, err := send(sdk.CommandInstall, vmm)
+			Expect(err).To(HaveOccurred())
+			ours, _, err := split([]string{platform})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ours).To(BeEmpty())
+		})
+
 		It("changes and records nothing when the prompt is declined", func() {
 			pc.declined = true
 			_, err := send(sdk.CommandInstall, vmm)

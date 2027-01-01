@@ -121,6 +121,11 @@ func (p *featurePlugin) installFeatures(ctx context.Context, cc *sdk.CommandCont
 		noteRestart(state.waits())
 		return withRestart(sdk.Result{Status: sdk.StatusAlreadyInstalled}, state.waits()), nil
 	}
+	if !cc.Options.DryRun {
+		// Whoever turned these off ended what DevEx did, and another program can
+		// be the one that turns them on again.
+		forget(off...)
+	}
 	return p.switchFeatures(ctx, cc, item, off, true)
 }
 
@@ -226,6 +231,7 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 	if cc.Options.DryRun {
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: append(wslChange("install", ""), switched(off, "on")...)}, nil
 	}
+	forget(off...) // Installing WSL turns them on for WSL.
 	what := "install WSL"
 	if len(off) > 0 {
 		what += " and turn on " + strings.Join(off, ", ")
