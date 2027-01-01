@@ -297,7 +297,7 @@ failed app does not stop the Git step. Automated setup (and custom `setup.yaml` 
 `devex setup --non-interactive` and `devex setup --dry-run` (see
 [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
 
-Automated setup never installs Homebrew on its own. If any planned application needs Homebrew and `brew` is missing, `devex setup --non-interactive` (or setup without a terminal) stops before changing anything, names `devex install homebrew`, `https://brew.sh`, and `--skip-default`, and exits with an error. Under `--dry-run`, it prints the warning and lists `Homebrew` in the plan (or fails on systems where DevEx cannot install Homebrew). See [Installing Homebrew](/platforms/macos#installing-homebrew).
+Automated setup never installs Homebrew on its own. If any planned application, or the configured Git host (`stack.vcs-host`), needs Homebrew and `brew` is missing, `devex setup --non-interactive` (or setup without a terminal) stops before changing anything, names `devex install homebrew`, `https://brew.sh`, and `--skip-default`, and exits with an error. Under `--dry-run`, it prints the warning and lists `Homebrew` in the plan (or fails on systems where DevEx cannot install Homebrew). See [Installing Homebrew](/platforms/macos#installing-homebrew).
 
 ### Preview Mode
 

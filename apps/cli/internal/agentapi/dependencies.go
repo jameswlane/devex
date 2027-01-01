@@ -75,7 +75,7 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 				visit(chosen)
 				continue
 			}
-			if depName == homebrew.App && !needsHomebrew(ctx, repo, app) {
+			if depName == homebrew.App && !needsHomebrew(repo, app) {
 				continue
 			}
 			dependency, ok := catalog[depKey]

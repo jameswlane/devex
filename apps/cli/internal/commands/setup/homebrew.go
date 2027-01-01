@@ -22,6 +22,10 @@ var errChooseHomebrew = errors.New("choose whether to install Homebrew")
 type homebrewChoice struct {
 	need   agentapi.HomebrewNeed
 	answer string // "yes", "no", or "" until the user chose
+	// answered are the applications the question named when the user chose.
+	answered string
+	// dropped are the applications that a "no" leaves out.
+	dropped []string
 }
 
 func (c homebrewChoice) asked() bool { return len(c.need.Apps) > 0 && c.need.Planned }
@@ -37,19 +41,39 @@ func (d *planDependencies) needsHomebrew(requester string) bool {
 		return true
 	}
 	app, _ = d.m.resolvePlanApp(app)
-	return !d.m.isDependencyPresent(app, app.Name)
+	return !agentapi.KeptWithoutHomebrew(d.m.repo, app)
 }
 
 // settleHomebrew records which planned applications need a Homebrew that isn't
 // there, and leaves them out when the user doesn't want it.
 func (m *SetupModel) settleHomebrew(plan []planItem) []planItem {
 	choice := &m.selections.homebrew
-	choice.need = agentapi.HomebrewNeed{}
-	if slices.ContainsFunc(plan, func(item planItem) bool { return item.app.Name == homebrew.App && item.group != planDependency }) {
-		return plan // the user chose Homebrew itself
+	choice.need, choice.dropped = agentapi.HomebrewNeed{}, nil
+	if i := slices.IndexFunc(plan, func(item planItem) bool { return item.app.Name == homebrew.App && item.group != planDependency }); i >= 0 {
+		// The user chose Homebrew itself.
+		if reason := homebrew.Problem(); reason != "" && !homebrew.Present() && plan[i].channelErr == nil {
+			plan[i].channelErr = errors.New(reason)
+		}
+		return plan
 	}
-	choice.need = agentapi.HomebrewNeedOf(planApps(plan), func(app types.CrossPlatformApp) bool { return m.isDependencyPresent(app, app.Name) })
+	choice.need = agentapi.HomebrewNeedOf(planApps(plan), m.repo)
+	if names := strings.Join(choice.need.Apps, "\n"); names != choice.answered {
+		choice.answer, choice.answered = "", names // a yes or no was for other applications
+	}
+	if len(choice.need.Apps) > 0 {
+		_, choice.dropped = choice.need.WithoutHomebrew(planApps(plan), m.askedFor(plan))
+	}
 	return m.withoutHomebrew(plan)
+}
+
+// askedFor reports which planned applications are there for themselves or for
+// the Git host, and not only for another application.
+func (m *SetupModel) askedFor(plan []planItem) func(string) bool {
+	asked := map[string]bool{}
+	for _, item := range append(m.hostRequirements(map[string]bool{}), plan...) {
+		asked[item.app.Name] = asked[item.app.Name] || item.group != planDependency || strings.HasPrefix(item.reason, hostReason)
+	}
+	return func(name string) bool { return asked[name] }
 }
 
 // withoutHomebrew leaves out what needs Homebrew after a "no", and where
@@ -59,7 +83,7 @@ func (m *SetupModel) withoutHomebrew(plan []planItem) []planItem {
 	if len(choice.need.Apps) == 0 || m.git.automated || choice.need.Planned && choice.answer != "no" {
 		return plan
 	}
-	kept, _ := choice.need.WithoutHomebrew(planApps(plan))
+	kept, _ := choice.need.WithoutHomebrew(planApps(plan), m.askedFor(plan))
 	return slices.DeleteFunc(plan, func(item planItem) bool {
 		return !slices.ContainsFunc(kept, func(app types.CrossPlatformApp) bool { return app.Name == item.app.Name })
 	})
@@ -80,12 +104,12 @@ func (m *SetupModel) cycleHomebrew(row planItem) tea.Cmd {
 
 func (m *SetupModel) renderHomebrew(b *strings.Builder, highlighted planItem) {
 	choice := m.selections.homebrew
-	names := displayText(strings.Join(choice.need.Apps, ", "))
+	names, dropped := displayText(strings.Join(choice.need.Apps, ", ")), displayText(strings.Join(choice.dropped, ", "))
 	if len(choice.need.Apps) == 0 {
 		return
 	}
 	if !choice.need.Planned {
-		fmt.Fprintf(b, "Not installed: %s. They need Homebrew, which DevEx can't install here: %s.\n", names, displayText(choice.need.Problem))
+		fmt.Fprintf(b, "Not installed: %s. They need Homebrew, which DevEx can't install here: %s.\n", dropped, displayText(choice.need.Problem))
 		return
 	}
 	prefix := "  "
@@ -99,7 +123,7 @@ func (m *SetupModel) renderHomebrew(b *strings.Builder, highlighted planItem) {
 	}
 	for _, option := range []struct{ answer, text string }{
 		{"yes", "Yes. Install Homebrew first, then these."},
-		{"no", "No. Leave these out. To install them later, run 'devex setup' again."},
+		{"no", "No. Leave out " + dropped + ". To install them later, run 'devex setup' again."},
 	} {
 		mark := " "
 		if option.answer == choice.answer {

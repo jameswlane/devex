@@ -1,12 +1,13 @@
 package agentapi
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -21,14 +22,23 @@ type HomebrewNeed struct {
 }
 
 // needsHomebrew reports whether app can only be installed once Homebrew is.
-func needsHomebrew(ctx context.Context, repo types.Repository, app types.CrossPlatformApp) bool {
-	return app.SelectedOption().Provider == "brew" && !homebrew.Present() && homebrew.Problem() == "" &&
-		!dependencyPresent(ctx, repo, app, app.Name)
+func needsHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
+	return app.SelectedOption().Provider == "brew" && !homebrew.Present() && homebrew.Problem() == "" && !KeptWithoutHomebrew(repo, app)
+}
+
+// KeptWithoutHomebrew reports whether an install leaves app, which comes from
+// Homebrew, as it is: its program is there. It decides as the install does, so
+// a copy from another channel doesn't count: that is removed first.
+func KeptWithoutHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
+	if !tui.BinaryPresent(app.SelectedOption()) {
+		return false
+	}
+	return repo == nil || !tui.InstallUnfinished(repo, app) && channels.CheckRefusedChannelSwitch(repo, app) == nil
 }
 
 // HomebrewNeedOf looks for planned applications that Homebrew installs, when it
-// isn't there. present reports which of them this computer already has.
-func HomebrewNeedOf(apps []types.CrossPlatformApp, present func(types.CrossPlatformApp) bool) HomebrewNeed {
+// isn't there.
+func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) HomebrewNeed {
 	var need HomebrewNeed
 	if !slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return app.SelectedOption().Provider == "brew" }) || homebrew.Present() {
 		return need
@@ -36,7 +46,7 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, present func(types.CrossPlatf
 	for _, app := range apps {
 		if app.Name == homebrew.App {
 			need.Planned = true
-		} else if app.SelectedOption().Provider == "brew" && !present(app) {
+		} else if app.SelectedOption().Provider == "brew" && !KeptWithoutHomebrew(repo, app) {
 			need.Apps = append(need.Apps, app.Name)
 		}
 	}
@@ -53,8 +63,9 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, present func(types.CrossPlatf
 
 // WithoutHomebrew returns the applications that are left when Homebrew isn't
 // installed, and the names of those that go with it: the ones that need it, and
-// the ones that need those.
-func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp) (kept []types.CrossPlatformApp, dropped []string) {
+// the ones that need those. What only they needed isn't installed either.
+// requested reports which applications were asked for themselves.
+func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested func(name string) bool) (kept []types.CrossPlatformApp, dropped []string) {
 	drop := append([]string{homebrew.App}, n.Apps...)
 	dependencies := types.InRunDependencies(apps)
 	for grew := true; grew; {
@@ -73,7 +84,27 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp) (kept []typ
 			dropped = append(dropped, app.Name)
 		}
 	}
-	return kept, dropped
+	return withoutUnused(kept, drop, dependencies, requested), dropped
+}
+
+// withoutUnused leaves out of apps what only the gone applications needed.
+func withoutUnused(apps []types.CrossPlatformApp, gone []string, dependencies map[string][]string, requested func(string) bool) []types.CrossPlatformApp {
+	needs := func(app types.CrossPlatformApp, name string) bool {
+		return slices.Contains(dependencies[app.Name], name) ||
+			slices.ContainsFunc(app.SelectedOption().SandboxPrerequisites, func(other string) bool { return normalizeInstallLookup(other) == normalizeInstallLookup(name) })
+	}
+	for {
+		unused := slices.IndexFunc(apps, func(app types.CrossPlatformApp) bool {
+			return !requested(app.Name) &&
+				slices.ContainsFunc(gone, func(name string) bool { return slices.Contains(dependencies[name], app.Name) }) &&
+				!slices.ContainsFunc(apps, func(other types.CrossPlatformApp) bool { return needs(other, app.Name) })
+		})
+		if unused < 0 {
+			return apps
+		}
+		gone = append(gone, apps[unused].Name)
+		apps = slices.Delete(apps, unused, unused+1)
+	}
 }
 
 // Warning says for a dry run that the plan installs Homebrew too.

@@ -60,6 +60,19 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 		Entry("Linux on another processor", "linux", "386", "", "no installer for this processor"),
 		Entry("Windows", "windows", "amd64", "", "only for macOS and Linux"))
 
+	DescribeTable("says when Homebrew's package would not give this account a Homebrew", func(known, managed bool, screen, reason string) {
+		if reason == "" {
+			Expect(ownerProblem(known, managed, screen, "ada")).To(BeEmpty())
+			return
+		}
+		Expect(ownerProblem(known, managed, screen, "ada")).To(ContainSubstring(reason))
+	},
+		Entry("the account on the screen", false, false, "ada", ""),
+		Entry("another account on the screen", false, false, "bob", "which is bob and not ada"),
+		Entry("the login window", false, false, "root", "nobody is"),
+		Entry("an administrator's choice", false, true, "ada", "administrator chose"),
+		Entry("a package that was deleted by hand", true, false, "ada", "sudo pkgutil --forget sh.brew.homebrew"))
+
 	DescribeTable("names this system's own folder and source", func(system, arch, prefix, source string) {
 		old := prefixes
 		prefixes = []string{"/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"}

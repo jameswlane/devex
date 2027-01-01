@@ -11,6 +11,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // askHomebrew says what Homebrew is and changes, and returns "yes", "no", or ""
@@ -55,11 +57,31 @@ func askHomebrew(ctx context.Context, in io.Reader, out io.Writer, need agentapi
 
 // reportWithoutHomebrew names what a run leaves out without Homebrew.
 func reportWithoutHomebrew(out io.Writer, selection agentapi.SelectionResult) {
-	_, dropped := selection.Homebrew.WithoutHomebrew(selection.Apps)
+	_, dropped := selection.WithoutHomebrew()
 	fmt.Fprintf(out, "Not installed without Homebrew: %s.\n", terminalText(strings.Join(dropped, ", ")))
 	if selection.Homebrew.Planned {
 		fmt.Fprintln(out, "To install them later, run the same command again.")
 	}
+}
+
+// requireSetupHomebrew stops an automated setup whose applications or Git host
+// need a Homebrew that isn't there and that the list doesn't name. A dry run
+// only says so.
+func requireSetupHomebrew(selection *agentapi.SelectionResult, hostApps []types.CrossPlatformApp, repo types.Repository, dryRun bool) error {
+	named := len(selection.Homebrew.Apps) == 0 && slices.ContainsFunc(selection.Apps, func(app types.CrossPlatformApp) bool { return app.Name == homebrew.App })
+	if named {
+		return nil
+	}
+	need := agentapi.HomebrewNeedOf(slices.Concat(selection.Apps, hostApps), repo)
+	if err := need.Refusal(); err != nil && (!dryRun || !need.Planned) {
+		return err
+	}
+	if len(need.Apps) > len(selection.Homebrew.Apps) {
+		selection.Warnings = append(slices.DeleteFunc(slices.Clone(selection.Warnings), func(warning string) bool {
+			return len(selection.Homebrew.Apps) > 0 && warning == selection.Homebrew.Warning()
+		}), need.Warning())
+	}
+	return nil
 }
 
 // requireTemplateHomebrew stops a template that needs a Homebrew that isn't
@@ -71,6 +93,9 @@ func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpe
 	need := agentapi.HomebrewNeed{Problem: homebrew.Problem()}
 	need.Planned = need.Problem == ""
 	for _, step := range planned {
+		if templates.StepProvider(step) == "brew" && step.App == nil && slices.Contains([]string{sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command) {
+			need.Apps = append(need.Apps, "step "+step.ID)
+		}
 		if step.Type != templates.StepTypeApp || step.App == nil {
 			continue
 		}

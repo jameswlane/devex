@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // App is the catalog application that installs Homebrew.
@@ -50,11 +53,10 @@ func Present() bool { return Find() != "" }
 // Problem says why Homebrew's own installer refuses this computer, or returns
 // "".
 var Problem = func() string {
-	version := ""
-	if types.CatalogOS() == "darwin" {
-		version = macOSVersion()
+	if types.CatalogOS() != "darwin" {
+		return problem(types.CatalogOS(), types.CatalogArch(), "")
 	}
-	return problem(types.CatalogOS(), types.CatalogArch(), version)
+	return cmp.Or(problem("darwin", types.CatalogArch(), macOSVersion()), packageProblem())
 }
 
 func problem(system, arch, version string) string {
@@ -73,6 +75,54 @@ func problem(system, arch, version string) string {
 		}
 	default:
 		return "Homebrew is only for macOS and Linux"
+	}
+	return ""
+}
+
+// Receipt is the name under which macOS remembers Homebrew's package. Homebrew
+// decides with adminChoice which account it belongs to, where an administrator
+// made that file, and otherwise takes the account on the Mac's own screen.
+const (
+	receipt     = "sh.brew.homebrew"
+	adminChoice = "/var/tmp/.homebrew_pkg_user.plist"
+)
+
+// packageProblem says why Homebrew's package would not give this account a
+// Homebrew, although this Mac supports it.
+var packageProblem = sync.OnceValue(func() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	known := exec.CommandContext(ctx, "/usr/sbin/pkgutil", "--pkg-info", receipt).Run() == nil
+	info, err := os.Lstat(adminChoice)
+	managed := err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600
+	screen, _ := exec.CommandContext(ctx, "/usr/bin/stat", "-f", "%Su", "/dev/console").Output()
+	return ownerProblem(known, managed, strings.TrimSpace(string(screen)), accountName())
+})
+
+func ownerProblem(known, managed bool, screen, account string) string {
+	switch {
+	case known:
+		return "macOS still lists Homebrew's package as installed, but brew is gone. Run 'sudo pkgutil --forget " + receipt + "', then try again"
+	case managed:
+		return "this Mac's administrator chose which account Homebrew belongs to, in " + adminChoice
+	case screen == "" || screen == "root" || screen == "loginwindow" || screen == "_mbsetupuser":
+		return "Homebrew's package sets it up for the account that is logged in on the Mac's own screen, and nobody is"
+	case account != "" && screen != account:
+		return fmt.Sprintf("Homebrew's package sets it up for the account that is logged in on the Mac's own screen, which is %s and not %s", screen, account)
+	}
+	return ""
+}
+
+// accountName is the account DevEx works for, also behind sudo.
+func accountName() string {
+	if invoking, err := sdk.InvokingUser(); err == nil && invoking != nil {
+		return invoking.Username
+	}
+	if current, err := user.Current(); err == nil {
+		return current.Username
 	}
 	return ""
 }

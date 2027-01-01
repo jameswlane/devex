@@ -81,6 +81,36 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		Expect(model.validatePlanChannels()).To(Succeed())
 		Expect(names()).To(Equal([]string{"Store"}))
 	})
+	It("names everything that a no leaves out, and asks again for other applications", func() {
+		Expect(model.renderInstallPlan()).To(ContainSubstring("No. Leave out Fd, Finder."))
+		press()
+		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, app("Rg", "brew", map[string]any{"packages": []any{"rg"}}))
+		Expect(model.renderInstallPlan()).To(And(ContainSubstring("These need it: Fd, Rg"), Not(ContainSubstring("[x] Yes."))))
+		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+		press()
+		model.selections.excludedDefaults = map[string]bool{"Fd": true, "Finder": true, "Rg": true}
+		Expect(names()).To(Equal([]string{"Store"}))
+		model.selections.excludedDefaults = nil
+		names()
+		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+	})
+	It("stops a custom flow's step before it changes anything", func() {
+		var ran []string
+		ae := &ActionExecutor{repo: model.repo, settings: model.settings, installApps: func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ config.CrossPlatformSettings) error {
+			for _, app := range apps {
+				ran = append(ran, app.Name)
+			}
+			return nil
+		}}
+		install := func(name string) error {
+			return ae.installDesktopApps(context.Background(), []any{name}, &types.SetupState{Answers: map[string]any{}})
+		}
+		Expect(install("Fd")).To(MatchError(And(ContainSubstring("needs it for Fd"), ContainSubstring("devex install homebrew"))))
+		Expect(ae.installPlanned(context.Background(), model, nil)).To(MatchError(ContainSubstring("needs it for Fd")))
+		Expect(ran).To(BeEmpty())
+		Expect(install("Store")).To(Succeed())
+		Expect(ran).To(Equal([]string{"Store"}))
+	})
 	It("plans no Homebrew when it is there, or nothing that needs it is left", func() {
 		model.selections.excludedDefaults = map[string]bool{"Fd": true, "Finder": true}
 		Expect(names()).To(Equal([]string{"Store"}))
@@ -94,7 +124,7 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		DeferCleanup(homebrew.SetForTesting("", "no Intel"))
 		Expect(names()).To(Equal([]string{"Store"}))
 		Expect(model.validatePlanChannels()).To(Succeed())
-		Expect(model.renderInstallPlan()).To(ContainSubstring("Not installed: Fd. They need Homebrew, which DevEx can't install here: no Intel."))
+		Expect(model.renderInstallPlan()).To(ContainSubstring("Not installed: Fd, Finder. They need Homebrew, which DevEx can't install here: no Intel."))
 	})
 	It("stops an automated setup before the first change", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))

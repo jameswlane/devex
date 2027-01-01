@@ -204,6 +204,12 @@ type SelectionResult struct {
 	requested map[string]bool
 }
 
+// WithoutHomebrew returns the applications that are left without Homebrew, and
+// the names of those that go with it.
+func (r SelectionResult) WithoutHomebrew() (kept []types.CrossPlatformApp, dropped []string) {
+	return r.Homebrew.WithoutHomebrew(r.Apps, func(name string) bool { return r.requested[normalizeInstallLookup(name)] })
+}
+
 // HeadlessSkipMessage formats the user-facing skip notice emitted when an
 // application requiring a graphical desktop is skipped on a headless Linux host.
 func HeadlessSkipMessage(appName string) string {
@@ -242,6 +248,16 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	filtered, headlessWarnings := filterHeadlessApplications(apps)
 	if len(omit) > 0 {
 		filtered = slices.DeleteFunc(filtered, func(app types.CrossPlatformApp) bool { return omit[normalizeInstallLookup(app.Name)] })
+	}
+	homebrewIndex := slices.IndexFunc(filtered, func(app types.CrossPlatformApp) bool { return app.Name == homebrew.App })
+	if homebrewIndex >= 0 && !r.SkipChannels && !homebrew.Present() {
+		if len(r.Categories) > 0 {
+			// A category names no application. Homebrew comes back below for what needs it, after a question.
+			filtered = slices.Delete(filtered, homebrewIndex, homebrewIndex+1)
+			osWarnings = append(osWarnings, "Homebrew isn't installed with a category. To install it, run 'devex install homebrew'.")
+		} else if reason := homebrew.Problem(); reason != "" {
+			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: "DevEx can't install Homebrew here: " + reason}
+		}
 	}
 	// Dependencies expand first, so an agent installed as a dependency also
 	// gets its sandbox prerequisites. Both expansions skip graphical apps on
@@ -283,9 +299,9 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	}
 	var need HomebrewNeed
 	if !r.SkipChannels && !requested[normalizeInstallLookup(homebrew.App)] {
-		need = HomebrewNeedOf(expanded, func(app types.CrossPlatformApp) bool { return dependencyPresent(ctx, r.Repo, app, app.Name) })
+		need = HomebrewNeedOf(expanded, r.Repo)
 		if r.WithoutHomebrew && len(need.Apps) > 0 {
-			expanded, _ = need.WithoutHomebrew(expanded)
+			expanded, _ = need.WithoutHomebrew(expanded, func(name string) bool { return requested[normalizeInstallLookup(name)] })
 			need = HomebrewNeed{}
 		}
 	}

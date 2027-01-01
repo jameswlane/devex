@@ -19,6 +19,9 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
 
+// hostReason starts the reason of a plan item that the Git host needs.
+const hostReason = "vcs-host: "
+
 func (m *SetupModel) vcsHostName() string { return m.selections.stack.Roles["vcs-host"] }
 
 // The tool itself is not a catalog install option. Resolve its manifest
@@ -35,7 +38,7 @@ func (m *SetupModel) hostRequirements(existing map[string]bool) []planItem {
 	deps := m.newPlanDependencies()
 	// Walk with an empty visiting map: name is a Git host, not a catalog app, so it may require an app of the same name.
 	deps.walk(name, []string{name}, types.InstallOption{Provider: name, DependsOn: p.Requires}, map[string]bool{})
-	items := deps.items("vcs-host: ", existing)
+	items := deps.items(hostReason, existing)
 	for _, app := range p.Requires {
 		key := dependencyKey(deps.aliases[dependencyKey(app)])
 		if key == "" || !existing[key] {

@@ -17,10 +17,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -121,6 +123,57 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		Expect(out.String()).NotTo(ContainSubstring(question))
 		Expect(installed).To(Equal([]string{"Homebrew", "Fd"}))
 	})
+	It("asks for a category too, and installs Homebrew only for what needs it", func() {
+		Expect(run("n\n", "--categories", "Utilities")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(question))
+		Expect(installed).To(Equal([]string{"Editor"}))
+		settings.ApplicationOverrides = []types.CrossPlatformApp{settings.ApplicationOverrides[0], settings.ApplicationOverrides[3]}
+		Expect(run("", "--categories", "Utilities")).To(Succeed())
+		Expect(out.String()).To(And(Not(ContainSubstring(question)), ContainSubstring("run 'devex install homebrew'")))
+		Expect(installed).To(Equal([]string{"Editor"}))
+	})
+	It("asks before it replaces a copy from another channel", func() {
+		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
+		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(repo.Set(inventory.ReceiptKey("Fd"), `{"manager":"mise","channel":"mise"}`)).To(Succeed())
+		need := agentapi.HomebrewNeedOf([]types.CrossPlatformApp{settings.ApplicationOverrides[1]}, repo)
+		Expect(need.Apps).To(Equal([]string{"Fd"}))
+	})
+	It("leaves out what only Homebrew needed", func() {
+		settings.ApplicationOverrides[0].Install[0].DependsOn = []string{"Git"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, app("Git", "mise", map[string]any{"tools": []any{map[string]any{"tool": "git"}}}))
+		Expect(run("n\n", "Fd", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Not installed without Homebrew: Fd."))
+		Expect(installed).To(Equal([]string{"Editor"}))
+		Expect(run("n\n", "Fd", "Git")).To(Succeed())
+		Expect(installed).To(Equal([]string{"Git"}))
+		settings.ApplicationOverrides[3].Install[0].DependsOn = []string{"Git"}
+		Expect(run("n\n", "Fd", "Editor")).To(Succeed())
+		Expect(installed).To(Equal([]string{"Git", "Editor"}))
+	})
+	It("refuses Homebrew by name where its installer wouldn't work", func() {
+		DeferCleanup(homebrew.SetForTesting("", "nobody is logged in"))
+		Expect(run("", "Homebrew")).To(MatchError(ContainSubstring("DevEx can't install Homebrew here: nobody is logged in")))
+		Expect(installed).To(BeEmpty())
+	})
+	It("counts a Homebrew that another program installed", func() {
+		Expect(tui.InstalledApps(context.Background(), settings.ApplicationOverrides[:1])).To(BeEmpty())
+		Expect(statusProbe(context.Background(), types.AppConfig{BaseConfig: types.BaseConfig{Name: homebrew.App}})).To(BeFalse())
+		DeferCleanup(homebrew.SetForTesting(home, ""))
+		Expect(tui.InstalledApps(context.Background(), settings.ApplicationOverrides[:1])).To(HaveKey(homebrew.App))
+		Expect(statusProbe(context.Background(), types.AppConfig{BaseConfig: types.BaseConfig{Name: homebrew.App}})).To(BeTrue())
+	})
+	It("stops an automated setup whose Git host needs it", func() {
+		selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Editor"}})
+		Expect(err).NotTo(HaveOccurred())
+		host := []types.CrossPlatformApp{settings.ApplicationOverrides[0], settings.ApplicationOverrides[1]}
+		Expect(requireSetupHomebrew(&selection, host, repo, false)).To(MatchError(ContainSubstring("needs it for Fd")))
+		Expect(requireSetupHomebrew(&selection, host, repo, true)).To(Succeed())
+		Expect(selection.Warnings).To(ContainElement(ContainSubstring("this plan needs it for Fd")))
+		named, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Homebrew"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(requireSetupHomebrew(&named, host, repo, false)).To(Succeed())
+	})
 	It("says why and installs the rest where Homebrew can't be installed", func() {
 		DeferCleanup(homebrew.SetForTesting("", "no Intel"))
 		Expect(run("", "Fd", "Editor")).To(Succeed())
@@ -168,6 +221,9 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		Expect(out.String()).To(ContainSubstring("This template would stop here: Homebrew isn't installed"))
 		Expect(requireTemplateHomebrew(&out, withHomebrew, steps, false)).To(Succeed())
 		Expect(requireTemplateHomebrew(&out, declared, steps[:1], false)).To(Succeed())
+		plugin := templates.PlannedStep{ID: "tools", Type: templates.StepTypePlugin}
+		plugin.Request.Plugin, plugin.Request.Command = "package-manager-brew", "ensure-installed"
+		Expect(requireTemplateHomebrew(&out, declared, []templates.PlannedStep{steps[0], plugin}, false)).To(MatchError(ContainSubstring("needs it for step tools")))
 		DeferCleanup(homebrew.SetForTesting(home, ""))
 		Expect(requireTemplateHomebrew(&out, declared, steps, false)).To(Succeed())
 	})
