@@ -64,6 +64,9 @@ Use --dry-run to see the image and files first, even without an engine.`,
 				fmt.Fprintln(cmd.ErrOrStderr(), err)
 				return err
 			}
+			if viper.GetBool("offline") && !dryRunRequested() {
+				return errors.New("devex try needs the internet to install in the container. --offline only works with --dry-run")
+			}
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
@@ -140,7 +143,7 @@ func tryPlan(ctx context.Context, home string, names, allow []string, image tryb
 	if _, err := config.PreviewShippedConfig(dirs.Defaults()); err != nil {
 		return tryrun.Plan{}, err
 	}
-	schemas := pluginschema.NewReadOnlyStore(home, &localPlugins{})
+	schemas := pluginschema.NewReadOnlyStore(home, &localPlugins{keepNothing: true})
 	security.SetSchemaLoader(schemas)
 	settings, err := config.LoadCrossPlatformSettingsContext(ctx, home)
 	if err != nil {
@@ -177,7 +180,8 @@ func tryPlan(ctx context.Context, home string, names, allow []string, image tryb
 }
 
 func realCommand(names []string, path string) string {
-	command := "devex setup"
+	// The wizard of an interactive setup ignores the applications list.
+	command := "devex setup --non-interactive"
 	if len(names) > 0 {
 		command = "devex install"
 		for _, name := range names {

@@ -217,7 +217,9 @@ var dryRunCases = map[string][]dryRunCase{
 
 func init() {
 	dryRunCases["try run-plan"] = refuses("x y", "only inside a devex try container")
-	if _, err := trybox.ImageFor(platform.DetectPlatform()); err != nil {
+	if runtime.GOOS != "linux" {
+		dryRunCases["try"] = refuses("ripgrep", "devex try can't run on")
+	} else if _, err := trybox.ImageFor(platform.DetectPlatform()); err != nil {
 		dryRunCases["try"] = refuses("ripgrep", err.Error())
 	} else {
 		dryRunCases["try"] = with("ripgrep", "Files to copy:", "docker info", "podman info", "docker context")

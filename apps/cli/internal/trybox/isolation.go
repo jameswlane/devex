@@ -107,7 +107,7 @@ type deviceInspect struct {
 
 func inspectImage(ctx context.Context, e *Engine, cfg *engineConfig, ref string) (imageMeta, bool, error) {
 	var stdout, stderr bytes.Buffer
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"image", "inspect", ref}, nil, &stdout, &stderr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"image", "inspect", ref}, &stdout, &stderr))
 	if err != nil {
 		if ctx.Err() != nil {
 			return imageMeta{}, false, ctx.Err()
@@ -164,7 +164,7 @@ done
 
 func verifyIsolation(ctx context.Context, e *Engine, cfg *engineConfig, container string, meta imageMeta) error {
 	var inspOut, inspErr bytes.Buffer
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"inspect", container}, nil, &inspOut, &inspErr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"inspect", container}, &inspOut, &inspErr))
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -181,7 +181,7 @@ func verifyIsolation(ctx context.Context, e *Engine, cfg *engineConfig, containe
 	violations := checkInspectIsolation(inspected[0], meta, allowedEnv)
 
 	var probeOut, probeErr bytes.Buffer
-	_, err = e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"exec", "-u", "0", container, "sh", "-c", insideProbeScript}, nil, &probeOut, &probeErr))
+	_, err = e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"exec", "-u", "0", container, "sh", "-c", insideProbeScript}, &probeOut, &probeErr))
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

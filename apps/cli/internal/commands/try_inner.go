@@ -71,7 +71,7 @@ func tryInside(cmd *cobra.Command, args []string) error {
 		installErr = nil
 	}
 	setupErr := journal.Configure(ctx, plugins, settings)
-	return errors.Join(installErr, setupErr, journal.Finish(apps))
+	return errors.Join(installErr, setupErr, journal.Finish(ctx, apps))
 }
 
 func tryInstalled(ctx context.Context, a types.CrossPlatformApp) bool {

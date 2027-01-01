@@ -155,7 +155,7 @@ func probeDocker(ctx context.Context, deps engineDeps, binary string) (*Engine, 
 	}
 
 	var out, errBuf bytes.Buffer
-	_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, []string{"info", "--format", "{{.ID}}"}, nil, &out, &errBuf))
+	_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, []string{"info", "--format", "{{.ID}}"}, &out, &errBuf))
 	if err != nil {
 		return nil, fmt.Sprintf("Docker: %s", explainEngineError("Docker", errBuf.String(), err))
 	}
@@ -238,7 +238,7 @@ func probePodman(ctx context.Context, deps engineDeps, binary, cliName string) (
 	}
 
 	var checkOut, checkErr bytes.Buffer
-	_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, []string{"info", "--format", "{{.Host.ServiceIsRemote}}"}, nil, &checkOut, &checkErr))
+	_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, []string{"info", "--format", "{{.Host.ServiceIsRemote}}"}, &checkOut, &checkErr))
 	if err != nil {
 		return nil, fmt.Sprintf("Podman: %s", explainEngineError("Podman", checkErr.String(), err))
 	}
@@ -300,11 +300,7 @@ func lastNonEmptyLine(s string) string {
 
 // isolatedSpec builds a commandSpec with host-config isolation applied.
 // Every engine call except `pull` uses this.
-func (e *Engine) isolatedSpec(cfg *engineConfig, args []string, stdin *bytes.Reader, stdout, stderr *bytes.Buffer) commandSpec {
-	var stdinReader io.Reader
-	if stdin != nil {
-		stdinReader = stdin
-	}
+func (e *Engine) isolatedSpec(cfg *engineConfig, args []string, stdout, stderr *bytes.Buffer) commandSpec {
 	var stdoutWriter io.Writer
 	if stdout != nil {
 		stdoutWriter = stdout
@@ -313,7 +309,7 @@ func (e *Engine) isolatedSpec(cfg *engineConfig, args []string, stdin *bytes.Rea
 	if stderr != nil {
 		stderrWriter = stderr
 	}
-	return e.isolatedStreamSpec(cfg, args, stdinReader, stdoutWriter, stderrWriter)
+	return e.isolatedStreamSpec(cfg, args, nil, stdoutWriter, stderrWriter)
 }
 
 func (e *Engine) isolatedStreamSpec(

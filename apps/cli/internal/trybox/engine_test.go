@@ -300,7 +300,7 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 			}, GinkgoT().TempDir()),
 		}
 
-		iso := eng.isolatedSpec(cfg, []string{"ps"}, nil, nil, nil)
+		iso := eng.isolatedSpec(cfg, []string{"ps"}, nil, nil)
 		Expect(iso.Args).To(Equal([]string{"--host", "unix:///var/run/docker.sock", "--config", cfg.dir, "ps"}))
 		_, hasConfig := envValue(iso.Env, "DOCKER_CONFIG")
 		Expect(hasConfig).To(BeFalse())
@@ -333,7 +333,7 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 			}, GinkgoT().TempDir()),
 		}
 
-		iso := eng.isolatedSpec(cfg, []string{"run", "img"}, nil, nil, nil)
+		iso := eng.isolatedSpec(cfg, []string{"run", "img"}, nil, nil)
 		Expect(iso.Args).To(Equal([]string{"--default-mounts-file", cfg.mountsConf, "run", "img"}))
 		confVal, ok := envValue(iso.Env, "CONTAINERS_CONF")
 		Expect(ok).To(BeTrue())

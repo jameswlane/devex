@@ -20,6 +20,8 @@ type localPlugins struct {
 	provider pluginBootstrapProvider
 	once     sync.Once
 	source   pluginschema.PluginSource
+	// keepNothing also stops the schema cache from being written.
+	keepNothing bool
 }
 
 func (l *localPlugins) resolve() pluginschema.PluginSource {
@@ -34,6 +36,9 @@ func (l *localPlugins) resolve() pluginschema.PluginSource {
 		if err != nil {
 			log.Debug("Plugin schemas unavailable", "error", err)
 			return
+		}
+		if l.keepNothing {
+			readOnly.KeepNoSchemas()
 		}
 		l.source = readOnly
 	})

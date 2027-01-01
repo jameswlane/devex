@@ -19,7 +19,7 @@ var commands = []command{
 	{regexp.MustCompile(`\b(gsettings|dconf|kwriteconfig\w*|xdg-settings|gnome-extensions|plasmashell|xrandr)\b`), desktopReason},
 	{regexp.MustCompile(`\b(xdg-open|gnome-open|kde-open\w*|gtk-launch)\b`), "no display in a container"},
 	{regexp.MustCompile(`\b(modprobe|insmod|rmmod|sysctl|reboot|shutdown|poweroff|dkms|update-initramfs|nvidia-smi)\b`), "the container shares this computer's kernel"},
-	{regexp.MustCompile(`\b(docker|dockerd)\b`), "no Docker socket in a container"},
+	{regexp.MustCompile(`\b(docker|dockerd)(\.sock)?\b`), "no Docker socket in a container"},
 }
 
 // unsupported names why shell text can't be tried. It reads the commands and
@@ -33,8 +33,10 @@ func unsupported(text string) string {
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if call, ok := node.(*syntax.CallExpr); ok {
 			for _, word := range commandWords(call) {
+				whole := !strings.ContainsAny(word, " \t\n")
 				for i, c := range commands {
-					found[i] = found[i] || c.match.MatchString(word)
+					// A file such as example.service is no call of service.
+					found[i] = found[i] || (c.match.FindString(word) == word && word != "" || !whole && c.match.MatchString(word))
 				}
 			}
 		}
@@ -72,6 +74,9 @@ func commandWords(call *syntax.CallExpr) []string {
 	var names []string
 	for i, word := range words {
 		name := path.Base(word)
+		if strings.Contains(word, "://") && !strings.ContainsAny(word, " \t\n") {
+			continue
+		}
 		switch {
 		case i == 0 && (name == "echo" || name == "printf"):
 			return nil

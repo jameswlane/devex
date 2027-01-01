@@ -194,7 +194,9 @@ func (p Plan) Execute(ctx context.Context, r Run) (code int, err error) {
 	readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	results, readErr := box.Read(readCtx, Output, MaxResults)
-	data = append([]byte{}, results...)
+	if readErr == nil {
+		data = append([]byte{}, results...)
+	}
 	if ctx.Err() != nil {
 		return 1, stopped(ctx, errors.Join(err, readErr))
 	}

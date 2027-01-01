@@ -143,7 +143,7 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 func (e *Engine) listOwnedContainers(ctx context.Context, cfg *engineConfig, owner string) ([]string, error) {
 	var stdout, stderr bytes.Buffer
 	args := []string{"ps", "-a", "-q", "--filter", fmt.Sprintf("label=%s=%s", labelOwner, owner)}
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, args, nil, &stdout, &stderr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, args, &stdout, &stderr))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -163,7 +163,7 @@ func (e *Engine) listOwnedContainers(ctx context.Context, cfg *engineConfig, own
 // may end at any time.
 func (e *Engine) inspectContainer(ctx context.Context, cfg *engineConfig, id string) (containerInspect, bool, error) {
 	var stdout, stderr bytes.Buffer
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"inspect", id}, nil, &stdout, &stderr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"inspect", id}, &stdout, &stderr))
 	if err != nil {
 		if ctx.Err() != nil {
 			return containerInspect{}, false, ctx.Err()
@@ -182,7 +182,7 @@ func (e *Engine) inspectContainer(ctx context.Context, cfg *engineConfig, id str
 
 func (e *Engine) removeContainerByID(ctx context.Context, cfg *engineConfig, id string) error {
 	var stderr bytes.Buffer
-	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, e.removeArgs(id), nil, nil, &stderr))
+	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, e.removeArgs(id), nil, &stderr))
 	if err == nil || isAlreadyGoneError(stderr.String()) {
 		return nil
 	}

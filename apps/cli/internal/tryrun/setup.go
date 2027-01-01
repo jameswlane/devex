@@ -45,7 +45,14 @@ func (j *Journal) Configure(ctx context.Context, plugins *bootstrap.PluginBootst
 				proof = gitProof(ctx, settings.HomeDir, l)
 			}
 		case Agents:
+			if !slices.ContainsFunc(l.Agents, func(name string) bool { return j.Installed[name] }) {
+				j.record(step, NotTried, "none of the agents was installed")
+				continue
+			}
 			err = l.ApplyAgents(ctx, plugins, settings, j.Installed)
+			if l.AgentsConfigured(settings, j.Installed) {
+				proof = "agents.yaml written and applied"
+			}
 		default:
 			continue
 		}

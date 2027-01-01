@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
+	"github.com/jameswlane/devex/apps/cli/internal/trybox"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -28,6 +32,7 @@ type planner struct {
 	settings config.CrossPlatformSettings
 	schemas  *pluginschema.Store
 	used     map[string]bool
+	keys     map[string]bool
 	secrets  []map[string]string
 }
 
@@ -101,12 +106,12 @@ func (p *planner) settingsReason(ctx context.Context, name string) string {
 	doc, err := p.schemas.Load(ctx, name)
 	if err != nil || doc.Settings == nil {
 		p.remember(block, pluginschema.RedactedValue)
-		return settingsUnavailable
+		return unknownSettings(name, err)
 	}
 	if p.remember(block, pluginschema.NewChecker(p.schemas).SecretsOf(ctx, name, block)) || sensitive(block) {
 		return settingsUnavailable
 	}
-	return ""
+	return p.keyFiles(block)
 }
 
 func (p *planner) reason(ctx context.Context, app string, opt types.InstallOption) string {
@@ -137,20 +142,25 @@ func (p *planner) reason(ctx context.Context, app string, opt types.InstallOptio
 				return settingsUnavailable
 			}
 		} else if !publicSection(opt) && !shipped(app, opt) {
-			return settingsUnavailable
+			return unknownSettings(name, err)
 		}
 		if opt.Provider == types.InstallMethodPlugin && pluginschema.NewChecker(p.schemas).RedactCommand(ctx, opt.InstallCommand()) != opt.InstallCommand() {
 			return settingsUnavailable
 		}
 	}
 	for _, h := range opt.Hooks.PreInstall {
-		if h.Shell != "" {
-			if reason := hookReason(h); reason != "" {
-				return "pre-install step: " + reason
-			}
+		if reason := hookReason(h); reason != "" {
+			return "pre-install step: " + reason
 		}
 	}
 	return ""
+}
+
+func unknownSettings(plugin string, err error) string {
+	if err != nil {
+		return "the plugin " + plugin + " isn't installed on this computer, so its settings can't be checked for secrets"
+	}
+	return settingsUnavailable
 }
 
 // shipped is true for an unchanged section of the catalog that comes with DevEx.
@@ -246,6 +256,11 @@ func (p *planner) apps(ctx context.Context, apps []types.CrossPlatformApp) {
 			p.add(name, Install, 0, reason)
 			continue
 		}
+		if why := p.keyFiles(opt.Config); why != "" {
+			omitted[name] = why
+			p.add(name, Install, 0, why)
+			continue
+		}
 		start := len(p.Steps)
 		p.add(name, Install, 0, "")
 		if len(opt.Themes) > 0 {
@@ -276,6 +291,28 @@ func (p *planner) apps(ctx context.Context, apps []types.CrossPlatformApp) {
 		p.Apps = append(p.Apps, application(a, opt))
 	}
 	p.pruneDependents(apps)
+}
+
+// keyFiles copies the signing keys that the apt sources in config name, and
+// makes the sources point to the copies.
+func (p *planner) keyFiles(config map[string]any) string {
+	why := ""
+	types.EachAptKeyFile(config, func(root, name string) (string, string) {
+		if root == trybox.Dir+"/files" {
+			return root, name
+		}
+		dest, reason := "", "the folder of "+name+" isn't known"
+		if root != "" && filepath.IsLocal(name) {
+			dest, reason = p.copy(filepath.Join(root, name))
+		}
+		if reason != "" {
+			why = "signing key: " + reason
+			return root, name
+		}
+		p.keys[dest] = true
+		return path.Dir(dest), path.Base(dest)
+	})
+	return why
 }
 
 // Even a partial skip (for example, a daemon's service hook) can
@@ -319,7 +356,7 @@ func (p *planner) pruneDependents(apps []types.CrossPlatformApp) {
 		}
 	}
 	for i := len(p.files) - 1; i >= 0; i-- {
-		if !needed[p.files[i].Path] {
+		if !needed[p.files[i].Path] && !p.keys[p.files[i].Path] {
 			p.files = slices.Delete(p.files, i, i+1)
 			p.labels = slices.Delete(p.labels, i, i+1)
 		}
@@ -358,7 +395,10 @@ func (p *planner) local(ctx context.Context, l setup.LocalSetup) {
 		l.Plugins = nil
 	}
 	if len(l.Git) > 0 || l.Name != "" || l.Email != "" {
-		if !step("Git", Git, "tool-git", l.Git) {
+		if slices.ContainsFunc(l.Git, func(c types.GitConfig) bool { return gitSecrets(c.Settings) }) {
+			p.add("Git", Git, 0, settingsUnavailable)
+			l.Git, l.Name, l.Email = nil, "", ""
+		} else if !step("Git", Git, "tool-git", l.Git) {
 			l.Git = nil
 			l.Name = ""
 			l.Email = ""
@@ -384,6 +424,19 @@ func (p *planner) local(ctx context.Context, l setup.LocalSetup) {
 	p.desktop("GNOME", p.settings.DesktopEnvironments.GNOME)
 	p.desktop("KDE", p.settings.DesktopEnvironments.KDE)
 	p.Setup = l
+}
+
+var gitSecret = regexp.MustCompile(`(?i)(token|pass|password|passwd|secret|extraheader|cookie|apikey)$`)
+
+// gitSecrets is true for settings that hold a password or token, or a command
+// that prints one.
+func gitSecrets(settings types.GitSettings) bool {
+	for key, value := range settings {
+		if gitSecret.MatchString(key) || strings.HasPrefix(strings.ToLower(key), "credential.") && strings.HasPrefix(strings.TrimSpace(value), "!") {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *planner) desktop(name string, d config.DesktopEnvConfig) {

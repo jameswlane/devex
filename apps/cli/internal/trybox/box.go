@@ -358,7 +358,7 @@ func (b *Box) closeInternal(parent context.Context, removeContainer bool) error 
 	// with explicit removal. If it already exited, treat "already gone" or
 	// "removal in progress" as success after waiting for the run process.
 	var rmErrBuf bytes.Buffer
-	_, rmErr := b.engine.deps.runner.Run(closeCtx, b.engine.isolatedSpec(b.cfg, b.engine.removeArgs(b.name), nil, nil, &rmErrBuf))
+	_, rmErr := b.engine.deps.runner.Run(closeCtx, b.engine.isolatedSpec(b.cfg, b.engine.removeArgs(b.name), nil, &rmErrBuf))
 
 	if b.stdin != nil {
 		_ = b.stdin.Close()

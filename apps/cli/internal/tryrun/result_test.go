@@ -48,6 +48,7 @@ var _ = Describe("trial evidence", func() {
 			Expect(ExitCode(plan.Merge([]byte(in)))).To(Equal(3), in)
 		}
 		Expect(ExitCode(plan.Merge([]byte(good)))).To(Equal(0))
+		Expect(plan.Merge([]byte(good + line(Result{"install/0/other", Worked, "ok"})))).To(Equal(plan.Merge([]byte(good))))
 		Expect(ExitCode(plan.Merge([]byte(good + line(Result{id, Failed, "bad"}))))).To(Equal(1))
 	})
 	It("does not accept an unchecked shell result for a copy step", func() {
@@ -86,7 +87,9 @@ var _ = Describe("trial evidence", func() {
 	})
 	It("records unchecked shell hooks as details and demands a destination for a file", func(ctx SpecContext) {
 		path := filepath.Join(GinkgoT().TempDir(), "config")
-		a.Hooks.PostInstall = []types.InstallCommand{{Shell: "true"}, {Copy: &types.CopyCommand{Destination: path}}}
+		source := filepath.Join(GinkgoT().TempDir(), "source")
+		Expect(os.WriteFile(source, []byte("present"), 0600)).To(Succeed())
+		a.Hooks.PostInstall = []types.InstallCommand{{Shell: "true"}, {Copy: &types.CopyCommand{Source: source, Destination: path}}}
 		plan.Spec.add(a.Name, Post, 0, "")
 		plan.Spec.Steps[1].Unchecked = true
 		plan.Spec.add(a.Name, Post, 1, "")
@@ -110,7 +113,9 @@ var _ = Describe("trial evidence", func() {
 		opt := a.SelectedOption()
 		opt.Hooks.PostInstall = []types.InstallCommand{hook}
 		dest := filepath.Join(home, "prefs")
-		opt.ConfigFiles = []types.ConfigFile{{Destination: dest}}
+		source := filepath.Join(home, "source")
+		Expect(os.WriteFile(source, []byte("prefs"), 0600)).To(Succeed())
+		opt.ConfigFiles = []types.ConfigFile{{Source: source, Destination: dest}}
 		shellCtx := shellrc.WithShell(ctx, "bash")
 		status, _ := checkAction(shellCtx, Step{Kind: Post}, opt)
 		Expect(status).To(Equal(NotTried))
@@ -124,9 +129,24 @@ var _ = Describe("trial evidence", func() {
 		_, err = managed.Merge(filepath.Join(home, ".bashrc"), []string{"# DevEx Shell Configuration"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shellPresent(home, "bash")).To(BeTrue())
+		// A refused copy leaves what was there before.
+		Expect(os.WriteFile(dest, []byte("default"), 0600)).To(Succeed())
+		status, _ = checkAction(shellCtx, Step{Kind: File}, opt)
+		Expect(status).To(Equal(NotTried))
+		Expect(os.Remove(dest)).To(Succeed())
+		Expect(os.Symlink(source, dest)).To(Succeed())
+		status, _ = checkAction(shellCtx, Step{Kind: File}, opt)
+		Expect(status).To(Equal(NotTried))
+		Expect(os.Remove(dest)).To(Succeed())
 		Expect(os.WriteFile(dest, []byte("prefs"), 0600)).To(Succeed())
 		status, _ = checkAction(shellCtx, Step{Kind: File}, opt)
 		Expect(status).To(Equal(Worked))
+		opt.Hooks.PostInstall = []types.InstallCommand{{Shell: "true", Copy: &types.CopyCommand{Source: source, Destination: dest}}}
+		status, _ = checkAction(shellCtx, Step{Kind: Post}, opt)
+		Expect(status).To(Equal(ran))
+		Expect(os.Remove(dest)).To(Succeed())
+		status, _ = checkAction(shellCtx, Step{Kind: Post}, opt)
+		Expect(status).To(Equal(NotTried))
 	})
 	It("counts a preinstalled app only with the image's manager and all its packages", func() {
 		image := trybox.Image{Distribution: "ubuntu", Packages: []string{"git", "sudo"}}
@@ -134,6 +154,10 @@ var _ = Describe("trial evidence", func() {
 		Expect(prepared(image, app("git", "dnf").SelectedOption())).To(BeFalse())
 		Expect(prepared(image, app("vim", "apt").SelectedOption())).To(BeFalse())
 		Expect(prepared(image, types.InstallOption{Provider: "apt"})).To(BeFalse())
+		opt := app("git", "apt").SelectedOption()
+		opt.Config["sources"] = []any{map[string]any{"ppa": "example/broken"}}
+		Expect(prepared(image, opt)).To(BeFalse())
+		Expect(prepared(image, types.InstallOption{Provider: "apt", Config: types.ProviderConfig([]string{"git"}, map[string]any{"flags": []any{"--no-such-flag"}})})).To(BeFalse())
 	})
 	It("catches a vendor script that exits zero without its service", func(ctx SpecContext) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,10 +214,35 @@ var _ = Describe("trial evidence", func() {
 		after, err := snapshot([]string{dir})
 		Expect(err).NotTo(HaveOccurred())
 		a.Install[0].Config = types.ProviderConfig([]string{"daemon"}, nil)
-		groups, err := newUnits(before, after, []types.CrossPlatformApp{a})
+		owner := "other"
+		packageOf := func(string) string { return owner }
+		groups, err := newUnits(before, after, []types.CrossPlatformApp{a}, packageOf)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(groups[a.Name]).To(Equal([]string{"daemon.service"}))
 		Expect(unitSummary(groups[""])).To(ContainSubstring("a.socket, b.timer, c.service and 1 more"))
+		for _, name := range []string{"daemon", ""} {
+			owner = name
+			groups, err = newUnits(before, after, []types.CrossPlatformApp{a}, packageOf)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(groups[a.Name]).To(HaveLen(5), "units of the package, or of no package with one application")
+			Expect(groups[""]).To(BeEmpty())
+		}
+		groups, err = newUnits(before, after, []types.CrossPlatformApp{a, app("second", "apt")}, packageOf)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(groups[""]).To(HaveLen(4))
+	})
+	It("finds units that are links and ignores masked ones", func() {
+		if runtime.GOOS == "windows" {
+			Skip("links need rights on Windows")
+		}
+		dir, opt := GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "real.service")
+		Expect(os.WriteFile(opt, []byte("[Install]\n"), 0600)).To(Succeed())
+		Expect(os.Symlink(opt, filepath.Join(dir, "linked.service"))).To(Succeed())
+		Expect(os.Symlink(os.DevNull, filepath.Join(dir, "masked.service"))).To(Succeed())
+		Expect(os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, "broken.service"))).To(Succeed())
+		found, err := snapshot([]string{dir})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(Equal(units{filepath.Join(dir, "linked.service"): true}))
 	})
 })
 
@@ -201,6 +250,7 @@ type fakeBox struct {
 	calls       []string
 	result      []byte
 	cancel      context.CancelFunc
+	readErr     error
 	version     int
 	exit        int
 	closeErr    error
@@ -231,7 +281,7 @@ func (b *fakeBox) Run(ctx context.Context, args []string, out, _ io.Writer) (int
 }
 func (b *fakeBox) Read(ctx context.Context, _ string, _ int64) ([]byte, error) {
 	b.calls = append(b.calls, "read")
-	return b.result, ctx.Err()
+	return b.result, errors.Join(b.readErr, ctx.Err())
 }
 func (b *fakeBox) Close() error     { b.calls = append(b.calls, "close"); return b.closeErr }
 func (b *fakeBox) KeptHelp() string { return "docker exec test sh\ndocker rm test" }
@@ -310,6 +360,14 @@ var _ = Describe("trial lifecycle", func() {
 		code, err := plan.Execute(limited, run)
 		Expect(code).To(Equal(1))
 		Expect(err.Error()).To(SatisfyAll(ContainSubstring("the trial stopped after 1m"), ContainSubstring("docker rm test"), Not(ContainSubstring("deadline"))))
+	})
+	It("shows no result when none could be read", func(ctx SpecContext) {
+		engine.result, engine.readErr, engine.exit = nil, os.ErrNotExist, 1
+		code, err := plan.Execute(ctx, run)
+		Expect(code).To(Equal(1))
+		Expect(err).To(HaveOccurred())
+		Expect(out.String()).NotTo(Or(ContainSubstring("Tried on"), ContainSubstring("To install")))
+		Expect(out.String()).To(ContainSubstring("output.log"))
 	})
 	It("says when the log was cut off", func() {
 		var log logBuffer

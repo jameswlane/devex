@@ -102,8 +102,10 @@ var _ = Describe("reference plan", func() {
 		Expect(p.Spec.Steps[2].Skip).To(ContainSubstring("demo.timer"))
 		Expect(p.Spec.Steps[3].Skip).To(ContainSubstring("login"))
 		Expect(p.Spec.Steps[4].Skip).To(ContainSubstring("comes after"))
-		a.Hooks.PreInstall = []types.InstallCommand{{Shell: "sudo systemctl enable test"}}
-		Expect(build(ctx, a).Spec.Apps).To(BeEmpty())
+		for _, hook := range []types.InstallCommand{{Shell: "sudo systemctl enable test"}, {SystemdUser: &types.SystemdUserUnit{Unit: "demo.timer"}}} {
+			a.Hooks.PreInstall = []types.InstallCommand{hook}
+			Expect(build(ctx, a).Spec.Apps).To(BeEmpty())
+		}
 	})
 	It("omits transitive dependents and their inputs when a prerequisite is only partly tried", func(ctx SpecContext) {
 		a, b, c := app("client", "apt"), app("server", "apt"), app("ui", "apt")
@@ -143,6 +145,9 @@ var _ = Describe("reference plan", func() {
 		Entry("variable before the command", "$SUDO systemctl enable --now example", "systemd"),
 		Entry("command in a function", "main() { if true; then service example start; fi; }\nmain", "systemd"),
 		Entry("lookup of the command", "command -v systemctl && true", "systemd"),
+		Entry("address", "curl -fsSL https://example.com/docker -o x", ""),
+		Entry("file name", "test -f /opt/foo.service && rm docker.tar", ""),
+		Entry("engine socket", "test -S /var/run/docker.sock", "Docker socket"),
 		Entry("nested shell", `sudo sh -c "cd / && chsh -s /bin/zsh"`, "login"),
 		Entry("service before the group", "usermod -aG docker me\nsystemctl start docker", "systemd"),
 		Entry("text that isn't valid shell", "if then systemctl start x", "systemd"),
@@ -183,6 +188,43 @@ var _ = Describe("reference plan", func() {
 		opt.Config["custom"] = "my-value"
 		a.Install = []types.InstallOption{opt}
 		Expect(try(a)).To(BeEmpty())
+	})
+	It("copies the signing key of an apt source and hides its folder", func(ctx SpecContext) {
+		root := selection.Settings.GetUserConfigDir()
+		Expect(os.MkdirAll(filepath.Join(root, "keys"), 0700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(root, "keys", "vendor.asc"), []byte("public"), 0600)).To(Succeed())
+		source := func(name string) map[string]any {
+			section := types.ProviderConfig([]string{"vendor"}, nil)
+			section["sources"] = []any{map[string]any{"url": "https://example.com", "key_file": name}}
+			types.SetAptKeyFileRoot(section, root)
+			return section
+		}
+		a := app("vendor", "apt")
+		a.Install[0].Config = source("keys/vendor.asc")
+		settings := source("keys/vendor.asc")
+		delete(settings, "packages")
+		selection.Settings.Plugins = map[string]map[string]any{"package-manager-apt": settings}
+		p := build(ctx, a)
+		for _, section := range []map[string]any{p.Spec.Apps[0].App.Install[0].Config, p.Spec.Plugins["package-manager-apt"]} {
+			Expect(section["sources"]).To(ConsistOf(And(HaveKeyWithValue("key_file", "0"), HaveKeyWithValue("key_file_root", trybox.Dir+"/files"))))
+		}
+		Expect(settings["sources"]).To(ConsistOf(HaveKeyWithValue("key_file", "keys/vendor.asc")), "the caller's settings stay")
+		Expect(p.Files).To(ContainElement(And(HaveField("Path", trybox.Dir+"/files/0"), HaveField("Data", []byte("public")))))
+		for _, f := range p.Files {
+			Expect(string(f.Data)).NotTo(ContainSubstring(root))
+		}
+		a.Install[0].Config = source("keys/missing.asc")
+		p = build(ctx, a)
+		Expect(p.Spec.Apps).To(BeEmpty())
+		Expect(p.Spec.Steps[0].Skip).To(ContainSubstring("signing key"))
+	})
+	It("doesn't try Git settings that hold a password or token", func(ctx SpecContext) {
+		for key, value := range map[string]string{"http.extraheader": "Authorization: basic abc", "sendemail.smtppass": "x", "credential.helper": "!echo password=x"} {
+			local = setup.LocalSetup{Shell: "bash", Name: "DevEx Example", Git: []types.GitConfig{{Settings: types.GitSettings{key: value}}}}
+			p := build(ctx)
+			Expect(p.Spec.Setup.Git).To(BeEmpty(), key)
+			Expect(p.Spec.Steps).To(ContainElement(And(HaveField("Group", "Git"), HaveField("Skip", settingsUnavailable))), key)
+		}
 	})
 	It("checks Git settings and aliases in the fresh home after setup", func(ctx SpecContext) {
 		home := selection.Settings.HomeDir

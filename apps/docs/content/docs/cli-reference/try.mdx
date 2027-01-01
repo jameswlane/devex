@@ -17,7 +17,7 @@ Without application names, `devex try` runs what automated [`devex setup`](/docs
 
 With application names, `devex try <apps...>` tries only those applications and their dependencies on a fresh system, without shell or Git setup steps.
 
-`devex try` does not read this computer's installed-application database. It always plans for a fresh system. At the end of a run, it prints the matching `devex setup` or `devex install` command for the real installation.
+`devex try` does not read this computer's installed-application database. It always plans for a fresh system. At the end of a run, it prints the matching `devex setup --non-interactive` or `devex install` command for the real installation. An interactive `devex setup` lets you choose, so it can install something else than was tried.
 
 ## Flags
 
@@ -29,6 +29,8 @@ With application names, `devex try <apps...>` tries only those applications and 
 
 Global flags such as `--config <path>` and `--dry-run` also apply (see [Global Flags](/docs/cli-reference/global-flags)).
 
+`--offline` only works together with `--dry-run`, because the container installs from the internet.
+
 Use `--dry-run` to print the detected system, container image, local engine status, files to copy, and steps skipped upfront without starting a container. `--dry-run` works even when Docker and Podman are not installed, and it writes nothing to disk.
 
 ## Exit codes
@@ -39,7 +41,7 @@ Use `--dry-run` to print the detected system, container image, local engine stat
 | `3` | Nothing failed, but at least one step could not be tried or checked |
 | `1` | At least one step failed, or the command could not run |
 
-Common reasons for exit code `1` before a trial runs include macOS or Windows, an unsupported Linux release or architecture, an invalid `--timeout`, a configuration or organization policy error, no usable local Docker or Podman engine, or a failed container isolation check.
+Common reasons for exit code `1` before a trial runs include macOS or Windows, an unsupported Linux release or architecture, an invalid `--timeout`, `--offline` without `--dry-run`, a configuration or organization policy error, no usable local Docker or Podman engine, or a failed container isolation check.
 
 ## Supported systems and images
 
@@ -81,7 +83,7 @@ DevEx never guesses the closest release. Unlisted releases of direct distributio
 
 A "not tried" result is never a pass. When any step is not tried and nothing failed, `devex try` exits `3`.
 
-Even when an installer exits `0`, DevEx verifies the result inside the container (the installed package or binary, copied file, shell startup line, managed shell marker, or Git setting). If DevEx cannot confirm the outcome, or when a step only runs an arbitrary `shell` or `sleep` hook, it reports `ran without an error, result not checked`.
+Even when an installer exits `0`, DevEx verifies the result inside the container (the installed package or binary, the contents of a copied file, shell startup line, managed shell marker, or Git setting). If DevEx cannot confirm the outcome, or when a step only runs an arbitrary `shell` or `sleep` hook, it reports `ran without an error, result not checked`.
 
 These items cannot be tried inside a container:
 
@@ -91,7 +93,7 @@ These items cannot be tried inside a container:
 - Desktop settings, themes, extensions, and display tools: GNOME and KDE settings, extensions, themes, and commands such as `gsettings`, `dconf`, `kwriteconfig`, and `xdg-open` need a desktop session or display.
 - Login shell and user or group changes: commands such as `chsh`, `usermod`, `gpasswd`, and `useradd` need a login session. Shell startup files (`.bashrc`, `.zshrc`, `config.fish`) and Oh My Zsh are still tried.
 - Kernel, boot, and hardware changes: commands such as `modprobe`, `sysctl` writes, `reboot`, `dkms`, and `nvidia-smi` cannot run because the container shares this computer's kernel.
-- Sign-in, SSH keys, and secret settings: GitHub and GitLab sign-in, SSH key setup, and plugin settings or options that contain secrets or have unreadable schemas are skipped. Unchanged bundled catalog entries and plain package or URL fields still run when a plugin schema is not installed locally.
+- Sign-in, SSH keys, and secret settings: GitHub and GitLab sign-in, SSH key setup, Git settings that hold a password or token, and plugin settings or options that contain secrets are skipped. DevEx needs the plugin to know which of its settings are secret. When that plugin is not installed on this computer, only unchanged bundled catalog entries and plain package or URL fields are tried. `devex plugin install <name>` adds it.
 - Files outside DevEx config folders: `config_files` and `copy` hook sources outside DevEx's config directories are skipped unless you pass `--allow-file <path>`.
 - Blocked follow-up steps and dependents: a pre-install hook that cannot run skips the application, a shell hook after a skipped shell hook is skipped, and any application that depends on an untried or incomplete prerequisite is marked not tried.
 - Existing agent settings: if `agents.yaml` is already configured, automated setup leaves it unchanged, so the AI agents step is marked not tried.
@@ -109,7 +111,8 @@ What goes into the container:
 - The active organization `policy.yaml`, if one applies.
 - Regular files referenced by `config_files` or `copy` hooks from DevEx's config folders, or allowed with `--allow-file` (each up to 32 MiB).
 - A minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `CI=true`, `DEVEX_NONINTERACTIVE=1`, non-sensitive `XDG_CURRENT_DESKTOP`, a credential-free `DEVEX_PLUGIN_REGISTRY_URL`, and non-loopback credential-free proxy variables).
-- Placeholder values (`DevEx Example` and `example@example.invalid`) in place of your real Git name and email when Git identity is configured.
+- Placeholder values (`DevEx Example` and `example@example.invalid`) in place of your real Git name and email, also in free-form Git settings. User names and signing keys there become `example`.
+- Public signing key files that an APT source names with `key_file`.
 
 What stays out of the container:
 
@@ -152,7 +155,7 @@ Three things can stay on this computer after a run:
 # Preview the image, files to copy, and upfront skips without an engine
 devex try --dry-run
 
-# Try what automated devex setup would install on a fresh system
+# Try everything that automated setup would install
 devex try
 
 # Try only specific applications

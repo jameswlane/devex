@@ -1,13 +1,18 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/agentapply"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -29,6 +34,11 @@ type LocalSetup struct {
 	Agents         []string
 	Preset         string
 }
+
+const (
+	exampleName  = "DevEx Example"
+	exampleEmail = "example@example.invalid"
+)
 
 func FreshPlan(ctx context.Context, settings config.CrossPlatformSettings) (agentapi.SelectionResult, LocalSetup, error) {
 	result := agentapi.SelectionResult{Settings: settings}
@@ -87,23 +97,47 @@ func (m *SetupModel) localSetup(configureShell bool) LocalSetup {
 		local.Plugins = m.selections.ohMyZsh.plugins
 	}
 	for _, app := range m.getSelectedAIAgentApps() {
-		local.Agents = append(local.Agents, app.Name)
+		// Setup only writes settings for these, not for editors or Ollama.
+		if _, ok := agentapply.HarnessIDForCatalogApp(app.Name); ok {
+			local.Agents = append(local.Agents, app.Name)
+		}
 	}
 	// Never read an existing identity or pass it across the container boundary.
 	m.git.gitFullName = strings.TrimSpace(viper.GetString("setup.git.name"))
 	m.git.gitEmail = strings.TrimSpace(viper.GetString("setup.git.email"))
 	m.fillGitDefaults()
 	if m.git.gitFullName != "" {
-		local.Name = "DevEx Example"
+		local.Name = exampleName
 	}
 	if m.git.gitEmail != "" {
-		local.Email = "example@example.invalid"
+		local.Email = exampleEmail
 	}
 	for _, cfg := range m.settings.Dotfiles.Git {
 		cfg.Name, cfg.Email = "", ""
+		cfg.Settings = withoutIdentity(cfg.Settings)
 		local.Git = append(local.Git, cfg)
 	}
 	return local
+}
+
+// withoutIdentity replaces who you are in free-form Git settings. Git ignores
+// the case of the first and the last part of a name.
+func withoutIdentity(settings types.GitSettings) types.GitSettings {
+	result := maps.Clone(settings)
+	for key := range result {
+		name := strings.ToLower(key)
+		section, _, _ := strings.Cut(name, ".")
+		person := slices.Contains([]string{"user", "author", "committer"}, section)
+		switch last := name[strings.LastIndexByte(name, '.')+1:]; {
+		case person && last == "name":
+			result[key] = exampleName
+		case person && last == "email", section == "sendemail" && slices.Contains([]string{"from", "to", "cc", "bcc", "envelopesender"}, last):
+			result[key] = exampleEmail
+		case slices.Contains([]string{"signingkey", "username", "user", "smtpuser"}, last):
+			result[key] = "example"
+		}
+	}
+	return result
 }
 
 func (l LocalSetup) ApplyShell(ctx context.Context, p *bootstrap.PluginBootstrap) error {
@@ -140,4 +174,20 @@ func (l LocalSetup) ApplyAgents(ctx context.Context, p *bootstrap.PluginBootstra
 		return errors.New(strings.Join(warnings, ", "))
 	}
 	return nil
+}
+
+// AgentsConfigured is true when agents.yaml enables exactly the installed agents.
+func (l LocalSetup) AgentsConfigured(settings config.CrossPlatformSettings, installed map[string]bool) bool {
+	var ids []string
+	for _, name := range l.Agents {
+		if id, ok := agentapply.HarnessIDForCatalogApp(name); ok && installed[name] {
+			ids = append(ids, id)
+		}
+	}
+	want, err := agentapply.RenderMinimalAgentsYAML(ids, l.Preset)
+	if err != nil {
+		return false
+	}
+	got, err := os.ReadFile(filepath.Join(settings.GetUserConfigDir(), "agents.yaml"))
+	return err == nil && bytes.Equal(got, want)
 }

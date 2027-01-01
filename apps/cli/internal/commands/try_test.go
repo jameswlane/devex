@@ -64,6 +64,10 @@ var _ = Describe("devex try", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty())
 	})
+	It("refuses to install offline", func() {
+		Expect(before("ripgrep", "--offline")).To(MatchError(ContainSubstring("needs the internet")))
+		Expect(before("ripgrep", "--offline", "--dry-run")).To(Succeed())
+	})
 	It("uses the explicit list, keeps the host Git identity out and preserves the real command", func(ctx SpecContext) {
 		path := filepath.Join(home, "custom config.yaml")
 		Expect(os.WriteFile(path, []byte("applications: [ripgrep]\nsetup:\n  git:\n    name: RealUser\n    email: real@example.net\n"), 0600)).To(Succeed())
@@ -76,7 +80,7 @@ var _ = Describe("devex try", func() {
 		for _, f := range plan.Files {
 			Expect(string(f.Data)).NotTo(Or(ContainSubstring("RealUser"), ContainSubstring("real@example.net")))
 		}
-		Expect(realCommand(nil, path)).To(ContainSubstring("devex setup --config '"))
+		Expect(realCommand(nil, path)).To(ContainSubstring("devex setup --non-interactive --config '"))
 		Expect(realCommand([]string{"ripgrep", "App name"}, "")).To(Equal("devex install ripgrep 'App name'"))
 	})
 	It("reports a missing result as unfinished without a Cobra error", func() {

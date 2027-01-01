@@ -1,9 +1,9 @@
 package tryrun
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -75,9 +75,9 @@ func appStep(kind string) bool {
 	return kind == Install || kind == File || kind == Pre || kind == Post || kind == Services || kind == Script
 }
 
-func (j *Journal) Finish(apps []types.CrossPlatformApp) error {
+func (j *Journal) Finish(ctx context.Context, apps []types.CrossPlatformApp) error {
 	after, err := snapshot(unitDirs)
-	grouped, checkErr := newUnits(j.before, after, apps)
+	grouped, checkErr := newUnits(j.before, after, apps, func(path string) string { return packageOf(ctx, path) })
 	for _, s := range j.Spec.Steps {
 		if s.Kind != Services || s.Skip != "" {
 			continue
@@ -147,9 +147,11 @@ func (j *Journal) Observe(ctx context.Context, a types.CrossPlatformApp, status 
 	}
 }
 
+// prepared is true for an app that the image preparation already installed the
+// same way. Its own package source or flags were not used then.
 func prepared(image trybox.Image, opt types.InstallOption) bool {
 	manager := map[string]string{"ubuntu": "apt", "debian": "apt", "fedora": "dnf", "centos": "dnf", "arch": "pacman", "archlinux": "pacman", "opensuse-leap": "zypper", "opensuse-tumbleweed": "zypper", "opensuse": "zypper"}[image.Distribution]
-	if manager == "" || manager != opt.Provider || len(opt.Packages()) == 0 {
+	if manager == "" || manager != opt.Provider || len(opt.Packages()) == 0 || opt.HasProviderSources() || len(opt.Flags()) > 0 {
 		return false
 	}
 	for _, pkg := range opt.Packages() {
@@ -166,16 +168,19 @@ func checkAction(ctx context.Context, s Step, opt types.InstallOption) (string, 
 		if err != nil {
 			return NotTried, unchecked
 		}
-		return checkFile(path)
+		return checkFile(opt.ConfigFiles[s.Index].Source, path)
 	}
 	hooks := opt.Hooks.PostInstall
 	if s.Kind == Pre {
 		hooks = opt.Hooks.PreInstall
 	}
 	h := hooks[s.Index]
+	status, detail := NotTried, unchecked
 	if h.Copy != nil {
 		path := utils.ExpandUserPlaceholders(h.Copy.Destination, sdk.UserIdentity{HomeDir: trybox.Home, Username: trybox.User})
-		return checkFile(path)
+		if status, detail = checkFile(h.Copy.Source, path); status != Worked {
+			return status, detail
+		}
 	}
 	if h.HasShellActions() {
 		preview, err := shellrc.PreviewHook(ctx, h)
@@ -187,17 +192,28 @@ func checkAction(ctx context.Context, s Step, opt types.InstallOption) (string, 
 				return NotTried, unchecked
 			}
 		}
-		return Worked, "startup lines present"
+		status, detail = Worked, "startup lines present"
 	}
 	if strings.TrimSpace(h.Shell) != "" || h.Sleep > 0 {
 		return ran, unchecked
 	}
-	return NotTried, unchecked
+	return status, detail
 }
 
-func checkFile(path string) (string, string) {
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		return Worked, fmt.Sprintf("%s is present", path)
+// checkFile compares the contents, because a refused copy leaves an older file
+// or a link in place and only prints a warning.
+func checkFile(source, path string) (string, string) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return NotTried, unchecked
 	}
-	return NotTried, unchecked
+	want, err := os.ReadFile(source)
+	if err != nil {
+		return NotTried, unchecked
+	}
+	got, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(got, want) {
+		return NotTried, path + " doesn't have the contents of the configured file"
+	}
+	return Worked, path + " is present"
 }

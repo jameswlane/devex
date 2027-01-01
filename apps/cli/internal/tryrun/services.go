@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,6 +58,8 @@ func inspectScript(ctx context.Context, url string) string {
 
 var unitDirs = []string{"/etc/systemd/system", "/etc/systemd/user", "/usr/lib/systemd/system", "/usr/lib/systemd/user", "/lib/systemd/system", "/lib/systemd/user", "/usr/local/lib/systemd/system", "/usr/local/lib/systemd/user", "/etc/init.d", trybox.Home + "/.config/systemd/user", trybox.Home + "/.local/share/systemd/user"}
 
+var unitTypes = []string{".service", ".socket", ".timer", ".path"}
+
 type units map[string]bool
 
 func snapshot(dirs []string) (units, error) {
@@ -70,10 +73,15 @@ func snapshot(dirs []string) (units, error) {
 			return nil, err
 		}
 		for _, e := range entries {
-			if !e.Type().IsRegular() {
+			// Packages also install units as links, for example to /opt.
+			info, err := os.Stat(filepath.Join(dir, e.Name()))
+			if os.IsNotExist(err) || err == nil && !info.Mode().IsRegular() {
 				continue
 			}
-			if filepath.Base(dir) == "init.d" || slices.Contains([]string{".service", ".socket", ".timer", ".path"}, filepath.Ext(e.Name())) {
+			if err != nil {
+				return nil, err
+			}
+			if filepath.Base(dir) == "init.d" || slices.Contains(unitTypes, filepath.Ext(e.Name())) {
 				files[filepath.Join(dir, e.Name())] = true
 			}
 		}
@@ -104,7 +112,13 @@ func enabledUnit(path string) (bool, error) {
 }
 
 func unitOwner(file string, apps []types.CrossPlatformApp) string {
-	unit := strings.TrimSuffix(strings.TrimSuffix(file, filepath.Ext(file)), "@")
+	unit := file
+	if slices.Contains(unitTypes, filepath.Ext(file)) {
+		unit = strings.TrimSuffix(strings.TrimSuffix(file, filepath.Ext(file)), "@")
+	}
+	if unit == "" {
+		return ""
+	}
 	for _, a := range apps {
 		if strings.EqualFold(unit, a.Name) || slices.ContainsFunc(a.SelectedOption().Packages(), func(pkg string) bool { return strings.EqualFold(pkg, unit) }) {
 			return a.Name
@@ -113,11 +127,39 @@ func unitOwner(file string, apps []types.CrossPlatformApp) string {
 	return ""
 }
 
-func newUnits(before, after units, apps []types.CrossPlatformApp) (map[string][]string, error) {
+// packageOf asks the package manager which package a file belongs to. It may
+// know a unit in /lib by its path in /usr/lib, or the other way around.
+func packageOf(ctx context.Context, path string) string {
+	other := "/usr" + path
+	if rest, ok := strings.CutPrefix(path, "/usr/lib/"); ok {
+		other = "/lib/" + rest
+	}
+	for _, query := range [][]string{{"dpkg-query", "-S"}, {"rpm", "-qf", "--qf", "%{NAME}\n"}, {"pacman", "-Qoq"}} {
+		if _, err := exec.LookPath(query[0]); err != nil {
+			continue
+		}
+		for _, name := range []string{path, other} {
+			out, err := exec.CommandContext(ctx, query[0], append(slices.Clone(query[1:]), name)...).Output()
+			if err == nil {
+				line, _, _ := strings.Cut(string(out), "\n")
+				name, _, _ := strings.Cut(line, ":")
+				return strings.TrimSpace(name)
+			}
+		}
+	}
+	return ""
+}
+
+func newUnits(before, after units, apps []types.CrossPlatformApp, packageOf func(string) string) (map[string][]string, error) {
 	grouped := map[string][]string{}
 	for path := range after {
 		if before[path] {
 			continue
+		}
+		// An alias that a setup script made belongs to the package of its unit.
+		path, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return nil, err
 		}
 		ok, err := enabledUnit(path)
 		if err != nil {
@@ -128,6 +170,13 @@ func newUnits(before, after units, apps []types.CrossPlatformApp) (map[string][]
 		}
 		file := filepath.Base(path)
 		owner := unitOwner(file, apps)
+		if owner == "" {
+			pkg := packageOf(path)
+			owner = unitOwner(pkg, apps)
+			if pkg == "" && len(apps) == 1 {
+				owner = apps[0].Name
+			}
+		}
 		if !slices.Contains(grouped[owner], file) {
 			grouped[owner] = append(grouped[owner], file)
 		}

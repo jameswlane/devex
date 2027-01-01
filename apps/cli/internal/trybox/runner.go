@@ -62,7 +62,7 @@ func (execRunner) Run(ctx context.Context, spec commandSpec) (int, error) {
 }
 
 func (execRunner) Start(spec commandSpec) (runningProcess, error) {
-	cmd := exec.Command(spec.Name, spec.Args...)
+	cmd := exec.Command(spec.Name, spec.Args...) //nolint:noctx // Cleanup ends it after a cancel; killing it earlier would lose the container.
 	configureProcessGroup(cmd, false)
 	if spec.Env != nil {
 		cmd.Env = spec.Env

@@ -260,6 +260,11 @@ func newPluginBootstrap(resolver sdk.PrivilegeResolver, skipDownload bool, plugi
 	return b, nil
 }
 
+// KeepNoSchemas stops b from writing the schemas it reads to the cache.
+func (b *PluginBootstrap) KeepNoSchemas() {
+	b.schemas = pluginschema.NewReadOnlyStore(b.homeDir, b)
+}
+
 // Initialize performs the complete plugin bootstrap process with caching
 func (b *PluginBootstrap) Initialize(ctx context.Context) error {
 	return b.InitializeWithProgress(ctx, nil)

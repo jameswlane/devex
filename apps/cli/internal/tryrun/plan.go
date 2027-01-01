@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/trybox"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -46,7 +47,12 @@ func Build(ctx context.Context, image trybox.Image, selection agentapi.Selection
 	if err != nil {
 		return Plan{}, err
 	}
-	p := planner{Spec: Spec{RunID: uuid.NewString(), Image: image, Security: sec, Plugins: map[string]map[string]any{}}, inputs: in, settings: settings, schemas: schemas, used: map[string]bool{}}
+	p := planner{Spec: Spec{RunID: uuid.NewString(), Image: image, Security: sec, Plugins: map[string]map[string]any{}}, inputs: in, settings: settings, schemas: schemas, used: map[string]bool{}, keys: map[string]bool{}}
+	// The plugin settings get other key files below. The caller's stay as they are.
+	p.settings.Plugins = map[string]map[string]any{}
+	for name, block := range settings.Plugins {
+		p.settings.Plugins[name] = types.InstallOption{Config: block}.Clone().Config
+	}
 	p.apps(ctx, selection.Apps)
 	if local.Shell != "" {
 		p.local(ctx, local)
@@ -128,9 +134,6 @@ func (p *planner) programs() error {
 		}
 		if err != nil {
 			return err
-		}
-		if info, err = os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-			return fmt.Errorf("invalid plugin record %s", path)
 		}
 		p.addFile(path, trybox.File{Path: filepath.Join(dest, record), Data: data, Owned: true, Mode: 0600})
 	}
