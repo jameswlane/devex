@@ -19,16 +19,21 @@ import (
 	"github.com/spf13/viper"
 )
 
-// ErrPendingInstalls means all attempted apps succeeded but another terminal is needed.
-var ErrPendingInstalls = errors.New("some applications still need another terminal")
+// ErrPendingInstalls means all attempted apps succeeded but some still need attention.
+var ErrPendingInstalls = errors.New("some applications still need to be installed")
 
 type TerminalPlan struct {
-	Ready          []types.CrossPlatformApp
-	Present        []string
-	Other, Blocked []string
-	Refused        []AppResult
-	hookDeferrals  map[string]error
-	preview        bool
+	Ready           []types.CrossPlatformApp
+	Present         []string
+	Other, Blocked  []string
+	Waiting         []string
+	WaitReason      string
+	desktopReport   func(io.Writer, error) bool
+	desktopOutcomes *OutcomeRecorder
+	Refused         []AppResult
+	hookDeferrals   map[string]error
+	preview         bool
+	rollback        bool
 	// Channels pins the planned channel of each remaining app that offers more
 	// than one, or that a configured channel would otherwise apply to, so the
 	// printed command installs what this run planned.
@@ -67,11 +72,15 @@ func installScope(opt types.InstallOption) string {
 // PlanTerminalInstalls uses local metadata only for a preview. Live installs can
 // prepare a missing plugin before checking its command privileges.
 func PlanTerminalInstalls(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) TerminalPlan {
-	return planWindowsInstalls(ctx, apps, repo, manager, preview, true)
+	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, true)
+	plan.preview = preview
+	plan.TrackDocker(ctx, apps)
+	plan.holdContainers(ctx, repo)
+	return plan
 }
 
 // CheckRollbackTerminals requires the whole batch to be runnable here. A
-// rollback run reinstalls even present packages, except for Linux Docker.
+// rollback run reinstalls even present packages, except for Docker.
 func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, manager *sdk.ExecutableManager, preview bool) error {
 	plan := planWindowsInstalls(ctx, apps, repo, manager, preview, false)
 	issues := make([]error, 0, len(plan.Refused)+len(plan.Other)+len(plan.Blocked))
@@ -93,6 +102,9 @@ func CheckRollbackTerminals(ctx context.Context, apps []types.CrossPlatformApp, 
 	}
 	if err := errors.Join(issues...); err != nil {
 		return fmt.Errorf("cannot install the rollback batch in this terminal: %w", err)
+	}
+	if err := CheckRollbackDocker(ctx, apps, preview); err != nil {
+		return err
 	}
 	return ctx.Err()
 }
@@ -240,18 +252,22 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 			plan.Ready = append(plan.Ready, app)
 		}
 	}
+	plan.pinDeferredChannels(apps, pending)
+	return plan
+}
+
+func (p *TerminalPlan) pinDeferredChannels(apps []types.CrossPlatformApp, pending map[string]bool) {
 	// A configured channel also reaches the printed command, where a dependency
 	// this run resolved without it is named like any other app.
 	configured := viper.GetString("channel") != ""
 	for _, app := range apps {
 		if pending[app.Name] && (configured || offersChannels(app)) {
-			if plan.Channels == nil {
-				plan.Channels = make(map[string]string)
+			if p.Channels == nil {
+				p.Channels = make(map[string]string)
 			}
-			plan.Channels[app.Name] = app.SelectedChannel()
+			p.Channels[app.Name] = app.SelectedChannel()
 		}
 	}
-	return plan
 }
 
 func offersChannels(app types.CrossPlatformApp) bool {
@@ -306,6 +322,9 @@ func (p TerminalPlan) DeferredApps() map[string]bool {
 	for _, name := range p.Other {
 		names[name] = true
 	}
+	for _, name := range p.Waiting {
+		names[name] = true
+	}
 	for _, name := range p.Blocked {
 		names[name] = true
 	}
@@ -317,6 +336,9 @@ func (p TerminalPlan) Report(out io.Writer, result error) error {
 }
 
 func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) error {
+	if out == nil {
+		out = io.Discard
+	}
 	for _, failure := range p.Refused {
 		if p.preview {
 			fmt.Fprintf(out, "%s would fail: %v\n", failure.Name, failure.Err)
@@ -328,9 +350,25 @@ func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) er
 			result = errors.Join(result, err)
 		}
 	}
-	if len(p.Other) == 0 {
-		return result
+	if p.desktopReport != nil && !p.desktopReport(out, result) {
+		p.RefuseDesktop()
 	}
+	if len(p.Other) > 0 {
+		p.reportTerminals(out)
+	}
+	if len(p.Waiting) > 0 {
+		fmt.Fprintf(out, "Waiting for Docker: %s. %s\n", strings.Join(p.Waiting, ", "), p.WaitReason)
+		for _, command := range terminalCommands(p.Waiting, p.Channels) {
+			fmt.Fprintln(out, command)
+		}
+	}
+	if result == nil && (len(p.Other) > 0 || len(p.Waiting) > 0) {
+		return ErrPendingInstalls
+	}
+	return result
+}
+
+func (p TerminalPlan) reportTerminals(out io.Writer) {
 	// These apps can still install, only not from this terminal.
 	for _, name := range p.Other {
 		if err := p.hookDeferrals[name]; err != nil {
@@ -352,10 +390,6 @@ func (p TerminalPlan) report(out io.Writer, result error, printRefusals bool) er
 	if len(p.Blocked) > 0 {
 		write("Then return to "+here, p.Blocked)
 	}
-	if result != nil {
-		return result
-	}
-	return ErrPendingInstalls
 }
 
 // PowerShellQuote returns value as a PowerShell string literal. PowerShell also
@@ -377,12 +411,16 @@ func PowerShellQuote(value string) string {
 // terminalCommands returns the install commands for names, in order. --channel
 // applies to a whole command, so apps on different channels get their own.
 func terminalCommands(names []string, pinned map[string]string) []string {
+	quote := PowerShellQuote
+	if types.CatalogOS() == "darwin" {
+		quote = InstallArg
+	}
 	base := []string{"devex", "install"}
 	if cfg := viper.GetString("config"); cfg != "" {
 		if abs, err := filepath.Abs(cfg); err == nil {
 			cfg = abs
 		}
-		base = append(base, "--config", PowerShellQuote(cfg))
+		base = append(base, "--config", quote(cfg))
 	}
 	var flags []string
 	for _, flag := range []string{"offline", "skip-plugin-download", "non-interactive", "no-cache"} {
@@ -395,11 +433,11 @@ func terminalCommands(names []string, pinned map[string]string) []string {
 		channel := pinned[names[start]]
 		args := slices.Clone(base)
 		if channel != "" {
-			args = append(args, "--channel", PowerShellQuote(channel))
+			args = append(args, "--channel", quote(channel))
 		}
 		args = append(append(args, flags...), "--")
 		for start < len(names) && pinned[names[start]] == channel {
-			args = append(args, PowerShellQuote(names[start]))
+			args = append(args, quote(names[start]))
 			start++
 		}
 		commands = append(commands, strings.Join(args, " "))

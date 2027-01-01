@@ -176,10 +176,13 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 		}
 		unresolved = append(unresolved, app)
 	}
-	// Check Visual Studio individually so a generic batch cannot mask a missing component.
-	batch := slices.DeleteFunc(slices.Clone(unresolved), func(app types.CrossPlatformApp) bool { return app.SelectedOption().IsVisualStudio() })
-	for _, provider := range structuredProviders(ctx, batch) {
-		for name := range installedProviderApps(ctx, provider, batch, warn) {
+	for _, provider := range structuredProviders(ctx, unresolved) {
+		if provider == wingetProvider {
+			// Checked per app below, so one app's options cannot fail the rest
+			// and a missing Visual Studio component stays visible.
+			continue
+		}
+		for name := range installedProviderApps(ctx, provider, unresolved, warn) {
 			result[name] = true
 		}
 	}

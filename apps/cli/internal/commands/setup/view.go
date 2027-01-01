@@ -519,7 +519,7 @@ func (m *SetupModel) renderCompletion() string {
 		}
 		s += "\n"
 	case m.installation.terminalReport != "":
-		s = titleStyle.Render("Setup needs another terminal") + "\n\n"
+		s = titleStyle.Render("Setup needs attention") + "\n\n"
 	default:
 		s = titleStyle.Render("🎉 Setup Complete!")
 		s += "\n\n"

@@ -331,6 +331,31 @@ var _ = Describe("Docker state reporting", func() {
 		Expect(err).To(MatchError(And(ContainSubstring("not running"), ContainSubstring("Docker Desktop"))))
 	})
 
+	DescribeTable("checks the Desktop engine before container inspection", func(goos string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "docker")
+		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})
+		installer := newInstaller("")
+		installer.goos = goos
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(DockerItem{Image: "redis", Name: "cache"}).Build()
+		req.Options.DryRun = true
+		_, err := sdktest.RunProvider(context.Background(), installer, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("docker")).To(BeEmpty())
+		req.Options.DryRun = false
+		_, err = sdktest.RunProvider(context.Background(), installer, req)
+		Expect(err).To(MatchError("docker daemon is not running; " + installer.startDaemonHint()))
+		Expect(recorder.Calls("docker")).To(HaveLen(1))
+		Expect(recorder.Calls("docker")[0].Args).To(Equal([]string{"info"}))
+	}, Entry("macOS", "darwin"), Entry("Windows", "windows"))
+
+	It("never installs Docker Engine on a Desktop host", func() {
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		installer := newInstaller("")
+		installer.goos = "windows"
+		_, err := sdktest.RunProvider(context.Background(), installer, ensureInstalledReq(false))
+		Expect(err).To(MatchError(ContainSubstring("devex install docker")))
+	})
+
 	It("stops ensure-installed without changing anything when docker-ce is half-configured", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "apt-get", "dpkg-query", "systemctl")
 		recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "Cannot connect to the Docker daemon\n"})

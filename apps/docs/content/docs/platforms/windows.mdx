@@ -218,18 +218,27 @@ install:
 ```
 
 Set `scope: system` on a `winget` install option (or `flags: [--scope=machine]`
-under `winget.options`, for example with `packages: [Docker.DockerDesktop]`) to
-install machine-wide. The winget plugin treats `system` as another name for
-`machine`, and an explicit `--scope` in `winget.options.flags` takes precedence
-over the option's `scope`. Install, installed checks, upgrade, and uninstall all
-use the resolved scope. `devex install` and `devex setup` count a winget app as
-installed when its `verify.binary` is found or when winget lists its package ID
-at that scope, so apps whose executable is not on `PATH` (such as Google Chrome)
-are not planned again. If the `winget` section also sets `installed_ids` and the
-`packages` ID is not listed, these commands and `devex status` check each
-`installed_ids` entry at any scope, because another installer chose that copy's
-scope. Install, upgrade, and uninstall still use only the ID in `packages`. If a
-winget installed check fails with `0x8A150001`, DevEx makes up to three
+under `winget.options`) to install machine-wide. The winget plugin treats
+`system` as another name for `machine`, and an explicit `--scope` in
+`winget.options.flags` takes precedence over the option's `scope`. Install,
+installed checks, upgrade, and uninstall all use the resolved scope.
+`devex install` and `devex setup` count a winget app as installed when its
+`verify.binary` is found or when winget lists its package ID at that scope, so
+apps whose executable is not on `PATH` (such as Google Chrome) are not planned
+again. If the `winget` section also sets `installed_ids` and the `packages` ID
+is not listed, these commands and `devex status` check each `installed_ids`
+entry at any scope, because another installer chose that copy's scope. Install,
+upgrade, and uninstall still use only the ID in `packages`.
+
+A `winget` section can also set `leave_terms: true` beside `packages`. It is
+valid only for `Docker.DockerDesktop`; any other ID fails with
+`leave_terms: no installer override for <id>`. A winget plugin too old to know
+the field refuses the install instead of accepting Docker's terms. The winget
+plugin always installs and upgrades `Docker.DockerDesktop` with
+`--override "install --quiet --backend=wsl-2 --no-windows-containers"`, and
+leaves out `--accept-license` and `--accept-package-agreements`.
+
+If a winget installed check fails with `0x8A150001`, DevEx makes up to three
 attempts (with 150 ms and 300 ms pauses) within the check's deadline. If the
 plugin is missing, DevEx prints one warning for all winget applications. If an
 individual check still fails, DevEx prints
@@ -334,7 +343,8 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
 `Then return to Run as administrator:`).
 
 - Exit code `3` means every attempted install succeeded with no failures or
-  refusals, and some apps still need another terminal.
+  refusals, and some apps still remain (waiting for Docker Desktop or needing
+  another Windows terminal).
 - If an app fails or is refused, DevEx exits with a failure code (`1` for a
   refusal) and still prints any remaining commands.
 - `--dry-run` shows the same split and refusals even when the winget plugin is
@@ -343,16 +353,61 @@ When started from an elevated terminal, the labels swap (`regular terminal:` and
   for hook-deferred apps, and the scope DevEx passes to winget (`user` or
   `machine`) and which terminal each deferred package needs—for example,
   `Would install Google Chrome via channel winget (...) (scope: machine, needs
-  an elevated terminal)`. A dry run exits `3` when apps need another terminal
-  and exits `0` when apps are only ready or refused. Already-installed winget
-  apps are reported as `Already installed: <app>`, which requires the winget
-  plugin on disk.
+  an elevated terminal)`. A dry run exits `3` when apps remain for another
+  terminal or wait for Docker, and exits `0` when apps are only ready or
+  refused. Already-installed winget apps are reported as `Already installed:
+  <app>`, which requires the winget plugin on disk.
 - With `--rollback-on-failure`, every application must fit the current terminal.
   DevEx lists any conflicts and blocked dependents before installing anything.
   The text preview prints `Rollback batch would fail: <reason>` and exits `0`.
-- In the interactive `devex setup` wizard, the Confirmation screen shows the same split before you can confirm: refused apps with their error, deferred apps that need another terminal, and the updated totals. Setup still runs its other steps when apps are left for another terminal.
+- In the interactive `devex setup` wizard, the Confirmation screen shows the
+  same split before you can confirm: refused apps with their error, deferred
+  apps that need another terminal or wait for Docker, and the updated totals.
+  Setup still runs its other steps when apps remain.
 - `devex install --template` does not split its steps across terminals, but
   checks shell hooks before running the package plugin.
+
+## Docker Desktop
+
+On Windows, `devex install docker` installs Docker Desktop through `winget`
+(`Docker.DockerDesktop`). Linux installs Docker Engine instead (see the
+[Linux guide](/platforms/linux)).
+
+Before installing Docker Desktop, DevEx checks these prerequisites:
+
+- **Windows version:** Windows 10 22H2 (build 19045) or Windows 11 23H2
+  (build 22631) or later. Windows Server is not supported.
+- **Architecture:** 64-bit x64 or Arm64 (Docker Desktop for Windows on Arm is in
+  early access).
+- **WSL 2:** version 2.1.5 or later (`wsl.exe --version`).
+- **Virtual Machine Platform:** enabled in Windows Features (checked unless WSL
+  itself is missing).
+- **CPU virtualization:** hypervisor active or firmware virtualization enabled.
+
+If any prerequisite is missing, DevEx stops the Docker install and prints how to
+turn it on, without changing Windows settings itself. A pending Windows restart
+(`Windows has a restart pending. Docker Desktop may not start until you restart it.`)
+or a check that cannot run (`Could not check <name>.`) only warns and does not
+block installation.
+
+Windows asks for administrator approval during the install. DevEx says so
+before it starts.
+
+An existing Docker Desktop installation, or any existing `docker` command, is
+left alone.
+
+DevEx never accepts Docker's terms. After installation, open Docker Desktop once
+and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
+If you install container applications while Docker Desktop is starting, DevEx prints
+`Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
+seconds for `docker info` to succeed. Until `docker info` succeeds, container
+applications (and apps that depend on them) are left to do, printed under
+`Waiting for Docker: <apps>. <reason>` with a follow-up `devex install` command,
+and DevEx exits `3` when every other attempted install succeeds.
+
+With `--rollback-on-failure`, DevEx refuses a batch with container applications
+until Docker is ready, and installs nothing. Install Docker Desktop first, then
+run the batch.
 
 ## PowerShell install scripts (`curlpipe`)
 

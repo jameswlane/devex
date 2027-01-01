@@ -160,7 +160,7 @@ install:
 ### Development Environment
 - [ ] **Visual Studio Integration** - Extensions and settings ([#137](https://github.com/jameswlane/devex/issues/137))
 - [ ] **Windows SDK** - Development tools ([#137](https://github.com/jameswlane/devex/issues/137))
-- [ ] **Docker Desktop** - Containerization ([#138](https://github.com/jameswlane/devex/issues/138))
+- [x] **Docker Desktop** - Containerization ([#138](https://github.com/jameswlane/devex/issues/138))
 - [ ] **Git for Windows** - Version control ([#139](https://github.com/jameswlane/devex/issues/139))
 - [ ] **Windows Defender Exclusions** - Development folders ([#140](https://github.com/jameswlane/devex/issues/140))
 

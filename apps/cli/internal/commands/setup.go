@@ -44,7 +44,8 @@ The setup process includes:
   • Shell and theme customization
   • Automated plugin installation
 
-On Windows, exit code 3 means some applications still need another terminal.
+Exit code 3 means applications are waiting for Docker on macOS or Windows,
+or need another Windows terminal.
 Use the printed commands in order to finish installing them.
 
 Run 'devex setup' to begin the guided installation process.`,

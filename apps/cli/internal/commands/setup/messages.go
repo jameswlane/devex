@@ -9,12 +9,13 @@ import (
 // ConfirmationPlanMsg carries the asynchronous installed-app and terminal-split
 // check for the Confirmation screen so a slow check does not block the UI.
 type ConfirmationPlanMsg struct {
-	generation       int
-	alreadyInstalled map[string]bool
-	checkWarnings    map[string]string
-	pluginPreviews   map[string]pluginPreview
-	installedChanges map[string][]string
-	terminalPlan     tui.TerminalPlan
+	generation         int
+	alreadyInstalled   map[string]bool
+	checkWarnings      map[string]string
+	failedRequirements map[string]bool
+	pluginPreviews     map[string]pluginPreview
+	installedChanges   map[string][]string
+	terminalPlan       tui.TerminalPlan
 }
 
 // InstallProgressMsg Installation process and progress tracking

@@ -278,6 +278,21 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 	if err != nil || current.SelectedOption().Provider != selected.Provider {
 		return installed
 	}
+	if selected.Provider == "winget" && current.SelectedOption().SystemRequirements.DockerDesktop {
+		// An older Docker receipt can predate the winget license safeguard. It
+		// still decides the scope, or winget could look for another copy.
+		_, scope, err := maintenancePackages(selected)
+		if err != nil {
+			return installed
+		}
+		current.Install = slices.Clone(current.Install)
+		for i := range current.Install {
+			if strings.EqualFold(current.Install[i].ChannelName(), selected.ChannelName()) {
+				current.Install[i].Scope = strings.TrimPrefix(scope, "--scope=")
+			}
+		}
+		return current
+	}
 	if selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
 		return current
 	}
@@ -480,7 +495,9 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
-		if policy.UpgradeItem && types.HasStructuredProviderFields(opt.Config) {
+		// winget upgrades plain packages. Docker Desktop goes as a whole item, so an
+		// installed plugin that does not know leave_terms refuses it.
+		if (policy.UpgradeItem || opt.SystemRequirements.DockerDesktop) && types.HasStructuredProviderFields(opt.Config) {
 			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))

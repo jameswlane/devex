@@ -1,0 +1,71 @@
+package main_test
+
+import (
+	"context"
+	"runtime"
+
+	main "github.com/jameswlane/devex/packages/package-manager-winget"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+)
+
+var desktopFlags = []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", "install --quiet --backend=wsl-2 --no-windows-containers"}
+
+var _ = Describe("Docker Desktop terms", func() {
+	const id = "DOCKER.DockerDesktop"
+	var plugin *main.WingetPlugin
+	var recorder *sdktest.Recorder
+	BeforeEach(func() {
+		recorder = sdktest.NewRecorder(GinkgoT(), "winget")
+		if runtime.GOOS == "windows" {
+			prev := sdk.DefaultPrivilegeAdapter
+			DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = prev })
+			sdk.DefaultPrivilegeAdapter = sdk.NewWindowsPrivilegeAdapter(func() (bool, error) { return false, nil })
+		}
+		plugin = main.NewWingetPlugin()
+	})
+	request := func(command string, flag bool) sdk.Request {
+		return sdktest.NewRequest(command).Scope("user").Item(main.WingetItem{PackagesItem: sdk.PackagesItem{ID: "Docker", Packages: []string{id}}, LeaveTerms: flag}).Build()
+	}
+	DescribeTable("leaves acceptance to the user", func(command string, flag bool) {
+		req := request(command, flag)
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		calls := recorder.Calls("winget")
+		Expect(calls).To(HaveLen(1))
+		want := append([]string{command, "--id", id, "--exact"}, desktopFlags...)
+		if command == sdk.CommandInstall {
+			want = append(want, "--no-upgrade")
+		}
+		Expect(calls[0].Args).To(Equal(append(want, "--scope", "user")))
+	}, Entry("install", sdk.CommandInstall, false), Entry("structured install", sdk.CommandInstall, true), Entry("upgrade", sdk.CommandUpgrade, false), Entry("structured upgrade", sdk.CommandUpgrade, true))
+	It("keeps the app identity in previews and queries and removes it without an install override", func() {
+		ctx := context.Background()
+		req := request(sdk.CommandInstall, true)
+		req.Options.DryRun = true
+		resp, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions[0].Target).To(Equal(id))
+		Expect(desc.Actions[0].Scope).To(Equal(sdk.ScopeUser))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
+		for _, command := range []string{sdk.CommandIsInstalled, sdk.CommandUninstall} {
+			resp, err = sdktest.RunProvider(ctx, plugin, request(command, true))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Item).To(Equal("Docker"))
+		}
+		calls := recorder.Calls("winget")
+		Expect(calls).To(HaveLen(2))
+		Expect(calls[1].Args).NotTo(ContainElement("--override"))
+	})
+	It("rejects an unsupported package before starting a batch", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(main.WingetItem{PackagesItem: sdk.PackagesItem{Packages: []string{id, "Git.Git"}}, LeaveTerms: true}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("leave_terms")))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
+	})
+})

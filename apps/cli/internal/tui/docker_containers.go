@@ -105,6 +105,14 @@ func (si *StreamingInstaller) executeDockerInstall(ctx context.Context, app type
 		}
 		return nil
 	}
+	if desktopOS() {
+		if state := desktopState(ctx); !dockerUsable(state) {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("docker is not ready. %s", state)
+		}
+	}
 	si.sendLog("INFO", fmt.Sprintf("Starting Docker installation for %s", app.Name))
 	command := opt.InstallCommand()
 	if strings.TrimSpace(command) == "" {

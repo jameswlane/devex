@@ -23,7 +23,7 @@ func (m *SetupModel) recordInstallationErrors(err error) {
 func (m *SetupModel) CompletionError() error {
 	failures := m.installation.getErrors()
 	if len(failures) == 0 {
-		if m.installation.terminalReport != "" {
+		if m.installation.pendingInstalls {
 			return tui.ErrPendingInstalls
 		}
 		return nil

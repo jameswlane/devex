@@ -132,9 +132,9 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 
 - **0**: Success
 - **1**: Error (including invalid flags or arguments, configuration errors, failed operations, and Windows applications refused before installation because their hooks cannot run)
-- **3**: All attempted installs succeeded with no failures or refusals, and some Windows applications still need another terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
+- **3**: All attempted installs succeeded with no failures or refusals, and some applications are still left: they wait for Docker on macOS or Windows (see [macOS Docker Desktop](/platforms/macos#docker-desktop) and [Windows Docker Desktop](/platforms/windows#docker-desktop)) or need another Windows terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
 
-When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails or is refused during a split Windows run, DevEx exits with a failure code instead of `3` and still prints any remaining commands.
+When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails or is refused during a run with remaining commands, DevEx exits with a failure code instead of `3` and still prints any remaining commands.
 
 ## Output Formats
 

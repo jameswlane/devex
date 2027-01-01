@@ -111,6 +111,7 @@ func (m *SetupModel) installSelectedApps() {
 	var remaining strings.Builder
 	err := runAppInstallation(ctx, apps, m.repo, m.settings, &remaining, nil, nil)
 	m.installation.terminalReport = remaining.String()
+	m.installation.pendingInstalls = errors.Is(err, tui.ErrPendingInstalls)
 	// The printed command only installs the apps left for another terminal, so
 	// the rest of setup still runs here.
 	if err != nil && !errors.Is(err, tui.ErrPendingInstalls) {

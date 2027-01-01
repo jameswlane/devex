@@ -1257,7 +1257,9 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			}
 			outcomeRecorder(ctx).Record(u.Name, OutcomeSkipped, nil)
 		}
-		return nil
+		var plan TerminalPlan
+		plan.TrackDocker(ctx, apps)
+		return plan.Report(report, nil)
 	}
 	if initialize != nil {
 		if err := initialize(); err != nil {
@@ -1273,7 +1275,11 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 	defer func() { result = JoinRecordError(result, run.Finish(runCtx, result)) }()
 	plan := PlanTerminalInstalls(ctx, apps, repo, nil, false)
 	// Setup records the outcomes and displays the returned errors at completion.
-	defer func() { result = plan.report(report, result, prepare != nil || outcomeRecorder(ctx) == nil) }()
+	printRefusals := prepare != nil || outcomeRecorder(ctx) == nil
+	defer func() { result = plan.report(report, result, printRefusals) }()
+	if plan.desktopOutcomes != nil {
+		ctx = WithOutcomeRecorder(ctx, plan.desktopOutcomes)
+	}
 	if prepare != nil && len(plan.Ready) > 0 {
 		if err := prepare(plan.Ready); err != nil {
 			var failures PreparationErrors

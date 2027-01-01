@@ -816,6 +816,14 @@ adding repositories or installing packages. Any package state other than
 naming the installed packages and how to remove them without changing anything.
 When `dpkg-query` is not available on the host, the check is skipped.
 
+`docker_desktop: true` is for macOS and Windows install options (used by the
+shipped Docker entry). Before installing, DevEx checks the host prerequisites
+for Docker Desktop (see [macOS Docker Desktop](/platforms/macos#docker-desktop)
+and [Windows Docker Desktop](/platforms/windows#docker-desktop)): a missing
+prerequisite stops the install without changing host settings, while a pending
+Windows restart or a check that cannot run only warns. On Linux, it has no
+effect.
+
 Version checks support Docker, Docker Compose, Go, Node.js, Python, and Git.
 `ruby_version`, `java_version`, and `kubectl_version` currently produce `SKIPPED`
 results with instructions to verify the version manually. Version constraints

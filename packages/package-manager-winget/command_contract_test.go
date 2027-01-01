@@ -92,7 +92,7 @@ var contracts = []operationContract{
 		argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade", "--scope", "user"}),
 	}},
 	{name: "machine-scope install", command: sdk.CommandInstall, scope: "machine", items: pkgItems("Docker.DockerDesktop"), elevated: true, nativeArgv: [][]string{
-		argv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, change, []string{"--no-upgrade", "--scope", "machine"}),
+		argv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags, []string{"--no-upgrade", "--scope", "machine"}),
 	}},
 	{name: "Store install", command: sdk.CommandInstall, items: pkgItems("9NBLGGH4NNS1"), nativeArgv: [][]string{
 		argv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact"}, change, []string{"--no-upgrade"}),

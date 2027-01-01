@@ -5,7 +5,7 @@ role: system-packages
 default: false
 desktop_environments:
   - all
-setup_hint: "Check Docker with 'docker ps'. If permission is denied, run 'newgrp docker' or log out and back in."
+setup_hint: "Check Docker with 'docker ps'. On Linux, if permission is denied, run 'newgrp docker' or log out and back in."
 # On macOS and Windows, an existing `docker` binary counts as installed.
 # On Linux, the Docker plugin's readiness check decides whether Docker is
 # running and reachable; an existing dockerd is repaired rather than replaced.
@@ -127,13 +127,16 @@ install:
   - provider: brew
     platforms: [macos]
     official: true
+    system_requirements:
+      docker_desktop: true
     brew:
-      packages: [docker]
+      packages: [docker-desktop]
       cask: true
   - provider: winget
     platforms: [windows]
     official: true
+    system_requirements:
+      docker_desktop: true
     winget:
       packages: [Docker.DockerDesktop]
-      options:
-        uninstall_command: Docker.DockerDesktop
+      leave_terms: true

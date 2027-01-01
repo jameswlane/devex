@@ -404,6 +404,38 @@ func main() {
 		Expect(out.String()).To(ContainSubstring("Plugin invocation: devex-plugin-package-manager-mise"))
 		Expect(out.String()).NotTo(ContainSubstring("Native invocation"))
 	})
+	DescribeTable("keeps Docker Desktop terms out of an upgrade from an old receipt", func(flags []string, recorded, scope string) {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, flags)
+		old.Install[0].Scope = recorded
+		current := app("Docker", "winget", "Docker.DockerDesktop")
+		current.Install[0].SystemRequirements.DockerDesktop = true
+		current.Install[0].Config["leave_terms"] = true
+		resolved := currentDownloadPin(current, old)
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{resolved})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		req, err := maintenanceRequest(ops[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items).To(HaveLen(1))
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true}`))
+		Expect(req.Options.Scope).To(Equal(scope))
+		Expect(current.Install[0].Scope).To(BeEmpty())
+		old.Install[0].ID, current.Install[0].ID = "Desktop", "desktop"
+		Expect(currentDownloadPin(current, old).SelectedOption().Scope).To(Equal(scope))
+	},
+		Entry("without a scope", nil, "", ""),
+		Entry("with a scope flag", []string{"--scope=machine"}, "", "machine"),
+		Entry("with a recorded scope", nil, "system", "system"),
+		Entry("with a flag over the recorded scope", []string{"--scope", "user"}, "system", "user"),
+	)
+	It("keeps the cask name of an older Docker receipt", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		current := app("Docker", "brew", "docker-desktop")
+		current.Install[0].SystemRequirements.DockerDesktop = true
+		resolved := currentDownloadPin(current, app("Docker", "brew", "docker"))
+		Expect(resolved.SelectedOption().Packages()).To(Equal([]string{"docker"}))
+	})
 	It("upgrades the packages a structured definition installs and keeps winget scope", func() {
 		structured := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
 		second := appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--scope", "machine"})

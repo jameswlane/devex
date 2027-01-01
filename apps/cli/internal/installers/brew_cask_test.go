@@ -99,10 +99,10 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
 			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
 			{Args: []string{"uninstall", "--cask", "ghostty"}},
-			{Args: []string{"install", "--cask", "docker"}},
-			{Args: []string{"list", "--versions", "--cask", "docker"}},
-			{Args: []string{"list", "--versions", "--cask", "docker"}},
-			{Args: []string{"uninstall", "--cask", "docker"}},
+			{Args: []string{"install", "--cask", "docker-desktop"}},
+			{Args: []string{"list", "--versions", "--cask", "docker-desktop"}},
+			{Args: []string{"list", "--versions", "--cask", "docker-desktop"}},
+			{Args: []string{"uninstall", "--cask", "docker-desktop"}},
 		}))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 

@@ -105,7 +105,7 @@ var winContracts = []winContract{
 		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
 	}},
 	{name: "machine-scope install", command: sdk.CommandInstall, scope: "machine", items: winPkgItems("Docker.DockerDesktop"), elevated: true, nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"}),
+		winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags, []string{"--no-upgrade", "--scope", "machine"}),
 	}},
 	{name: "Store install", command: sdk.CommandInstall, items: winPkgItems("9NBLGGH4NNS1"), nativeArgv: [][]string{
 		winArgv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact"}, winChange, []string{"--no-upgrade"}),
@@ -843,7 +843,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "machine", winPkgItems("Docker.DockerDesktop")...), opts)
 				Expect(err).To(Succeed())
 				Expect(calls()).To(Equal([][]string{
-					winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"}),
+					winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags, []string{"--no-upgrade", "--scope", "machine"}),
 				}))
 			} else {
 				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "user", winPkgItems("Git.Git")...), opts)

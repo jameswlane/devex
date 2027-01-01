@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -72,6 +73,19 @@ func (rv *RequirementsValidator) ValidateRequirementsContext(ctx context.Context
 
 	// Pre-allocate results slice with estimated capacity
 	results := make([]ValidationResult, 0, 20)
+
+	if requirements.DockerDesktop {
+		for _, check := range dockerdesktop.CheckPrerequisites(ctx) {
+			status := ValidationWarning
+			switch check.Outcome {
+			case dockerdesktop.Passed:
+				status = ValidationPassed
+			case dockerdesktop.Failed:
+				status = ValidationFailed
+			}
+			results = append(results, ValidationResult{Requirement: check.Name, Status: status, Message: check.Message, ErrorDetail: check.Message})
+		}
+	}
 
 	// Validate memory requirements
 	if requirements.MinMemoryMB > 0 {

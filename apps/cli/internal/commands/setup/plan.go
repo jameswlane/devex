@@ -2,9 +2,11 @@ package setup
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -216,17 +218,46 @@ func (m *SetupModel) clampConfirmationCursor() {
 }
 
 func deferredReasons(plan tui.TerminalPlan) map[string]string {
-	if len(plan.Other) == 0 && len(plan.Blocked) == 0 {
+	if len(plan.Other) == 0 && len(plan.Blocked) == 0 && len(plan.Waiting) == 0 {
 		return nil
 	}
-	reasons := make(map[string]string, len(plan.Other)+len(plan.Blocked))
+	reasons := make(map[string]string, len(plan.Other)+len(plan.Blocked)+len(plan.Waiting))
 	for _, name := range plan.Other {
 		reasons[name] = "needs another terminal"
 	}
 	for _, name := range plan.Blocked {
 		reasons[name] = "dependency needs another terminal"
 	}
+	for _, name := range plan.Waiting {
+		reasons[name] = "waiting for Docker. " + plan.WaitReason
+	}
 	return reasons
+}
+
+var checkDesktop = dockerdesktop.CheckPrerequisites
+
+func desktopWarnings(ctx context.Context, apps []types.CrossPlatformApp, installed map[string]bool, warnings map[string]string) map[string]bool {
+	failed := make(map[string]bool)
+	for _, app := range apps {
+		if installed[app.Name] || !app.SelectedOption().SystemRequirements.DockerDesktop {
+			continue
+		}
+		var messages []string
+		if warning := warnings[app.Name]; warning != "" {
+			messages = append(messages, warning)
+		}
+		for _, result := range checkDesktop(ctx) {
+			switch result.Outcome {
+			case dockerdesktop.Failed:
+				failed[app.Name] = true
+				messages = append(messages, "Cannot install: "+result.Message)
+			case dockerdesktop.Warning:
+				messages = append(messages, "Warning: "+result.Message)
+			}
+		}
+		warnings[app.Name] = strings.Join(messages, " ")
+	}
+	return failed
 }
 
 // cancelConfirmationRefresh invalidates any in-flight Confirmation plan check
@@ -241,20 +272,34 @@ func (m *SetupModel) cancelConfirmationRefresh() {
 	m.installation.refused = nil
 	m.installation.deferredApps = nil
 	m.installation.deferredReasons = nil
+	m.installation.waitingForDocker = false
+	m.installation.failedRequirements = nil
 }
 
 const confirmationCheckTimeout = 5 * time.Minute
 
-// refreshConfirmation prepares the Confirmation screen. On Linux and macOS it
-// keeps the existing synchronous check; on Windows it checks installed apps
-// and terminal requirements asynchronously so the UI stays responsive.
+func macDockerPlan(plan []planItem) bool {
+	if types.CatalogOS() != "darwin" {
+		return false
+	}
+	for _, item := range plan {
+		opt := item.app.SelectedOption()
+		if opt.SystemRequirements.DockerDesktop || opt.Provider == "docker" {
+			return true
+		}
+	}
+	return false
+}
+
+// Keep slower Windows and Docker checks off the UI thread.
 func (m *SetupModel) refreshConfirmation() tea.Cmd {
-	if !m.splitsByTerminal() {
+	// An edit can also move the plan from the slower check to the direct one.
+	m.cancelConfirmationRefresh()
+	if !m.splitsByTerminal() && (types.CatalogOS() != "darwin" || !macDockerPlan(m.installPlan())) {
 		m.refreshInstalledApps()
 		return nil
 	}
 	m.clampConfirmationCursor()
-	m.cancelConfirmationRefresh()
 	gen := m.selections.planGeneration
 	m.selections.planChecking = true
 	m.selections.alreadyInstalled = nil
@@ -306,17 +351,22 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			}
 		}
 
+		failed := desktopWarnings(checkCtx, checkable, alreadyInstalled, warnings)
+		if len(failed) > 0 {
+			terminal.RefuseDesktop()
+		}
 		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
 		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
 		return ConfirmationPlanMsg{
-			generation:       gen,
-			alreadyInstalled: alreadyInstalled,
-			checkWarnings:    warnings,
-			pluginPreviews:   previews,
-			installedChanges: changes,
-			terminalPlan:     terminal,
+			generation:         gen,
+			alreadyInstalled:   alreadyInstalled,
+			checkWarnings:      warnings,
+			failedRequirements: failed,
+			pluginPreviews:     previews,
+			installedChanges:   changes,
+			terminalPlan:       terminal,
 		}
 	}
 }
