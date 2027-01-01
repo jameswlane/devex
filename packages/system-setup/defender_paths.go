@@ -51,7 +51,16 @@ func cleanWindowsFolder(raw, home string) (string, error) {
 	return strings.Join(parts, `\`), nil
 }
 
-const profileVariable = "%USERPROFILE%"
+// expandProfile replaces a variable that depends on the account, which may not
+// be the one that runs DevEx.
+func expandProfile(path, home string) string {
+	for variable, folder := range map[string]string{"%USERPROFILE%": "", "%LOCALAPPDATA%": `\AppData\Local`, "%APPDATA%": `\AppData\Roaming`} {
+		if len(path) >= len(variable) && strings.EqualFold(path[:len(variable)], variable) {
+			return home + folder + path[len(variable):]
+		}
+	}
+	return path
+}
 
 // guardedFolder is a folder that must not be excluded, and neither may a folder
 // that contains it. With inside, the folders in it are refused as well.
@@ -63,7 +72,7 @@ type guardedFolder struct {
 // windowsAccount has the folders of one account that DevEx must not exclude.
 type windowsAccount struct {
 	home string
-	// downloads and temp can be empty or start with %USERPROFILE%.
+	// downloads and temp can be empty or start with a variable such as %USERPROFILE%.
 	downloads, temp []string
 }
 
@@ -77,10 +86,7 @@ func guardedFolders(home string) []guardedFolder {
 	var guarded []guardedFolder
 	add := func(what, home string, inside bool, paths ...string) {
 		for _, path := range paths {
-			if len(path) > len(profileVariable) && strings.EqualFold(path[:len(profileVariable)], profileVariable) {
-				path = home + path[len(profileVariable):]
-			}
-			path, err := cleanWindowsFolder(path, home)
+			path, err := cleanWindowsFolder(expandProfile(path, home), home)
 			if err != nil {
 				continue
 			}

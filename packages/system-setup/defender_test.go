@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -130,8 +131,10 @@ var _ = Describe("Defender record", func() {
 			"others":  {Before: true, After: true},
 			"unsure":  {After: true, Error: "failed"},
 		})
-		Expect(record.Added).To(Equal([]string{"added", "unread"}))
-		Expect(record.Pending).To(Equal([]string{"unsure", "unreported"}))
+		Expect(record.Added).To(Equal([]string{"added"}))
+		Expect(record.Pending).To(Equal([]string{"unread", "unsure", "unreported"}))
+		Expect(sameFolder(`C:\Kö`, `c:\kÖ`)).To(BeTrue())
+		Expect(sameFolder(`C:\K`, "C:\\\u212a")).To(BeFalse())
 	})
 })
 
@@ -422,6 +425,24 @@ var _ = Describe("Defender exclusions", func() {
 		Expect(windows.has(`C:\Code`)).To(BeTrue())
 	})
 
+	It("forgets what is gone in every record when it restores another one", func() {
+		windows.elevated = true
+		windows.writeConfig(defenderCode)
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		first := windows.records(defenderCommand)[0]
+		windows.writeConfig("defender:\n  exclude: ['C:\\Other']\n")
+		_, _, err = apply()
+		Expect(err).NotTo(HaveOccurred())
+		second := slices.DeleteFunc(windows.records(defenderCommand), func(file string) bool { return file == first })[0]
+		windows.excluded = []string{`C:\Other`}
+		_, _, err = windows.run(defenderCommand, map[string]any{"restore": second})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.excluded).To(BeEmpty())
+		Expect(windows.added(first)).To(BeEmpty())
+		Expect(windows.added(second)).To(BeEmpty())
+	})
+
 	It("does not claim an exclusion that someone else adds at the same moment", func() {
 		windows.elevated = true
 		windows.writeConfig(defenderCode)
@@ -556,7 +577,7 @@ var _ = Describe("Defender folder rules", func() {
 			return "", errNoFolder
 		}
 		otherAccounts = func() []windowsAccount {
-			return []windowsAccount{{home: `G:\People\carol`, downloads: []string{`H:\Inbox\New`, `%userprofile%\Saved`}, temp: []string{`H:\Work\Scrap`}}}
+			return []windowsAccount{{home: `G:\People\carol`, downloads: []string{`H:\Inbox\New`, `%userprofile%\Saved`}, temp: []string{`H:\Work\Scrap`, `%LocalAppData%\Scratch`}}}
 		}
 	})
 
@@ -604,6 +625,7 @@ var _ = Describe("Defender folder rules", func() {
 		Entry("a home folder in another place", `G:\People\Carol`, "is a home folder"),
 		Entry("a folder around another account's downloads", `H:\Inbox`, "contains the downloads folder"),
 		Entry("another account's downloads in its home folder", `G:\People\carol\Saved`, "is the downloads folder"),
+		Entry("another account's temp folder in its home folder", `G:\People\carol\AppData\Local\Scratch`, "is the temp folder"),
 		Entry("another account's temp folder", `H:\Work\Scrap\x`, "is in the temp folder"),
 		Entry("a wildcard", `C:\Code\*`, "has a wildcard"),
 		Entry("a single wildcard", `C:\Cod?`, "has a wildcard"),

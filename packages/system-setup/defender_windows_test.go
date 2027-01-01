@@ -87,7 +87,8 @@ var _ = Describe("Defender scripts in PowerShell", func() {
 	})
 
 	It("reads the exclusions and the policy", func() {
-		plan := defenderPlan{exact: true, steps: []defenderStep{{path: `C:\mine`}, {path: `C:\Code`}}, left: []defenderLeft{{path: `D:\more`}, {path: `D:\gone`}}}
+		plan := defenderPlan{exact: true, steps: []defenderStep{{path: `C:\mine`}, {path: `C:\Code`}}, left: []defenderLeft{{path: `D:\more`}, {path: `D:\gone`}},
+			recorded: map[string]defenderRecord{"old.json": {Added: []string{`D:\more`}, Pending: []string{`D:\gone`}}}}
 		Expect(plan.inspect(GinkgoT().Context())).To(Succeed())
 		Expect(plan.managed).To(BeTrue())
 		Expect(plan.steps).To(Equal([]defenderStep{{path: `C:\mine`, done: true}, {path: `C:\Code`}}))

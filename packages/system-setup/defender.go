@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -54,7 +55,15 @@ func (r *defenderRecord) drop(folders []string) bool {
 }
 
 func containsFolder(folders []string, folder string) bool {
-	return slices.ContainsFunc(folders, func(other string) bool { return strings.EqualFold(other, folder) })
+	return slices.ContainsFunc(folders, func(other string) bool { return sameFolder(other, folder) })
+}
+
+// sameFolder compares as Windows does: without case, but never one letter for
+// another one. strings.EqualFold takes the Kelvin sign for a K.
+func sameFolder(a, b string) bool {
+	return slices.EqualFunc([]rune(a), []rune(b), func(x, y rune) bool {
+		return unicode.ToUpper(x) == unicode.ToUpper(y) && unicode.ToLower(x) == unicode.ToLower(y)
+	})
 }
 
 // defenderRead is the part that both scripts share. Windows shows an entry that
@@ -130,7 +139,9 @@ type defenderPlan struct {
 	steps   []defenderStep
 	// left are exclusions of DevEx that this run does not remove.
 	left []defenderLeft
-	// gone are folders in a record that are not excluded anymore.
+	// recorded has the records of earlier runs by their path.
+	recorded map[string]defenderRecord
+	// gone are the folders in the plan or in a record that are not excluded now.
 	gone []string
 }
 
@@ -152,7 +163,7 @@ func (p *SystemSetupPlugin) handleDefender(ctx context.Context, cc *sdk.CommandC
 	writes := !plan.dryRun && (settings.Apply || plan.restore != "")
 	if !slices.ContainsFunc(plan.steps, defenderStep.changes) {
 		if writes {
-			err = plan.forget(plan.gone, "")
+			err = plan.forget(plan.gone)
 		}
 		return plan.results(), err
 	}
@@ -222,12 +233,14 @@ func (p *SystemSetupPlugin) planDefender(ctx context.Context, cc *sdk.CommandCon
 		dryRun:  settings.DryRun || (cc != nil && cc.Options.DryRun),
 		exact:   windowsReadScope() == sdk.ScopeSystem,
 	}
+	plan.recorded = plan.records()
 	if plan.restore != "" {
 		plan.source = plan.restore
 		record, err := readDefenderRecord(plan.restore)
 		if err != nil {
 			return plan, err
 		}
+		plan.recorded[plan.restore] = record
 		for _, path := range record.Added {
 			plan.steps = append(plan.steps, defenderStep{path: path})
 		}
@@ -237,12 +250,12 @@ func (p *SystemSetupPlugin) planDefender(ctx context.Context, cc *sdk.CommandCon
 		if err != nil {
 			return plan, err
 		}
-		for _, record := range plan.records() {
+		for _, record := range plan.recorded {
 			plan.addLeft(record.Added, false)
 			plan.addLeft(record.Pending, true)
 		}
 	}
-	if len(plan.steps) == 0 && len(plan.left) == 0 {
+	if len(plan.steps) == 0 && len(plan.recorded) == 0 {
 		return plan, nil
 	}
 	if err := plan.inspect(ctx); err != nil {
@@ -277,7 +290,7 @@ func loadDefender(explicit string, paths sdk.Paths, home string) ([]defenderStep
 				err = fmt.Errorf("DevEx does not exclude this folder from scanning: %w", err)
 			}
 		}
-		if err == nil && slices.ContainsFunc(steps, func(step defenderStep) bool { return strings.EqualFold(step.path, folder) }) {
+		if err == nil && slices.ContainsFunc(steps, func(step defenderStep) bool { return sameFolder(step.path, folder) }) {
 			err = fmt.Errorf("%s is listed twice", folder)
 		}
 		step := defenderStep{path: folder}
@@ -326,10 +339,10 @@ func (p defenderPlan) records() map[string]defenderRecord {
 // addLeft notes the folders of a record that this run does not handle.
 func (p *defenderPlan) addLeft(folders []string, pending bool) {
 	for _, path := range folders {
-		if slices.ContainsFunc(p.steps, func(step defenderStep) bool { return strings.EqualFold(step.path, path) }) {
+		if slices.ContainsFunc(p.steps, func(step defenderStep) bool { return sameFolder(step.path, path) }) {
 			continue
 		}
-		i := slices.IndexFunc(p.left, func(left defenderLeft) bool { return strings.EqualFold(left.path, path) })
+		i := slices.IndexFunc(p.left, func(left defenderLeft) bool { return sameFolder(left.path, path) })
 		if i < 0 {
 			p.left = append(p.left, defenderLeft{path, pending})
 		} else {
@@ -339,23 +352,12 @@ func (p *defenderPlan) addLeft(folders []string, pending bool) {
 	slices.SortFunc(p.left, func(a, b defenderLeft) int { return strings.Compare(a.path, b.path) })
 }
 
-// forget takes folders that are not excluded anymore off every record except
-// the one at skip, so no later --restore removes what someone else adds.
-func (p defenderPlan) forget(folders []string, skip string) error {
-	if len(folders) == 0 {
-		return nil
-	}
-	records := p.records()
-	if p.restore != "" {
-		record, err := readDefenderRecord(p.restore)
-		if err != nil {
-			return err
-		}
-		records[p.restore] = record
-	}
+// forget takes folders that are not excluded anymore off every earlier record,
+// so no later --restore removes what someone else adds.
+func (p defenderPlan) forget(folders []string) error {
 	var problems []error
-	for file, record := range records {
-		if file != skip && record.drop(folders) {
+	for file, record := range p.recorded {
+		if record.drop(folders) {
 			problems = append(problems, saveWindowsRecord(file, defenderCommand, record))
 		}
 	}
@@ -389,13 +391,14 @@ func (p *defenderPlan) inspect(ctx context.Context) error {
 			p.gone = append(p.gone, step.path)
 		}
 	}
-	p.left = slices.DeleteFunc(p.left, func(left defenderLeft) bool {
-		excluded := containsFolder(now, left.path)
-		if !excluded {
-			p.gone = append(p.gone, left.path)
+	p.left = slices.DeleteFunc(p.left, func(left defenderLeft) bool { return !containsFolder(now, left.path) })
+	for _, record := range p.recorded {
+		for _, path := range slices.Concat(record.Added, record.Pending) {
+			if !containsFolder(now, path) && !containsFolder(p.gone, path) {
+				p.gone = append(p.gone, path)
+			}
 		}
-		return !excluded
-	})
+	}
 	return nil
 }
 
@@ -495,18 +498,18 @@ type defenderReport struct {
 	Unread string `json:"unread"`
 }
 
-// confirm moves what an apply really added from Pending to Added. Without a
-// report, or when Windows named an error and the exclusion may still be there,
-// it stays pending.
+// confirm moves what an apply was seen to add from Pending to Added. It stays
+// pending without a report, without a readback, or with an error while the
+// exclusion is there.
 func (r *defenderRecord) confirm(reports map[string]defenderReport) {
 	planned := r.Pending
 	r.Pending = nil
 	for _, path := range planned {
 		report, ok := reports[path]
 		switch {
-		case !ok, report.Error != "" && !report.Before && (report.After || report.Unread != ""):
+		case !ok, !report.Before && (report.Unread != "" || report.After && report.Error != ""):
 			r.Pending = append(r.Pending, path)
-		case !report.Before && (report.After || report.Unread != ""):
+		case !report.Before && report.After:
 			r.Added = append(r.Added, path)
 		}
 	}
@@ -577,7 +580,7 @@ func (p defenderPlan) apply(ctx context.Context, command string) ([]sdk.Result, 
 		runErr = fmt.Errorf("change the exclusions of Defender: %w", runErr)
 	}
 	nothing := len(record.Added)+len(record.Pending) == 0
-	return results, errors.Join(runErr, finishWindowsRecord(recordPath, defenderCommand, record, nothing, true), p.forget(gone, recordPath))
+	return results, errors.Join(runErr, finishWindowsRecord(recordPath, defenderCommand, record, nothing, true), p.forget(gone))
 }
 
 // changing returns the folders to change. Reading Defender took a moment, so it
