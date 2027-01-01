@@ -29,10 +29,13 @@ func (a stubbedPowerShell) Run(ctx context.Context, plan sdk.ExecutionPlan, stre
 }
 
 const featureStubs = `
-$script:features = [ordered]@{ Child = 'Disabled'; Parent = 'Disabled'; Sibling = 'Disabled'; Broken = 'Disabled'; Done = 'Enabled' }
-$script:capabilities = @{ 'OpenSSH.Server~~~~0.0.1.0' = 'NotPresent' }
+$script:features = [ordered]@{ Child = 'Disabled'; Parent = 'Disabled'; Sibling = 'Disabled'; Broken = 'Disabled'; Done = 'Enabled'; Part = 'Enabled'; Whole = 'Enabled'; Last = 'Enabled'; Later = 'Enabled' }
+$script:capabilities = @{ 'OpenSSH.Server~~~~0.0.1.0' = 'NotPresent'; 'Speech' = 'NotPresent'; 'Basic' = 'NotPresent' }
 $script:service = $null
+$script:rule = $false
+$script:unreadable = $false
 function Get-WindowsOptionalFeature([switch]$Online, $FeatureName) {
+	if ($script:unreadable) { throw 'The RPC server is unavailable.' }
 	foreach ($name in @($script:features.Keys)) {
 		if (-not $FeatureName -or $FeatureName -eq $name) { [pscustomobject]@{ FeatureName = $name; State = $script:features[$name] } }
 	}
@@ -48,14 +51,18 @@ function Enable-WindowsOptionalFeature([switch]$Online, $FeatureName, [switch]$N
 function Disable-WindowsOptionalFeature([switch]$Online, $FeatureName, [switch]$NoRestart) {
 	if (-not $NoRestart) { throw 'this would ask for a restart' }
 	$script:features[$FeatureName] = 'Disabled'
+	if ($FeatureName -eq 'Whole') { $script:features['Part'] = 'Disabled' }
+	if ($FeatureName -eq 'Last') { $script:unreadable = $true }
+	if ($FeatureName -eq 'Later') { $script:features['Later'] = 'Enabled'; return [pscustomobject]@{ RestartNeeded = $true } }
 	[pscustomobject]@{ RestartNeeded = $false }
 }
 function Get-WindowsCapability([switch]$Online, $Name) {
-	foreach ($key in @($script:capabilities.Keys)) { [pscustomobject]@{ Name = $key; State = $script:capabilities[$key] } }
+	foreach ($key in @($script:capabilities.Keys)) { if (-not $Name -or $Name -eq $key) { [pscustomobject]@{ Name = $key; State = $script:capabilities[$key] } } }
 }
 function Add-WindowsCapability([switch]$Online, $Name) {
 	$script:capabilities[$Name] = 'Installed'
-	$script:service = [pscustomobject]@{ Name = 'sshd'; StartMode = 'Manual'; State = 'Stopped' }
+	if ($Name -eq 'Speech') { $script:capabilities['Basic'] = 'Installed' }
+	else { $script:service = [pscustomobject]@{ Name = 'sshd'; StartMode = 'Manual'; State = 'Stopped' }; $script:rule = $true }
 	[pscustomobject]@{ RestartNeeded = $false }
 }
 function Remove-WindowsCapability([switch]$Online, $Name) { $script:capabilities[$Name] = 'NotPresent'; $script:service = $null; [pscustomobject]@{ RestartNeeded = $false } }
@@ -69,6 +76,8 @@ function Set-Service($Name, $StartupType) { $script:service.StartMode = @{ Autom
 function Start-Service($Name) { $script:service.State = 'Running' }
 function Stop-Service($Name) { $script:service.State = 'Stopped' }
 function Test-Path($LiteralPath) { $true }
+function Get-NetFirewallRule { param($Name, $ErrorAction) if ($script:rule) { return 'rule' }; Write-Error -Message 'none' -ErrorId 'CmdletizationQuery_NotFound_InstanceID' -ErrorAction Stop }
+function Remove-NetFirewallRule { param($Name, $ErrorAction) $script:rule = $false }
 `
 
 var _ = Describe("Windows features scripts in PowerShell", func() {
@@ -82,7 +91,8 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 
 	applyItems := func(items ...featureItem) map[string]featureReport {
 		reports := map[string]featureReport{}
-		err := runWindowsScript(GinkgoT().Context(), sdk.ScopeSystem, featuresApplyScript, map[string]any{"items": items}, func(line []byte) error {
+		input := map[string]any{"items": items, "rules": []string{sshFirewallRule}}
+		err := runWindowsScript(GinkgoT().Context(), sdk.ScopeSystem, featuresApplyScript, input, func(line []byte) error {
 			var report featureReport
 			err := json.Unmarshal(line, &report)
 			Expect(reports).NotTo(HaveKey(report.Name), "one report per item")
@@ -118,9 +128,68 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 			featureItem{Kind: kindService, Name: "sshd", Start: serviceAuto, Running: true},
 		)
 		Expect(reports[sshServer].After.State).To(Equal("Installed"))
-		Expect(reports["sshd"].Before.Start).To(Equal("Manual"))
+		Expect(reports["sshd"].Before.Start).To(BeEmpty(), "the service was not there before")
 		Expect(reports["sshd"].After.Start).To(Equal(serviceAuto))
 		Expect(reports["sshd"].After.Running).To(BeTrue())
+		Expect(reports[sshFirewallRule].Side).To(BeTrue())
+		Expect(reports[sshFirewallRule].Before.State).To(Equal("Absent"))
+		Expect(reports[sshFirewallRule].After.State).To(Equal("Present"))
+	})
+
+	It("removes the firewall rule and reports the service that goes with the capability", func() {
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: featureStubs + "$null = Add-WindowsCapability -Name '" + sshServer + "'; Set-Service sshd Automatic; Start-Service sshd"}
+		reports := applyItems(
+			featureItem{Kind: kindFirewall, Name: sshFirewallRule, State: stateOff},
+			featureItem{Kind: kindCapability, Name: sshServer, State: stateOff},
+		)
+		Expect(reports[sshFirewallRule].After.State).To(Equal("Absent"))
+		Expect(reports[sshServer].After.State).To(Equal("NotPresent"))
+		Expect(reports["sshd"].Side).To(BeTrue())
+		Expect(reports["sshd"].Missing).To(BeTrue())
+		Expect(reports["sshd"].Before.Start).To(Equal(serviceAuto))
+		Expect(reports["sshd"].Before.Running).To(BeTrue())
+	})
+
+	It("sets a service that is listed before the capability it comes with", func() {
+		reports := applyItems(
+			featureItem{Kind: kindService, Name: "sshd", Start: serviceAuto, Running: true},
+			featureItem{Kind: kindCapability, Name: sshServer, State: stateOn},
+		)
+		Expect(reports["sshd"].After.Start).To(Equal(serviceAuto))
+		Expect(reports["sshd"].After.Running).To(BeTrue())
+	})
+
+	It("compares with the state at the start, also when one item switches another", func() {
+		reports := applyItems(
+			featureItem{Kind: kindFeature, Name: "Whole", State: stateOff},
+			featureItem{Kind: kindFeature, Name: "Part", State: stateOff},
+			featureItem{Kind: kindFeature, Name: "Later", State: stateOff},
+			featureItem{Kind: kindCapability, Name: "Speech", State: stateOn},
+		)
+		Expect(reports["Part"].Before.State).To(Equal("Enabled"))
+		Expect(reports["Part"].After.State).To(Equal("Disabled"))
+		Expect(reports["Basic"].Side).To(BeTrue())
+		Expect(reports["Basic"].Before.State).To(Equal("NotPresent"))
+		Expect(reports["Later"].Restart).To(BeTrue(), "Windows asked for a restart while the state is the same")
+		Expect(reports["Later"].After.State).To(Equal("Enabled"))
+	})
+
+	It("says that the state after a change can't be read", func() {
+		reports := applyItems(featureItem{Kind: kindFeature, Name: "Last", State: stateOff})
+		Expect(reports["Last"].Before.State).To(Equal("Enabled"))
+		Expect(reports["Last"].After.State).To(BeEmpty())
+		Expect(reports["Last"].Unread).To(Equal("The RPC server is unavailable."))
+	})
+
+	It("prints a command line that PowerShell reads as written", func() {
+		path := "C:\\it's ‘a’ ‚b‛ $home\\`x.yaml"
+		line := windowsCommand(featuresCommand, "--apply", SystemSettings{Config: path})
+		script := "function devex { Send @{ args = $args } }\n" + line
+		var got struct{ Args []string }
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{}
+		err := runWindowsScript(GinkgoT().Context(), sdk.ScopeSystem, script, nil, func(data []byte) error { return json.Unmarshal(data, &got) })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Args).To(Equal([]string{"plugin", "run", "system-setup", featuresCommand, "--apply", "--config=" + path}))
 	})
 
 	It("reports a service that isn't there, and an item that already matches", func() {
@@ -132,7 +201,7 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 		Expect(reports["Done"].Before.State).To(Equal(reports["Done"].After.State))
 	})
 
-	DescribeTable("reads the state", func(elevated bool, want string) {
+	DescribeTable("reads the state", func(elevated bool) {
 		host.elevated = elevated
 		now, err := inspectFeatures(GinkgoT().Context(), []featureItem{{Kind: kindFeature, Name: "Done", State: stateOn}, {Kind: kindService, Name: "sshd"}})
 		Expect(err).NotTo(HaveOccurred())
@@ -147,8 +216,8 @@ var _ = Describe("Windows features scripts in PowerShell", func() {
 			Expect(states).To(HaveKeyWithValue("Odd", "Unknown"))
 		}
 	},
-		Entry("with administrator rights", true, ""),
-		Entry("without them", false, ""),
+		Entry("with administrator rights", true),
+		Entry("without them", false),
 	)
 
 	It("returns the error that stopped a script", func() {

@@ -1,10 +1,21 @@
 package main
 
+// firewallRuleScript defines Test-Rule, which tells a rule that isn't there from
+// one that can't be read.
+const firewallRuleScript = `
+function Test-Rule($name) {
+	try { return [bool](Get-NetFirewallRule -Name $name -ErrorAction Stop) } catch {
+		if ($_.FullyQualifiedErrorId -like 'CmdletizationQuery_NotFound*') { return $false }
+		throw
+	}
+}
+`
+
 // featuresInspectScript reports the state of the requested items and changes
 // nothing. Windows refuses its DISM commands without administrator rights, also
 // for reading. Win32_OptionalFeature still shows optional features then, but
 // nothing documented shows capabilities.
-const featuresInspectScript = `
+const featuresInspectScript = firewallRuleScript + `
 Send @{ kind = 'windows'; restart = [bool](Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') }
 if ($request.features) {
 	if ($request.elevated) {
@@ -32,32 +43,50 @@ if ($request.services) {
 		}
 	}
 }
+foreach ($rule in @($request.rules)) {
+	if (Test-Rule $rule) { Send @{ kind = 'firewall'; name = $rule; state = 'Present' } }
+	else { Send @{ kind = 'firewall'; name = $rule; state = 'Absent' } }
+}
 `
 
-// featuresApplyScript runs the requested operations in order and reports the
-// state before and after each one. It never restarts Windows.
+// featuresApplyScript brings every requested item to its wanted state and
+// reports the state before and after. It never restarts Windows.
 //
-// A feature that fails is tried again once another one succeeded, because
-// Windows refuses to turn on a feature before the feature it belongs to. Turning
-// a feature on or off can also switch features that belong to it; those are
-// reported with side = true.
-const featuresApplyScript = `
+// One item can change another: Windows refuses to turn on a feature before the
+// feature it belongs to, turns off everything that belongs to one, and removes
+// the services of a capability. So the script goes through the items until a
+// round changes nothing, and then compares Windows with how it was at the start.
+// What changed without being requested is reported with side = true.
+const featuresApplyScript = firewallRuleScript + `
+$items = @($request.items)
+$kinds = @($items | ForEach-Object { $_.kind })
+function Read-Service($service) { return @{ start = [string]$service.StartMode; running = ($service.State -eq 'Running') } }
+function Read-Windows {
+	$all = @{}
+	if ($kinds -contains 'feature') {
+		foreach ($found in @(Get-WindowsOptionalFeature -Online)) { $all['feature/' + $found.FeatureName] = @{ state = [string]$found.State } }
+	}
+	if ($kinds -contains 'capability') {
+		foreach ($found in @(Get-WindowsCapability -Online)) { $all['capability/' + $found.Name] = @{ state = [string]$found.State } }
+	}
+	foreach ($found in @(Get-CimInstance -ClassName Win32_Service)) {
+		if ($found) { $all['service/' + $found.Name] = Read-Service $found }
+	}
+	foreach ($rule in @($request.rules)) {
+		if (Test-Rule $rule) { $all['firewall/' + $rule] = @{ state = 'Present' } } else { $all['firewall/' + $rule] = @{ state = 'Absent' } }
+	}
+	return $all
+}
 function Read-Item($item) {
-	if ($item.kind -eq 'feature') {
-		return @{ state = [string](Get-WindowsOptionalFeature -Online -FeatureName $item.name).State }
-	}
-	if ($item.kind -eq 'capability') {
-		return @{ state = [string](Get-WindowsCapability -Online -Name $item.name).State }
-	}
+	if ($item.kind -eq 'feature') { return @{ state = [string](Get-WindowsOptionalFeature -Online -FeatureName $item.name).State } }
+	if ($item.kind -eq 'capability') { return @{ state = [string](Get-WindowsCapability -Online -Name $item.name).State } }
+	if ($item.kind -eq 'firewall') { if (Test-Rule $item.name) { return @{ state = 'Present' } } else { return @{ state = 'Absent' } } }
 	$service = Get-CimInstance -ClassName Win32_Service | Where-Object { $_.Name -eq $item.name }
-	if (-not $service) { return @{ missing = $true } }
-	return @{ start = [string]$service.StartMode; running = ($service.State -eq 'Running') }
+	if ($service) { return Read-Service $service }
 }
 function Test-Same($item, $now) {
-	if ($item.kind -eq 'service') {
-		return ($now.start -eq $item.start) -and ($now.running -eq [bool]$item.running)
-	}
-	return (@('Enabled', 'EnablePending', 'Installed', 'InstallPending') -contains $now.state) -eq ($item.state -eq 'on')
+	if ($item.kind -eq 'service') { return ($now.start -eq $item.start) -and ($now.running -eq [bool]$item.running) }
+	return (@('Enabled', 'EnablePending', 'Installed', 'InstallPending', 'Present') -contains $now.state) -eq ($item.state -eq 'on')
 }
 function Switch-Item($item, $now) {
 	if ($item.kind -eq 'service') {
@@ -69,6 +98,11 @@ function Switch-Item($item, $now) {
 		if ($now.running -and -not $item.running) { Stop-Service -Name $item.name }
 		return $false
 	}
+	if ($item.kind -eq 'firewall') {
+		if ($item.state -eq 'on') { throw 'DevEx does not add firewall rules' }
+		Remove-NetFirewallRule -Name $item.name -ErrorAction Stop
+		return $false
+	}
 	if ($item.kind -eq 'capability') {
 		if ($item.state -eq 'on') { $done = Add-WindowsCapability -Online -Name $item.name }
 		else { $done = Remove-WindowsCapability -Online -Name $item.name }
@@ -76,53 +110,48 @@ function Switch-Item($item, $now) {
 		if ($item.state -eq 'on') { $done = Enable-WindowsOptionalFeature -Online -FeatureName $item.name -NoRestart }
 		else { $done = Disable-WindowsOptionalFeature -Online -FeatureName $item.name -NoRestart }
 	}
-	return [bool]$done.RestartNeeded
+	return [bool](@($done) | Where-Object { $_.RestartNeeded })
 }
-function Invoke-Item($item) {
-	$report = @{ kind = $item.kind; name = $item.name; restart = $false }
-	try {
-		$now = Read-Item $item
-		$report.before = $now
-		$report.after = $now
-		if ($now.missing) { $report.missing = $true; return $report }
-		if (Test-Same $item $now) { return $report }
-		$report.restart = Switch-Item $item $now
-	} catch {
-		$report.error = $_.Exception.Message
-	}
-	try { $report.after = Read-Item $item } catch { if (-not $report.error) { $report.error = $_.Exception.Message } }
-	return $report
-}
-function Read-Features {
-	$states = @{}
-	foreach ($item in @(Get-WindowsOptionalFeature -Online)) { $states[$item.FeatureName] = [string]$item.State }
-	return $states
-}
-$named = @($request.items | Where-Object { $_.kind -eq 'feature' } | ForEach-Object { $_.name })
-$earlier = @{}
-if ($named) { $earlier = Read-Features }
-$waiting = @($request.items)
-while ($waiting) {
-	$failed = @()
+$before = Read-Windows
+$problems = @{}
+$restart = @{}
+$switched = @{}
+do {
 	$progress = $false
-	foreach ($item in $waiting) {
-		$report = Invoke-Item $item
-		if ($report.error -and $item.kind -eq 'feature') {
-			$failed += @{ item = $item; report = $report }
-			continue
-		}
-		$progress = $progress -or ($item.kind -eq 'feature')
-		Send $report
+	foreach ($item in $items) {
+		$key = $item.kind + '/' + $item.name
+		try {
+			$now = Read-Item $item
+			if (-not $now -or (Test-Same $item $now)) { $problems.Remove($key); continue }
+			if ($restart[$key] -or $switched[$key] -ge 2) { continue }
+			if (Switch-Item $item $now) { $restart[$key] = $true }
+			$switched[$key] += 1
+			$progress = $true
+			$problems.Remove($key)
+		} catch { $problems[$key] = $_.Exception.Message }
 	}
-	$waiting = @()
-	if ($progress) { $waiting = @($failed | ForEach-Object { $_.item }) }
-	else { foreach ($entry in $failed) { Send $entry.report } }
+} while ($progress)
+$after = @{}
+$unread = ''
+try { $after = Read-Windows } catch { $unread = $_.Exception.Message }
+$named = @{}
+foreach ($item in $items) {
+	$key = $item.kind + '/' + $item.name
+	$named[$key] = $true
+	$report = @{ kind = $item.kind; name = $item.name; restart = [bool]$restart[$key]; error = $problems[$key]; before = $before[$key]; after = $after[$key]; unread = $unread }
+	$report.missing = -not $unread -and -not $after.ContainsKey($key)
+	Send $report
 }
-if ($named) {
-	$later = Read-Features
-	foreach ($name in $later.Keys) {
-		if (($named -notcontains $name) -and $earlier.ContainsKey($name) -and $earlier[$name] -ne $later[$name]) {
-			Send @{ kind = 'feature'; name = $name; side = $true; restart = $false; before = @{ state = $earlier[$name] }; after = @{ state = $later[$name] } }
+if (-not $unread) {
+	$off = [bool]($items | Where-Object { $_.state -eq 'off' })
+	foreach ($key in @($before.Keys)) {
+		if ($named[$key]) { continue }
+		$kind, $name = $key -split '/', 2
+		if ($kind -eq 'service') {
+			# The services of a signed-in user end in a number and come and go by themselves.
+			if ($off -and -not $after.ContainsKey($key) -and $name -notmatch '_[0-9a-f]+$') { Send @{ kind = $kind; name = $name; side = $true; missing = $true; before = $before[$key] } }
+		} elseif ($after.ContainsKey($key) -and $before[$key].state -ne $after[$key].state) {
+			Send @{ kind = $kind; name = $name; side = $true; before = $before[$key]; after = $after[$key] }
 		}
 	}
 }

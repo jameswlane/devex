@@ -43,6 +43,7 @@ const (
 	kindFeature    = "feature"
 	kindCapability = "capability"
 	kindService    = "service"
+	kindFirewall   = "firewall"
 
 	stateOn  = "on"
 	stateOff = "off"
@@ -51,11 +52,16 @@ const (
 	serviceAuto = "Auto"
 
 	noService = "Windows has no service with this name"
+
+	// sshFirewallRule comes with the OpenSSH.Server capability. Windows doesn't
+	// remove it with the capability, so DevEx records and removes it.
+	sshCapability   = "openssh.server"
+	sshFirewallRule = "OpenSSH-Server-In-TCP"
 )
 
 // featureItem is the state of one item: the one DevEx wants, or the one it
-// recorded. State is for features and capabilities, Start and Running are for
-// services.
+// recorded. State is for features, capabilities and the firewall rule, Start and
+// Running are for services.
 type featureItem struct {
 	Kind    string `json:"kind"`
 	Name    string `json:"name"`
@@ -104,11 +110,11 @@ func (n featureNow) item() (item featureItem, pending, known bool) {
 		return item, false, n.Start != ""
 	}
 	switch n.State {
-	case "Enabled", "Installed":
+	case "Enabled", "Installed", "Present":
 		item.State = stateOn
 	case "EnablePending", "InstallPending":
 		item.State, pending = stateOn, true
-	case "Disabled", "DisabledWithPayloadRemoved", "NotPresent", "Removed", "Staged", "Resolved":
+	case "Disabled", "DisabledWithPayloadRemoved", "NotPresent", "Removed", "Staged", "Resolved", "Absent":
 		item.State = stateOff
 	case "DisablePending", "UninstallPending":
 		item.State, pending = stateOff, true
@@ -139,6 +145,9 @@ type featureStep struct {
 }
 
 func (s featureStep) waits() bool { return s.verdict == featureRestart }
+
+// turnsOn reports whether the step turns on something a service can come with.
+func (s featureStep) turnsOn() bool { return s.changes() && s.want.State == stateOn }
 
 func (s featureStep) changes() bool {
 	return s.verdict == featureChange || s.verdict == featureUnknown || s.verdict == featureLater
@@ -336,6 +345,8 @@ func (i featureItem) valid() bool {
 		return i.State == stateOn || i.State == stateOff
 	case kindService:
 		return slices.Contains([]string{serviceAuto, "Manual", "Disabled"}, i.Start)
+	case kindFirewall:
+		return i.Name == sshFirewallRule && i.State == stateOff
 	}
 	return false
 }
@@ -352,17 +363,20 @@ type windowsFeatures struct {
 func inspectFeatures(ctx context.Context, wants []featureItem) (windowsFeatures, error) {
 	scope := windowsReadScope()
 	now := windowsFeatures{exact: scope == sdk.ScopeSystem}
-	services := []string{}
+	services, rules := []string{}, []string{}
 	for _, want := range wants {
-		if want.Kind == kindService {
+		switch want.Kind {
+		case kindService:
 			services = append(services, want.Name)
+		case kindFirewall:
+			rules = append(rules, want.Name)
 		}
 	}
 	has := func(kind string) bool {
 		return slices.ContainsFunc(wants, func(want featureItem) bool { return want.Kind == kind })
 	}
 	input := map[string]any{
-		"elevated": now.exact, "features": has(kindFeature), "capabilities": has(kindCapability), "services": services,
+		"elevated": now.exact, "features": has(kindFeature), "capabilities": has(kindCapability), "services": services, "rules": rules,
 	}
 	err := runWindowsScript(ctx, scope, featuresInspectScript, input, func(line []byte) error {
 		var item featureNow
@@ -430,18 +444,17 @@ func (w windowsFeatures) compare(wants []featureItem, restoring bool) ([]feature
 	}
 	// A missing service can come with an item that is turned on first, or that
 	// waits for a restart.
-	turnsOn := func(has func(featureStep) bool) bool {
-		return slices.ContainsFunc(steps, func(step featureStep) bool { return step.want.State == stateOn && has(step) })
-	}
-	if turnsOn(featureStep.changes) {
+	if slices.ContainsFunc(steps, featureStep.turnsOn) {
 		return steps, nil
 	}
-	waits := turnsOn(featureStep.waits)
+	waits := slices.ContainsFunc(steps, func(step featureStep) bool { return step.waits() && step.want.State == stateOn })
 	for i := range steps {
 		switch {
 		case steps[i].verdict != featureLater:
 		case waits:
 			steps[i].verdict = featureRestart
+		case restoring:
+			steps[i].verdict, steps[i].problem = featureSkip, "the service is gone"
 		default:
 			steps[i].verdict, steps[i].problem = featureFailed, noService
 		}
@@ -465,14 +478,10 @@ func (w windowsFeatures) step(want featureItem, restoring bool) featureStep {
 	}
 	step.want.Name = found.Name
 	if found.Missing {
-		switch {
-		case want.Kind == kindService && restoring:
-			step.verdict, step.problem = featureSkip, "the service is gone"
-		case want.Kind == kindService:
-			step.verdict = featureLater
-		default:
+		if want.Kind != kindService {
 			return fail(fmt.Sprintf("this edition of Windows has no %s with this name", kindTitle(want.Kind)))
 		}
+		step.verdict = featureLater
 		return step
 	}
 	now, pending, known := found.item()
@@ -482,7 +491,7 @@ func (w windowsFeatures) step(want featureItem, restoring bool) featureStep {
 		return fail(fmt.Sprintf("Windows reports the state %q, which DevEx leaves alone", cmp.Or(found.State, found.Start)))
 	case !known:
 		step.verdict = featureUnknown
-	case restoring && want.Kind == kindService && now.Start != serviceAuto && now != step.want:
+	case restoring && want.Kind == kindService && want.Start != serviceAuto && now.Start != serviceAuto && now != step.want:
 		step.verdict, step.problem = featureSkip, "its startup type was changed after DevEx set it"
 	case now != step.want:
 		step.verdict = featureChange
@@ -493,7 +502,7 @@ func (w windowsFeatures) step(want featureItem, restoring bool) featureStep {
 }
 
 func kindTitle(kind string) string {
-	return map[string]string{kindFeature: "optional feature", kindCapability: "capability", kindService: "service"}[kind]
+	return map[string]string{kindFeature: "optional feature", kindCapability: "capability", kindService: "service", kindFirewall: "firewall rule"}[kind]
 }
 
 // describe says what the step does, or why it does nothing.
@@ -520,7 +529,7 @@ func (p featuresPlan) print() {
 	}
 	fmt.Printf("%s: %s\n", title, p.source)
 	for _, kind := range []struct{ kind, title string }{
-		{kindFeature, "Optional features"}, {kindCapability, "Capabilities"}, {kindService, "Services"},
+		{kindFeature, "Optional features"}, {kindCapability, "Capabilities"}, {kindService, "Services"}, {kindFirewall, "Firewall rules"},
 	} {
 		printed := false
 		for _, step := range p.steps {
@@ -557,25 +566,33 @@ func (s featureStep) mark() string {
 
 // printNotes names the effects that Windows adds to the listed changes.
 func (p featuresPlan) printNotes() {
-	var feature, download, ssh bool
+	var along, download, ssh, off bool
 	for _, step := range p.steps {
-		if !step.changes() {
+		if !step.changes() || step.want.State == "" || step.want.Kind == kindFirewall {
 			continue
 		}
 		on := step.want.State == stateOn
-		feature = feature || step.want.Kind == kindFeature
+		along, off = true, off || !on
 		download = download || step.want.Kind == kindCapability && on
-		ssh = ssh || on && strings.HasPrefix(strings.ToLower(step.want.Name), "openssh.server")
+		ssh = ssh || on && step.want.isSSH()
 	}
-	if feature {
-		fmt.Println("\nWindows can also switch features that belong to a listed one. DevEx reports and records those too.")
+	if along {
+		fmt.Println("\nWindows can also switch features and capabilities that belong to a listed one. DevEx reports and records those too.")
+	}
+	if off {
+		fmt.Println("\nTurning an item off also removes its services. DevEx records how they were set, so --restore can set them again.")
 	}
 	if download {
 		fmt.Println("\nWindows downloads capabilities from Windows Update, which can take several minutes.")
 	}
 	if ssh {
-		fmt.Println("\nWith OpenSSH.Server, Windows adds a firewall rule that lets other computers connect to this one (TCP port 22).")
+		fmt.Println("\nWith OpenSSH.Server, Windows adds a firewall rule that lets other computers connect to this one (TCP port 22). --restore removes a rule that was added.")
 	}
+}
+
+func (i featureItem) isSSH() bool {
+	base, _, _ := strings.Cut(i.Name, "~")
+	return i.Kind == kindCapability && strings.EqualFold(base, sshCapability)
 }
 
 func printRestartNeeded() {
@@ -622,17 +639,20 @@ func (s featureStep) result() sdk.Result {
 	return result
 }
 
-// featureReport is what the apply script did with one item.
+// featureReport is what the apply script says about one item.
 type featureReport struct {
 	Kind    string     `json:"kind"`
 	Name    string     `json:"name"`
 	Before  featureNow `json:"before"`
 	After   featureNow `json:"after"`
 	Restart bool       `json:"restart"`
-	Missing bool       `json:"missing"`
-	// Side means that Windows switched the feature along with a listed one.
+	// Missing means that Windows doesn't have the item after the run.
+	Missing bool `json:"missing"`
+	// Side means that Windows switched the item along with a listed one.
 	Side  bool   `json:"side"`
 	Error string `json:"error"`
+	// Unread says why the state after the run is not known.
+	Unread string `json:"unread"`
 }
 
 func (r *featureReport) UnmarshalJSON(data []byte) error {
@@ -646,28 +666,39 @@ func (r *featureReport) UnmarshalJSON(data []byte) error {
 }
 
 func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sdk.Result, error) {
-	var operations []featureItem
+	const what = "changing Windows features"
+	if err := checkWindowsAdmin(what, command); err != nil {
+		return nil, err
+	}
+	// The script also gets the items that already match, because changing another
+	// one can switch them.
+	operations, rules := []featureItem{}, []string{}
 	record := featuresRecord{windowsRecordHead: windowsRecordHead{Version: 1, Command: featuresCommand}}
 	for _, step := range plan.steps {
-		if step.changes() {
-			operations = append(operations, step.want)
+		if step.verdict == featureSkip || step.verdict == featureFailed {
+			continue
+		}
+		operations = append(operations, step.want)
+		if step.want.isSSH() {
+			rules = append(rules, sshFirewallRule)
 		}
 		if step.verdict == featureChange {
 			record.Items = append(record.Items, step.now)
 		}
 	}
 	// Write the record first, so no change is made that can't be undone. If
-	// DevEx is stopped, it still lists everything that could have changed.
+	// DevEx is stopped, it still lists every planned change.
 	recordPath := ""
 	if plan.restore == "" {
 		var err error
-		if recordPath, err = writeWindowsRecord(plan.paths, "", featuresCommand, record); err != nil {
+		if recordPath, err = newWindowsRecord(plan.paths, featuresCommand, record); err != nil {
 			return nil, err
 		}
 	}
 	fmt.Println("\nApplying the changes...")
 	var reports []featureReport
-	runErr := runWindowsScript(ctx, sdk.ScopeSystem, featuresApplyScript, map[string]any{"items": operations}, func(line []byte) error {
+	input := map[string]any{"items": operations, "rules": rules}
+	runErr := runWindowsScript(ctx, sdk.ScopeSystem, featuresApplyScript, input, func(line []byte) error {
 		var report featureReport
 		if err := json.Unmarshal(line, &report); err != nil {
 			return err
@@ -680,10 +711,10 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 		if recordPath != "" {
 			_ = os.Remove(recordPath)
 		}
-		return nil, windowsAdminError("changing Windows features", command, runErr)
+		return nil, windowsAdminError(what, command, runErr)
 	}
-	record.Items = changedFeatures(reports, record.Items, runErr != nil)
-	recordErr := finishFeaturesRecord(plan.paths, recordPath, record)
+	record.Items = changedFeatures(reports, record.Items)
+	recordErr := finishWindowsRecord(recordPath, featuresCommand, record, len(record.Items) == 0, true)
 	results := plan.applied(reports)
 	if runErr != nil {
 		runErr = fmt.Errorf("change Windows features: %w", runErr)
@@ -691,9 +722,10 @@ func applyFeatures(ctx context.Context, plan featuresPlan, command string) ([]sd
 	return results, errors.Join(runErr, recordErr)
 }
 
-// changedFeatures returns the earlier state of everything that changed. After
-// a run that stopped early, it keeps the planned items nothing is known about.
-func changedFeatures(reports []featureReport, planned []featureItem, stopped bool) []featureItem {
+// changedFeatures returns the earlier state of everything that changed or could
+// have changed: an item stays in the record until Windows showed that it is
+// still the same.
+func changedFeatures(reports []featureReport, planned []featureItem) []featureItem {
 	var changed []featureItem
 	for _, report := range reports {
 		before, _, known := report.Before.item()
@@ -701,57 +733,37 @@ func changedFeatures(reports []featureReport, planned []featureItem, stopped boo
 			changed = append(changed, before)
 		}
 	}
-	if !stopped {
-		return changed
-	}
 	for _, item := range planned {
-		if !slices.ContainsFunc(reports, func(report featureReport) bool {
-			return item.sameAs(featureItem{Kind: report.Kind, Name: report.Name})
-		}) {
+		if !slices.ContainsFunc(reports, func(report featureReport) bool { return report.isAbout(item) }) {
 			changed = append(changed, item)
 		}
 	}
 	return changed
 }
 
-// finishFeaturesRecord saves what really changed and says how to undo it. path
-// is empty for --restore, which needs no record.
-func finishFeaturesRecord(paths sdk.Paths, path string, record featuresRecord) error {
-	if path == "" {
-		return nil
-	}
-	if len(record.Items) == 0 {
-		_ = os.Remove(path)
-		return nil
-	}
-	if _, err := writeWindowsRecord(paths, path, featuresCommand, record); err != nil {
-		if data, marshalErr := json.Marshal(record); marshalErr == nil {
-			fmt.Printf("Save this as a .json file and pass it to --restore: %s\n", data)
-		}
-		return err
-	}
-	fmt.Printf("\nTo undo these changes, open a terminal with Run as administrator and run: %s\n",
-		windowsCommand(featuresCommand, "--restore="+powershellQuote(path), SystemSettings{}))
-	return nil
+func (r featureReport) isAbout(item featureItem) bool {
+	return item.sameAs(featureItem{Kind: r.Kind, Name: r.Name})
 }
 
-// applied reports what happened to every planned item, and to the features
-// Windows switched along with them.
+// applied reports what happened to every planned item, and to what Windows
+// switched along with them.
 func (p featuresPlan) applied(reports []featureReport) []sdk.Result {
 	var results []sdk.Result
 	for _, step := range p.steps {
-		if !step.changes() {
-			results = append(results, step.result())
+		if slices.ContainsFunc(reports, func(report featureReport) bool { return report.isAbout(step.want) }) {
+			continue
 		}
-	}
-	restart := p.restartPending
-	waits := slices.ContainsFunc(p.steps, featureStep.waits) || slices.ContainsFunc(reports, featureReport.waits)
-	for _, report := range reports {
-		result := p.outcome(report, waits)
-		restart = restart || result.Data != nil
+		result := step.result()
+		if step.changes() {
+			result.Status, result.Error = sdk.StatusFailed, "the run stopped before DevEx knew whether this changed"
+		}
 		results = append(results, result)
 	}
-	if restart {
+	restarts := slices.ContainsFunc(p.steps, featureStep.waits) || slices.ContainsFunc(reports, featureReport.waits)
+	for _, report := range reports {
+		results = append(results, p.outcome(report, restarts))
+	}
+	if p.restartPending || restarts {
 		printRestartNeeded()
 		results = append(results, restartResult)
 	}
@@ -764,42 +776,41 @@ func (r featureReport) waits() bool {
 	return r.Restart || pending
 }
 
-// outcome prints and returns the result of one item. waits means that at least
-// one item in this run needs a restart.
-func (p featuresPlan) outcome(report featureReport, waits bool) sdk.Result {
-	before, _, _ := report.Before.item()
+// outcome prints and returns the result of one item. restarts means that at
+// least one item in this run needs a restart.
+func (p featuresPlan) outcome(report featureReport, restarts bool) sdk.Result {
+	before, _, existed := report.Before.item()
 	after, _, _ := report.After.item()
 	result := sdk.Result{Item: report.Name}
-	if before != after {
-		result.Changes = []sdk.Change{{Kind: "windows-" + report.Kind, Action: "set", Name: report.Name, Detail: map[string]any{"from": before.String(), "to": after.String()}}}
+	line := func(mark, format string, args ...any) {
+		fmt.Printf("  %s %s: %s\n", mark, report.Name, fmt.Sprintf(format, args...))
 	}
-	problem := report.Error
-	if problem == "" && !report.Side && !report.Missing {
-		problem = p.unmet(report, after)
+	note := ""
+	if report.Side {
+		note = " (switched by Windows along with a listed item)"
+	}
+	if problem := p.problem(report, existed, restarts); problem != "" {
+		line("✗", "%s", problem)
+		result.Status, result.Error = sdk.StatusFailed, problem
+		return result
 	}
 	switch {
-	case problem != "":
-		fmt.Printf("  ✗ %s: %s\n", report.Name, problem)
-		result.Status, result.Error = sdk.StatusFailed, problem
-	case report.Missing && waits:
-		fmt.Printf("  ⚠ %s: restart needed before this service exists; run the command again after the restart\n", report.Name)
-		result.Status, result.Data = sdk.StatusPlanned, restartData
+	case report.Missing && existed:
+		line("✓", "%s → removed%s", before, note)
+		result.Status, result.Changes = sdk.StatusRemoved, report.change(before.String(), "removed")
 	case report.Missing:
-		result.Status, result.Error = sdk.StatusFailed, noService
-		fmt.Printf("  ✗ %s: %s\n", report.Name, result.Error)
-	case report.waits():
-		fmt.Printf("  ⚠ %s: %s after a restart (restart needed)\n", report.Name, after)
+		line("⚠", "restart needed before this service exists; run the command again after the restart")
 		result.Status, result.Data = sdk.StatusPlanned, restartData
+	case report.waits():
+		line("⚠", "%s after a restart (restart needed)", p.wanted(report, after))
+		result.Status, result.Data = sdk.StatusPlanned, restartData
+		result.Changes = report.change(before.String(), after.String())
 	case before == after:
-		fmt.Printf("  ✓ %s: already %s\n", report.Name, after)
+		line("✓", "already %s", after)
 		result.Status = sdk.StatusAlreadyInstalled
 	default:
-		note := ""
-		if report.Side {
-			note = " (switched by Windows along with a listed feature)"
-		}
-		fmt.Printf("  ✓ %s: %s → %s%s\n", report.Name, before, after, note)
-		result.Status = sdk.StatusInstalled
+		line("✓", "%s → %s%s", before, cmp.Or(after.String(), report.After.State), note)
+		result.Status, result.Changes = sdk.StatusInstalled, report.change(before.String(), after.String())
 		if after.State == stateOff {
 			result.Status = sdk.StatusRemoved
 		}
@@ -807,13 +818,39 @@ func (p featuresPlan) outcome(report featureReport, waits bool) sdk.Result {
 	return result
 }
 
-// unmet says how the state differs from the wanted one after a change that
-// Windows reported as successful.
-func (p featuresPlan) unmet(report featureReport, after featureItem) string {
+func (r featureReport) change(from, to string) []sdk.Change {
+	if from == to {
+		return nil
+	}
+	return []sdk.Change{{Kind: "windows-" + r.Kind, Action: "set", Name: r.Name, Detail: map[string]any{"from": from, "to": to}}}
+}
+
+// wanted returns the configured state of the item, or after when it has none.
+func (p featuresPlan) wanted(report featureReport, after featureItem) featureItem {
 	for _, step := range p.steps {
-		if step.want.Kind == report.Kind && strings.EqualFold(step.want.Name, report.Name) && after != step.want {
-			return fmt.Sprintf("Windows accepted the change, but the state is still %s", cmp.Or(after.String(), report.After.State))
+		if report.isAbout(step.want) {
+			return step.want
 		}
 	}
-	return ""
+	return after
+}
+
+// problem says why the item failed, or returns nothing.
+func (p featuresPlan) problem(report featureReport, existed, restarts bool) string {
+	after, _, _ := report.After.item()
+	switch {
+	case report.Error != "":
+		return report.Error
+	case report.Unread != "":
+		return "the state after the change could not be read: " + report.Unread
+	case report.Missing:
+		// A restore takes the services of an item away with it.
+		if report.Side || restarts || existed && p.restore != "" {
+			return ""
+		}
+		return noService
+	case report.waits() || after == p.wanted(report, after):
+		return ""
+	}
+	return fmt.Sprintf("Windows accepted the change, but the state is still %s", cmp.Or(after.String(), report.After.State))
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/settingsfile"
@@ -129,6 +129,15 @@ func readWindowsReport(out []byte, report func([]byte) error) (windowsScriptOutc
 	return end, lines.Err()
 }
 
+// checkWindowsAdmin refuses an administrator operation before DevEx writes
+// anything for it. The SDK checks again when the operation starts.
+func checkWindowsAdmin(what, command string) error {
+	if windowsReadScope() == sdk.ScopeSystem {
+		return nil
+	}
+	return windowsAdminError(what, command, sdk.NewAuthorizationRequiredError("this terminal has no administrator rights", nil))
+}
+
 // windowsAdminError explains a refused administrator operation. Other errors
 // are returned as they are.
 func windowsAdminError(what, command string, err error) error {
@@ -152,8 +161,12 @@ func windowsCommand(command, flag string, settings SystemSettings) string {
 	return line
 }
 
+// powershellQuotes doubles every character that PowerShell reads as a single
+// quote, which includes the typographic ones.
+var powershellQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
+
 func powershellQuote(value string) string {
-	return "'" + strings.ReplaceAll(value, "'", "''") + "'"
+	return "'" + powershellQuotes.Replace(value) + "'"
 }
 
 // windowsRecordHead starts every record, so --restore refuses a record that
@@ -163,24 +176,82 @@ type windowsRecordHead struct {
 	Command string `json:"command"`
 }
 
-// writeWindowsRecord writes record to path, or to a new file in the backup
-// folder when path is empty, and returns the path.
-func writeWindowsRecord(paths sdk.Paths, path, command string, record any) (string, error) {
-	if path == "" {
-		dir := filepath.Join(paths.Backups(), "system")
-		if err := settingsfile.MakePrivateDir(dir); err != nil {
-			return "", fmt.Errorf("create backup directory: %w", err)
-		}
-		path = filepath.Join(dir, fmt.Sprintf("%s-%s.json", command, time.Now().Format("20060102-150405.000000000")))
+// newWindowsRecord writes record to a new file in the backup folder and returns
+// its path.
+func newWindowsRecord(paths sdk.Paths, command string, record any) (string, error) {
+	dir := filepath.Join(paths.Backups(), "system")
+	if err := settingsfile.MakePrivateDir(dir); err != nil {
+		return "", fmt.Errorf("create backup directory: %w", err)
 	}
-	data, err := json.MarshalIndent(record, "", "  ")
+	path, err := settingsfile.NewBackup(dir, command+"-", ".json")
 	if err != nil {
-		return "", fmt.Errorf("encode the %s record: %w", command, err)
+		return "", fmt.Errorf("create the %s record: %w", command, err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0o600); err != nil {
-		return "", fmt.Errorf("write the %s record: %w", command, err)
+	if err := saveWindowsRecord(path, command, record); err != nil {
+		_ = os.Remove(path)
+		return "", err
 	}
 	return path, nil
+}
+
+// saveWindowsRecord replaces the record at path. It renames a complete file over
+// the old one, so a stopped run never leaves half a record, and a link that
+// another program put there is replaced instead of followed.
+func saveWindowsRecord(path, command string, record any) error {
+	data, err := json.MarshalIndent(record, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode the %s record: %w", command, err)
+	}
+	if err := replaceFile(path, append(data, '\n')); err != nil {
+		return fmt.Errorf("write the %s record: %w", command, err)
+	}
+	return nil
+}
+
+func replaceFile(path string, data []byte) error {
+	folder, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = folder.Close() }()
+	temporary := "." + filepath.Base(path) + "." + rand.Text()
+	file, err := folder.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = file.Write(data)
+	if err = errors.Join(err, file.Sync(), file.Close()); err == nil {
+		err = folder.Rename(temporary, filepath.Base(path))
+	}
+	if err != nil {
+		_ = folder.Remove(temporary)
+	}
+	return err
+}
+
+// finishWindowsRecord saves what really changed and says how to undo it, or
+// removes the record when nothing changed. path is empty for --restore, which
+// needs no record. admin says that undoing needs administrator rights.
+func finishWindowsRecord(path, command string, record any, empty, admin bool) error {
+	if path == "" {
+		return nil
+	}
+	if empty {
+		_ = os.Remove(path)
+		return nil
+	}
+	if err := saveWindowsRecord(path, command, record); err != nil {
+		if data, marshalErr := json.Marshal(record); marshalErr == nil {
+			fmt.Printf("Save this as a .json file and pass it to --restore: %s\n", data)
+		}
+		return err
+	}
+	where := ""
+	if admin {
+		where = "open a terminal with Run as administrator and "
+	}
+	fmt.Printf("\nTo undo these changes, %srun: %s\n", where, windowsCommand(command, "--restore="+powershellQuote(path), SystemSettings{}))
+	return nil
 }
 
 // readWindowsRecord decodes the record at path into record, whose head is head.
