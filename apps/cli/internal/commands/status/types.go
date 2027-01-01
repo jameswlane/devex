@@ -2,8 +2,17 @@ package status
 
 import "time"
 
+type ConfigDrift struct {
+	Kind   string `json:"kind" yaml:"kind"`
+	Path   string `json:"path" yaml:"path"`
+	Detail string `json:"detail" yaml:"detail"`
+	// Unselected marks an application that couldn't be selected at all.
+	Unselected bool `json:"-" yaml:"-"`
+}
+
 // AppStatus represents the status of an installed application
 type AppStatus struct {
+	ConfigDrift       []ConfigDrift       `json:"config_drift,omitempty" yaml:"config_drift,omitempty"`
 	Name              string              `json:"name"`
 	Installed         bool                `json:"installed"`
 	Version           string              `json:"version,omitempty"`

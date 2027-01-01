@@ -211,6 +211,7 @@ describe("command line", () => {
 			"package-manager-mas",
 			"package-manager-npm",
 			"package-manager-pnpm",
+			"package-manager-scoop",
 			"package-manager-snap",
 			"package-manager-vendor",
 			"package-manager-winget",

@@ -405,6 +405,9 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 			ContainSubstring("Would download https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345\n"),
 			ContainSubstring("Vended needs administrator rights: "),
 		))
+		_, apps := runJSON("vended")
+		Expect(apps["vended"].Downloads).To(HaveExactElements("https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345"))
+		Expect(apps["vended"].Notes).To(ContainElement(HavePrefix("Vended needs administrator rights: ")))
 	})
 
 	It("says what a vendor's download for another terminal installs (#1741)", func() {

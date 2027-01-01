@@ -885,6 +885,8 @@ type plannedInstall struct {
 	// the digest, which covers the definition itself.
 	Origin        *config.AppOrigin   `json:"origin,omitempty"`
 	Changes       []sdk.PlannedAction `json:"changes,omitempty"`
+	Notes         []string            `json:"notes,omitempty"`
+	Downloads     []string            `json:"downloads,omitempty"`
 	ChecksumFiles []string            `json:"checksum_files,omitempty"`
 	Signatures    []string            `json:"signatures,omitempty"`
 	Hooks         []tui.HookStep      `json:"hooks,omitempty"`
@@ -991,6 +993,8 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		}
 		if err == nil {
 			planned[i].Changes = changes.actions
+			planned[i].Notes = changes.notes
+			planned[i].Downloads = changes.downloads
 			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].Signatures = changes.signatures
 			planned[i].UnknownEffects = false

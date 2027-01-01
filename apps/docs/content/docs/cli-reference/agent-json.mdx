@@ -25,10 +25,13 @@ preserves other results and exits nonzero. Unavailable local plugin runtimes
 produce `unknown` status; inspection never downloads or bootstraps a plugin.
 For installed applications, `devex status --format json` also runs health,
 file-integrity, dependency, PATH, service, configuration, and security checks
-and includes their diagnostics (`issues`, `version`, `in_path`, `config_valid`,
-`health_check`, `uninstall_info`), without repairing anything or downloading
-plugins. Repairs remain explicit operations, and `--fix` cannot be combined
-with JSON inspection.
+and includes their diagnostics (`issues`, `config_drift`, `version`, `in_path`,
+`config_valid`, `health_check`, `uninstall_info`), without repairing anything
+or downloading plugins. `config_drift` (omitted when empty) lists objects with
+`kind` (`config_changed`, `config_edited`, `config_missing`, or
+`config_unknown`), `path`, and `detail`, and never changes the exit status.
+Repairs remain explicit operations, and `--fix` cannot be combined with JSON
+inspection.
 
 Other service failures use the error object below. Consumers must check the
 exit status as well as JSON. Validation failures return the validation result
@@ -77,6 +80,8 @@ status and config-show contracts remain unchanged.
             "already_installed": {"type": "boolean"},
             "installed_changes": {"$ref": "#/$defs/strings"},
             "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}},
+            "notes": {"$ref": "#/$defs/strings"},
+            "downloads": {"$ref": "#/$defs/strings"},
             "checksum_files": {"$ref": "#/$defs/strings"},
             "signatures": {"$ref": "#/$defs/strings"},
             "hooks": {"type": "array", "items": {"$ref": "#/$defs/hook_step"}}
@@ -210,11 +215,13 @@ are not tracked by the current loader.
 `devex install --dry-run --format json` adds `roots`, `policy` and `digest`.
 Each `apps` entry may also include seven optional fields: `already_installed`
 (`true` when the application is already installed, in which case `effects` is
-`[]` and `changes`, `checksum_files`, `signatures` and `hooks` are omitted), `installed_changes` (a list of
+`[]` and `changes`, `notes`, `downloads`, `checksum_files`, `signatures` and `hooks` are omitted), `installed_changes` (a list of
 strings describing pending `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` updates for
 an already-installed DevEx application, omitted when there are none; see
 [Updating already-installed applications](/docs/configuration/applications#updating-already-installed-applications)),
-`changes`, `checksum_files` (the addresses of the checksum files the downloads
+`changes`, `notes` (what the plugin of a `vendor` or Visual Studio entry says about the
+install, such as why it needs administrator rights), `downloads` (for a `vendor` download, its address and who must have
+signed it), `checksum_files` (the addresses of the checksum files the downloads
 are checked against, without user name, query or fragment, omitted when there are
 none), `signatures` (the addresses of the signatures the downloads are checked
 against, shown the same way), `hooks` (the ordered `pre_install` and `post_install` hook steps,
@@ -249,10 +256,10 @@ includes Docker Desktop prerequisite results and follow-up instructions. Their
 so the plan stays valid when the engine starts. Plan again if DevEx then finds
 that it had already installed one of the containers.
 `plan_install` over MCP does not include `already_installed`,
-`installed_changes`, `changes`, `checksum_files`, `signatures`, `hooks` or `refused`, and always reports unknown effects,
+`installed_changes`, `changes`, `notes`, `downloads`, `checksum_files`, `signatures`, `hooks` or `refused`, and always reports unknown effects,
 because it asks no plugin. `prepare_install` over MCP includes
 `already_installed` and `installed_changes` for already-installed DevEx
-applications and binds them in `digest`, while omitting `changes`, `checksum_files`, `signatures`, `hooks` and `refused`.
+applications and binds them in `digest`, while omitting `changes`, `notes`, `downloads`, `checksum_files`, `signatures`, `hooks` and `refused`.
 `roots` are the selected applications whose install lifecycles (install
 steps, hooks, files) run; other planned dependencies are left to their package
 manager. `policy` is the effective execution policy. `digest` covers the
@@ -263,9 +270,11 @@ configuration-file and copy-hook sources the roots read (with which
 `requires_any` markers exist), plus `already_installed` and `installed_changes`
 for already-installed DevEx applications. The registry, key, security policy
 and file contents are hashed but not shown. `digest` does not cover `changes`,
-`checksum_files`, `signatures` and `refused`, which depend on plugin probes, `hooks`, because it already covers the full
+`notes`, `downloads`, `checksum_files`, `signatures` and `refused`, which depend on plugin probes, `hooks`, because it already covers the full
 application definitions, or notices in `warnings` for applications removed from
-the configuration file's `applications:` list. When no names or categories are
+the configuration file's `applications:` list. `warnings` also lists shared `config_files` destination warnings when two
+planned applications, or a planned application and an already-installed one,
+write the same destination file. When no names or categories are
 given, `warnings` includes those notices in `devex install --dry-run --format json`
 and MCP `plan_install` (see [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
 `devex install --expect-plan <digest>` resolves the same request once,

@@ -23,6 +23,9 @@ plugins:
     cask_options:
       - "--appdir=/Applications"
       - "--require-sha"
+  package-manager-scoop:
+    buckets:
+      - name: extras
   package-manager-docker:
     add_user: true
   package-manager-mise:
@@ -47,6 +50,15 @@ catalog and custom apps from a third-party tap should name the package
 tap-qualified (`user/tap/package`) with a matching item `tap`, which is what
 trusts that package on install. To use short names from a tap you trust, run
 `brew trust <user>/<tap>` yourself.
+
+For Scoop on Windows (`%APPDATA%\DevEx\config\plugins.yaml`),
+`plugins.package-manager-scoop.buckets` declares buckets to ensure before
+installing packages. Each entry sets `name` and an `https://` Git `url`; `url`
+is optional only for Scoop's ten built-in buckets (`main`, `extras`, `versions`,
+`nirsoft`, `sysinternals`, `php`, `nerd-fonts`, `nonportable`, `java`, `games`).
+A bare package name such as `jq` installs from `main` (`main/jq`); other buckets
+need `<bucket>/<app>`. Scoop is never the default of a catalog entry; choose it
+in your own configuration. See [Scoop](/platforms/windows#scoop).
 
 For mise, `settings` passes mise settings to mise as `MISE_*` environment
 variables, `write_targets.tools` names the mise config file that global tool
@@ -301,7 +313,8 @@ marked in `x-devex-command-sources` (such as Flatpak's `add-flathub`), and every
 URL a command in `x-devex-described-sources` would download for this request
 (such as the mise installer when mise is missing), in each
 catalog item and in the effective settings block sent to the plugin (such as
-`plugins.package-manager-apt.sources` or `plugins.package-manager-brew.taps`),
+`plugins.package-manager-apt.sources`, `plugins.package-manager-brew.taps`, or
+`plugins.package-manager-scoop.buckets`),
 against `sources.allow` / `sources.deny` during planning and before dispatch.
 Fields without the annotation are never checked as sources, and a `url` or
 `key` value without a scheme, such as a package name or a local file, names
@@ -332,7 +345,11 @@ trusts a value it doesn't annotate hides that value from policy, so annotate
 every field that names something the plugin downloads, adds or trusts. For
 example, the APT plugin annotates `sources[*].uri` as a `repository` and
 `sources[*].key_url` as a `key`, the Homebrew plugin annotates `tap.name` /
-`taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the mise plugin
+`taps[*].name` as `tap` and `tap.url` / `taps[*].url` as `url`, the Scoop
+plugin annotates `buckets[*].url` as `url` (and lists `install`,
+`ensure-installed`, `update`, and `upgrade` in `x-devex-described-sources` so
+added buckets, the bucket a package comes from, and present `http(s)` buckets on
+`update`/`upgrade` are checked too), the mise plugin
 annotates `tools[*].tool` as `tool` (joined with `backend` and
 `backend_options`) and `settings` as `url`, the Flatpak plugin lists
 `add-flathub` in `x-devex-command-sources`, the npm and pnpm plugins annotate

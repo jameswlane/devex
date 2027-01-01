@@ -22,14 +22,15 @@ type Diagnostic = config.Diagnostic
 type ValidationResult = config.ValidationResult
 
 const (
-	SeverityError             = config.SeverityError
-	SeverityWarning           = config.SeverityWarning
-	SeverityInfo              = config.SeverityInfo
-	CategorySchema            = config.CategorySchema
-	CategoryProviderUnchecked = config.CategoryProviderUnchecked
-	CategoryDependencyNative  = config.CategoryDependencyNative
-	CategoryPluginSchema      = config.CategoryPluginSchema
-	CategoryPluginUnvalidated = config.CategoryPluginUnvalidated
+	SeverityError               = config.SeverityError
+	SeverityWarning             = config.SeverityWarning
+	SeverityInfo                = config.SeverityInfo
+	CategorySchema              = config.CategorySchema
+	CategoryProviderUnchecked   = config.CategoryProviderUnchecked
+	CategoryApplicationConflict = config.CategoryApplicationConflict
+	CategoryDependencyNative    = config.CategoryDependencyNative
+	CategoryPluginSchema        = config.CategoryPluginSchema
+	CategoryPluginUnvalidated   = config.CategoryPluginUnvalidated
 )
 
 // ValidateConfig validates loaded settings: the configuration directories, with
@@ -74,7 +75,7 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 // names in the applications list are not looked up. catalogApps answer the
 // other names a configuration refers to.
 func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	entries, _, listErrs := listedEntries(settings)
+	entries, present, listErrs := listedEntries(settings)
 	malformed := len(listErrs) > 0
 	if !malformed {
 		listErrs = []error{rejectMissingApplications()}
@@ -99,6 +100,9 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 		if err := AddApplicationsError(ctx, &result, listErr); err != nil {
 			return result, err
 		}
+	}
+	for _, warning := range sharedDestinationDiagnostics(settings, catalogApps, entries, present) {
+		result.Add(warning)
 	}
 	return result, nil
 }

@@ -65,6 +65,11 @@ type installChanges struct {
 	// sideLines describe the actions beside the app itself, and the checksum
 	// files and signatures its downloads are checked against.
 	sideLines []string
+	// notes are what the plugin says about the install, such as why it needs
+	// administrator rights.
+	notes []string
+	// downloads are the files of a vendor download, and who must have signed them.
+	downloads []string
 	// checksumFiles and signatures are the addresses of those files.
 	checksumFiles []string
 	signatures    []string
@@ -93,7 +98,9 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	redact := installpreview.Redactor(app.SelectedOption(), d.settings)
 	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.Provider == types.InstallMethodVendor {
 		for _, note := range description.Notes {
-			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
+			note = terminalText(redact(note))
+			changes.notes = append(changes.notes, note)
+			changes.sideLines = append(changes.sideLines, note)
 		}
 	}
 	showCheck := func(line string) {
@@ -104,11 +111,12 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	for _, download := range description.Downloads {
 		if app.SelectedOption().Provider == types.InstallMethodVendor {
-			line := "Would download " + shownURL(download.URL, redact)
+			line := shownURL(download.URL, redact)
 			if download.Detail != "" {
 				line += ", which " + terminalText(redact(download.Detail))
 			}
-			changes.sideLines = append(changes.sideLines, line)
+			changes.downloads = append(changes.downloads, line)
+			changes.sideLines = append(changes.sideLines, "Would download "+line)
 		}
 		if checksums := download.Verification.ChecksumURL; checksums != "" {
 			checksums = shownURL(checksums, redact)
