@@ -257,9 +257,11 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			site.publish(exe, "installer 2.1")
 			pc.signature.Version = "2.1.0"
 			pc.onInstall = func() { pc.products[0].version = "2.1" }
+			pc.runs, tool.UpgradeArgs = nil, []string{"install", "--keep"}
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusUpgraded))
+			Expect(pc.runs).To(ConsistOf(HaveSuffix("install --keep")))
 
 			pc.runs, pc.products[0].version = nil, "2.3"
 			site.publish(exe, "installer 2.2")

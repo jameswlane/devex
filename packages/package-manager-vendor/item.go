@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -20,6 +21,9 @@ type VendorItem struct {
 	PkgID        string                   `json:"pkg_id,omitempty" devex:"description=Receipt the .pkg file leaves, as pkgutil --pkgs lists it (macOS)"`
 	Product      string                   `json:"product,omitempty" devex:"description=Name of the application in the Installed apps list (Windows)"`
 	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
+	// UpgradeArgs leave out what only the first install decides, such as the
+	// backend of Docker Desktop, which the user can have changed since.
+	UpgradeArgs []string `json:"upgrade_args,omitempty" devex:"description=Arguments for the vendor's installer when it replaces an older version, instead of install_args (Windows)"`
 	// UninstallArgs replace the arguments Windows has on record, which open a
 	// window unless the vendor also registered a quiet uninstall command.
 	UninstallArgs []string `json:"uninstall_args,omitempty" devex:"description=Arguments that make the vendor's uninstaller run without a window (Windows)"`
@@ -107,7 +111,7 @@ func (i VendorItem) validate(goos string) error {
 	if problem != "" {
 		return fmt.Errorf("%s: %s", i.id(), problem)
 	}
-	for _, arg := range append(append([]string{}, i.InstallArgs...), i.UninstallArgs...) {
+	for _, arg := range slices.Concat(i.InstallArgs, i.UpgradeArgs, i.UninstallArgs) {
 		if acceptsTerms.MatchString(arg) {
 			return fmt.Errorf("%s: DevEx never accepts a vendor's terms for you, so it can't pass %q", i.id(), arg)
 		}

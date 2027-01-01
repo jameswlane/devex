@@ -41,6 +41,7 @@ var _ = Describe("Vendor items", func() {
 		Entry("an installer without product", "windows", "needs product", func(i *VendorItem) { i.Product = "" }),
 		Entry("quotation marks", "windows", "quotation marks", func(i *VendorItem) { i.InstallArgs = []string{`/D="x"`} }),
 		Entry("accepting a license", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"--accept-license"} }),
+		Entry("accepting a license in an upgrade", "windows", "never accepts", func(i *VendorItem) { i.UpgradeArgs = []string{"--accept-license"} }),
 		Entry("accepting a license, as a property", "windows", "never accepts", func(i *VendorItem) { i.InstallArgs = []string{"ACCEPT_EULA=1"} }),
 		Entry("accepting a license on removal", "windows", "never accepts", func(i *VendorItem) { i.UninstallArgs = []string{"/AcceptLicence"} }),
 	)
