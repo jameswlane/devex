@@ -309,6 +309,7 @@ func sourceRegistry(directory string) *httptest.Server {
 		Expect(err).NotTo(HaveOccurred(), "read metadata of %s", path)
 		var plugin sdk.PluginInfo
 		Expect(json.Unmarshal(output, &plugin)).To(Succeed())
+		Expect(manifests).To(HaveKey(plugin.Name))
 		info := manifests[plugin.Name]
 		info.PluginInfo = plugin
 		stat, err := entry.Info()

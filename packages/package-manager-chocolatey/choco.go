@@ -74,7 +74,8 @@ func installed(ctx context.Context, scope sdk.OperationScope, id string) (string
 	if err != nil && sdk.ExitStatus(err) != 2 {
 		return "", fmt.Errorf("check %s: %w", id, err)
 	}
-	line := strings.TrimSpace(out.String())
+	// The alwaysIncludeHeaders feature adds a header line.
+	line := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(out.String()), "Id|Version"))
 	if line == "" {
 		return "", nil
 	}
@@ -93,6 +94,7 @@ func apply(ctx context.Context, scope sdk.OperationScope, cmd string, it item) (
 	if cmd == sdk.CommandIsInstalled {
 		result.Status = sdk.StatusInstalled
 	}
+	var missing []string
 	for _, id := range it.Packages {
 		before, err := installed(ctx, scope, id)
 		if err != nil {
@@ -107,12 +109,20 @@ func apply(ctx context.Context, scope sdk.OperationScope, cmd string, it item) (
 		if verb(cmd) == sdk.CommandInstall && before != "" {
 			continue
 		}
-		if verb(cmd) != sdk.CommandInstall && before == "" {
+		if cmd == sdk.CommandUninstall && before == "" {
+			missing = append(missing, id)
+			continue
+		}
+		if cmd == sdk.CommandUpgrade && before == "" {
 			return result, fmt.Errorf("%s is not installed", id)
 		}
 		if err := change(ctx, &result, verb(cmd), id, before, it.Source); err != nil {
 			return result, err
 		}
+	}
+	// Skip removed packages, so that an uninstall that failed halfway can run again.
+	if len(missing) == len(it.Packages) {
+		return result, fmt.Errorf("%s is not installed", strings.Join(missing, ", "))
 	}
 	return result, nil
 }
@@ -123,9 +133,9 @@ var done = map[string]sdk.ResultStatus{
 	sdk.CommandUpgrade:   sdk.StatusUpgraded,
 }
 
-// A package script can also fail with 2. Only accept the enhanced no-op
-// code with Chocolatey's zero-success, zero-failure upgrade summary.
-var noUpgrade = regexp.MustCompile(`(?im)^Chocolatey upgraded 0/\d+ packages\.\s*$`)
+// A package script can also fail with 2, and 0/0 means that the feed doesn't have
+// the package. Only this summary, without failures, says that nothing was due.
+var noUpgrade = regexp.MustCompile(`(?im)^Chocolatey upgraded 0/[1-9]\d* packages\.\s*$`)
 
 // With --yes, Chocolatey skips an uninstaller it can't run silently. It then
 // drops the package and exits with 0, but the application stays installed.
@@ -135,9 +145,11 @@ func change(ctx context.Context, result *sdk.Result, cmd, id, before, source str
 	args := []string{cmd, id, "--yes", "--no-progress", "--use-package-exit-codes"}
 	switch cmd {
 	case sdk.CommandInstall:
-		args = append(args, "--source", source)
+		// Without the stop, a restart code hides a dependency that failed before.
+		args = append(args, "--source", source, "--stop-on-first-failure")
 	case sdk.CommandUpgrade:
-		args = append(args, "--source", source, "--fail-on-not-installed")
+		// An unreachable feed is otherwise only a warning.
+		args = append(args, "--source", source, "--stop-on-first-failure", "--fail-on-not-installed", "--fail-on-unfound")
 	case sdk.CommandUninstall:
 		// Otherwise Chocolatey forgets a package whose uninstaller failed.
 		args = append(args, "--fail-on-autouninstaller")
@@ -145,18 +157,16 @@ func change(ctx context.Context, result *sdk.Result, cmd, id, before, source str
 	var out bytes.Buffer
 	err := run(ctx, sdk.ScopeSystem, io.MultiWriter(os.Stdout, &out), args...)
 	code := sdk.ExitStatus(err)
+	restart := code == 3010 || code == 1641
 	switch {
-	case err == nil:
-	case code == 3010 || code == 1641:
-		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish changes to %s.\n", id)
-		result.Data = []byte(fmt.Sprintf(`{"restart_required":true,"exit_code":%d}`, code))
+	case err == nil, restart:
 	case cmd == sdk.CommandUninstall && (code == 1605 || code == 1614):
 		// The uninstaller reports that the product is already gone.
 	case cmd == sdk.CommandUpgrade && code == 2 && noUpgrade.Match(out.Bytes()):
 	default:
 		return fmt.Errorf("choco %s %s failed: %w", cmd, id, err)
 	}
-	if bytes.Contains(out.Bytes(), []byte(appKept)) {
+	if cmd == sdk.CommandUninstall && bytes.Contains(out.Bytes(), []byte(appKept)) {
 		return fmt.Errorf("choco removed the package %s, but its application is still installed. Remove it in Windows Settings under Installed apps", id)
 	}
 	// Chocolatey keeps the restart code of a dependency when the package itself
@@ -171,11 +181,15 @@ func change(ctx context.Context, result *sdk.Result, cmd, id, before, source str
 	case cmd != sdk.CommandUninstall && after == "":
 		return fmt.Errorf("%s is not installed after choco %s (exit code %d)", id, cmd, code)
 	case cmd == sdk.CommandUpgrade && before == after:
-		if code == 3010 || code == 1641 {
+		if restart || !noUpgrade.Match(out.Bytes()) {
 			return fmt.Errorf("%s is still at %s after choco upgrade (exit code %d)", id, after, code)
 		}
 		fmt.Printf("%s is already up to date (it may be pinned)\n", id)
 		return nil
+	}
+	if restart {
+		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish changes to %s.\n", id)
+		result.Data = []byte(fmt.Sprintf(`{"restart_required":true,"exit_code":%d}`, code))
 	}
 	result.Status = done[cmd]
 	result.Changes = append(result.Changes, sdk.Change{Kind: "package", Name: id, Action: string(result.Status)})

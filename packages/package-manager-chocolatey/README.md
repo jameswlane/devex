@@ -13,8 +13,8 @@ Version 1 can return remote matches for a local package check.
 | `is-installed <id>` | Check each ID against local inventory. |
 | `list [id]` | List local packages. |
 | `search <id>` | Search one feed. |
-| `upgrade <id>` | Upgrade only named, installed packages. A pinned package can stay at its current version. |
-| `uninstall <id>` | Remove a named installed package. A missing package is an error. Dependencies stay installed. When Chocolatey can't run the application's own uninstaller silently, DevEx reports an error and names the application to remove by hand. |
+| `upgrade <id>` | Upgrade only named, installed packages. A pinned package can stay at its current version. A feed that is unreachable or lacks the package is an error. |
+| `uninstall <id>` | Remove a named installed package. When none of the packages is installed, that is an error. Dependencies stay installed. When Chocolatey can't run the application's own uninstaller silently, DevEx reports an error and asks you to remove the application by hand. |
 | `update` | Return an error. Chocolatey has no local index to refresh. Use `upgrade <id>`. |
 
 For changes, open a terminal with **Run as administrator**. Use `scope: system`
