@@ -191,7 +191,12 @@ Examples:
 			}
 
 			if export {
-				return exportInitConfiguration(cmd.OutOrStdout(), settings)
+				// The file is for other machines too.
+				shared, err := config.WithoutMachineTier(cmd.Context(), settings)
+				if err != nil {
+					return err
+				}
+				return exportInitConfiguration(cmd.OutOrStdout(), shared)
 			}
 
 			if importFile != "" {

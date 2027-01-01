@@ -19,7 +19,7 @@ DevEx helps developers quickly set up, manage, and maintain their development en
 - Dry-run previews, status checks, inventory drift detection, and uninstall/rollback
 
 ### Configuration Management
-- Canonical YAML configuration directories with default, team, user, and environment tiers
+- Canonical YAML configuration directories with default, team, user, environment, and machine tiers
 - Validation, diffing, backups, undo, and version tracking
 - Export and import for sharing configurations
 

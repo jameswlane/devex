@@ -20,6 +20,7 @@ DevEx loads configuration tiers from lowest to highest priority:
 4. Team environment: `<team>/environments/<env>/`
 5. User: `~/.config/devex/config/`
 6. User environment: `~/.config/devex/config/environments/<env>/`
+7. Machine: `~/.config/devex/config/machines/<hostname>/`
 
 Select the active environment with `DEVEX_ENV` (or `devex profile switch <name>`), falling back to `dev`. Applications with the same case-insensitive `name` replace the lower-priority definition as a whole.
 
@@ -77,6 +78,39 @@ install:
       packages: [android-studio]
       cask: true
 ```
+
+### A Driver for One Machine
+
+A driver belongs to the machine with that hardware, not to every machine that shares your configuration. Put it in that machine's folder. This one installs the NVIDIA driver on the Ubuntu machine `tower`, and nowhere else:
+
+```yaml
+# ~/.config/devex/config/machines/tower/applications/drivers/nvidia-driver.yaml
+name: nvidia-driver
+description: "NVIDIA graphics driver"
+category: drivers
+default: true
+install:
+  - provider: apt
+    platforms: [ubuntu]
+    apt:
+      packages: [nvidia-driver-580-open]
+```
+
+`ubuntu-drivers devices` lists the driver packages that fit your graphics card, and marks the recommended one. Use that name in `packages`. DevEx doesn't check the hardware: the name of the folder alone decides where the driver is installed.
+
+Then see what would happen, install the driver, and restart the computer to load it:
+
+```bash
+# Shows the machine name that DevEx looks for, and where each application comes from
+devex config inheritance
+
+devex install nvidia-driver --dry-run
+devex install nvidia-driver
+```
+
+With `default: true`, a plain `devex install` on that machine installs it too, unless an `applications:` list in `config.yaml` decides what is installed.
+
+See [Settings for one machine](/configuration#settings-for-one-machine) for how DevEx finds the name, and which name that is on macOS.
 
 ### Environment-Specific Overrides
 

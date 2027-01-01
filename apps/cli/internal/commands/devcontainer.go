@@ -79,7 +79,12 @@ directory. Existing files are never overwritten without --force.`,
 			if format != "table" && format != "json" {
 				return fmt.Errorf("unsupported format %q; use table or json", format)
 			}
-			selected, err := devcontainerApps(cmd.Context(), settings, apps, image)
+			// A container is not this machine.
+			shared, err := config.WithoutMachineTier(cmd.Context(), settings)
+			if err != nil {
+				return err
+			}
+			selected, err := devcontainerApps(cmd.Context(), shared, apps, image)
 			if err != nil {
 				return err
 			}

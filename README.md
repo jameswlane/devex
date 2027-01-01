@@ -184,7 +184,7 @@ Shipped defaults live in `~/.local/share/devex/config/`. User overrides live in 
 
 ### Default vs Custom Configuration
 
-Configuration tiers load from lowest to highest priority: defaults (`~/.local/share/devex/config/`), team (`~/.config/devex/team/` or `$DEVEX_TEAM_CONFIG_DIR`), and user overrides (`~/.config/devex/config/`), with optional `environments/<env>/` subdirectories inside each tier. See the [Configuration Overview](https://docs.devex.sh/configuration) for full precedence rules.
+Configuration tiers load from lowest to highest priority: defaults (`~/.local/share/devex/config/`), team (`~/.config/devex/team/` or `$DEVEX_TEAM_CONFIG_DIR`), and user overrides (`~/.config/devex/config/`), with optional `environments/<env>/` subdirectories inside each tier. Settings for one machine, such as a graphics driver, go in `~/.config/devex/config/machines/<hostname>/`, which loads last. See the [Configuration Overview](https://docs.devex.sh/configuration) for full precedence rules.
 
 #### Example: `applications/editors/vscode.yaml`
 

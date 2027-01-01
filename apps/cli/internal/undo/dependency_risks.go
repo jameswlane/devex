@@ -246,12 +246,21 @@ func (um *UndoManager) configTiers() []configTier {
 	}
 	addTier("", teamDir)
 	addTier(backup.PartUser, userDir)
+	if userDir != "" {
+		if machine := config.MachineIn(userDir); machine.Dir != "" {
+			tiers = append(tiers, configTier{
+				part:   backup.PartUser,
+				prefix: config.MachinesDirectory + "/" + filepath.Base(machine.Dir) + "/",
+				dir:    machine.Dir,
+			})
+		}
+	}
 	return tiers
 }
 
 func (c *dependencyRiskChecker) matchTier(file backup.File) (int, string, bool) {
 	slash := filepath.ToSlash(file.Path)
-	// Match environment sub-tiers before their parent tier.
+	// Match environment and machine sub-tiers before their parent tier.
 	for i := len(c.tiers) - 1; i >= 0; i-- {
 		tier := c.tiers[i]
 		if tier.part != file.Part {

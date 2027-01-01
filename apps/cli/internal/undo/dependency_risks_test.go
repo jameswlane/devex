@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/recovery"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -129,6 +130,37 @@ install:
 		Expect(res.Success).To(BeTrue())
 		Expect(res.Warnings).To(ContainElements(wantAppRisk, wantOptRisk))
 		Expect(historyJSON()).NotTo(ContainSubstring("would lose its dependency"))
+	})
+
+	It("counts the folder for this machine, and no other", func() {
+		machine, err := config.MachineName()
+		Expect(err).NotTo(HaveOccurred())
+		const user = "description: Uses basetool\ncategory: utilities\ndepends_on: [basetool]\ninstall:\n  - provider: apt\n    platforms: [linux]\n    apt:\n      packages: [tool]\n"
+		writeApp(configDir, "machines/"+machine+"/applications/utilities/here.yaml", "name: here\n"+user)
+		writeApp(configDir, "machines/other-machine/applications/utilities/there.yaml", "name: there\n"+user)
+		added := recordAdd("basetool", "applications/utilities/basetool.yaml", basetoolYAML)
+		details, err := manager.GetOperationDetails(added.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(ConsistOf("Application here would lose its dependency basetool"))
+
+		// Only an init can undo a file of a machine: it puts back every file.
+		Expect(os.Remove(filepath.Join(configDir, "applications", "utilities", "basetool.yaml"))).To(Succeed())
+		recordInit := func(folder string) *undo.UndoOperation {
+			clock = clock.Add(time.Second)
+			DeferCleanup(undo.FreezeClock(clock))
+			op, err := manager.RecordOperation("init", "Initialize config", "config", nil)
+			Expect(err).NotTo(HaveOccurred())
+			writeApp(configDir, "machines/"+folder+"/applications/utilities/basetool.yaml", basetoolYAML)
+			Expect(manager.UpdateOperation(op.ID)).To(Succeed())
+			return op
+		}
+		mine, other := recordInit(machine), recordInit("other-machine")
+		details, err = manager.GetOperationDetails(mine.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).To(ContainElement("Application here would lose its dependency basetool"))
+		details, err = manager.GetOperationDetails(other.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(details.UndoRisks).NotTo(ContainElement(ContainSubstring("would lose its dependency")))
 	})
 
 	It("does not report a risk when the dependency still resolves via the shipped catalog or team tier", func() {

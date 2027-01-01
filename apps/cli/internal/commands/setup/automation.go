@@ -299,7 +299,15 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
 	if viper.GetBool("dry-run") {
-		return nil
+		names := make([]string, 0, len(plan))
+		for _, app := range planApps(plan) {
+			names = append(names, app.Name)
+		}
+		lines, err := config.OriginLines(settings, names)
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return err
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
