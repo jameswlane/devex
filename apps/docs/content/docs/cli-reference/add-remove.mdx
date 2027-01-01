@@ -53,7 +53,7 @@ devex add [application-name] [flags]
 
 ### Interactive Mode
 
-When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Esc` leaves the search or clears it, and quits when there is none.
+When run without an application name, `devex add` launches an interactive application browser where you can filter by category or search, inspect catalog dependencies, preview configuration changes, and confirm before saving. Press `/` to search by name. `Enter` applies the search, and picks the highlighted application when you press it again. `Esc` leaves the search or clears it, and quits when there is none.
 
 ### Non-Interactive Mode
 
@@ -252,7 +252,7 @@ DevEx analyzes dependencies before removal to prevent breaking your environment.
 
 ### Interactive Mode
 
-When run without an application name, `devex remove` opens an interactive list of configured applications. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
+When run without an application name, `devex remove` opens an interactive list of configured applications. Searching it works as in `devex add`. Picking an app follows the same rules and flags as naming it (`--force`, `--cascade`, `--dry-run`, `--no-backup`, backup creation, and blocking when dependents exist), with no separate confirmation prompt.
 
 ### Non-Interactive Mode
 
