@@ -91,6 +91,18 @@ func caffeinates() ([][]string, error) {
 	return caffeinateProcess.FindAllStringSubmatch(string(output), -1), err
 }
 
+// machineName is the name of the folder in machines/ that DevEx looks for.
+func (m *machine) machineName() string {
+	GinkgoHelper()
+	name, err := os.Hostname()
+	if runtime.GOOS == "darwin" {
+		name, err = m.run("scutil", "--get", "LocalHostName")
+	}
+	Expect(err).NotTo(HaveOccurred())
+	name, _, _ = strings.Cut(strings.TrimSpace(name), ".")
+	return strings.ToLower(name)
+}
+
 // watchCaffeinate looks for DevEx's caffeinate until the returned function is
 // called, which reports whether it ran and fails if it is still there.
 func (m *machine) watchCaffeinate() func() bool {
