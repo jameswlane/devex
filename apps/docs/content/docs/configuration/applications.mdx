@@ -341,7 +341,7 @@ install:
       installed_binary: lazygit
 ```
 
-Before DevEx runs the plugin, organization `sources` policy checks the option's `url`, `verification.checksum_url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or `signature_url` is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. For an item with `checksum_url` and no `sha256`, upgrade fetches the checksum file and reinstalls only when it lists another checksum than the one recorded at install, so a URL that always serves the latest release is downloaded only when it changed. An installed item with no recorded pin is reinstalled once. A pinned `curlpipe` item without `installed_binary` counts as installed only when its pin was recorded. Upgrade leaves `deb` and `appimage` items and pinned `curlpipe` items alone when they are not installed. It downloads installed unpinned `deb` and `appimage` items again, and skips the reinstall when the file is byte for byte the one already installed. An unpinned `curlpipe` script is re-run on every upgrade, installed or not. `self_updating` options are skipped.
+Before DevEx runs the plugin, organization `sources` policy checks the option's `url`, `verification.checksum_url` and `verification.signature_url`. On `devex upgrade`, an installed item pinned by `sha256` or by a `signature_url` at a fixed address is reinstalled when the catalog's `url`, `sha256` or `signature_url` differs from the pin recorded at install, and skipped when they match. A `curlpipe` item with neither `sha256` nor `checksum_url` whose `signature_url` points at GitHub's moving `/releases/latest/download/` path is not fixed to a single release: `devex upgrade` re-runs scripts (installed or not) and upgrades installed release archives (leaving uninstalled archives alone). For an item with `checksum_url` and no `sha256`, upgrade fetches the checksum file and reinstalls only when it lists another checksum than the one recorded at install, so a URL that always serves the latest release is downloaded only when it changed. An installed item with no recorded pin is reinstalled once. A pinned `curlpipe` item without `installed_binary` counts as installed only when its pin was recorded. Upgrade leaves `deb` and `appimage` items and pinned `curlpipe` items alone when they are not installed. It downloads installed unpinned `deb` and `appimage` items again, and skips the reinstall when the file is byte for byte the one already installed. An unpinned `curlpipe` script is re-run on every upgrade, installed or not. `self_updating` options are skipped.
 
 If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks and checksum files cannot be used offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache. `devex cache clear` (and `devex cache cleanup` for files past age or size limits) removes cached artifacts and keeps the recorded pins; once a `.deb` download is removed, a failed upgrade can't go back to that version.
 
@@ -361,7 +361,7 @@ In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words
 
 ### Plugin steps
 
-`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) by default with `winget` (`jdx.mise`) as an alternative channel:
+`provider: plugin` is a built-in install method (like `script`) that installs an app by running a named plugin's own command; `devex add --custom` rejects both `plugin` and `script` (write them in the YAML directly), and `devex status` reports `unknown` for steps using them because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) verified against `install.ps1.sig` with mise's built-in OpenPGP release key (the verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases). If `mise.run` and the newest GitHub release briefly disagree during a release, the install stops, changes nothing, and can be retried a few minutes later; `winget` (`jdx.mise`) is the alternative channel:
 
 ```yaml
 verify:
@@ -380,6 +380,10 @@ install:
     scope: user
     curlpipe:
       url: https://mise.run/powershell
+      verification:
+        policy: required
+        signature_url: https://github.com/jdx/mise/releases/latest/download/install.ps1.sig
+        fingerprint: 24853EC9F655CE80B48E6C3A8B81C9D17413A06D
       installed_binary: mise
   - provider: winget
     platforms: [windows]

@@ -11,10 +11,19 @@ plugin.
 
 ## What it does
 
-- **Installs mise.** `ensure-installed` runs mise's signed
-  [mise.run installer](https://mise.jdx.dev/installing-mise.html) into
-  `~/.local/bin` and sets up bash, zsh and fish activation. `install` runs the same
-  step first when mise is missing, so one call can install mise and then the tools.
+- **Installs mise.** On Linux and macOS, `ensure-installed` runs mise's signed
+  [mise.run installer](https://mise.jdx.dev/installing-mise.html) (verified
+  against `install.sh.sig` with mise's built-in OpenPGP release key; the
+  verified script checks the mise binary against embedded checksums) into
+  `~/.local/bin` and sets up bash, zsh and fish activation. `install` runs the
+  same step first when mise is missing, so one call can install mise and then
+  the tools. On Windows, DevEx installs mise through `package-manager-curlpipe`
+  using `https://mise.run/powershell`, verified against `install.ps1.sig` with
+  the same built-in key (the verified script then checks the mise zip against
+  `SHASUMS256.txt` fetched from GitHub Releases), with `winget` (`jdx.mise`) as
+  the alternative channel. If `mise.run` and the newest GitHub release briefly
+  disagree during a mise release, the install stops, changes nothing, and can be
+  retried a few minutes later.
 - **Batches tools.** Declares `batch-install` in `--plugin-info`; one `install` call runs one `mise use` per config scope for every
   item in the request. Uninstall, is-installed and upgrade also handle the whole request
   together instead of one mise run per tool.
@@ -134,7 +143,11 @@ list must include it; once mise is installed, they pass without it.
 
 ## Platform support
 
-Linux and macOS. Windows is not supported, because mise.run is a POSIX shell script.
+Linux and macOS for installing mise itself (because `https://mise.run` is a
+POSIX shell script) and managing tools. On Windows, DevEx installs mise through
+`package-manager-curlpipe` (signed `https://mise.run/powershell`, with
+`winget` `jdx.mise` as the alternative channel) and this plugin manages mise
+tools once mise is installed.
 
 ## 📄 License
 

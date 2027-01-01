@@ -135,12 +135,22 @@ local key:
 | --- | --- | --- |
 | mise | `24853EC9F655CE80B48E6C3A8B81C9D17413A06D` | https://mise.jdx.dev/gpg-key.pub |
 
-The mise bootstrap (`devex setup` and the mise plugin's `ensure-installed`) uses
-this key with `required` policy: it downloads `https://mise.run`, verifies it
-against the release's `install.sh.sig`, and only then runs it. The verified
-script checks the mise binary against the checksums it embeds. If mise.run and
-the latest GitHub release briefly disagree during a mise release, the bootstrap
-fails closed; retry a few minutes later.
+On Linux and macOS, the mise bootstrap (`devex setup` and the mise plugin's
+`ensure-installed`) uses this key with `required` policy: it downloads
+`https://mise.run`, verifies it against the release's `install.sh.sig`, and only
+then runs it. The verified script checks the mise binary against the checksums
+it embeds.
+
+On Windows, the shipped `mise` catalog entry (`curlpipe`) uses the same built-in
+key with `required` policy: it downloads `https://mise.run/powershell`, verifies
+it against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`,
+and only then runs PowerShell. The verified script then checks the mise zip
+against `SHASUMS256.txt` fetched from GitHub Releases (that list is not embedded
+in the script, unlike `install.sh`).
+
+If `mise.run` and the newest GitHub release briefly disagree during a mise
+release, the install stops, changes nothing, and can be retried a few minutes
+later. On Windows, `winget` (`--channel winget`) is the alternative channel.
 
 ## How plugins receive the metadata
 
@@ -174,7 +184,9 @@ For direct unverified AppImage installs from the CLI, run
 optional `--gui` or `--cli`. No shell interpolation is performed for metadata
 values.
 
-Verification happens on downloaded bytes before bash, DEB inspection/dependency
+Verification happens on downloaded bytes before bash, PowerShell on Windows
+(where `curlpipe` holds a read-only share lock on the temp `.ps1` file from
+before verification until `powershell.exe` exits), DEB inspection/dependency
 installation, or publication of an AppImage executable. Failed AppImage updates
 preserve the existing binary. Optional absent metadata leaves the checks skipped,
 not verified; diagnostics explicitly distinguish checksum and signature outcomes
@@ -218,4 +230,10 @@ artifact. `sdk.InstalledPin` gives the one to record. A plugin that puts
 `VerificationResult.Detail()` in its change reports the checksum to DevEx, which
 keeps it in the install receipt.
 How a plugin treats unpinned items and what counts as installed is up to the
-plugin; see the `curlpipe`, `deb` and `appimage` READMEs.
+plugin; see the `curlpipe`, `deb` and `appimage` READMEs. In `curlpipe`, an item
+with neither `sha256` nor `checksum_url` whose `signature_url` points at
+GitHub's moving `/releases/latest/download/` path is not treated as fixed to one
+release, because a signature proves who made a file rather than pinning a
+version: `devex upgrade` re-runs scripts and upgrades installed release archives
+(leaving uninstalled archives alone). Items with `sha256` or a `signature_url`
+at a fixed address still skip upgrade when the catalog pin matches.
