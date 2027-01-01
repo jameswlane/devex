@@ -80,8 +80,8 @@ The [SDK reference](https://github.com/jameswlane/devex/tree/main/packages/plugi
 
 `PluginInfo.Capabilities` (advertised only through `--plugin-info`, not in `metadata.yaml`) declares optional behaviors the CLI checks instead of inspecting provider names:
 
-- **`batch-install` (`sdk.CapabilityBatchInstall`)**: tells the CLI that your `install` command accepts several items (or packages) in one request and reports a result for each, so DevEx may combine multiple apps' installs into a single call. Leave `batch-install` out when each item needs its own request (for example, a per-item install scope, as with the download providers `curlpipe`, `deb`, and `appimage`).
-- **`downloads-artifacts` (`sdk.CapabilityDownloadsArtifacts`)**: marks a provider whose items download scripts or binaries and require URL and checksum/signature verification settings that a single package operand cannot express (such as `curlpipe` and `appimage`). When the provider's plugin runs on the current host's OS, `devex add --custom` rejects providers declaring this capability and directs the user to edit the application YAML directly.
+- **`batch-install` (`sdk.CapabilityBatchInstall`)**: tells the CLI that your `install` command accepts several items (or packages) in one request and reports a result for each, so DevEx may combine multiple apps' installs into a single call. Leave `batch-install` out when each item needs its own request (for example, a per-item install scope, as with the download providers `curlpipe`, `deb`, `appimage`, and `vendor`).
+- **`downloads-artifacts` (`sdk.CapabilityDownloadsArtifacts`)**: marks a provider whose items download scripts or binaries and require URL and checksum/signature verification settings that a single package operand cannot express (such as `curlpipe`, `appimage`, and `vendor`). When the provider's plugin runs on the current host's OS, `devex add --custom` rejects providers declaring this capability and directs the user to edit the application YAML directly.
 - **`requires-installed-binary` (`sdk.CapabilityRequiresInstalledBinary`)**: tells the CLI that `is-installed` can only probe items that specify a non-empty `installed_binary` (such as `curlpipe`). For items without `installed_binary`, `devex status` reports `unknown` instead of calling `is-installed`.
 
 For `batch-install`, the CLI (`installers.ProviderBatchPath`, used by `apps/cli/internal/tui/manager_batch.go`) chooses how to batch a provider's apps from what its plugin declares rather than from provider names:
@@ -89,7 +89,7 @@ For `batch-install`, the CLI (`installers.ProviderBatchPath`, used by `apps/cli/
 1. **`batch-install` + `"item"` schema + `add-repository` (`sdk.CommandAddRepository`)**: when some apps in the run must install per app, one `add-repository` call writes every app's package sources first, then one combined `install` call runs (sent `skip_update: true` when the package lists are usable); per-app installs without `pre_install` hooks also send `skip_update: true`, while apps with `pre_install` hooks on a provider declaring `refresh_lists` send `update: true, skip_update: false` after their hooks run — today: `apt`.
 2. **`batch-install` + `"item"` schema**: one combined structured `install` call (`mise`, `brew`, `npm`, `pnpm`).
 3. **`batch-install` without the `"item"` schema**: one combined `install` of package names, only when the run has no scheduling barrier (`flatpak`).
-4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, and all other plugins).
+4. **No `batch-install`**: every app installs on its own (`curlpipe`, `deb`, `appimage`, `vendor`, and all other plugins).
 
 In all three batched paths, only apps at the first eligible app's install scope join the combined `install` (which is sent that scope), and apps at other scopes install on their own. If a provider's plugin is not installed yet, the CLI installs it first to read its `--plugin-info` manifest, so the first run batches the same way later runs do. Per-app eligibility rules (pre-install hooks, run conflicts, and unfinished in-run dependencies) still apply.
 
@@ -487,7 +487,7 @@ Catalog applications can declare an optional `role:` (such as `runtimes`, `js-pa
 The seven starter roles used by the shipped catalog are:
 
 - `system-packages` — OS package managers (`apt`, `dnf`, `yum`, `pacman`, `yay`, `brew`, `macports`, `winget`, `chocolatey`, `apk`, `zypper`, `xbps`, `emerge`, `eopkg`, `deb`, `rpm`, `nixpkgs`)
-- `desktop-apps` — GUI applications (`flatpak`, `snap`, `brew`, `mas`, `appimage`, `winget`, `chocolatey`)
+- `desktop-apps` — GUI applications (`flatpak`, `snap`, `brew`, `mas`, `appimage`, `winget`, `chocolatey`, `vendor`)
 - `runtimes` — Language version managers (`mise`)
 - `js-packages` — Global JavaScript CLI managers (`npm`, `pnpm`)
 - `python-packages` — Python package managers (`pip`)

@@ -125,8 +125,8 @@ devex status --all
 DevEx uses package-manager plugins based on your platform and channel preferences:
 
 - **Linux**: apt (stable), dnf, yum, pacman, yay, zypper, apk, emerge, eopkg, xbps, deb, rpm, flatpak, snap, appimage, brew, nixpkgs, nixflake
-- **macOS**: brew, mas (Mac App Store), macports, nixpkgs, nixflake
-- **Windows**: winget, chocolatey
+- **macOS**: brew, mas (Mac App Store), macports, vendor, nixpkgs, nixflake
+- **Windows**: winget, chocolatey, vendor
 - **Cross-platform**: mise, npm, pnpm, pip, docker, curlpipe
 
 ## Troubleshooting Installation

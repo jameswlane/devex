@@ -1,12 +1,12 @@
 ---
 title: macOS Support
-description: Experimental Homebrew, Mac App Store (mas) and MacPorts integration on macOS.
+description: Experimental Homebrew, Mac App Store (mas), MacPorts and vendor download integration on macOS.
 ---
 
 # macOS Support
 
-macOS integration is **experimental**. Homebrew, Mac App Store and MacPorts plugins
-exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
+macOS integration is **experimental**. Homebrew, Mac App Store, MacPorts and vendor
+download plugins exist, but this is not a claim of full macOS setup, release or architecture coverage. Debian/Ubuntu
 checks do not validate native macOS behavior.
 
 ## Git on a fresh Mac
@@ -192,6 +192,52 @@ install:
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-macports)
 for every operation, its limits and a macOS smoke procedure.
+
+## Vendor downloads: experimental
+
+The `package-manager-vendor` plugin installs, checks, upgrades and removes
+macOS `.dmg` and `.pkg` applications from the vendor's own HTTPS download.
+Applications use it when their entry names `provider: vendor`:
+
+```yaml
+# applications/utilities/example-app.yaml
+name: Example App
+description: Example desktop application
+category: Utilities
+role: desktop-apps
+install:
+  - provider: vendor
+    platforms: [macos]
+    vendor:
+      url: https://downloads.example.com/mac/Example.dmg
+      publisher: ABCDE12345
+      app: Example.app
+      verification:
+        policy: required
+        checksum_url: https://downloads.example.com/mac/SHA256SUMS
+```
+
+- **Checksum and signature checks.** DevEx checks the vendor's checksum when
+  `verification` is set, and always checks the Apple Team ID (`publisher`) and
+  Apple's notarization before installing. A mismatch installs nothing.
+- **Administrator rights.** A `.dmg` copies into `/Applications` without
+  administrator rights when your account can write there. DevEx asks once when
+  your account cannot write to `/Applications` (or does not own an existing
+  copy), when `scope: system` is set, or for any `.pkg` file. If macOS blocks
+  changing an app, allow your terminal in
+  **System Settings > Privacy & Security > App Management**.
+- **Licenses and running apps.** Disk images that ask you to accept a license
+  stop instead of being accepted. A running `.app` is not replaced or removed;
+  quit it and run the command again.
+- **Upgrade and uninstall.** `devex upgrade` only upgrades applications this
+  plugin installed (never apps from Homebrew or installed by hand) and never
+  goes to an older version. `devex uninstall` removes `.dmg` bundles, refuses
+  apps installed by Homebrew (printing `brew uninstall --cask <cask>`), and
+  cannot uninstall a `.pkg` (macOS has no uninstaller for `.pkg` receipts).
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
+for every field, how to find `publisher` and `.pkg` options.
 
 ## Sleep during installs
 
