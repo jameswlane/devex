@@ -209,6 +209,68 @@ spotlight:
   ignores `.metadata_never_index` files in directories on macOS 27, so DevEx
   does not use them.
 
+## 🖥️ iTerm2 profiles and color schemes
+
+`devex plugin run system-setup iterm2` adds profiles to iTerm2 from the `iterm2:`
+section of `system/macos/config.yaml`. It reads the same files as `dock`, and
+`--config=FILE` reads another file. The shipped default is `iterm2: null`, so
+nothing changes until you set it.
+
+This example works as it is. It uses a profile and a color scheme that DevEx
+ships in `system/macos/iterm2/`:
+
+```yaml
+iterm2:
+  profiles:
+    - name: DevEx         # required; the name that iTerm2 shows
+      file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+      colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+      parent: Default     # the profile that supplies every other setting
+```
+
+```bash
+devex install iterm2                          # Homebrew cask
+devex plugin run system-setup iterm2          # preview
+devex plugin run system-setup iterm2 --apply
+```
+
+Then choose the profile in iTerm2 under **Profiles**. To start with it, select it
+in **Settings > Profiles** and choose **Other Actions > Set as Default**. DevEx
+doesn't change the default profile.
+
+- **`file`** is a profile that iTerm2 saved: **Settings > Profiles > Other
+  Actions > Save Profile as JSON**. Its name, Guid, parent and place in iTerm2
+  are replaced.
+- **`colors`** is an `.itermcolors` file. It replaces all the colors in `file`. A
+  scheme with light and dark colors keeps both. Colors that the scheme leaves out
+  come from the parent.
+- **`parent`** is the name of any other profile. Without it, iTerm2 uses its
+  default profile. The preview warns when there is no profile with that name.
+- Paths are absolute or start with `~/`. Unknown keys, a missing file, a file of
+  another kind and a name that is listed twice stop the command before it changes
+  anything.
+- **Where it goes.** DevEx writes one file of its own, `devex.json`, in iTerm2's
+  [dynamic profiles](https://iterm2.com/documentation-dynamic-profiles.html)
+  folder: `~/Library/Application Support/iTerm2/DynamicProfiles`, or the folder set
+  in iTerm2's advanced settings. Your own profiles, other dynamic profiles and
+  iTerm2's preferences file stay as they are; DevEx only reads them. If
+  `devex.json` has a profile that DevEx did not write, DevEx stops.
+- **No restart.** A running iTerm2 reads the folder again as soon as it changes.
+- **Changes in iTerm2.** iTerm2 doesn't save changes to a dynamic profile, unless
+  you allow it to. The next `--apply` then replaces them. Change the
+  configuration instead, or duplicate the profile in iTerm2.
+- **Color presets.** The colors are part of the profile. They don't appear in
+  iTerm2's own list of color presets, because that list is in the preferences file.
+- **Removing.** A profile that you take off the list is removed at the next
+  `--apply`. `profiles: []` removes them all. `iterm2: null` changes nothing.
+  A profile with a new name is a new profile for iTerm2.
+- Without `--apply` the command only prints each profile that is new, changed
+  (with the names of its settings) or removed. `--dry-run` works as for `dock`.
+- **Going back.** Each change first saves DevEx's previous profiles to
+  `~/.local/share/devex/backups/system/iterm2-<time>.json`.
+  `devex plugin run system-setup iterm2 --restore=<file>` puts them back, and
+  removes `devex.json` if there were none. Reruns without a change write nothing.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS

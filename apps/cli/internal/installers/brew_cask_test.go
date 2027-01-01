@@ -75,7 +75,7 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 		installer := &PluginBasedInstaller{method: "brew", pluginBootstrap: exec, ctx: context.Background()}
 
 		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
-		for _, rel := range []string{"development/ghostty.yaml", "development/docker.yaml"} {
+		for _, rel := range []string{"development/ghostty.yaml", "development/iterm2.yaml", "development/docker.yaml"} {
 			data, err := os.ReadFile(filepath.Join("../../config/applications", rel))
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
@@ -99,6 +99,10 @@ var _ = Describe("Homebrew structured provider dispatch and schema validation", 
 			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
 			{Args: []string{"list", "--versions", "--cask", "ghostty"}},
 			{Args: []string{"uninstall", "--cask", "ghostty"}},
+			{Args: []string{"install", "--cask", "iterm2"}},
+			{Args: []string{"list", "--versions", "--cask", "iterm2"}},
+			{Args: []string{"list", "--versions", "--cask", "iterm2"}},
+			{Args: []string{"uninstall", "--cask", "iterm2"}},
 			{Args: []string{"install", "--cask", "docker-desktop"}},
 			{Args: []string{"list", "--versions", "--cask", "docker-desktop"}},
 			{Args: []string{"list", "--versions", "--cask", "docker-desktop"}},

@@ -1,0 +1,9 @@
+{
+	"Name": "DevEx",
+	"Columns": 120,
+	"Rows": 32,
+	"Scrollback Lines": 10000,
+	"Unlimited Scrollback": false,
+	"Silence Bell": true,
+	"Option Key Sends": 2
+}

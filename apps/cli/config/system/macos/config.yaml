@@ -35,3 +35,21 @@ dock: null
 #     - ~/Projects
 #     - ~/Library/Caches
 spotlight: null
+# iTerm2 profiles, applied with `devex plugin run system-setup iterm2 --apply`
+# (preview without --apply). Nothing changes unless you set this section in
+# ~/.config/devex/config/system/macos/config.yaml. DevEx writes them to one file
+# of its own in iTerm2's dynamic profiles folder, and leaves your other profiles
+# and iTerm2's settings alone. file is a profile saved in iTerm2 with Save
+# Profile as JSON, colors an .itermcolors color scheme, and parent the profile
+# that supplies every other setting. Only name is required. A profile that you
+# take off the list is removed at the next apply; profiles: [] removes them all.
+#
+# This example uses the files that DevEx ships:
+#
+# iterm2:
+#   profiles:
+#     - name: DevEx
+#       file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+#       colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+#       parent: Default
+iterm2: null

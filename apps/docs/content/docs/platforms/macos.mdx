@@ -211,6 +211,32 @@ With `--rollback-on-failure`, DevEx refuses a batch with container applications
 until Docker is ready, and installs nothing. Install Docker Desktop first, then
 run the batch.
 
+## iTerm2 profiles
+
+`devex install iterm2` installs iTerm2 through Homebrew Cask. DevEx can also add
+profiles and color schemes to it. Set the `iterm2` section in
+`~/.config/devex/config/system/macos/config.yaml`:
+
+```yaml
+iterm2:
+  profiles:
+    - name: DevEx
+      file: ~/.local/share/devex/config/system/macos/iterm2/devex.json
+      colors: ~/.local/share/devex/config/system/macos/iterm2/devex-dark.itermcolors
+      parent: Default
+```
+
+```bash
+devex plugin run system-setup iterm2          # preview
+devex plugin run system-setup iterm2 --apply
+```
+
+DevEx writes one file of its own in iTerm2's dynamic profiles folder. It doesn't
+change your other profiles or iTerm2's preferences, and iTerm2 doesn't need a
+restart. Each change saves a backup for `--restore`. See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/system-setup)
+for every key.
+
 ## Managers without plugins
 
 MacPorts has no DevEx plugin yet: a provider is known only when a plugin

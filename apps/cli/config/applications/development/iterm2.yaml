@@ -1,0 +1,18 @@
+# Upstream: https://iterm2.com, macOS only. iTerm2 updates itself.
+# DevEx can also add profiles and color schemes to it: see the iterm2: section
+# in system/macos/config.yaml, which has an example.
+name: iTerm2
+description: Terminal emulator for macOS with split panes, profiles and color schemes
+category: Terminal Emulators
+role: desktop-apps
+default: false
+desktop_environments:
+  - graphical
+install:
+  - provider: brew
+    platforms: [macos]
+    official: true
+    self_updating: true
+    brew:
+      packages: [iterm2]
+      cask: true
