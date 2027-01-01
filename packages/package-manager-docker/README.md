@@ -37,7 +37,8 @@ The plugin's manifest declares `requires: [docker]`, so DevEx plans the `docker`
 catalog entry before any `provider: docker` option (databases such as `postgresql`
 and `redis`). That entry installs Docker Engine through `package-manager-apt` on
 Debian and Ubuntu, through this plugin on Fedora, RHEL, and Arch Linux, and
-Docker Desktop through `brew` on macOS and `winget` on Windows. On Linux, DevEx
+Docker Desktop from Docker's own download (`package-manager-vendor`) on macOS
+and Windows. On Linux, DevEx
 asks `package-manager-docker describe ensure-installed --add-user` and skips
 Docker only when it answers `already_satisfied` (macOS and Windows still check
 for the `docker` command). When `dockerd` is already present on Linux but not

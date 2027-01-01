@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -1253,6 +1254,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 			continue
 		}
 		privilege := plan.DeferredPrivilege(app.Name, privilegeOf(app))
+		if privilege == nil && app.SelectedOption().Provider == types.InstallMethodVendor {
+			// This plugin declares no privilege, as each app has its own scope.
+			privilege = &sdk.OperationPrivilege{Scope: cmp.Or(changes.scope, sdk.ScopeUser)}
+		}
 		if privilege == nil {
 			continue
 		}

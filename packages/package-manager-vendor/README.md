@@ -3,7 +3,8 @@
 Install macOS (`.dmg`, `.pkg`) and Windows (`.exe`, `.msi`) applications from
 the vendor's own HTTPS download on `amd64` and `arm64`. DevEx uses this plugin
 only for applications whose entry names `provider: vendor`. Setup never picks
-it as a default.
+it as a default. In the shipped catalog, Docker uses it to install Docker
+Desktop on macOS and Windows.
 
 Before installing, DevEx runs two checks:
 

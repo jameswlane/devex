@@ -558,9 +558,24 @@ for every field, how to find `publisher` and every exit code.
 
 ## Docker Desktop
 
-On Windows, `devex install docker` installs Docker Desktop through `winget`
-(`Docker.DockerDesktop`). Linux installs Docker Engine instead (see the
+On Windows, `devex install docker` installs Docker Desktop from Docker's own
+download through the `vendor` provider:
+
+- x64: `https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe`
+- Arm64: `https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe`
+
+DevEx runs the per-user install (Docker's recommended mode, in
+`%LOCALAPPDATA%\Programs\DockerDesktop`) with the WSL 2 backend, from a regular
+terminal, without administrator rights. Linux installs Docker Engine (see the
 [Linux guide](/platforms/linux)).
+
+The download always carries the newest release. Before installing, DevEx checks
+the file against Docker's `checksums.txt` beside it and the Windows Authenticode
+signature for organization `Docker Inc`. A mismatch installs nothing.
+
+In a dry run (`devex install docker --dry-run`), DevEx prints
+`Would download <address>, which must have <signer>` and, when administrator
+rights are needed, `<app> needs administrator rights: <reason>.`.
 
 Before installing Docker Desktop, DevEx checks these prerequisites:
 
@@ -579,15 +594,22 @@ turn it on, without changing Windows settings itself. A pending Windows restart
 or a check that cannot run (`Could not check <name>.`) only warns and does not
 block installation.
 
-Windows asks for administrator approval during the install. DevEx says so
-before it starts.
+The winget package (`Docker.DockerDesktop`) is selectable with `--channel winget`
+or under `channels:` in your configuration. It repackages the same download, is
+not marked official, and is never chosen by default. Only with the `winget`
+channel does DevEx warn beforehand that Windows asks for administrator approval
+during the install.
 
 An existing Docker Desktop installation, or any existing `docker` command, is
-left alone.
+left alone. A Docker Desktop installed with winget keeps the `winget` channel
+for upgrade and uninstall. `devex upgrade` upgrades only a Docker Desktop that
+DevEx installed from Docker's download, and never installs an older version than
+the app updated itself to.
 
-DevEx never accepts Docker's terms. After installation, open Docker Desktop once
-and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
-If you install container applications while Docker Desktop is starting, DevEx prints
+DevEx never accepts Docker's terms and never opens Docker Desktop. After
+installation, open Docker Desktop once and accept its terms if asked
+(`Open Docker Desktop and accept its terms if asked.`). If you install container
+applications while Docker Desktop is starting, DevEx prints
 `Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
 seconds for `docker info` to succeed. Until `docker info` succeeds, container
 applications (and apps that depend on them) are left to do, printed under

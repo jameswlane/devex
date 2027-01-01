@@ -220,6 +220,7 @@ case "$request" in
 *'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
 *'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
 *'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","detail":"must have a signature from ABCDE12345"}]';;
+*'"app":"Own.app"'*) notes=',"downloads":[{"url":"https://vendor.test/Own.dmg","detail":"must have a signature from ABCDE12345"}]';;
 esac
 command=install
 case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
@@ -403,6 +404,31 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 			MatchRegexp(`Would install vended.* \(scope: system\)\n`),
 			ContainSubstring("Would download https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345\n"),
 			ContainSubstring("Vended needs administrator rights: "),
+		))
+	})
+
+	It("says what a vendor's download for another terminal installs (#1741)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "darwin", Version: "15.0", Architecture: "arm64"}))
+		Expect(os.WriteFile(configFile, []byte(`applications:
+  - name: own
+    description: Comes from its vendor's download
+    category: Development
+    install:
+      - provider: vendor
+        platforms: [macos]
+        vendor: {url: "https://vendor.test/Own.dmg", publisher: ABCDE12345, app: Own.app}
+`), 0o600)).To(Succeed())
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Other: []string{"own"}}
+		}
+		output, err := execute(context.Background(), "own")
+		Expect(err).To(MatchError("some applications still need to be installed"))
+		Expect(output).To(And(
+			MatchRegexp(`Would install own.* \(scope: user, needs a regular terminal\)\n`),
+			ContainSubstring("Would download https://vendor.test/Own.dmg, which must have a signature from ABCDE12345\n"),
 		))
 	})
 
