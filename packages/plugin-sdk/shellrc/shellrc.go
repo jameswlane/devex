@@ -38,6 +38,37 @@ func MergeLegacy(path string, entries, known []string) (bool, error) {
 	return edit(path, entries, known, true)
 }
 
+// PlanMergeLegacy reports the entries that MergeLegacy would add to path
+// without modifying the file.
+func PlanMergeLegacy(path string, entries, known []string) ([]string, error) {
+	editMu.Lock()
+	defer editMu.Unlock()
+	f, err := load(path)
+	if err != nil {
+		return nil, err
+	}
+	outside, managed, err := split(f.text, known)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	existing := make(map[string]bool, len(managed))
+	for _, entry := range managed {
+		existing[f.Key(entry)] = true
+	}
+	combined := append(slices.Clone(managed), entries...)
+	unique, err := f.selectEntries(outside, combined)
+	if err != nil {
+		return nil, err
+	}
+	var added []string
+	for _, entry := range unique {
+		if !existing[f.Key(entry)] {
+			added = append(added, entry)
+		}
+	}
+	return added, nil
+}
+
 // RemoveEntries drops the entries equivalent to one in remove, but to none in
 // keep, from the managed block, and the block itself once it is empty. It
 // returns the dropped entries. Everything else stays as it is and where it is,

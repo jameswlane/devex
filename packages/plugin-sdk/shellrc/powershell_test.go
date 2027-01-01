@@ -76,4 +76,26 @@ var _ = Describe("PowerShell startup lines", func() {
 			Expect(err).To(HaveOccurred())
 		}
 	})
+	It("plans PowerShell merge additions without writing or repeating existing or conflicting entries", func() {
+		ll, err := rc.PowerShellAlias("ll", "Get-ChildItem")
+		Expect(err).NotTo(HaveOccurred())
+		la, err := rc.PowerShellAlias("la", "Get-ChildItem -Force")
+		Expect(err).NotTo(HaveOccurred())
+		path := filepath.Join(GinkgoT().TempDir(), profileName)
+
+		planned, err := rc.PlanMergeLegacy(path, []string{ll, la}, []string{ll, la})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(planned).To(Equal([]string{ll, la}))
+		Expect(path).NotTo(BeAnExistingFile())
+
+		Expect(os.WriteFile(path, []byte(wide("function ll { dir }\r\n", binary.LittleEndian)), 0o600)).To(Succeed())
+		planned, err = rc.PlanMergeLegacy(path, []string{ll, la}, []string{ll, la})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(planned).To(Equal([]string{la}))
+
+		changed, err := rc.MergeLegacy(path, []string{ll, la}, []string{ll, la})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		Expect(rc.PlanMergeLegacy(path, []string{ll, la}, []string{ll, la})).To(BeEmpty())
+	})
 })
