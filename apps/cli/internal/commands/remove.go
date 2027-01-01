@@ -198,21 +198,20 @@ func (m RemoveModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyPressMsg:
-		switch msg.String() {
-		case "ctrl+c", "q", "esc":
+		switch appListKey(&m.list, msg) {
+		case appListQuit:
 			m.quitting = true
 			return m, tea.Quit
 
-		case "enter":
-			item, ok := m.list.SelectedItem().(RemoveAppItem)
-			if ok {
+		case appListPick:
+			if item, ok := m.list.SelectedItem().(RemoveAppItem); ok {
 				m.selected = item.app.Name
 				m.choice = fmt.Sprintf("Removing application '%s'", item.app.Name)
 				if m.dryRun {
 					m.choice = fmt.Sprintf("Would remove application '%s'", item.app.Name)
 				}
+				return m, tea.Quit
 			}
-			return m, tea.Quit
 		}
 	}
 

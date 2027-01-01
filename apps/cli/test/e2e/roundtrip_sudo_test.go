@@ -17,6 +17,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
 
@@ -98,7 +99,7 @@ var _ = Describe("Sudo invoking-user round trip", Label("destructive", "roundtri
 		repo := GinkgoT().TempDir()
 		git := func(args ...string) {
 			out, err := sandbox.run(home, "git", 30*time.Second, map[string]string{"GIT_CONFIG_NOSYSTEM": "1"},
-				append([]string{"-C", repo, "-c", "user.name=tester", "-c", "user.email=tester@example.com"}, args...)...)
+				testhelper.GitArgs(repo, append([]string{"-c", "user.name=tester", "-c", "user.email=tester@example.com"}, args...)...)...)
 			Expect(err).NotTo(HaveOccurred(), "git %v failed:\n%s", args, out)
 		}
 		git("init", "--quiet", "--initial-branch", "main")

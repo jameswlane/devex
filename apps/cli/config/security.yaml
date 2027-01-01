@@ -1,6 +1,6 @@
 # DevEx Security Configuration
 # This file defines security rules and overrides for command validation
-# Documentation: https://docs.devex.sh/security/
+# Documentation: https://docs.devex.sh/guides/customization#security-and-compliance
 # Security level for command validation
 # Options: 0=Strict, 1=Moderate, 2=Permissive, 3=Enterprise
 level: 1 # Moderate (default)

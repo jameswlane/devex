@@ -277,4 +277,4 @@ When adding new security patterns or overrides:
 4. Consider security implications
 5. Update documentation
 
-For questions or security concerns, please see the DevEx documentation at https://docs.devex.sh/security/
+For questions or security concerns, please see the DevEx documentation at https://docs.devex.sh/guides/customization#security-and-compliance

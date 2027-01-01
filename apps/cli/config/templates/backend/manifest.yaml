@@ -3,7 +3,7 @@ name: Backend Development
 version: 1.2.0
 description: Backend development environment with Go, databases, and containers
 author: DevEx Team
-homepage: https://devex.sh/templates/backend
+homepage: https://docs.devex.sh/configuration/templates#built-in-starter-templates
 license: MIT
 min_devex_version: 1.0.0
 categories:

@@ -19,6 +19,10 @@ const script = path.join(repo, "scripts/ci/push-base.sh");
 const GIT_ENV = {
 	GIT_CONFIG_GLOBAL: "/dev/null",
 	GIT_CONFIG_SYSTEM: "/dev/null",
+	// Background maintenance could still write to a repository being deleted.
+	GIT_CONFIG_COUNT: "1",
+	GIT_CONFIG_KEY_0: "maintenance.auto",
+	GIT_CONFIG_VALUE_0: "false",
 	GIT_AUTHOR_NAME: "Test",
 	GIT_AUTHOR_EMAIL: "test@example.com",
 	GIT_COMMITTER_NAME: "Test",
