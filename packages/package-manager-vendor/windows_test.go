@@ -420,6 +420,14 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(pc.runs).To(ContainElement(MatchRegexp(`(?i)\\System32\\msiexec\.exe /x ` + regexp.QuoteMeta(guid) + ` /qn /norestart$`)))
 
+		By("refusing a space when an .exe file installed the package")
+		tool.URL, tool.UninstallArgs, pc.runs = exe, []string{"LOG=a b"}, nil
+		pc.products = []product{{key: guid, name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeUser}}
+		_, err = send(plugin, sdk.CommandUninstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("can't contain spaces")))
+		Expect(pc.runs).To(BeEmpty())
+		tool.URL, tool.UninstallArgs, pc.products = msi, nil, nil
+
 		By("asking the package for every user when the entry does")
 		pc.onInstall = func() {
 			pc.products = []product{{key: `{GUID} /i C:\other.msi`, name: "Tool Desktop", version: "2.0", msi: true, scope: sdk.ScopeSystem}}
