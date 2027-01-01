@@ -1,0 +1,168 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/Masterminds/semver/v3"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+func run(ctx context.Context, scope sdk.OperationScope, out io.Writer, args ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Name: "choco", Args: args, Privilege: sdk.OperationPrivilege{Scope: scope}, Unattended: true},
+		sdk.OperationIO{Stdout: out, Stderr: os.Stderr})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	switch sdk.ExitStatus(err) {
+	case 350, 1604:
+		return fmt.Errorf("restart Windows first, then retry choco %s: %w", args[0], err)
+	}
+	return err
+}
+
+func checkVersion(ctx context.Context, scope sdk.OperationScope) error {
+	var out bytes.Buffer
+	if err := run(ctx, scope, &out, "--version"); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("check Chocolatey version: %w", err)
+	}
+	v, err := semver.StrictNewVersion(strings.TrimSpace(out.String()))
+	if err != nil || v.Major() < 2 {
+		return errors.New("use Chocolatey CLI 2 or later: choco list in 1.x can return remote packages")
+	}
+	return nil
+}
+
+func query(ctx context.Context, scope sdk.OperationScope, cmd string, items []item) error {
+	if len(items) == 0 {
+		items = []item{{Packages: []string{""}}}
+	}
+	for _, it := range items {
+		for _, id := range it.Packages {
+			args := []string{cmd}
+			if id != "" {
+				args = append(args, id)
+			}
+			args = append(args, "--yes", "--no-progress")
+			if cmd == search {
+				args = append(args, "--source", it.Source)
+			}
+			// With useEnhancedExitCodes enabled, list and search return 2 for no matches.
+			if err := run(ctx, scope, os.Stdout, args...); err != nil && sdk.ExitStatus(err) != 2 {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func installed(ctx context.Context, scope sdk.OperationScope, id string) (string, error) {
+	var out bytes.Buffer
+	err := run(ctx, scope, &out, "list", id, "--exact", "--limit-output", "--yes", "--no-progress")
+	if err != nil && sdk.ExitStatus(err) != 2 {
+		return "", fmt.Errorf("check %s: %w", id, err)
+	}
+	line := strings.TrimSpace(out.String())
+	if line == "" {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	name, v, ok := strings.Cut(line, "|")
+	if !ok || !strings.EqualFold(name, id) || v == "" || strings.ContainsAny(v, " \t\r\n|") {
+		return "", fmt.Errorf("unexpected choco list output for %s", id)
+	}
+	return v, nil
+}
+
+func apply(ctx context.Context, scope sdk.OperationScope, cmd string, it item) (sdk.Result, error) {
+	result := sdk.Result{Item: it.ID, Status: sdk.StatusAlreadyInstalled}
+	if cmd == sdk.CommandIsInstalled {
+		result.Status = sdk.StatusInstalled
+	}
+	for _, id := range it.Packages {
+		before, err := installed(ctx, scope, id)
+		if err != nil {
+			return result, err
+		}
+		if cmd == sdk.CommandIsInstalled {
+			if before == "" {
+				result.Status = sdk.StatusNotInstalled
+			}
+			continue
+		}
+		if verb(cmd) == sdk.CommandInstall && before != "" {
+			continue
+		}
+		if verb(cmd) != sdk.CommandInstall && before == "" {
+			return result, fmt.Errorf("%s is not installed", id)
+		}
+		if err := change(ctx, &result, verb(cmd), id, before, it.Source); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
+}
+
+var done = map[string]sdk.ResultStatus{
+	sdk.CommandInstall:   sdk.StatusInstalled,
+	sdk.CommandUninstall: sdk.StatusRemoved,
+	sdk.CommandUpgrade:   sdk.StatusUpgraded,
+}
+
+// A package script can also fail with 2. Only accept the enhanced no-op
+// code with Chocolatey's zero-success, zero-failure upgrade summary.
+var noUpgrade = regexp.MustCompile(`(?im)^Chocolatey upgraded 0/\d+ packages\.\s*$`)
+
+func change(ctx context.Context, result *sdk.Result, cmd, id, before, source string) error {
+	args := []string{cmd, id, "--yes", "--no-progress", "--use-package-exit-codes"}
+	if usesFeed(cmd) {
+		args = append(args, "--source", source)
+	}
+	if cmd == sdk.CommandUpgrade {
+		args = append(args, "--fail-on-not-installed")
+	}
+	var out bytes.Buffer
+	err := run(ctx, sdk.ScopeSystem, io.MultiWriter(os.Stdout, &out), args...)
+	code := sdk.ExitStatus(err)
+	switch {
+	case code == 3010 || code == 1641:
+		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish changes to %s.\n", id)
+		result.Data = []byte(fmt.Sprintf(`{"restart_required":true,"exit_code":%d}`, code))
+	case cmd == sdk.CommandUninstall && (code == 1605 || code == 1614):
+		// The uninstaller reports that the product is already gone.
+	case cmd == sdk.CommandUpgrade && (err == nil || (code == 2 && noUpgrade.Match(out.Bytes()))):
+		after, checkErr := installed(ctx, sdk.ScopeSystem, id)
+		if checkErr != nil {
+			return checkErr
+		}
+		if after == "" {
+			return fmt.Errorf("%s is missing after upgrade", id)
+		}
+		if before == after {
+			fmt.Printf("%s is already up to date (it may be pinned)\n", id)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	case err != nil:
+		return fmt.Errorf("choco %s %s failed: %w", cmd, id, err)
+	}
+	result.Status = done[cmd]
+	result.Changes = append(result.Changes, sdk.Change{Kind: "package", Name: id, Action: string(result.Status)})
+	return nil
+}

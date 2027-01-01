@@ -205,6 +205,7 @@ describe("command line", () => {
 			"desktop-kde",
 			"package-manager-apt",
 			"package-manager-brew",
+			"package-manager-chocolatey",
 			"package-manager-dnf",
 			"package-manager-macports",
 			"package-manager-mas",

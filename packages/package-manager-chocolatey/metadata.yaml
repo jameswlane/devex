@@ -1,0 +1,37 @@
+name: package-manager-chocolatey
+type: package-manager
+description: Manage Windows packages with Chocolatey CLI 2 or later
+version: 0.1.0
+author: DevEx Team
+license: Apache-2.0
+repository: https://github.com/jameswlane/devex
+directory: packages/package-manager-chocolatey
+platforms:
+  windows:
+    distros: []
+    architectures: [amd64, arm64]
+sdk_version: "1.0.0"
+api_version: 2
+provides: [chocolatey]
+detect: [choco]
+roles: [system-packages, desktop-apps]
+requires: []
+schemas: [item, settings]
+dependencies: []
+conflicts: []
+supports:
+  install: true
+  uninstall: true
+  update: false
+  upgrade: true
+  search: true
+  list: true
+priority: 20
+tags: [package-manager, chocolatey, windows]
+catalog:
+  values: ["--scope", "--source"]
+  choices: {"--scope": ["system", "machine"]}
+  scope_option: "--scope"
+  maintenance: ["upgrade"]
+  upgrade_item: true
+  setup_platforms: ["windows"]

@@ -63,7 +63,7 @@ jobs:
           path: |
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
+          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-chocolatey/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
       - name: Build the CLI and plugins
         env:
           PACKAGE_MANAGER: ${{ matrix.package-manager }}
@@ -71,7 +71,9 @@ jobs:
           ext=$(go env GOEXE)
           mkdir -p "$RUNNER_TEMP/devex/plugins"
           (cd apps/cli && go build -o "$RUNNER_TEMP/devex/devex$ext" ./cmd/main.go)
-          for plugin in "package-manager-$PACKAGE_MANAGER" tool-shell tool-git; do
+          plugins=("package-manager-$PACKAGE_MANAGER" tool-shell tool-git)
+          if [[ "$RUNNER_OS" == Windows ]]; then plugins+=(package-manager-chocolatey); fi
+          for plugin in "${plugins[@]}"; do
             (cd "packages/$plugin" && go build -o "$RUNNER_TEMP/devex/plugins/$plugin$ext" .)
           done
           echo "DEVEX_E2E_BINARY=$RUNNER_TEMP/devex/devex$ext" >> "$GITHUB_ENV"
