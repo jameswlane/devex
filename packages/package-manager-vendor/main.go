@@ -327,7 +327,11 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 			return sdk.Result{Status: sdk.StatusAlreadyInstalled, Version: found.version}, nil
 		}
 	}
-	cc.Progress(item.id(), strings.TrimSpace("Installing "+item.name()+" "+file.version), 0)
+	installing := strings.TrimSpace("Installing " + item.name() + " " + file.version)
+	if found != nil && found.version != "" {
+		installing += " in place of " + found.version
+	}
+	cc.Progress(item.id(), installing, 0)
 	file.replaces = found
 	restart, err := p.host.install(ctx, item, file, scope)
 	if err != nil {
