@@ -31,9 +31,20 @@ echo "$$ $*" >> "$0.calls"
 while kill -0 "$4" 2>/dev/null; do sleep 0.05; done
 `
 
+// useProgram runs path with the arguments that caffeinate gets.
+func useProgram(path string) (restore func()) {
+	original := caffeinateCommand
+	caffeinateCommand = func(ctx context.Context, pid string) *exec.Cmd {
+		cmd := original(ctx, pid)
+		cmd.Path = path
+		return cmd
+	}
+	return func() { caffeinateCommand = original }
+}
+
 func init() {
 	installHelper = func() {
-		caffeinatePath = os.Getenv(helperEnv)
+		useProgram(os.Getenv(helperEnv))
 		hold = caffeinate
 		viper.Set(Setting, true)
 		ctx, _ := NewRun(context.Background())
@@ -86,9 +97,8 @@ var _ = Describe("caffeinate", func() {
 	var logged *safeBuffer
 	use := func(path string) {
 		DeferCleanup(RecordForTesting(func(string) {}))
-		old := caffeinatePath
-		DeferCleanup(func() { caffeinatePath = old })
-		caffeinatePath, hold = path, caffeinate
+		DeferCleanup(useProgram(path))
+		hold = caffeinate
 	}
 	BeforeEach(func() {
 		logged = &safeBuffer{}

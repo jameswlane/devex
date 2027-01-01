@@ -13,8 +13,11 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 )
 
-// caffeinatePath is part of macOS; tests replace it.
-var caffeinatePath = "/usr/bin/caffeinate"
+// caffeinateCommand prevents idle sleep (-i) and, on AC power, system sleep
+// (-s) until the process pid is gone (-w). Tests replace the program it runs.
+var caffeinateCommand = func(ctx context.Context, pid string) *exec.Cmd {
+	return exec.CommandContext(ctx, "/usr/bin/caffeinate", "-i", "-s", "-w", pid)
+}
 
 func init() {
 	if runtime.GOOS == "darwin" {
@@ -22,12 +25,12 @@ func init() {
 	}
 }
 
-// caffeinate prevents idle sleep (-i) and, on AC power, system sleep (-s). With
-// -w it also ends by itself when this process crashes or is killed.
+// caffeinate runs macOS's own tool. Because it waits for this process, it also
+// ends by itself when this process crashes or is killed.
 func caffeinate(ctx context.Context) (func(), error) {
 	// A canceled install still cleans up, so only the release ends the hold.
 	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-	cmd := exec.CommandContext(ctx, caffeinatePath, "-i", "-s", "-w", strconv.Itoa(os.Getpid()))
+	cmd := caffeinateCommand(ctx, strconv.Itoa(os.Getpid()))
 	// Ctrl-C in the terminal must not end it before that cleanup.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
