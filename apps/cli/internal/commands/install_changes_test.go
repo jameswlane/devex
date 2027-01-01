@@ -269,7 +269,8 @@ esac
 command=install
 case "$request" in *'"target_command":"ensure-installed"'*) command=ensure-installed;; esac
 actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --global"}'
-case "$request" in *Vended.app*) actions='{"kind":"package","target":"Vended","scope":"system","detail":"install"}';; esac
+case "$request" in *Vended.app*) actions='{"kind":"package","target":"Vended","scope":"system","detail":"install"}';;
+*'"wsl":true'*) actions='{"kind":"package","target":"WSL","scope":"system","detail":"install it without a distribution"},{"kind":"shell","target":"VirtualMachinePlatform","scope":"system","detail":"turn on this Windows feature"}';; esac
 case "$request" in *credentials*)
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append https://me:hunter22@private.example/x?token=hunter33\"}";;
 esac
@@ -366,9 +367,11 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		var registry *httptest.Server
 		registry = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			plugin, provider := strings.Replace(describingPlugin, "1.0.0", version, 1), "mise"
-			if strings.Contains(r.URL.Path, "vendor") {
-				provider = "vendor"
-				plugin = strings.NewReplacer("package-manager-mise", "package-manager-vendor", `["mise"]`, `["vendor"]`).Replace(plugin)
+			for _, other := range []string{"vendor", "windows-feature"} {
+				if strings.Contains(r.URL.Path, other) {
+					provider = other
+					plugin = strings.NewReplacer("package-manager-mise", "package-manager-"+other, `["mise"]`, `["`+other+`"]`).Replace(plugin)
+				}
 			}
 			switch r.URL.Path {
 			case "/api/v1/plugins/package-manager-" + provider:
@@ -456,6 +459,25 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		_, apps := runJSON("vended")
 		Expect(apps["vended"].Downloads).To(HaveExactElements("https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345"))
 		Expect(apps["vended"].Notes).To(ContainElement(HavePrefix("Vended needs administrator rights: ")))
+	})
+
+	It("names the Windows features that change (#1740)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Version: "11", Architecture: "amd64"}))
+		Expect(os.WriteFile(configFile, []byte(`applications:
+  - name: subsystem
+    description: Runs Linux
+    category: Development
+    install:
+      - provider: windows-feature
+        platforms: [windows]
+        windows-feature: {wsl: true}
+`), 0o600)).To(Succeed())
+		Expect(run("subsystem")).To(And(
+			MatchRegexp(`Would install subsystem.* \(scope: system\)\n`),
+			ContainSubstring("Would install it without a distribution: WSL\n"),
+			ContainSubstring("Would turn on this Windows feature: VirtualMachinePlatform\n"),
+		))
 	})
 
 	It("says what a vendor's download for another terminal installs (#1741)", func() {

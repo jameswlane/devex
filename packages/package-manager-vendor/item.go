@@ -131,9 +131,19 @@ func (i VendorItem) validate(goos string) error {
 		if strings.ContainsAny(arg, "\"\x00\r\n") {
 			return fmt.Errorf("%s: installer arguments can't contain quotation marks or line breaks: %q", i.id(), arg)
 		}
-		// msiexec wants quotation marks inside them: NAME="a value".
-		if i.kind() == ".msi" && strings.ContainsAny(arg, " \t") {
-			return fmt.Errorf("%s: arguments for an .msi file can't contain spaces: %q", i.id(), arg)
+	}
+	if i.kind() == ".msi" {
+		return i.checkMSI(slices.Concat(i.InstallArgs, i.UpgradeArgs, i.UninstallArgs))
+	}
+	return nil
+}
+
+// checkMSI refuses what msiexec only takes with quotation marks inside an
+// argument: NAME="a value".
+func (i VendorItem) checkMSI(args []string) error {
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t") {
+			return fmt.Errorf("%s: arguments for Windows Installer can't contain spaces: %q", i.id(), arg)
 		}
 	}
 	return nil

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -324,6 +325,11 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 		)
 	}
 
+	removesDesktop := command == sdk.CommandUninstall && slices.ContainsFunc(req.ids, func(id string) bool { return strings.EqualFold(id, desktopID) })
+	if removesDesktop && sdk.IsUnattended(ctx) {
+		return nil, fmt.Errorf("nothing was removed: Docker Desktop's uninstaller waits until somebody closes its window; run this command in a terminal on this PC, or remove it in Settings > Apps > Installed apps")
+	}
+
 	doneStatus := sdk.StatusInstalled
 	doneAction := "installed"
 	switch command {
@@ -355,6 +361,9 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 			argv := req.changeArgs(command, id)
 
 			fmt.Printf("Running winget %s: %s\n", verb, id)
+			if removesDesktop && strings.EqualFold(id, desktopID) {
+				fmt.Fprintln(os.Stderr, "Docker's uninstaller opens a window, also in a quiet run. Close it when it says that it's done.")
+			}
 			err := p.run(ctx, req.privilege(), argv...)
 			if wingetRestart(err) {
 				restartNotice(id)

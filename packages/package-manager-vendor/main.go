@@ -440,7 +440,7 @@ func change(item VendorItem, action, version string, detail map[string]any) []sd
 // noteRestart comes right after the installer, so no later error hides it.
 func noteRestart(item VendorItem, restart bool) {
 	if restart {
-		fmt.Fprintf(os.Stderr, "Restart Windows to finish with %s. DevEx does not restart it for you.\n", item.name())
+		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish with %s. DevEx does not restart it for you.\n", item.name())
 	}
 }
 
