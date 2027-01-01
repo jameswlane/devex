@@ -52,6 +52,10 @@ with `--strict`, with a suggestion when a known platform name is close. It is
 never an error by itself, because it can name a real distribution DevEx does
 not list.
 
+When two or more applications, including their dependencies, write the same `config_files` destination,
+validation emits a warning (`application_conflict`) naming the applications and
+the destination. It stays a warning even with `--strict`.
+
 Init and add use normal mode, as does ordinary loading. Warnings do not block
 these operations. Run strict validation in CI to prevent ignored fields from
 entering shared configurations. Unknown fields include their file, field path, YAML line and column.

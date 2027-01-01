@@ -34,6 +34,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
                     │ • apt, dnf      │
                     │ • brew, winget  │
                     │ • chocolatey    │
+                    │ • scoop         │
                     │ • vendor        │
                     │ • windows-      │
                     │   feature       │
@@ -50,7 +51,7 @@ The plugin system moves OS-specific and desktop environment-specific code out of
 
 Handle installation and management of software packages.
 
-**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-winget`, `package-manager-chocolatey`, `package-manager-vendor`, `package-manager-windows-feature`
+**Examples**: `package-manager-apt`, `package-manager-brew`, `package-manager-winget`, `package-manager-chocolatey`, `package-manager-scoop`, `package-manager-vendor`, `package-manager-windows-feature`
 
 **Commands**: `ensure-installed`, `install`, `uninstall`, `is-installed`, `upgrade`, `list`, `describe`, `schema` (plus optional standard commands such as `add-repository` or `item-from-operand`, and manager-specific commands such as `search` or `update`)
 
@@ -68,7 +69,7 @@ Handles OS-specific system configuration.
 
 **Plugin**: `system-setup`
 
-**Commands**: `configure`, `apply`, `validate`, `dock`, `spotlight`, `iterm2`, `wallpaper`, `features`, `terminal`, `backup`
+**Commands**: `configure`, `apply`, `validate`, `dock`, `spotlight`, `iterm2`, `wallpaper`, `features`, `terminal`, `defender`, `backup`
 
 ## Plugin Discovery and Loading
 
