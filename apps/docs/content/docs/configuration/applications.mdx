@@ -483,6 +483,22 @@ install:
 - **Templates:** An `app` step supports only the `install` command.
 - **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
 
+## Command-Line Tools
+
+These tools ship opt-in (`default: false`) under `applications/development/`. Install one with `devex install ShellCheck`, or several with `devex install yamllint yamlfmt`. An option is marked `official` only when the tool's own install page documents it, or names the npm or PyPI package that `mise` installs, and on each host at most one option is.
+
+| Tool | Linux | macOS | Windows | Notes |
+| --- | --- | --- | --- | --- |
+| 7zip | `apt 7zip` (`p7zip-full` on Debian 12 and Ubuntu 22.04), `dnf 7zip` (from EPEL on Enterprise Linux), `7zip` on Arch, openSUSE, Gentoo, Solus, Void and Alpine | `brew sevenzip` | `winget 7zip.7zip` | The command is `7z`; it is `7zz` on macOS and NixOS, and not on `PATH` on Windows |
+| action-validator | `mise action-validator` (official) | `mise action-validator` (official) | Unsupported | The project has no Windows release |
+| actionlint | `mise actionlint` (official) | `brew actionlint` (official) | `winget rhysd.actionlint` (official) | |
+| golangci-lint | `mise golangci-lint` | `brew golangci-lint` (official) | `mise golangci-lint` | `mise` installs the release binary that the project recommends |
+| hadolint | `mise hadolint` | `brew hadolint` (official) | `winget hadolint.hadolint` (official) | |
+| ShellCheck | `apt shellcheck`, `dnf ShellCheck` (from EPEL on Enterprise Linux), `zypper ShellCheck`, `shellcheck` on other distributions | `brew shellcheck` (official) | `winget koalaman.shellcheck` (official) | Official on the distributions that the project lists, so not on Alpine and Void |
+| tree | `tree` from the distribution | `brew tree` | Unsupported | Windows has its own `tree` command |
+| yamlfmt | `mise yamlfmt` (`pacman` alt) | `mise yamlfmt` (`brew` alt) | `mise yamlfmt` | |
+| yamllint | `yamllint` from the distribution (from EPEL on Enterprise Linux); `mise uv@latest pipx:yamllint` on openSUSE and Amazon Linux | `brew yamllint` (official) | `mise uv@latest pipx:yamllint` (official) | Uninstall keeps `uv`, which other applications share |
+
 ## Custom install hooks
 
 Applications and install options support `hooks.pre_install` and `hooks.post_install`. Each entry in those lists accepts only these keys:
