@@ -119,8 +119,9 @@ func readPackageProblem() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	known := exec.CommandContext(ctx, "/usr/sbin/pkgutil", "--pkg-info", receipt).Run() == nil
-	info, err := os.Lstat(adminChoice)
-	managed := err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600
+	// Its installer ignores a file that anyone can read, but DevEx leaves each one alone.
+	_, err := os.Lstat(adminChoice)
+	managed := err == nil
 	screen, _ := exec.CommandContext(ctx, "/usr/bin/stat", "-f", "%Su", "/dev/console").Output()
 	return ownerProblem(known, managed, strings.TrimSpace(string(screen)), accountName())
 }
@@ -130,7 +131,7 @@ func ownerProblem(known, managed bool, screen, account string) string {
 	case known:
 		return "macOS still lists Homebrew's package as installed, but brew is gone. Run 'sudo pkgutil --forget " + receipt + "', then try again"
 	case managed:
-		return "this Mac's administrator chose which account Homebrew belongs to, in " + adminChoice
+		return adminChoice + " already chooses which account Homebrew belongs to"
 	case screen == "" || screen == "root" || screen == "loginwindow" || screen == "_mbsetupuser":
 		return "Homebrew's package sets it up for the account that is logged in on the Mac's own screen, and nobody is"
 	case account != "" && screen != account:

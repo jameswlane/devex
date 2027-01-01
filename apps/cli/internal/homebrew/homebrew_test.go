@@ -80,7 +80,7 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 		Entry("the account on the screen", false, false, "ada", ""),
 		Entry("another account on the screen", false, false, "bob", "which is bob and not ada"),
 		Entry("the login window", false, false, "root", "nobody is"),
-		Entry("an administrator's choice", false, true, "ada", "administrator chose"),
+		Entry("an administrator's choice", false, true, "ada", "already chooses"),
 		Entry("a package that was deleted by hand", true, false, "ada", "sudo pkgutil --forget sh.brew.homebrew"))
 
 	DescribeTable("names this system's own folder and source", func(system, arch, prefix, source string) {

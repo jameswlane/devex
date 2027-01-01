@@ -198,7 +198,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 
 	It("keeps winget restart notices visible after the installation screen closes", func() {
 		si := &StreamingInstaller{}
-		_, stderr, finish := si.openLogStreams()
+		_, stderr, finish := si.openLogStreams(nil)
 		_, err := stderr.Write([]byte("progress\rNotice: Restart Windows to finish changes to Git.Git.\n"))
 		Expect(err).NotTo(HaveOccurred())
 		finish()
@@ -208,14 +208,26 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 	})
 
 	DescribeTable("says that a change can still finish after DevEx stopped", func(line string, kept bool) {
-		si := &StreamingInstaller{}
-		_, stderr, finish := si.openLogStreams()
-		_, err := stderr.Write([]byte(line + "\n"))
-		Expect(err).NotTo(HaveOccurred())
-		finish()
-		var out bytes.Buffer
-		si.printRestartNotices(&out)
-		Expect(strings.Contains(out.String(), "that change can still finish")).To(Equal(kept))
+		for _, stopped := range []bool{true, false} {
+			si := &StreamingInstaller{}
+			ctx, stop := context.WithCancel(context.Background())
+			streams, finish, ok := installers.PluginStreamsForTesting(si.withPluginLogs(ctx, "Docker Desktop"))
+			Expect(ok).To(BeTrue())
+			_, err := streams.Stderr.Write([]byte(line + "\n"))
+			Expect(err).NotTo(HaveOccurred())
+			if stopped {
+				stop()
+			}
+			finish()
+			stop()
+			var out bytes.Buffer
+			si.printRestartNotices(&out)
+			if kept && stopped {
+				Expect(out.String()).To(SatisfyAll(ContainSubstring("that change can still finish"), HaveSuffix("devex status --app \"Docker Desktop\"\n")))
+			} else {
+				Expect(out.String()).To(BeEmpty())
+			}
+		}
 	},
 		Entry("Apple's installer", "macOS asks for an administrator to install homebrew. Once you agree, stopping DevEx doesn't stop Apple's installer.", true),
 		Entry("a Windows feature", "Windows asks for administrator rights to install WSL. Once you agree, stopping DevEx doesn't stop it.", true),

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -65,7 +66,7 @@ type StreamingInstaller struct {
 	postInstallMutex    sync.Mutex
 	postInstallWarnings []error
 	restartNotices      []string
-	outlivesStop        bool // the running command said that stopping DevEx doesn't stop it
+	outliveStop         []string // apps whose change can still finish after DevEx stopped
 	inBatch             bool
 	registered          []types.CrossPlatformApp
 	batch               batchRunState         // Shared batch state across apps in one run
@@ -353,10 +354,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 	}()
 	// Keep plugin subprocesses off the terminal while the full-screen TUI owns it.
 	if si.program != nil {
-		ctx = installers.WithPluginStreams(ctx, func() (sdk.OperationIO, func()) {
-			stdout, stderr, finish := si.openLogStreams()
-			return sdk.OperationIO{Stdin: nil, Stdout: stdout, Stderr: stderr}, finish
-		})
+		ctx = si.withPluginLogs(ctx, "")
 		if runtime.GOOS == "linux" {
 			// Run plugins unattended on Linux so sudo and package managers cannot
 			// prompt over the TUI. macOS uses a native elevation prompt, and
@@ -451,6 +449,9 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			})
 		}
 
+		if si.program != nil {
+			ctx = si.withPluginLogs(ctx, app.Name)
+		}
 		installErr := si.InstallApp(state.WithAuditApplication(ctx, app.Name), app, settings)
 		outcome := installOutcome(ctx, installErr)
 		if installErr == nil {
@@ -1005,7 +1006,7 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	// pipes as soon as the process exits, so reading them concurrently with
 	// Wait drops a short-lived command's output. With writers, Wait normally
 	// returns only after every byte has been copied to the readers below.
-	stdoutWriter, stderrWriter, finishStreams := si.openLogStreams()
+	stdoutWriter, stderrWriter, finishStreams := si.openLogStreams(nil)
 	defer finishStreams()
 	cmd.Stdout = stdoutWriter
 	cmd.Stderr = stderrWriter
@@ -1040,9 +1041,6 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	if timeoutCtx.Err() != nil {
 		return timeoutCtx.Err()
 	}
-	si.postInstallMutex.Lock()
-	si.outlivesStop = false // it ended by itself
-	si.postInstallMutex.Unlock()
 	if runtime.GOOS != "windows" && cmdErr != nil && types.CommandInvokesSudo(command) {
 		if err := authorizeSudo(ctx, false); err != nil {
 			return err
@@ -1051,17 +1049,36 @@ func (si *StreamingInstaller) executeCommandStream(ctx context.Context, command 
 	return cmdErr
 }
 
+// withPluginLogs sends the output of plugins that work for app to the installer
+// log. It keeps app for printRestartNotices when DevEx stops waiting for a
+// change that can go on without it.
+func (si *StreamingInstaller) withPluginLogs(ctx context.Context, app string) context.Context {
+	return installers.WithPluginStreams(ctx, func() (sdk.OperationIO, func()) {
+		var outlives atomic.Bool
+		stdout, stderr, finish := si.openLogStreams(&outlives)
+		return sdk.OperationIO{Stdin: nil, Stdout: stdout, Stderr: stderr}, func() {
+			finish()
+			if outlives.Load() && ctx.Err() != nil {
+				si.postInstallMutex.Lock()
+				si.outliveStop = append(si.outliveStop, app)
+				si.postInstallMutex.Unlock()
+			}
+		}
+	})
+}
+
 // openLogStreams returns writers that forward stdout and stderr lines to the
 // installer log, and a finish function that closes both writers and waits for
-// the readers to flush.
-func (si *StreamingInstaller) openLogStreams() (stdout, stderr io.Writer, finish func()) {
+// the readers to flush. It sets outlives when the command says that stopping
+// DevEx doesn't stop it.
+func (si *StreamingInstaller) openLogStreams(outlives *atomic.Bool) (stdout, stderr io.Writer, finish func()) {
 	stdoutReader, stdoutWriter := io.Pipe()
 	stderrReader, stderrWriter := io.Pipe()
 
 	var wg sync.WaitGroup
 	stream := func(reader *io.PipeReader, source string) {
 		defer wg.Done()
-		si.streamOutput(reader, source)
+		si.streamOutput(reader, source, outlives)
 		// Drain anything streamOutput left unread so the writer never blocks.
 		_, _ = io.Copy(io.Discard, reader)
 	}
@@ -1083,7 +1100,7 @@ func (si *StreamingInstaller) openLogStreams() (stdout, stderr io.Writer, finish
 
 // streamOutput streams command output to the TUI with proper error handling
 // It handles carriage returns and progress indicators from package managers like apt
-func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
+func (si *StreamingInstaller) streamOutput(reader io.Reader, source string, outlives *atomic.Bool) {
 	// Use a custom scanner that handles both \n and \r as delimiters
 	scanner := bufio.NewScanner(reader)
 
@@ -1133,10 +1150,8 @@ func (si *StreamingInstaller) streamOutput(reader io.Reader, source string) {
 			si.postInstallMutex.Unlock()
 		}
 
-		if source == "STDERR" && outlivesStop.MatchString(line) {
-			si.postInstallMutex.Lock()
-			si.outlivesStop = true
-			si.postInstallMutex.Unlock()
+		if outlives != nil && source == "STDERR" && outlivesStop.MatchString(line) {
+			outlives.Store(true)
 		}
 
 		// Skip empty lines and apt database reading progress
@@ -1446,8 +1461,12 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 var outlivesStop = regexp.MustCompile(`stopping DevEx doesn't stop|stop DevEx after you agree`)
 
 func (si *StreamingInstaller) printRestartNotices(out io.Writer) {
-	if si.outlivesStop {
-		fmt.Fprintln(out, "Notice: DevEx stopped, but if you gave administrator rights, that change can still finish. Check in a minute with 'devex status'.")
+	for _, app := range si.outliveStop {
+		check := "devex status"
+		if app != "" {
+			check += fmt.Sprintf(" --app %q", app)
+		}
+		fmt.Fprintf(out, "Notice: DevEx stopped, but if you gave administrator rights, that change can still finish. Check in a minute with: %s\n", check)
 	}
 	for _, notice := range si.restartNotices {
 		fmt.Fprintln(out, notice)

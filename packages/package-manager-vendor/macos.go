@@ -182,11 +182,31 @@ func canAsk(ctx context.Context, item VendorItem, scope sdk.OperationScope) erro
 		}
 		return ctx.Err()
 	}
-	out, _, err := sdk.RunQuery(ctx, "launchctl", "managername")
-	if session := strings.TrimSpace(out); err == nil && session != "" && session != "Aqua" {
+	if !onScreen(ctx) {
 		return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and macOS can't ask for one in this session, such as one over ssh; run the command in Terminal on the Mac itself", nil)
 	}
 	return ctx.Err()
+}
+
+var auditSession = regexp.MustCompile(`(?m)^\s*asid = (\d+)`)
+
+// onScreen reports whether macOS can show this process a dialog. tmux started
+// from Terminal doesn't say that it is in the session on the Mac's screen
+// (Aqua), but it has that session's number.
+func onScreen(ctx context.Context) bool {
+	name, _, err := sdk.RunQuery(ctx, "launchctl", "managername")
+	if name = strings.TrimSpace(name); err != nil || name == "" || name == "Aqua" {
+		return true
+	}
+	session := func(target string) string {
+		out, _, err := sdk.RunQuery(ctx, "launchctl", "print", target)
+		if found := auditSession.FindStringSubmatch(out); err == nil && found != nil {
+			return found[1]
+		}
+		return ""
+	}
+	screen := session(fmt.Sprintf("gui/%d", os.Getuid()))
+	return screen != "" && screen == session(fmt.Sprintf("pid/%d", os.Getpid()))
 }
 
 // notarizedBy is a code signing requirement: signed by team with an Apple

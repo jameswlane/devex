@@ -220,6 +220,15 @@ func olderThanRecord(item VendorItem, found *installation) bool {
 	return err == nil && recorded.Version != "" && known && order < 0
 }
 
+// foreignCopy says that an uninstall removes a copy DevEx did not install, or
+// returns "".
+func foreignCopy(item VendorItem, found *installation) string {
+	if left, err := leftAlone(item, found); err != nil || left == "" {
+		return ""
+	}
+	return fmt.Sprintf("DevEx did not install %s. This removes the copy that is there.", item.name())
+}
+
 // leftAlone says why upgrade doesn't change an application, or returns "".
 func leftAlone(item VendorItem, found *installation) (string, error) {
 	if found.manager != "" {
@@ -403,6 +412,9 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	if err := item.removable(); err != nil {
 		return sdk.Result{}, err
 	}
+	if foreign := foreignCopy(item, found); foreign != "" {
+		cc.Progress(item.id(), foreign, 0)
+	}
 	if cc.Options.DryRun {
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "remove", found.version, nil)}, nil
 	}
@@ -488,8 +500,8 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 			if err := item.removable(); err != nil {
 				return sdk.Description{}, err
 			}
-			if left, err := leftAlone(item, found); err == nil && left != "" {
-				changes.Note(fmt.Sprintf("DevEx did not install %s. This removes the copy that is there.", item.name()))
+			if foreign := foreignCopy(item, found); foreign != "" {
+				changes.Note(foreign)
 			}
 			detail = "remove"
 		default:

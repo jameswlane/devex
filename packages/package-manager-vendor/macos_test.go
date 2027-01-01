@@ -63,7 +63,12 @@ shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
 stat) cat "$MAC/screen" ;;
-launchctl) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
+launchctl)
+  case "$1 $2" in
+  "print gui/"*) [ -e "$MAC/gui" ] || exit 113; printf 'gui/501 = {\n\tasid = %s\n}\n' "$(cat "$MAC/gui")" ;;
+  "print pid/"*) printf 'pid/1 = {\n\tasid = 100002\n}\n' ;;
+  *) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
+  esac ;;
 installer) [ ! -e "$MAC/chosen" ] || cp -p "$MAC/chosen" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
@@ -182,7 +187,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 	It("asks for an administrator once when the account can't write to Applications", func() {
 		readOnly = true
 		install()
-		Expect(strings.Count(log(), "sudo ")-strings.Count(log(), "/bin/sh -c :\n")).To(Equal(1))
+		Expect(strings.Count(log(), "sudo ") - strings.Count(log(), "/bin/sh -c :\n")).To(Equal(1))
 		onlyApp("Tool.app")
 	})
 
@@ -582,6 +587,18 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Entry("over ssh", "", "session", "Background\n", "can't ask for one in this session"),
 			Entry("unattended, when sudo needs a password", "1", "no-sudo", "", "this run can't ask for one"),
 		)
+
+		It("asks in tmux started on the Mac's own screen, but not in another session", func() {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+			GinkgoT().Setenv("CI", "")
+			flag("session", "Background\n")
+			flag("gui", "100035")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("can't ask for one in this session")))
+			flag("gui", "100002")
+			_, err = send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+		})
 
 		DescribeTable("refuses another signature", func(old, replacement string) {
 			flag("signature", strings.Replace(signed, old, replacement, 1))

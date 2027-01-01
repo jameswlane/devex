@@ -229,6 +229,22 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(target.removed(true, resp)).To(BeFalse())
 	})
 
+	It("shows what a vendor download's plugin says about a removal", func() {
+		ctx := context.Background()
+		target := newRemovalTarget(ctx, types.AppConfig{Name: "Tool", InstallMethod: types.InstallMethodVendor, ProviderConfig: map[string]any{"url": "https://vendor.test/Tool.dmg"}})
+		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
+		var failure error
+		plugins.Describe = func(name string, req sdk.Request) (sdk.Description, error) {
+			Expect(name).To(Equal("package-manager-vendor"))
+			Expect(req.Command).To(Equal(sdk.CommandUninstall))
+			return sdk.Description{Notes: []string{"DevEx did not install Tool."}}, failure
+		}
+		Expect(target.previewRemoval(ctx, plugins)).To(Equal(target.preview() + "\n  DevEx did not install Tool."))
+		failure = sdk.ErrDescribeUnsupported
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, failure }
+		Expect(target.previewRemoval(ctx, plugins)).To(Equal(target.preview()))
+	})
+
 	It("hides quoted plugin secrets in upgrade and removal previews", func() {
 		const command = `package-manager-demo upgrade --token="first second" "two words"`
 		op, err := planPluginStep("demo", command)
