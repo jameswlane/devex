@@ -121,7 +121,11 @@ func MachineFolders(userDir string) ([]string, error) {
 	root := filepath.Join(userDir, MachinesDirectory)
 	entries, err := os.ReadDir(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		// Windows says the same about a file.
+		if _, statErr := os.Stat(root); statErr != nil {
+			return nil, nil //nolint:nilerr // there is no machines/
+		}
+		err = fmt.Errorf("%s is not a folder", root)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list the folders for machines: %w", err)
