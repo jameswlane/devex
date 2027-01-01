@@ -195,7 +195,7 @@ func (p *HookPreview) Remove(files []shellrc.Removed) {
 	}
 }
 
-func lineKey(file, entry string) string { return file + "\x00" + shellrc.EntryKey(entry) }
+func lineKey(file, entry string) string { return file + "\x00" + shellrc.EntryKey(file, entry) }
 
 // Steps returns what app's pre-install and post-install hooks do, in the order
 // a real run does it. pluginSettings holds the run's plugin settings, whose
@@ -294,7 +294,7 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 	}
 	steps := make([]HookStep, 0, len(preview.Actions))
 	for _, action := range preview.Actions {
-		step := HookStep{Action: "shell_init", Line: action.Entry, File: preview.File, Unchanged: action.Present}
+		step := HookStep{Action: "shell_init", Line: action.Entry, File: action.File, Unchanged: action.Present}
 		if action.Dir != "" {
 			step.Action, step.Line = "path", action.Dir
 		}
@@ -302,7 +302,7 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 			step.Action = aliasAction
 		}
 		// An earlier hook of this run may add the same line.
-		if key := lineKey(preview.File, action.Entry); !action.Present || p.removed[key] {
+		if key := lineKey(action.File, action.Entry); !action.Present || p.removed[key] {
 			step.Unchanged = p.added[key]
 			if p.added == nil {
 				p.added = make(map[string]bool)
@@ -311,6 +311,9 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 			delete(p.removed, key)
 		}
 		steps = append(steps, step)
+	}
+	for _, failure := range preview.Failures {
+		steps = append(steps, HookStep{Action: "shell_init", Error: failure})
 	}
 	return steps
 }

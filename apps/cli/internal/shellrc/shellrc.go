@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,8 +22,26 @@ import (
 
 const actionsHelperArg = "__devex-shell-actions"
 
-// shells are the shells whose startup files DevEx writes.
-var shells = []string{"bash", "zsh", "fish"}
+// PowerShell targets all installed Windows PowerShell hosts.
+const PowerShell = "powershell"
+
+var windows = runtime.GOOS == "windows"
+
+// PinWindowsForTesting exercises the Windows shell selection rules on other hosts.
+func PinWindowsForTesting(enabled bool) func() {
+	old := windows
+	windows = enabled
+	return func() { windows = old }
+}
+
+var unixShells = []string{"bash", "zsh", "fish"}
+
+func shells() []string {
+	if windows {
+		return append(unixShells, PowerShell)
+	}
+	return unixShells
+}
 
 type shellKey struct{}
 
@@ -38,6 +56,7 @@ type actionsRequest struct {
 
 // Action is one line ApplyHook puts in a startup file.
 type Action struct {
+	File string `json:"file"`
 	// Entry is the line; Dir is the PATH directory it adds and Alias the alias it
 	// defines. Both are empty for shell_init.
 	Entry string `json:"entry"`
@@ -47,10 +66,11 @@ type Action struct {
 	Present bool `json:"present,omitempty"`
 }
 
-// Preview lists what ApplyHook would put in File.
+// Preview lists what ApplyHook would write and any editions it cannot configure.
 type Preview struct {
-	File    string   `json:"file"`
-	Actions []Action `json:"actions,omitempty"`
+	Shell    string   `json:"shell"`
+	Failures []string `json:"failures,omitempty"`
+	Actions  []Action `json:"actions,omitempty"`
 }
 
 type removeRequest struct {
@@ -64,6 +84,8 @@ type removeRequest struct {
 type Actions struct {
 	Init map[string][]string `json:"init,omitempty"`
 	Dirs []string            `json:"dirs,omitempty"`
+	// A shared alias can be declared before PowerShell was ever used.
+	profileAliases []string
 }
 
 // Add collects the actions of b that a doesn't have into a.
@@ -74,6 +96,7 @@ func (a *Actions) Add(b Actions) {
 		}
 		a.Init[shell] = appendNew(a.Init[shell], lines)
 	}
+	a.profileAliases = appendNew(a.profileAliases, b.profileAliases)
 	a.Dirs = appendNew(a.Dirs, b.Dirs)
 }
 
@@ -91,6 +114,7 @@ func (a Actions) Empty() bool { return len(a.Init) == 0 && len(a.Dirs) == 0 }
 
 // Removed lists the entries taken out of one startup file.
 type Removed struct {
+	Shell   string   `json:"shell"`
 	Path    string   `json:"path"`
 	Entries []string `json:"entries"`
 }
@@ -106,7 +130,16 @@ func SelectedShell(ctx context.Context) string {
 		return shell
 	}
 	// Git Bash on Windows sets SHELL to a path ending in bash.exe.
-	return strings.TrimSuffix(filepath.Base(os.Getenv("SHELL")), ".exe")
+	value := os.Getenv("SHELL")
+	if value == "" && windows {
+		return PowerShell
+	}
+	base := filepath.Base(strings.ReplaceAll(value, "\\", "/"))
+	switch strings.TrimSuffix(strings.ToLower(base), ".exe") {
+	case "pwsh", PowerShell:
+		return PowerShell
+	}
+	return strings.TrimSuffix(base, ".exe")
 }
 
 // ApplyHook merges a hook's shell actions with other managed shell entries.
@@ -187,7 +220,7 @@ func RemoveActions(ctx context.Context, remove, keep Actions, dryRun bool) ([]Re
 		return nil, err
 	}
 	if user == nil {
-		return removeActionsInProcess(req)
+		return removeActionsInProcess(ctx, req)
 	}
 	stdout, err := homeowner.RunSelf(ctx, actionsHelperArg, actionsRequest{Remove: &req})
 	if err != nil {
@@ -200,21 +233,32 @@ func RemoveActions(ctx context.Context, remove, keep Actions, dryRun bool) ([]Re
 	return removed, nil
 }
 
-func removeActionsInProcess(req removeRequest) ([]Removed, error) {
+func removeActionsInProcess(ctx context.Context, req removeRequest) ([]Removed, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, err
 	}
 	removed := []Removed{}
 	var failures []error
-	for _, shell := range shells {
-		path := startupFile(home, shell)
+	profiles, err := removalProfiles(ctx, home, req.Remove)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]Removed, 0, len(unixShells)+len(profiles))
+	for _, shell := range unixShells {
+		files = append(files, Removed{Shell: shell, Path: startupFile(home, shell)})
+	}
+	for _, path := range profiles {
+		files = append(files, Removed{Shell: PowerShell, Path: path})
+	}
+	for _, file := range files {
+		shell, path := file.Shell, file.Path
 		entries, err := managed.RemoveEntries(path, actionEntries(req.Remove, shell, home), actionEntries(req.Keep, shell, home), req.DryRun)
 		if err != nil {
 			failures = append(failures, err)
 		}
 		if len(entries) > 0 {
-			removed = append(removed, Removed{Path: path, Entries: entries})
+			removed = append(removed, Removed{Shell: shell, Path: path, Entries: entries})
 		}
 	}
 	return removed, errors.Join(failures...)
@@ -241,19 +285,29 @@ func actionEntries(a Actions, shell, home string) []string {
 }
 
 // EntryKey is equal for lines that the DevEx block treats as the same entry.
-func EntryKey(entry string) string { return managed.Key(entry) }
+func EntryKey(file, entry string) string { return managed.ForPath(file).Key(entry) }
+
+func shellKeyForEntry(shell, entry string) string {
+	if shell == PowerShell {
+		return managed.ForPath(ProfileName).Key(entry)
+	}
+	return managed.Key(entry)
+}
 
 // aliasEntry returns the startup line that defines an alias in shell. The value
 // is quoted, so the shell reads it as text and runs it only when the alias is
 // used.
-func aliasEntry(shell, name, value string) string {
+func aliasEntry(shell, name, value string) (string, error) {
+	if shell == PowerShell {
+		return managed.PowerShellAlias(name, value)
+	}
 	if shell == "fish" {
 		// fish's own alias builds a function and runs its text, so a value such
 		// as "a; end; b" would run b at startup. abbr keeps the value as text.
 		// Without -g, fish before 3.6 saves it for good, outside this file.
-		return fmt.Sprintf("abbr -a -g -- %s '%s'", name, strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value))
+		return fmt.Sprintf("abbr -a -g -- %s '%s'", name, strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value)), nil
 	}
-	return fmt.Sprintf("alias %s='%s'", name, strings.ReplaceAll(value, `'`, `'\''`))
+	return fmt.Sprintf("alias %s='%s'", name, strings.ReplaceAll(value, `'`, `'\''`)), nil
 }
 
 func expandHome(dir, home string) string {
@@ -295,7 +349,7 @@ func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdou
 		return true, err
 	}
 	if req.Remove != nil {
-		removed, err := removeActionsInProcess(*req.Remove)
+		removed, err := removeActionsInProcess(ctx, *req.Remove)
 		if err == nil {
 			err = json.NewEncoder(stdout).Encode(removed)
 		}
@@ -323,111 +377,4 @@ func RunActionsHelper(ctx context.Context, args []string, stdin io.Reader, stdou
 		return true, err
 	}
 	return true, nil
-}
-
-func applyActionsInProcess(ctx context.Context, hook types.InstallCommand) (bool, error) {
-	plan, err := planActions(ctx, hook)
-	if err != nil {
-		return false, err
-	}
-	entries := plan.missing()
-	if len(entries) == 0 {
-		return false, nil
-	}
-	return managed.Merge(plan.File, entries)
-}
-
-// previewActionsInProcess merges the planned lines into a private copy of the
-// startup file, so the preview keeps and refuses the same lines as the real run.
-func previewActionsInProcess(ctx context.Context, hook types.InstallCommand) (Preview, error) {
-	plan, err := planActions(ctx, hook)
-	if err != nil {
-		return Preview{}, err
-	}
-	entries := plan.missing()
-	if len(entries) == 0 {
-		return plan, nil
-	}
-	_, before, err := managed.Read(plan.File)
-	if err != nil {
-		return Preview{}, err
-	}
-	content, err := os.ReadFile(plan.File)
-	if err != nil && !os.IsNotExist(err) {
-		return Preview{}, err
-	}
-	dir, err := os.MkdirTemp("", "devex-shell-preview-")
-	if err != nil {
-		return Preview{}, err
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-	scratch := filepath.Join(dir, filepath.Base(plan.File))
-	if err := os.WriteFile(scratch, content, 0o600); err != nil { //nolint:gosec // G703: scratch is in the directory created above
-		return Preview{}, err
-	}
-	if _, err := managed.Merge(scratch, entries); err != nil {
-		return Preview{}, err
-	}
-	_, after, err := managed.Read(scratch)
-	if err != nil {
-		return Preview{}, err
-	}
-	for i, action := range plan.Actions {
-		entry := strings.TrimSpace(action.Entry)
-		plan.Actions[i].Present = action.Present || slices.Contains(before, entry) || !slices.Contains(after, entry)
-	}
-	return plan, nil
-}
-
-func (p Preview) missing() []string {
-	var entries []string
-	for _, action := range p.Actions {
-		if !action.Present {
-			entries = append(entries, action.Entry)
-		}
-	}
-	return entries
-}
-
-// planActions resolves the startup file of the selected shell and the lines
-// for it. PATH directories the shell already has are marked present.
-func planActions(ctx context.Context, hook types.InstallCommand) (Preview, error) {
-	if err := (types.InstallCommand{Alias: hook.Alias}).Validate(); err != nil {
-		return Preview{}, err
-	}
-	shell := SelectedShell(ctx)
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Preview{}, err
-	}
-	plan := Preview{File: startupFile(home, shell)}
-	if plan.File == "" {
-		return Preview{}, fmt.Errorf("cannot apply shell actions: unsupported or unset shell %q", shell)
-	}
-	if line := hook.ShellInit[shell]; line != "" {
-		plan.Actions = append(plan.Actions, Action{Entry: line})
-	}
-	for _, name := range slices.Sorted(maps.Keys(hook.Alias)) {
-		plan.Actions = append(plan.Actions, Action{Entry: aliasEntry(shell, name, hook.Alias[name]), Alias: name})
-	}
-	content, err := os.ReadFile(plan.File)
-	if err != nil && !os.IsNotExist(err) {
-		return Preview{}, err
-	}
-	for _, dir := range hook.Path {
-		expanded := expandHome(dir, home)
-		if managed.HasPath(string(content), dir) {
-			entry, _ := managed.PathEntry(shell, dir)
-			plan.Actions = append(plan.Actions, Action{Entry: entry, Dir: dir, Present: true})
-			continue
-		}
-		entry, err := managed.PathEntry(shell, dir)
-		if err != nil {
-			return Preview{}, err
-		}
-		// Retain an existing guard after this shell has put its directory on PATH.
-		present := !strings.Contains(string(content), entry) && slices.Contains(filepath.SplitList(os.Getenv("PATH")), expanded)
-		plan.Actions = append(plan.Actions, Action{Entry: entry, Dir: dir, Present: present})
-	}
-	return plan, nil
 }

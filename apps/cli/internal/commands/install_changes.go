@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -160,7 +161,7 @@ func undescribedNote(err error) string {
 // startupFiles are the shell startup files an install can add lines to.
 var startupFiles = []string{
 	".bashrc", ".bash_profile", ".bash_login", ".profile",
-	".zshrc", ".zprofile", ".zshenv", "config.fish",
+	".zshrc", ".zprofile", ".zshenv", "config.fish", shellrc.ProfileName,
 }
 
 // sideChangeLine describes a change an install makes beside the app itself: a
