@@ -216,6 +216,10 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a
     devex install --dry-run
     devex list available
     devex install Node.js Python --channel mise
+
+    # Preview and apply Windows Terminal settings (no administrator rights needed)
+    devex plugin run system-setup terminal
+    devex plugin run system-setup terminal --apply
     ```
   </Tab>
 

@@ -411,11 +411,85 @@ features:
   capability names depend on the Windows edition; a name the edition does not
   have is reported as failed while the remaining items are still applied.
 
+## 🪟 Windows Terminal
+
+`devex plugin run system-setup terminal` merges `defaults`, `profiles`, and
+`schemes` from the `terminal:` section of `system/windows/config.yaml` into
+Windows Terminal's `settings.json`. It reads the same config files as
+`features`, and `--config=FILE` reads another file. The shipped default is
+`terminal: null`, so nothing changes until you set it. Keys inside `defaults`,
+`profiles`, and `schemes` are Windows Terminal's own.
+
+```yaml
+terminal:
+  defaults:
+    colorScheme: My Colors
+    font:
+      face: Cascadia Code
+      size: 11
+  profiles:
+    - name: PowerShell
+      startingDirectory: "%USERPROFILE%"
+  schemes:
+    - name: My Colors # a new scheme needs all 16 colors
+      background: "#101010"
+      foreground: "#CCCCCC"
+      black: "#0C0C0C"
+      red: "#C50F1F"
+      green: "#13A10E"
+      yellow: "#C19C00"
+      blue: "#0037DA"
+      purple: "#881798"
+      cyan: "#3A96DD"
+      white: "#CCCCCC"
+      brightBlack: "#767676"
+      brightRed: "#E74856"
+      brightGreen: "#16C60C"
+      brightYellow: "#F9F1A5"
+      brightBlue: "#3B78FF"
+      brightPurple: "#B4009E"
+      brightCyan: "#61D6D6"
+      brightWhite: "#F2F2F2"
+```
+
+- DevEx updates every existing `settings.json` for the Store, Preview, and
+  unpackaged versions of Windows Terminal. Portable and Canary versions are not
+  covered. Open Windows Terminal once first so `settings.json` exists.
+- A profile is found by `guid`, or else by `name` (add `source` or `guid` when
+  several profiles share a name). Two entries can't be about the same profile. A
+  missing profile is added. Without a `guid` of its own it gets a fixed one
+  derived from its name and `source`. If you rename that profile in Windows
+  Terminal, the next apply finds it by this `guid` and plans to set the name back.
+  A color scheme is found by `name`, and a new scheme needs all 16 ANSI colors.
+- Nested objects such as `font` are merged key by key. Lists and single values
+  are replaced. Comments, key order, and unconfigured settings stay as they
+  are; if replacing a value would lose a comment inside it, DevEx stops without
+  changing any file.
+- Unknown keys, values of the wrong type, empty values, and invalid colors are
+  refused before any file changes (`null` is allowed where Windows Terminal
+  accepts it, except for `source`). Put hex colors in quotes in YAML so `#`
+  does not start a comment.
+- Preview without `--apply` and the dry-run switches work the same as for
+  `features`. No administrator rights are needed. The output hides the values
+  of `environment` variables, because they can be passwords or tokens. The
+  backup and the record do contain them.
+- If any settings file cannot be read or is not valid JSON, nothing changes in
+  any of them. A read-only file is reported as failed and left alone.
+- Before changing a file, DevEx saves `settings.json.devex-backup-<time>` next
+  to it and writes `%LOCALAPPDATA%\DevEx\backups\system\terminal-<time>.json`.
+  `devex plugin run system-setup terminal --restore=<file>` undoes only values
+  that still match what DevEx wrote and lists any it leaves alone. Removing a
+  key from the DevEx config does not undo it; use `--restore`. For manual
+  recovery, copy the `settings.json.devex-backup-<time>` file back over
+  `settings.json`.
+- Supports Windows 10 1809 or later and Windows 11 with a Windows Terminal
+  version that uses the current settings format.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS
 - **macOS**: System preferences and Homebrew integration
-- **Windows**: Optional features, capabilities, and services (Windows 10 1809+ and Windows 11)
+- **Windows**: Optional features, capabilities, services, and Windows Terminal settings (Windows 10 1809+ and Windows 11)
 - **Container**: Docker and Podman environment setup
 
 ## 📄 License
