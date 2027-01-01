@@ -29,16 +29,23 @@ install:
     plugin:
       packages: [package-manager-mise, ensure-installed]
   # On Windows, mise's recommended installer is its PowerShell script
-  # (https://mise.run/powershell), which verifies SHA-256, installs mise.exe
-  # and mise-shim.exe into ~\.local\bin, and adds that directory to the user
-  # PATH. Uninstall removes only those binaries and that PATH entry; do not run `mise implode`,
-  # because it also deletes the user's installed tools.
+  # (https://mise.run/powershell). DevEx verifies the script's OpenPGP
+  # signature (install.ps1.sig) against mise's built-in release key before
+  # running it. The verified script then checks the mise zip against
+  # SHASUMS256.txt fetched from GitHub Releases, installs mise.exe and
+  # mise-shim.exe into ~\.local\bin, and adds that directory to the user PATH.
+  # Uninstall removes only those binaries and that PATH entry; do not run
+  # `mise implode`, because it also deletes the user's installed tools.
   - provider: curlpipe
     platforms: [windows]
     official: true
     scope: user
     curlpipe:
       url: https://mise.run/powershell
+      verification:
+        policy: required
+        signature_url: https://github.com/jdx/mise/releases/latest/download/install.ps1.sig
+        fingerprint: 24853EC9F655CE80B48E6C3A8B81C9D17413A06D
       installed_binary: mise
       options:
         uninstall_command: |
