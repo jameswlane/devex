@@ -53,7 +53,7 @@ var _ = Describe("HTTP status probes without curl (#1191)", func() {
 			DeferCleanup(srv.Close)
 			DeferCleanup(status.SetJenkinsHealthURLForTesting(srv.URL))
 
-			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "jenkins"}})).To(Equal("Jenkins web interface not accessible"))
+			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "jenkins"}})).To(Equal("Jenkins web interface not accessible: HTTP status 503"))
 		})
 
 		It("respects a cancelled context", func() {
@@ -65,7 +65,7 @@ var _ = Describe("HTTP status probes without curl (#1191)", func() {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			Expect(status.RunHealthCheck(ctx, &types.AppConfig{BaseConfig: types.BaseConfig{Name: "jenkins"}})).To(Equal("Jenkins web interface not accessible"))
+			Expect(status.RunHealthCheck(ctx, &types.AppConfig{BaseConfig: types.BaseConfig{Name: "jenkins"}})).To(And(HavePrefix("Jenkins web interface not accessible: "), HaveSuffix("context canceled")))
 		})
 	})
 
@@ -117,7 +117,7 @@ var _ = Describe("HTTP status probes without curl (#1191)", func() {
 			srv.Close()
 			DeferCleanup(status.SetElasticsearchHealthURLForTesting(url))
 
-			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(Equal("Elasticsearch cluster not accessible"))
+			Expect(status.RunHealthCheck(context.Background(), &types.AppConfig{BaseConfig: types.BaseConfig{Name: "elasticsearch"}})).To(And(HavePrefix("Elasticsearch cluster not accessible: "), ContainSubstring("connection refused")))
 		})
 	})
 

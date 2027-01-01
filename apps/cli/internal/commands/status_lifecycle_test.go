@@ -30,7 +30,8 @@ import (
 )
 
 // fakeBrewPlugin keeps one marker file per installed item ID, logs every
-// request, and fails is-installed for the item named in $HOME/broken.
+// request, and fails is-installed for the item named in $HOME/broken. When
+// $HOME/query-broken exists, repository-status fails after its first finding.
 const fakeBrewPlugin = `#!/bin/sh
 if [ "$1" = --plugin-info ]; then
  echo '{"name":"package-manager-brew","version":"1.0.0","api_version":2,"provides":["brew"],"schemas":["item","settings"],"commands":[{"name":"install"},{"name":"uninstall"},{"name":"is-installed"},{"name":"repository-status"}]}'
@@ -50,10 +51,13 @@ case "$command" in
   if [ "$(cat "$HOME/broken" 2>/dev/null)" = "$id" ]; then echo 'database is locked' >&2; exit 1; fi
   if [ -e "$state/$key.installed" ]; then status=installed; else status=not_installed; fi ;;
  schema) id=schema; status=planned; data=",\"data\":$(cat "$HOME/schema.json")" ;;
- repository-status) status=planned; data=',"data":["fake finding"]' ;;
+ repository-status)
+  status=planned; data=',"data":["fake finding"]'
+  if [ -e "$HOME/query-broken" ]; then status=failed; data="$data"',"error":"brew info: exit status 1: no network"'; fi ;;
  *) echo "unexpected command $command" >&2; exit 1 ;;
 esac
 echo '{"type":"result","item":"'"$id"'","status":"'"$status"'"'"$data"'}' > "$4"
+[ "$status" != failed ]
 `
 
 // deniedDocker is a docker client that may not use the engine's socket.
@@ -350,6 +354,18 @@ var _ = Describe("Install, status and uninstall through one plugin", func() {
 		Expect(results).To(ConsistOf(HaveField("Installed", BeTrue())))
 		uninstall("my tool")
 		Expect(filepath.Join(home, "fake-brew", "My_Tool.installed")).NotTo(BeAnExistingFile())
+	})
+
+	It("shows a query that failed, with its reason, next to the other findings (#1666)", func() {
+		install("My Tool")
+		Expect(os.WriteFile(filepath.Join(home, "query-broken"), nil, 0o600)).To(Succeed())
+		results, _, err := checkStatus("json", "My Tool")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(results[0].Installed).To(BeTrue())
+		Expect(results[0].Status).To(Equal("warning"))
+		Expect(results[0].Issues).To(ContainElements("fake finding", And(
+			HavePrefix("repository-status failed: "), HaveSuffix("brew info: exit status 1: no network"), Not(ContainSubstring("\n")),
+		)))
 	})
 
 	It("asks about the package kind that was installed (#893)", func() {

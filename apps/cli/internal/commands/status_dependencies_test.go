@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -158,6 +159,18 @@ var _ = Describe("Service status", func() {
 		Expect(result.Issues).NotTo(ContainElement(ContainSubstring("not running")))
 		Expect(containsCriticalIssue(result.Issues)).To(BeTrue())
 		Expect(fix(native("redis"), result)).To(BeEmpty())
+	})
+
+	It("says once that it can't read the journal, and does not call that an error", func() {
+		host(map[string]string{"nginx.service": unit(running, "nginx.service"), "redis.service": unit(running, "redis.service")})
+		script("journalctl", "echo 'No journal files were opened due to insufficient permissions.' >&2; exit 1\n")
+		issues := diagnose(native("redis")).Issues
+		Expect(slices.DeleteFunc(issues, func(issue string) bool { return !strings.HasPrefix(issue, "Failed to check service logs: ") })).To(HaveLen(1))
+	})
+
+	It("does not read a finding into another tool's reason", func() {
+		Expect(containsCriticalIssue([]string{"repository-status failed: snap info tool: snapd is not running"})).To(BeFalse())
+		Expect(containsCriticalIssue([]string{"Failed to check dependency git: no answer"})).To(BeTrue())
 	})
 
 	Context("with the app in a Docker container", func() {

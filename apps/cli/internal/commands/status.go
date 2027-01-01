@@ -624,10 +624,11 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 
 	// Collect performance metrics
 	if appStatus.Installed {
-		performance := status.CollectPerformanceMetrics(ctx, app)
-		if performance != nil {
-			appStatus.Performance = performance
+		performance, err := status.CollectPerformanceMetrics(ctx, app)
+		if err != nil {
+			appStatus.Issues = append(appStatus.Issues, status.FailedCheck("performance", err))
 		}
+		appStatus.Performance = performance
 	}
 
 	// Analyze logs for issues
@@ -653,6 +654,15 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 	for _, service := range appStatus.Services {
 		appStatus.Issues = append(appStatus.Issues, status.AnalyzeSystemdLogs(ctx, service.Name)...)
 	}
+
+	// Checks that can't run for the same reason say so once.
+	var issues []string
+	for _, issue := range appStatus.Issues {
+		if !status.CouldNotCheck(issue) || !slices.Contains(issues, issue) {
+			issues = append(issues, issue)
+		}
+	}
+	appStatus.Issues = issues
 
 	// Collect uninstall-related information
 	if appStatus.Installed {
@@ -1300,7 +1310,7 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 		// Check if user is in docker group; under sudo, that's the invoking user
 		var output bytes.Buffer
 		if err := homeowner.Run(ctx, homeowner.Command{Name: "groups"}, sdk.OperationIO{Stdout: &output}); err != nil {
-			issues = append(issues, "Failed to check user groups")
+			issues = append(issues, fmt.Sprintf("Failed to check user groups: %v", err))
 			return issues
 		}
 
@@ -1338,11 +1348,15 @@ func checkAppPermissions(ctx context.Context, app *types.AppConfig) []string {
 
 func containsCriticalIssue(issues []string) bool {
 	for _, issue := range issues {
+		if strings.HasPrefix(issue, failedDependencyIssue) || strings.HasPrefix(issue, failedServiceIssue) {
+			return true
+		}
+		if status.CouldNotCheck(issue) {
+			continue
+		}
 		if strings.Contains(issue, "not running") ||
 			strings.Contains(issue, "not accessible") ||
-			strings.Contains(issue, "Missing dependency") ||
-			strings.HasPrefix(issue, failedDependencyIssue) ||
-			strings.HasPrefix(issue, failedServiceIssue) {
+			strings.Contains(issue, "Missing dependency") {
 			return true
 		}
 	}

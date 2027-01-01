@@ -2,8 +2,8 @@ package status
 
 import (
 	"context"
+	"fmt"
 	"net/http"
-	"os/exec"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/gitplugin"
@@ -49,13 +49,22 @@ func RunHealthCheck(ctx context.Context, app *types.AppConfig) string {
 	}
 }
 
-func checkDockerHealth(ctx context.Context) string {
-	// Check if Docker daemon is accessible
-	cmd := exec.CommandContext(ctx, "docker", "info")
-	if err := cmd.Run(); err != nil {
-		return "Docker daemon not accessible"
+// unhealthy describes a failed health check with its reason.
+func unhealthy(problem string, err error) string {
+	return problem + ": " + oneLine(err)
+}
+
+// commandHealth runs a command that succeeds on a healthy system.
+func commandHealth(ctx context.Context, problem, name string, args ...string) string {
+	if _, err := ask(ctx, name, args...); err != nil {
+		return unhealthy(problem, err)
 	}
 	return "healthy"
+}
+
+func checkDockerHealth(ctx context.Context) string {
+	// Check if Docker daemon is accessible
+	return commandHealth(ctx, "Docker daemon not accessible", "docker", "info")
 }
 
 func checkGitHealth(ctx context.Context) string {
@@ -71,37 +80,27 @@ func checkGitHealth(ctx context.Context) string {
 
 func checkNodeHealth(ctx context.Context) string {
 	// npm doctor can rewrite the npm cache; status only checks that npm runs.
-	cmd := exec.CommandContext(ctx, "npm", "--version")
-	if err := cmd.Run(); err != nil {
-		return "Node.js environment issues detected"
-	}
-	return "healthy"
+	return commandHealth(ctx, "Node.js environment issues detected", "npm", "--version")
 }
 
 func checkMySQLHealth(ctx context.Context) string {
 	// Check MySQL connection
-	cmd := exec.CommandContext(ctx, "mysqladmin", "ping", "-s")
-	if err := cmd.Run(); err != nil {
-		return "MySQL server not accessible"
-	}
-	return "healthy"
+	return commandHealth(ctx, "MySQL server not accessible", "mysqladmin", "ping")
 }
 
 func checkPostgreSQLHealth(ctx context.Context) string {
 	// Check PostgreSQL connection
-	cmd := exec.CommandContext(ctx, "pg_isready")
-	if err := cmd.Run(); err != nil {
-		return "PostgreSQL server not ready"
-	}
-	return "healthy"
+	return commandHealth(ctx, "PostgreSQL server not ready", "pg_isready")
 }
 
 func checkRedisHealth(ctx context.Context) string {
 	// Check Redis connection
-	cmd := exec.CommandContext(ctx, "redis-cli", "ping")
-	output, err := cmd.Output()
-	if err != nil || !strings.Contains(string(output), "PONG") {
-		return "Redis server not responding"
+	output, err := ask(ctx, "redis-cli", "ping")
+	if err == nil && !strings.Contains(output, "PONG") { // such as a request for the password
+		err = fmt.Errorf("redis-cli ping: %s", output)
+	}
+	if err != nil {
+		return unhealthy("Redis server not responding", err)
 	}
 	return "healthy"
 }
@@ -130,8 +129,11 @@ var (
 func checkJenkinsHealth(ctx context.Context) string {
 	// Check Jenkins via HTTP if running
 	statusCode, _, err := probeHTTPGet(ctx, jenkinsHealthURL)
-	if err != nil || statusCode >= http.StatusBadRequest {
-		return "Jenkins web interface not accessible"
+	if err == nil && statusCode >= http.StatusBadRequest {
+		err = fmt.Errorf("HTTP status %d", statusCode)
+	}
+	if err != nil {
+		return unhealthy("Jenkins web interface not accessible", err)
 	}
 	return "healthy"
 }
@@ -140,7 +142,7 @@ func checkElasticsearchHealth(ctx context.Context) string {
 	// Check Elasticsearch cluster health
 	_, body, err := probeHTTPGet(ctx, elasticsearchHealthURL)
 	if err != nil {
-		return "Elasticsearch cluster not accessible"
+		return unhealthy("Elasticsearch cluster not accessible", err)
 	}
 
 	if strings.Contains(string(body), `"status":"red"`) {
@@ -151,36 +153,20 @@ func checkElasticsearchHealth(ctx context.Context) string {
 
 func checkPythonHealth(ctx context.Context) string {
 	// Check Python installation and pip
-	cmd := exec.CommandContext(ctx, "python3", "-c", "import pip; print('OK')")
-	if err := cmd.Run(); err != nil {
-		return "Python pip module not available"
-	}
-	return "healthy"
+	return commandHealth(ctx, "Python pip module not available", "python3", "-c", "import pip; print('OK')")
 }
 
 func checkGoHealth(ctx context.Context) string {
 	// Check Go environment
-	cmd := exec.CommandContext(ctx, "go", "env", "GOPATH")
-	if err := cmd.Run(); err != nil {
-		return "Go environment not properly configured"
-	}
-	return "healthy"
+	return commandHealth(ctx, "Go environment not properly configured", "go", "env", "GOPATH")
 }
 
 func checkRustHealth(ctx context.Context) string {
 	// Check Rust toolchain
-	cmd := exec.CommandContext(ctx, "rustc", "--version")
-	if err := cmd.Run(); err != nil {
-		return "Rust compiler not available"
-	}
-	return "healthy"
+	return commandHealth(ctx, "Rust compiler not available", "rustc", "--version")
 }
 
 func checkJavaHealth(ctx context.Context) string {
 	// Check Java runtime
-	cmd := exec.CommandContext(ctx, "java", "-version")
-	if err := cmd.Run(); err != nil {
-		return "Java runtime not available"
-	}
-	return "healthy"
+	return commandHealth(ctx, "Java runtime not available", "java", "-version")
 }
