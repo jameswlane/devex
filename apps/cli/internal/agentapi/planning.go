@@ -249,13 +249,9 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	if len(omit) > 0 {
 		filtered = slices.DeleteFunc(filtered, func(app types.CrossPlatformApp) bool { return omit[normalizeInstallLookup(app.Name)] })
 	}
-	homebrewIndex := slices.IndexFunc(filtered, func(app types.CrossPlatformApp) bool { return app.Name == homebrew.App })
+	homebrewIndex := slices.IndexFunc(filtered, func(app types.CrossPlatformApp) bool { return homebrew.IsApp(app.Name) })
 	if homebrewIndex >= 0 && !r.SkipChannels && !homebrew.Present() {
-		if len(r.Categories) > 0 {
-			// A category names no application. Homebrew comes back below for what needs it, after a question.
-			filtered = slices.Delete(filtered, homebrewIndex, homebrewIndex+1)
-			osWarnings = append(osWarnings, "Homebrew isn't installed with a category. To install it, run 'devex install homebrew'.")
-		} else if reason := homebrew.Problem(); reason != "" {
+		if reason := homebrew.Problem(); reason != "" {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: "DevEx can't install Homebrew here: " + reason}
 		}
 	}
@@ -405,6 +401,13 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 		apps, warnings, err = resolveAppsByName(s, r.Names, mode)
 	case len(r.Categories) > 0:
 		apps, err = resolveAppsByCategory(s, r.Categories, mode)
+		if listed := len(apps); mode == skipUnsupported && !r.SkipChannels && !homebrew.Present() {
+			// A category names no application. Homebrew comes back for what needs it, after a question.
+			apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return homebrew.IsApp(app.Name) })
+			if len(apps) < listed {
+				warnings = append(warnings, "Homebrew isn't installed with a category. To install it, run 'devex install homebrew'.")
+			}
+		}
 	case present:
 		apps = configured
 	default:

@@ -45,6 +45,16 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 		Expect(Find()).To(Equal(dir))
 	})
 
+	It("looks again for the account right before the package runs", func() {
+		DeferCleanup(SetForTesting("", ""))
+		Expect(CheckInstall("homebrew")).To(Succeed())
+		checkPackage = func() string { return "which is grace and not ada" }
+		Expect(CheckInstall("homebrew")).To(MatchError(ContainSubstring("DevEx can't install Homebrew here: which is grace and not ada")))
+		Expect(CheckInstall("Fd")).To(Succeed())
+		Find = func() string { return root }
+		Expect(CheckInstall(App)).To(Succeed(), "an upgrade keeps its owner")
+	})
+
 	DescribeTable("says where Homebrew's installer doesn't work", func(system, arch, version, reason string) {
 		if reason == "" {
 			Expect(problem(system, arch, version)).To(BeEmpty())

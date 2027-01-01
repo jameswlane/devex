@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/spf13/viper"
+
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -28,9 +30,10 @@ func needsHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
 
 // KeptWithoutHomebrew reports whether an install leaves app, which comes from
 // Homebrew, as it is: its program is there. It decides as the install does, so
-// a copy from another channel doesn't count: that is removed first.
+// a copy from another channel doesn't count: that is removed first. With
+// --rollback-on-failure, an install leaves nothing out.
 func KeptWithoutHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
-	if !tui.BinaryPresent(app.SelectedOption()) {
+	if viper.GetBool("rollback-on-failure") || !tui.BinaryPresent(app.SelectedOption()) {
 		return false
 	}
 	return repo == nil || !tui.InstallUnfinished(repo, app) && channels.CheckRefusedChannelSwitch(repo, app) == nil
@@ -44,7 +47,7 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) Homebr
 		return need
 	}
 	for _, app := range apps {
-		if app.Name == homebrew.App {
+		if homebrew.IsApp(app.Name) {
 			need.Planned = true
 		} else if app.SelectedOption().Provider == "brew" && !KeptWithoutHomebrew(repo, app) {
 			need.Apps = append(need.Apps, app.Name)
@@ -66,8 +69,19 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) Homebr
 // the ones that need those. What only they needed isn't installed either.
 // requested reports which applications were asked for themselves.
 func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested func(name string) bool) (kept []types.CrossPlatformApp, dropped []string) {
-	drop := append([]string{homebrew.App}, n.Apps...)
+	drop := slices.Clone(n.Apps)
 	dependencies := types.InRunDependencies(apps)
+	for _, app := range apps {
+		if homebrew.IsApp(app.Name) {
+			drop = append(drop, app.Name)
+		}
+	}
+	// An application from Homebrew that isn't in n.Apps is there already.
+	for _, app := range apps {
+		if app.SelectedOption().Provider == "brew" {
+			dependencies[app.Name] = slices.DeleteFunc(slices.Clone(dependencies[app.Name]), homebrew.IsApp)
+		}
+	}
 	for grew := true; grew; {
 		grew = false
 		for _, app := range apps {
@@ -80,15 +94,16 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested f
 	for _, app := range apps {
 		if !slices.Contains(drop, app.Name) {
 			kept = append(kept, app)
-		} else if app.Name != homebrew.App {
+		} else if !homebrew.IsApp(app.Name) {
 			dropped = append(dropped, app.Name)
 		}
 	}
-	return withoutUnused(kept, drop, dependencies, requested), dropped
+	return withoutUnused(apps, kept, drop, dependencies, requested), dropped
 }
 
-// withoutUnused leaves out of apps what only the gone applications needed.
-func withoutUnused(apps []types.CrossPlatformApp, gone []string, dependencies map[string][]string, requested func(string) bool) []types.CrossPlatformApp {
+// withoutUnused leaves out of apps what only the gone applications of the plan
+// needed.
+func withoutUnused(planned, apps []types.CrossPlatformApp, gone []string, dependencies map[string][]string, requested func(string) bool) []types.CrossPlatformApp {
 	needs := func(app types.CrossPlatformApp, name string) bool {
 		return slices.Contains(dependencies[app.Name], name) ||
 			slices.ContainsFunc(app.SelectedOption().SandboxPrerequisites, func(other string) bool { return normalizeInstallLookup(other) == normalizeInstallLookup(name) })
@@ -96,7 +111,9 @@ func withoutUnused(apps []types.CrossPlatformApp, gone []string, dependencies ma
 	for {
 		unused := slices.IndexFunc(apps, func(app types.CrossPlatformApp) bool {
 			return !requested(app.Name) &&
-				slices.ContainsFunc(gone, func(name string) bool { return slices.Contains(dependencies[name], app.Name) }) &&
+				slices.ContainsFunc(planned, func(other types.CrossPlatformApp) bool {
+					return slices.Contains(gone, other.Name) && needs(other, app.Name)
+				}) &&
 				!slices.ContainsFunc(apps, func(other types.CrossPlatformApp) bool { return needs(other, app.Name) })
 		})
 		if unused < 0 {

@@ -135,7 +135,7 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 		if !ok {
 			continue
 		}
-		if app.Name == homebrew.App && !d.needsHomebrew(requester) {
+		if homebrew.IsApp(app.Name) && !d.needsHomebrew(requester) {
 			continue
 		}
 		// Which kinds of entry setup adds depends on the catalog's default

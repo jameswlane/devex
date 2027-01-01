@@ -394,7 +394,7 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 // then looks where its installer recorded putting it, which the plugin does
 // not know about.
 func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
-	if app.Name == homebrew.App {
+	if homebrew.IsApp(app.Name) {
 		return homebrew.Present(), nil // also when its own script or another program installed it
 	}
 	installed, err := probeAppInstalled(ctx, app)
@@ -1164,7 +1164,7 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
-		if dep == homebrew.App && homebrew.Present() {
+		if homebrew.IsApp(dep) && homebrew.Present() {
 			continue // every Homebrew app needs it, so only a missing one is news
 		}
 		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}

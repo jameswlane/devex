@@ -948,6 +948,9 @@ func declaredAppName(action *TemplateAppAction, evalCtx EvaluationContext) strin
 	}
 }
 
+// WaitsFor reports whether step from runs after step to in every order.
+func WaitsFor(planned []PlannedStep, from, to string) bool { return dependsOn(planned, from, to) }
+
 // dependsOn reports whether step from waits for step to, directly or through
 // other planned steps.
 func dependsOn(planned []PlannedStep, from, to string) bool {

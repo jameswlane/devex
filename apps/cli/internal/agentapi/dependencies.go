@@ -75,7 +75,7 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 				visit(chosen)
 				continue
 			}
-			if depName == homebrew.App && !needsHomebrew(repo, app) {
+			if homebrew.IsApp(depName) && !needsHomebrew(repo, app) {
 				continue
 			}
 			dependency, ok := catalog[depKey]
@@ -131,7 +131,7 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 }
 
 func dependencyPresent(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, declared string) bool {
-	if app.Name == homebrew.App {
+	if homebrew.IsApp(app.Name) {
 		return homebrew.Present() // also where PATH doesn't have it yet
 	}
 	// A dependency whose last install failed partway (a post-install hook,

@@ -23,6 +23,10 @@ import (
 // App is the catalog application that installs Homebrew.
 const App = types.HomebrewApp
 
+// IsApp reports whether name is the application that installs Homebrew. A
+// configuration can define it in another case.
+func IsApp(name string) bool { return strings.EqualFold(strings.TrimSpace(name), App) }
+
 // Website has Homebrew's own instructions.
 const Website = "https://brew.sh"
 
@@ -87,9 +91,28 @@ const (
 	adminChoice = "/var/tmp/.homebrew_pkg_user.plist"
 )
 
-// packageProblem says why Homebrew's package would not give this account a
+// packageProblem is the answer of readPackageProblem at the first question.
+var packageProblem = sync.OnceValue(readPackageProblem)
+
+// checkPackage looks again, right before the package runs.
+var checkPackage = readPackageProblem
+
+// CheckInstall returns an error when installing name now would give Homebrew to
+// another account than the one that agreed to it: somebody else may have logged
+// in on the Mac's screen since. It is nil for any other application.
+func CheckInstall(name string) error {
+	if !IsApp(name) || Present() {
+		return nil
+	}
+	if reason := cmp.Or(Problem(), checkPackage()); reason != "" {
+		return fmt.Errorf("DevEx can't install Homebrew here: %s", reason)
+	}
+	return nil
+}
+
+// readPackageProblem says why Homebrew's package would not give this account a
 // Homebrew, although this Mac supports it.
-var packageProblem = sync.OnceValue(func() string {
+func readPackageProblem() string {
 	if runtime.GOOS != "darwin" {
 		return ""
 	}
@@ -100,7 +123,7 @@ var packageProblem = sync.OnceValue(func() string {
 	managed := err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0o600
 	screen, _ := exec.CommandContext(ctx, "/usr/bin/stat", "-f", "%Su", "/dev/console").Output()
 	return ownerProblem(known, managed, strings.TrimSpace(string(screen)), accountName())
-})
+}
 
 func ownerProblem(known, managed bool, screen, account string) string {
 	switch {
@@ -140,9 +163,9 @@ var macOSVersion = sync.OnceValue(func() string {
 // SetForTesting replaces what this computer looks like until the returned
 // function runs.
 func SetForTesting(dir, problem string) (restore func()) {
-	oldFind, oldProblem := Find, Problem
-	Find, Problem = func() string { return dir }, func() string { return problem }
-	return func() { Find, Problem = oldFind, oldProblem }
+	oldFind, oldProblem, oldCheck := Find, Problem, checkPackage
+	Find, Problem, checkPackage = func() string { return dir }, func() string { return problem }, func() string { return "" }
+	return func() { Find, Problem, checkPackage = oldFind, oldProblem, oldCheck }
 }
 
 // Prefix is the folder where Homebrew's installer puts it on this system.

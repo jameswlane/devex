@@ -68,7 +68,7 @@ func reportWithoutHomebrew(out io.Writer, selection agentapi.SelectionResult) {
 // need a Homebrew that isn't there and that the list doesn't name. A dry run
 // only says so.
 func requireSetupHomebrew(selection *agentapi.SelectionResult, hostApps []types.CrossPlatformApp, repo types.Repository, dryRun bool) error {
-	named := len(selection.Homebrew.Apps) == 0 && slices.ContainsFunc(selection.Apps, func(app types.CrossPlatformApp) bool { return app.Name == homebrew.App })
+	named := len(selection.Homebrew.Apps) == 0 && slices.ContainsFunc(selection.Apps, func(app types.CrossPlatformApp) bool { return homebrew.IsApp(app.Name) })
 	if named {
 		return nil
 	}
@@ -85,24 +85,36 @@ func requireSetupHomebrew(selection *agentapi.SelectionResult, hostApps []types.
 }
 
 // requireTemplateHomebrew stops a template that needs a Homebrew that isn't
-// there, unless the template itself has a step for it. A dry run only says so.
+// there, unless the template itself installs it first. A dry run only says so.
 func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpec, planned []templates.PlannedStep, dryRun bool) error {
 	if homebrew.Present() {
 		return nil
 	}
 	need := agentapi.HomebrewNeed{Problem: homebrew.Problem()}
 	need.Planned = need.Problem == ""
+	installs := func(step templates.PlannedStep) bool {
+		// A step that only asks or removes needs no Homebrew and adds none.
+		return slices.Contains([]string{"", sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command) ||
+			step.App != nil && step.App.InstallMethod == types.InstallMethodPlugin
+	}
+	own := ""
 	for _, step := range planned {
-		if templates.StepProvider(step) == "brew" && step.App == nil && slices.Contains([]string{sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command) {
-			need.Apps = append(need.Apps, "step "+step.ID)
+		if step.Type == templates.StepTypeApp && step.App != nil && homebrew.IsApp(step.App.Name) && installs(step) && step.Request.Command != sdk.CommandUpgrade &&
+			slices.ContainsFunc(declared, func(spec templates.TemplateStepSpec) bool { return spec.ID == step.ID }) {
+			own = step.ID
 		}
-		if step.Type != templates.StepTypeApp || step.App == nil {
+	}
+	if own != "" && need.Problem != "" {
+		need.Apps = []string{"step " + own}
+	}
+	for _, step := range planned {
+		if !installs(step) || own != "" && templates.WaitsFor(planned, step.ID, own) {
 			continue
 		}
-		if step.App.Name == homebrew.App && slices.ContainsFunc(declared, func(spec templates.TemplateStepSpec) bool { return spec.ID == step.ID }) {
-			return nil
-		}
-		if step.App.InstallMethod == "brew" {
+		switch {
+		case step.App == nil && templates.StepProvider(step) == "brew":
+			need.Apps = append(need.Apps, "step "+step.ID)
+		case step.Type == templates.StepTypeApp && step.App != nil && step.App.InstallMethod == "brew":
 			need.Apps = append(need.Apps, step.App.Name)
 		}
 	}

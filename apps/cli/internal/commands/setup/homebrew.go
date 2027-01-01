@@ -49,7 +49,7 @@ func (d *planDependencies) needsHomebrew(requester string) bool {
 func (m *SetupModel) settleHomebrew(plan []planItem) []planItem {
 	choice := &m.selections.homebrew
 	choice.need, choice.dropped = agentapi.HomebrewNeed{}, nil
-	if i := slices.IndexFunc(plan, func(item planItem) bool { return item.app.Name == homebrew.App && item.group != planDependency }); i >= 0 {
+	if i := slices.IndexFunc(plan, func(item planItem) bool { return homebrew.IsApp(item.app.Name) && item.group != planDependency }); i >= 0 {
 		// The user chose Homebrew itself.
 		if reason := homebrew.Problem(); reason != "" && !homebrew.Present() && plan[i].channelErr == nil {
 			plan[i].channelErr = errors.New(reason)

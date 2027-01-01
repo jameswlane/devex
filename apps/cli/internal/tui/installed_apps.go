@@ -171,7 +171,7 @@ func installedApps(ctx context.Context, apps []types.CrossPlatformApp, warn func
 			}
 			continue
 		}
-		if app.Name == homebrew.App {
+		if homebrew.IsApp(app.Name) {
 			if homebrew.Present() { // also when its own script installed it, which no package tells
 				result[app.Name] = true
 			}

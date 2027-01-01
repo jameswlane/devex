@@ -2,6 +2,8 @@ package setup
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -18,7 +20,7 @@ import (
 var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 	var model *SetupModel
 	app := func(name, provider string, section map[string]any) types.CrossPlatformApp {
-		return types.CrossPlatformApp{Name: name, Category: "Utilities", Description: name, Default: name != homebrew.App, Install: []types.InstallOption{{
+		return types.CrossPlatformApp{Name: name, Category: "Utilities", Description: name, Default: !homebrew.IsApp(name), Install: []types.InstallOption{{
 			Provider: provider, Official: true, Platforms: []string{"macos"}, Config: section}}}
 	}
 	names := func() []string {
@@ -93,6 +95,26 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		model.selections.excludedDefaults = nil
 		names()
 		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+	})
+	It("leaves the Git host alone when its program was left out, and else finds it", func() {
+		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, app("GitHub CLI", "brew", map[string]any{"packages": []any{"gh"}}))
+		model.settings.ApplicationOverrides[4].Default = false
+		model.selections.stack.Roles = map[string]string{"vcs-host": "github"}
+		Expect(names()).To(ContainElement("GitHub CLI"))
+		Expect(model.hostAppsLeftOut()).To(BeEmpty())
+		press()
+		press()
+		Expect(names()).To(Equal([]string{"Store"}))
+		Expect(model.hostPreview()).To(ContainSubstring("github: not set up, because GitHub CLI needs Homebrew"))
+		Expect(model.configureVCSHost(context.Background(), nil)).To(Succeed())
+		Expect(model.git.hostHints).To(ConsistOf(ContainSubstring("github isn't set up, because GitHub CLI needs Homebrew.")))
+
+		before := os.Getenv("PATH")
+		DeferCleanup(homebrew.SetForTesting("/homebrew-of-the-specs/bin", ""))
+		restore := homebrewOnPath()
+		Expect(filepath.SplitList(os.Getenv("PATH"))).To(Equal([]string{before, "/homebrew-of-the-specs/bin"}))
+		restore()
+		Expect(os.Getenv("PATH")).To(Equal(before))
 	})
 	It("stops a custom flow's step before it changes anything", func() {
 		var ran []string
