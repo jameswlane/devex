@@ -75,6 +75,11 @@ func (command InstallCommand) Validate() error {
 			return fmt.Errorf("shell_init for %s must be a single line", shell)
 		}
 	}
+	if command.SystemdUser != nil {
+		if err := command.SystemdUser.Validate(); err != nil {
+			return err
+		}
+	}
 	return command.validateAliases()
 }
 

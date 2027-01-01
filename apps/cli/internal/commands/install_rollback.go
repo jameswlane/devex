@@ -15,6 +15,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/templateexec"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -56,7 +57,9 @@ func (e batchStepExecutor) Compensate(ctx context.Context, c templateexec.Compen
 	if installer == nil {
 		return fmt.Errorf("%s installer unavailable", method)
 	}
-	if err := installer.Uninstall(strings.Join(c.Request.Args, " "), e.repo); err != nil {
+	if err := systemduser.Uninstall(ctx, c.AppName, func() error {
+		return installer.Uninstall(strings.Join(c.Request.Args, " "), e.repo)
+	}); err != nil {
 		return err
 	}
 	if c.AppName != "" {

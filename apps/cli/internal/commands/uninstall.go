@@ -32,6 +32,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
@@ -587,13 +588,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			if stopServices {
 				fmt.Fprintf(out, "  Would stop and disable services: %s\n", strings.Join(getAppServicesForUninstall(&app), ", "))
 			}
-			if !keepConfig {
-				if err := configfiles.Cleanup(app.Name, true, func(line string) { fmt.Fprintf(out, "  %s\n", wouldLine(line)) }); err != nil {
-					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
-				}
-				if err := undoShellActions(ctx, repo, opts.settings, app, previewed, true, out); err != nil {
-					failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
-				}
+			if err := previewUserFiles(ctx, repo, opts.settings, app, previewed, keepConfig, out); err != nil {
+				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			}
 			if !keepData {
 				userFiles, err := configfiles.UserFiles(app.Name)
@@ -712,6 +708,16 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		}
 
+		units, err := stopUserUnits(ctx, app.Name, removed, out)
+		if err != nil {
+			fmt.Printf("  %s Not removed: %v\n", red("❌"), err)
+			failures = append(failures, err)
+			if !stopServices {
+				failures = append(failures, startUnits(ctx, app.Name, stopped)...)
+			}
+			continue
+		}
+
 		var uninstallResp sdk.Response
 		if script {
 			err = removeScriptApplication(ctx, opts.settings, target.app)
@@ -727,6 +733,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				fmt.Printf("  %s Failed to uninstall: %v\n", red("❌"), err)
 			}
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
+			if err := restartUserUnits(ctx, app.Name, units); err != nil {
+				failures = append(failures, err)
+			}
 			if !stopServices {
 				// The application is still there, so undo the stop for its backup.
 				failures = append(failures, startUnits(ctx, app.Name, stopped)...)
@@ -736,7 +745,8 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		if uninstallResponseAllAbsent(uninstallResp) {
 			installed = false
 		}
-		if !installed && keepConfig && keepData {
+		unitErr := undoUserUnits(ctx, app.Name, removed, keepConfig, false, out)
+		if !installed && keepConfig && keepData && unitErr == nil {
 			if uninstallResponseRemovedNonPackage(uninstallResp) {
 				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))
 			} else {
@@ -787,6 +797,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			cleanupFailed = true
 			failures = append(failures, fmt.Errorf("%s: package removed; %s cleanup failed: %w; tracking retained for retry or manual cleanup", app.Name, what, err))
 		}
+		cleanup("systemd user units", unitErr)
 		// cleanup_files may cover the directory that a restored or kept file is in.
 		userFiles, userFilesErr := configfiles.UserFiles(app.Name)
 		if !keepConfig {
@@ -894,10 +905,24 @@ func heldUserFile(path string, userFiles []string) string {
 	return ""
 }
 
+// previewUserFiles shows what an uninstall of app does to the user's files,
+// startup lines and systemd user units. skip is as in removeShellActions.
+func previewUserFiles(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, skip map[string]bool, keepConfig bool, out io.Writer) error {
+	err := undoUserUnits(ctx, app.Name, skip, keepConfig, true, out)
+	if keepConfig {
+		return err
+	}
+	return errors.Join(err,
+		configfiles.Cleanup(app.Name, true, func(line string) { fmt.Fprintf(out, "  %s\n", wouldLine(line)) }),
+		undoShellActions(ctx, repo, settings, app, skip, true, out),
+	)
+}
+
 // undoUserFiles puts back the configuration files app's install replaced, and
-// removes its copies and shell startup lines.
+// removes its copies, shell startup lines and systemd user units.
 func undoUserFiles(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, app types.AppConfig, out io.Writer) error {
 	return errors.Join(
+		undoUserUnits(ctx, app.Name, nil, false, false, out),
 		configfiles.Cleanup(app.Name, false, func(line string) { fmt.Fprintf(out, "  %s\n", line) }),
 		undoShellActions(ctx, repo, settings, app, nil, false, out),
 	)
@@ -905,7 +930,7 @@ func undoUserFiles(ctx context.Context, repo types.Repository, settings config.C
 
 // forgetUserFiles removes the records that undoUserFiles needs.
 func forgetUserFiles(name string) error {
-	return errors.Join(configfiles.Forget(name), shellrc.Forget(name))
+	return errors.Join(configfiles.Forget(name), shellrc.Forget(name), systemduser.Forget(name))
 }
 
 // wouldLine turns a cleanup action into its dry-run form.

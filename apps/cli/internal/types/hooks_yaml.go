@@ -52,23 +52,25 @@ func (h *Hooks) UnmarshalYAML(value *yaml.Node) error {
 }
 
 var installCommandKeys = map[string]bool{
-	"shell_init": true,
-	"path":       true,
-	"alias":      true,
-	"scope":      true,
-	"shell":      true,
-	"copy":       true,
-	"sleep":      true,
+	"shell_init":   true,
+	"path":         true,
+	"alias":        true,
+	"systemd_user": true,
+	"scope":        true,
+	"shell":        true,
+	"copy":         true,
+	"sleep":        true,
 }
 
 type rawInstallCommand struct {
-	ShellInit map[string]string `yaml:"shell_init,omitempty"`
-	Path      []string          `yaml:"path,omitempty"`
-	Alias     map[string]string `yaml:"alias,omitempty"`
-	Scope     string            `yaml:"scope,omitempty"`
-	Shell     string            `yaml:"shell,omitempty"`
-	Copy      *CopyCommand      `yaml:"copy,omitempty"`
-	Sleep     int               `yaml:"sleep,omitempty"`
+	ShellInit   map[string]string `yaml:"shell_init,omitempty"`
+	Path        []string          `yaml:"path,omitempty"`
+	Alias       map[string]string `yaml:"alias,omitempty"`
+	SystemdUser *SystemdUserUnit  `yaml:"systemd_user,omitempty"`
+	Scope       string            `yaml:"scope,omitempty"`
+	Shell       string            `yaml:"shell,omitempty"`
+	Copy        *CopyCommand      `yaml:"copy,omitempty"`
+	Sleep       int               `yaml:"sleep,omitempty"`
 }
 
 // UnmarshalYAML decodes an InstallCommand mapping and rejects any unknown or
@@ -120,42 +122,8 @@ var copyCommandKeys = map[string]bool{
 	"destination": true,
 }
 
-type rawCopyCommand struct {
-	Source      string `yaml:"source"`
-	Destination string `yaml:"destination"`
-}
-
 // UnmarshalYAML decodes a CopyCommand mapping and rejects any unknown keys.
 func (c *CopyCommand) UnmarshalYAML(value *yaml.Node) error {
-	if value.Kind == yaml.AliasNode && value.Alias != nil {
-		value = value.Alias
-	}
-	if value.Kind == yaml.ScalarNode && value.Tag == "!!null" {
-		*c = CopyCommand{}
-		return nil
-	}
-	if value.Kind != yaml.MappingNode {
-		return fmt.Errorf("copy hook must be a YAML mapping (line %d)", value.Line)
-	}
-
-	entries, err := FlattenMappingNode(value)
-	if err != nil {
-		return err
-	}
-
-	baseNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-	for i := 0; i+1 < len(entries); i += 2 {
-		keyNode, valNode := entries[i], entries[i+1]
-		if !copyCommandKeys[keyNode.Value] {
-			return fmt.Errorf("unknown field %q in copy hook (line %d, column %d)", keyNode.Value, keyNode.Line, keyNode.Column)
-		}
-		baseNode.Content = append(baseNode.Content, keyNode, valNode)
-	}
-
-	var raw rawCopyCommand
-	if err := baseNode.Decode(&raw); err != nil {
-		return err
-	}
-	*c = CopyCommand(raw)
-	return nil
+	type raw CopyCommand
+	return decodeKnown(value, "copy hook", copyCommandKeys, (*raw)(c))
 }

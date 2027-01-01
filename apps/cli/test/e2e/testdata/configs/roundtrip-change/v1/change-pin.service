@@ -1,0 +1,8 @@
+[Unit]
+Description=change-pin v1
+
+[Service]
+ExecStart=/bin/sleep infinity
+
+[Install]
+WantedBy=default.target

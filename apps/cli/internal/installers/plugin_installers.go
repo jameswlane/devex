@@ -1566,6 +1566,7 @@ func runInstallCommands(ctx context.Context, commands []types.InstallCommand, po
 			log.Error("Failed to copy file", err, "source", source, "destination", destination)
 			return fmt.Errorf("failed to copy file from %s to %s: %w", source, destination, err)
 		},
+		OnUnit: func(line string) { log.Info(line) },
 		OnSleep: func(seconds int) {
 			log.Info("Sleeping", "seconds", seconds)
 		},
