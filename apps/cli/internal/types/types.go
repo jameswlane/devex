@@ -162,6 +162,7 @@ func (f *Font) Validate() error {
 
 // InstallCommand defines a command to execute during installation.
 type InstallCommand struct {
+	// ShellInit selects a startup line for bash, zsh, fish or PowerShell.
 	ShellInit map[string]string `mapstructure:"shell_init" yaml:"shell_init,omitempty"`
 	Path      []string          `mapstructure:"path" yaml:"path,omitempty"`
 	// Alias maps the names of shell aliases to what they stand for.

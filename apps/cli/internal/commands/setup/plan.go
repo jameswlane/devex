@@ -305,7 +305,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	plugins := m.pluginBootstrap
 	settings := m.settings
 	shell := m.getSelectedShell()
-	ohMyZsh := m.ohMyZshStep()
+	shellStep := m.shellPreviewStep()
 
 	return func() tea.Msg {
 		defer cancel()
@@ -341,7 +341,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			terminal.RefuseDesktop()
 		}
 		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
-		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
+		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, shellStep)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
 		return ConfirmationPlanMsg{

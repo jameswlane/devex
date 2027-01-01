@@ -106,7 +106,7 @@ func resolveOhMyZshOptions(rawSettings json.RawMessage, items []ShellItem) (ohMy
 
 	for key, rawVal := range fields {
 		switch key {
-		case "action":
+		case "action", "shell", "selected_shell", "backup_dir", "config_path", "powershell_modules", "powershell_repository":
 			continue
 		case "theme":
 			var theme string
@@ -721,22 +721,39 @@ func ohMyZshHome() (string, error) {
 	return dirs.Home, nil
 }
 
-// handleDescribe previews `oh-my-zsh install` without changing anything.
-func (p *ShellPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []ShellItem, _ ShellSettings) (sdk.Description, error) {
-	if targetCommand != ohMyZshCommand {
+// handleDescribe previews oh-my-zsh install, PowerShell profile setup, and
+// powershell-modules without changing anything.
+func (p *ShellPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext, targetCommand string, items []ShellItem, settings ShellSettings) (sdk.Description, error) {
+	switch targetCommand {
+	case ohMyZshCommand:
+		options, err := resolveOhMyZshOptions(cc.Request.Settings, items)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		home, err := ohMyZshHome()
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		changes := sdk.NewChanges(true)
+		if _, err := installOhMyZsh(ctx, home, options, changes); err != nil {
+			return sdk.Description{}, err
+		}
+		return changes.Description(p.Info().Name, targetCommand, nil), nil
+	case "setup":
+		if err := p.validatePayload(items, settings); err != nil {
+			return sdk.Description{}, err
+		}
+		targetShell, err := resolveShellTarget(targetCommand, items, settings)
+		if err != nil {
+			return sdk.Description{}, err
+		}
+		if targetShell != psShellName {
+			return sdk.Description{}, sdk.ErrDescribeUnsupported
+		}
+		return p.describePowerShellSetup(ctx)
+	case psModulesCommand:
+		return p.describePowerShellModules(ctx, items, settings)
+	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-	options, err := resolveOhMyZshOptions(cc.Request.Settings, items)
-	if err != nil {
-		return sdk.Description{}, err
-	}
-	home, err := ohMyZshHome()
-	if err != nil {
-		return sdk.Description{}, err
-	}
-	changes := sdk.NewChanges(true)
-	if _, err := installOhMyZsh(ctx, home, options, changes); err != nil {
-		return sdk.Description{}, err
-	}
-	return changes.Description(p.Info().Name, targetCommand, nil), nil
 }

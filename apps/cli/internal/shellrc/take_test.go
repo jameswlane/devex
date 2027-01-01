@@ -9,6 +9,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
@@ -81,12 +82,12 @@ var _ = Describe("Removing old startup lines with Take", func() {
 		// v1 installs across bash, zsh, and fish; v1Bash is outside the block so
 		// install doesn't add v1Bash via bash unless we use another line inside.
 		v1Block := "export STAY_BLOCK=v1"
-		Expect(rc.Install(rc.WithShell(ctx, shellBash), appStay, map[string]string{shellBash: v1Block}, []string{v1Dir, keepDir})).To(Succeed())
-		Expect(rc.Install(rc.WithShell(ctx, shellBash), appStay, map[string]string{shellBash: keepLine}, nil)).To(Succeed())
-		Expect(rc.Install(rc.WithShell(ctx, shellBash), appStay, map[string]string{shellBash: setupLine}, nil)).To(Succeed())
-		Expect(rc.Install(rc.WithShell(ctx, shellZsh), appStay, map[string]string{shellZsh: v1Zsh}, []string{v1Dir})).To(Succeed())
-		Expect(rc.Install(rc.WithShell(ctx, shellFish), appStay, map[string]string{shellFish: v1Fish}, []string{v1Dir})).To(Succeed())
-		Expect(rc.Install(rc.WithShell(ctx, shellBash), appStay, map[string]string{shellBash: v2Bash}, []string{v2Dir})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellBash), appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: v1Block}, Path: []string{v1Dir, keepDir}})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellBash), appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: keepLine}})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellBash), appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: setupLine}})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellZsh), appStay, types.InstallCommand{ShellInit: map[string]string{shellZsh: v1Zsh}, Path: []string{v1Dir}})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellFish), appStay, types.InstallCommand{ShellInit: map[string]string{shellFish: v1Fish}, Path: []string{v1Dir}})).To(Succeed())
+		Expect(rc.InstallHook(rc.WithShell(ctx, shellBash), appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: v2Bash}, Path: []string{v2Dir}})).To(Succeed())
 		Expect(repo.AddApp(appStay)).To(Succeed())
 
 		keepActions := rc.Actions{
@@ -127,8 +128,8 @@ var _ = Describe("Removing old startup lines with Take", func() {
 
 	It("hands over dropped lines declared by another tracked app and keeps lines when another app's definition is missing", func(ctx SpecContext) {
 		sharedLine := "export SHARED=1"
-		Expect(rc.Install(ctx, appStay, map[string]string{shellBash: sharedLine}, []string{v1Dir})).To(Succeed())
-		Expect(rc.Install(ctx, appOther, map[string]string{shellBash: sharedLine}, nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: sharedLine}, Path: []string{v1Dir}})).To(Succeed())
+		Expect(rc.InstallHook(ctx, appOther, types.InstallCommand{ShellInit: map[string]string{shellBash: sharedLine}})).To(Succeed())
 		Expect(repo.AddApp(appStay)).To(Succeed())
 		Expect(repo.AddApp(appOther)).To(Succeed())
 
@@ -182,7 +183,7 @@ var _ = Describe("Removing old startup lines with Take", func() {
 		Expect(preview).To(Equal(earlier))
 		Expect(recorded(appStay).Empty()).To(BeTrue(), "preview must not create a record")
 
-		Expect(rc.Install(ctx, appStay, map[string]string{shellBash: v2Bash}, nil)).To(Succeed())
+		Expect(rc.InstallHook(ctx, appStay, types.InstallCommand{ShellInit: map[string]string{shellBash: v2Bash}})).To(Succeed())
 		Expect(rc.Register(appStay, rc.Actions{})).To(Succeed())
 		preview, err = rc.RecordedForPreview(appStay, earlier)
 		Expect(err).NotTo(HaveOccurred())

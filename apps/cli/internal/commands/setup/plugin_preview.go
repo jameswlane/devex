@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -19,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 	"github.com/spf13/viper"
 )
 
@@ -92,7 +94,7 @@ var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBoo
 
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
-	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.ohMyZshStep())
+	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.shellPreviewStep())
 	skip := skippedApps(m.selections.alreadyInstalled, m.installation.deferredApps, m.installation.refused)
 	m.selections.installedChanges = computeInstalledChanges(shellrc.WithShell(ctx, m.getSelectedShell()), m.repo, m.settings, plan, m.selections.alreadyInstalled, skip)
 }
@@ -112,19 +114,30 @@ func skippedApps(installed, deferred map[string]bool, refused []tui.AppResult) m
 	return skip
 }
 
-// computeInstalledChanges describes what the run changes for installed
-// applications, given the ones in plan that it installs.
+// Collect hook details while simulating new installs, then preview updates
+// against the resulting startup files.
 func computeInstalledChanges(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, plan []planItem, installed, skip map[string]bool) map[string][]string {
 	var hooks tui.HookPreview
+	pending := map[string][]string{}
 	for _, item := range plan {
-		if item.channelErr == nil && !skip[item.app.Name] {
-			_, _, _ = hooks.Steps(ctx, item.app, settings.Plugins)
+		if item.channelErr != nil || skip[item.app.Name] {
+			continue
+		}
+		pre, post, _ := hooks.Steps(ctx, item.app, settings.Plugins)
+		if shellrc.SelectedShell(ctx) != shellrc.PowerShell {
+			continue
+		}
+		for _, step := range slices.Concat(pre, post) {
+			if step.File != "" || step.Error != "" {
+				pending[item.app.Name] = append(pending[item.app.Name], step.Lines()...)
+			}
 		}
 	}
-	return tui.PreviewInstalledChanges(ctx, repo, settings, planApps(plan), installed, &hooks)
+	maps.Copy(pending, tui.PreviewInstalledChanges(ctx, repo, settings, planApps(plan), installed, &hooks))
+	return pending
 }
 
-func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, ohMyZsh *pluginStep) map[string]pluginPreview {
+func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, shellStep *pluginStep) map[string]pluginPreview {
 	previews := map[string]pluginPreview{}
 	for _, item := range plan {
 		if item.channelErr == nil && item.app.SelectedOption().IsVisualStudio() && plugins != nil {
@@ -144,10 +157,31 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 		}
 		previews[key] = previewPluginStepWith(ctx, plugins, homeDir, *item.pluginStep)
 	}
-	if ohMyZsh != nil {
-		previews[ohMyZsh.key()] = previewPluginStepWith(ctx, plugins, homeDir, *ohMyZsh)
+	if shellStep != nil {
+		preview := previewPluginStepWith(ctx, plugins, homeDir, *shellStep)
+		if shellStep.command == "setup" && preview.description == nil {
+			preview.reason += profileSummary(ctx)
+		}
+		previews[shellStep.key()] = preview
 	}
 	return previews
+}
+
+// A dry run cannot install tool-shell to ask it for its defaults.
+func profileSummary(ctx context.Context) string {
+	editions, err := powershell.Editions(ctx)
+	if err != nil {
+		return " — would fail: " + err.Error()
+	}
+	var paths []string
+	for _, e := range editions {
+		line := e.Name + " " + e.Profile
+		if e.Blocked != "" {
+			line += " would fail: " + e.Blocked
+		}
+		paths = append(paths, line)
+	}
+	return " — " + strings.Join(paths, ", ")
 }
 
 func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + app.Name }

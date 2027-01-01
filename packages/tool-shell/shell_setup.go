@@ -12,7 +12,7 @@ import (
 )
 
 // handleSetup initializes shell configuration with sensible defaults over protocol v2.
-func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+func (p *ShellPlugin) handleSetup(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
 	if err := p.validatePayload(items, settings); err != nil {
 		return nil, err
 	}
@@ -29,6 +29,16 @@ func (p *ShellPlugin) handleSetup(_ context.Context, cc *sdk.CommandContext, ite
 		if targetShell == "unknown" {
 			return nil, fmt.Errorf("could not detect current shell and no shell specified")
 		}
+	}
+
+	if targetShell == psShellName {
+		results, err := p.handlePowerShellSetup(ctx, cc)
+		if err != nil {
+			return results, err
+		}
+		return answerItems(items, results, func(about []sdk.Result) sdk.ResultStatus {
+			return firstStatus(about, sdk.StatusAlreadyInstalled, sdk.StatusPlanned, sdk.StatusInstalled)
+		}), nil
 	}
 
 	cc.Progress(targetShell, fmt.Sprintf("Setting up %s configuration...", targetShell), 30)
@@ -208,6 +218,8 @@ func (p *ShellPlugin) GetShellConfigs(shell string) []string {
 			"alias .. 'cd ..'",
 			"alias ... 'cd ../..'",
 		}
+	case psShellName:
+		return powerShellDefaultEntries()
 	default:
 		return []string{}
 	}

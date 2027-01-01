@@ -78,7 +78,7 @@ Each plugin owns its own configuration schema — see
   `github` or `gitlab` for `stack.vcs-host` in `devex setup`. Setup installs
   the host CLI, checks sign-in, uploads a selected public key and configures
   Git credentials. Unattended setup lists any sign-in still needed.
-- **Shell Setup**: Bash, Zsh, Fish configuration
+- **Shell Setup**: Bash, Zsh, Fish, and PowerShell (Windows) configuration
 - **System Setup**: Core system configuration and optimization
 - **Stack Detection**: Automatic project stack detection and setup
 

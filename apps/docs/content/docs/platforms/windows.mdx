@@ -119,11 +119,6 @@ devex setup --dry-run
 devex setup --non-interactive --windows-prerequisites=all
 ```
 
-Related work is tracked in open issues:
-
-- [PowerShell configuration #135](https://github.com/jameswlane/devex/issues/135)
-- [Windows Terminal profiles #136](https://github.com/jameswlane/devex/issues/136)
-
 ## Develop DevEx on Windows
 
 Run the prerequisite checker from the repository root:
@@ -770,6 +765,100 @@ With `--rollback-on-failure`, DevEx refuses a batch with container applications
 until Docker is ready, and installs nothing. Install Docker Desktop first, then
 run the batch.
 
+## PowerShell profiles and modules
+
+DevEx manages PowerShell profiles and CurrentUser modules on Windows 10 1809 or
+later and Windows 11, for both **Windows PowerShell 5.1** and **PowerShell 7 or
+later**.
+
+### Profile discovery, blocks, and encoding
+
+PowerShell 7 and Windows PowerShell 5.1 use separate profile files. DevEx asks
+each installed edition for `$PROFILE.CurrentUserCurrentHost`
+(`Microsoft.PowerShell_profile.ps1`) instead of guessing a path under
+`USERPROFILE`, because OneDrive can relocate your `Documents` folder. DevEx
+refuses to query PowerShell when `USERPROFILE` is redirected away from the
+Windows account's real home directory, because `$PROFILE` does not follow
+`USERPROFILE`.
+
+- **One DevEx block per edition:** Each installed edition gets its own
+  `# >>> devex >>>` ... `# <<< devex <<<` block. Lines outside the block are
+  left alone.
+- **Encoding and line endings:** DevEx keeps an existing profile's encoding
+  (UTF-8 with or without BOM, UTF-16 LE or BE with BOM) and line endings
+  (`CRLF` or `LF`). New profiles are written as UTF-8 with BOM and `CRLF` so
+  both Windows PowerShell 5.1 and PowerShell 7 read them reliably. UTF-32
+  profiles are unsupported. DevEx refuses to write non-ASCII entries into a
+  profile without a BOM, because Windows PowerShell 5.1 may misread them; save
+  the profile as UTF-8 with BOM first.
+- **One-time backup:** Before its first write to an existing profile, DevEx
+  saves a sibling copy named `<profile>.devex-bak-<timestamp>-*`.
+
+### Execution policy and downloaded profiles
+
+DevEx never changes your PowerShell execution policy and never unblocks
+downloaded files. It checks each profile before editing and again after writing,
+and fails instead of reporting success when a profile cannot load:
+
+- **Blocked policy (`Restricted`, `AllSigned`, or unreadable):** If Group Policy
+  sets the policy, contact your administrator. Otherwise, review
+  `Get-ExecutionPolicy -List` and, if you want local profiles to load, run:
+
+  ```powershell
+  Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+  ```
+
+- **Downloaded profile (Mark of the Web):** If a profile came from the internet
+  and is blocked under `RemoteSigned` (or has a download zone marker before a
+  write), DevEx refuses to touch it. Review the file first, then unblock it by
+  hand:
+
+  ```powershell
+  Unblock-File -LiteralPath '<path-to-profile>'
+  ```
+
+- **Syntax errors:** If the profile has a PowerShell syntax error, DevEx reports
+  the file path so you can fix it before loading the profile.
+
+After `devex setup` or `devex install` updates a profile, open a new PowerShell
+window to load the changes.
+
+### How the shell is chosen
+
+- **Install hooks (`shell_init`, `alias`, `path`):** If `SHELL` is set (for
+  example in Git Bash), DevEx writes to that shell (`pwsh` and `powershell`
+  also map to PowerShell). If `SHELL` is unset on Windows, hooks go to
+  PowerShell across every installed edition.
+- **`devex setup`:** On Windows, setup shows the shell step (`zsh`, `bash`,
+  `fish`, `powershell`). The default stays the current shell, or `bash`. Pick
+  `powershell` interactively, or pass `--shell=powershell` (or set
+  `setup.shell: powershell`). PowerShell setup requires `tool-shell` 0.4.0 or
+  newer; setup updates the plugin itself unless `--offline` or
+  `--skip-plugin-download` is set.
+
+### PowerShell modules
+
+`tool-shell` manages `CurrentUser` modules configured under
+`plugins.tool-shell.powershell_modules` from a repository PowerShell already
+trusts (`plugins.tool-shell.powershell_repository`, default `PSGallery`). DevEx
+never changes repository trust, never changes execution policy, and never
+installs the NuGet package provider. Every dependency must already be installed
+or listed in the exact version the gallery resolves. See
+[Shell and PowerShell modules](/docs/configuration/plugins#shell-and-powershell-modules)
+for configuration, manual prerequisites, and catalog usage.
+
+### Recovery and undo
+
+- **`devex undo <id>`:** Reverses a `devex setup` run, restoring the DevEx block
+  in each PowerShell profile (and removing a profile setup created if you have
+  not added your own lines outside the block).
+- **`devex uninstall --app <app>`:** Removes that application's recorded
+  `shell_init`, `alias`, and `path` entries from the DevEx block in each
+  PowerShell profile. `devex uninstall --backup` saves them and
+  `devex rollback --restore-config` puts them back.
+- **Manual recovery:** Delete the `# >>> devex >>>` ... `# <<< devex <<<` block
+  from the profile by hand, or restore the sibling `.devex-bak-*` backup file.
+
 ## PowerShell install scripts (`curlpipe`)
 
 On Windows, `package-manager-curlpipe` runs vendor PowerShell install scripts.
@@ -827,8 +916,7 @@ Common workstation apps with native Windows options:
 
 ## Deferred integration
 
-[Privilege elevation #133](https://github.com/jameswlane/devex/issues/133),
-[PowerShell configuration #135](https://github.com/jameswlane/devex/issues/135),
+[Privilege elevation #133](https://github.com/jameswlane/devex/issues/133)
 and [Windows Terminal profiles #136](https://github.com/jameswlane/devex/issues/136)
 track additional native work. Native validation is deferred; no Windows release
 compatibility or delivery date is promised.

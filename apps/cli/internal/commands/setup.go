@@ -252,7 +252,7 @@ Run 'devex setup' to begin the guided installation process.`,
 	cmd.Flags().StringSlice("skip-default", nil, "Skip a default tool by name (repeatable or comma-separated); config key: setup.skip_defaults")
 	cmd.Flags().String("git-name", "", "Git name for automated setup, only when unset; config key: setup.git.name")
 	cmd.Flags().String("git-email", "", "Git email for automated setup, only when unset; config key: setup.git.email")
-	cmd.Flags().String("shell", "", "Shell for automated setup (bash, zsh, fish); config key: setup.shell; defaults to the current shell")
+	cmd.Flags().String("shell", "", "Shell for automated setup ("+strings.Join(setup.SupportedShells, ", ")+") from setup.shell. Defaults to the current shell or bash")
 	cmd.Flags().StringSlice("ai-agents", nil, "Optional AI coding agents to install (repeatable or comma-separated); config key: setup.ai_agents.apps")
 	cmd.Flags().String("ai-agents-preset", "", "Permission preset for selected AI coding agents (balanced or strict); config key: setup.ai_agents.preset")
 	cmd.Flags().String("channel", "", "Install channel to use for applications (for example official, mise, brew); env: DEVEX_CHANNEL")

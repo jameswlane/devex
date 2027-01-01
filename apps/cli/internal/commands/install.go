@@ -1204,6 +1204,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 		printHookSteps(out, pre)
 		if reason != "" {
+			printLines(out, changes.sideLines)
 			refuse(app, reason)
 			continue
 		}

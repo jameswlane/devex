@@ -40,6 +40,7 @@ const publicRegistry = "https://registry.devex.sh"
 type machine struct {
 	home, binary, work, registry string
 	dirs                         devexpaths.Dirs
+	powerShell                   bool
 }
 
 // environment is what a new terminal would pass to the CLI.
@@ -49,7 +50,15 @@ func (m *machine) environment() []string {
 		return key == "CI" || key == "GITHUB_ACTIONS" || key == "SHELL" ||
 			strings.HasPrefix(key, "DEVEX_") || strings.HasPrefix(key, "XDG_")
 	})
-	return append(env, "SHELL="+loginShell(), "DEVEX_PLUGIN_REGISTRY_URL="+m.registry)
+	if m.powerShell {
+		env = slices.DeleteFunc(env, func(entry string) bool {
+			key, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(key, "SHELL") || strings.EqualFold(key, "PSExecutionPolicyPreference") || strings.EqualFold(key, "PSModulePath")
+		})
+	} else {
+		env = append(env, "SHELL="+loginShell())
+	}
+	return append(env, "DEVEX_PLUGIN_REGISTRY_URL="+m.registry)
 }
 
 // run returns the command's standard output, and an error that includes both streams.

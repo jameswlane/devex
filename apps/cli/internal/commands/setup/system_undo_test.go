@@ -81,7 +81,7 @@ var _ = Describe("Setup undo record", func() {
 			ContainSubstring("pull.rebase = true"),
 			ContainSubstring("url.git@github.com:.insteadOf = https://github.com/"),
 		))
-		model.beginSystemUndo()
+		model.beginSystemUndo(ctx)
 		_, err = managed.Apply(bashrc, []string{"export CLICOLOR=1"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(model.handleGitConfiguration(ctx, plugins)).To(Succeed())
@@ -189,10 +189,10 @@ fi
 		Expect(model.handleGitConfiguration(ctx, plugins)).To(MatchError(ContainSubstring("older than the required 0.6.0")))
 	})
 
-	It("records nothing when setup changed no system settings or files", func() {
+	It("records nothing when setup changed no system settings or files", func(ctx SpecContext) {
 		sdktest.NewRecorder(GinkgoT(), "git")
 		model := &SetupModel{settings: config.CrossPlatformSettings{HomeDir: os.Getenv("HOME")}}
-		model.beginSystemUndo()
+		model.beginSystemUndo(ctx)
 		model.finishSystemUndo()
 		Expect(model.installation.getChanges()).To(BeEmpty())
 	})
