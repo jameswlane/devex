@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -79,13 +80,20 @@ func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []typ
 	return result
 }
 
-const aliasAction = "alias"
+const (
+	aliasAction = "alias"
+	unitAction  = "systemd_user"
+	// unitRemoveAction takes back what an earlier install did with a unit.
+	unitRemoveAction = "systemd_user_remove"
+)
 
 // HookStep is one thing an install hook does, with sensitive values redacted.
 type HookStep struct {
 	// Stage is pre_install or post_install.
 	Stage string `json:"stage"`
-	// Action is shell, shell_init, alias, path, copy or sleep.
+	// Action is shell, shell_init, alias, path, copy, systemd_user or sleep. The
+	// preview also uses it for what the run takes back: shell_remove and
+	// systemd_user_remove.
 	Action string `json:"action"`
 	Scope  string `json:"scope"`
 	// Elevate is whether the command needs sudo.
@@ -100,6 +108,9 @@ type HookStep struct {
 	Source      string `json:"source,omitempty"`
 	Destination string `json:"destination,omitempty"`
 	Seconds     int    `json:"seconds,omitempty"`
+	// Unit is the unit of a systemd_user action and Operation what happens to it.
+	Unit      string `json:"unit,omitempty"`
+	Operation string `json:"operation,omitempty"`
 	// Error is why the real run would fail at this step.
 	Error string `json:"error,omitempty"`
 }
@@ -108,6 +119,54 @@ type HookStep struct {
 type HookPreview struct {
 	added, removed      map[string]bool
 	installing, updated []types.CrossPlatformApp
+	// units are those that an earlier hook of the run sets up, and deactivated
+	// the apps whose units a channel switch stops first.
+	units, deactivated map[string]bool
+}
+
+// Deactivate records that the run stops and disables app's units before its
+// hooks, so those hooks enable and start them again.
+func (p *HookPreview) Deactivate(app string) {
+	if p.deactivated == nil {
+		p.deactivated = make(map[string]bool)
+	}
+	p.deactivated[normalizeLookup(app)] = true
+}
+
+func (p *HookPreview) unitOptions(app string, dry bool) systemduser.Options {
+	return systemduser.Options{Dry: dry, Deactivated: dry && p.deactivated[normalizeLookup(app)]}
+}
+
+// unitSteps previews the systemd_user action of a hook of app.
+func (p *HookPreview) unitSteps(ctx context.Context, app string, hook types.InstallCommand) []HookStep {
+	if hook.SystemdUser == nil {
+		return nil
+	}
+	unit := hook.SystemdUser.Unit
+	done, err := utils.ApplySystemdUnit(ctx, app, *hook.SystemdUser, p.unitOptions(app, true))
+	if err != nil {
+		return []HookStep{{Action: unitAction, Unit: unit, Error: err.Error()}}
+	}
+	if len(done) == 0 || p.units[unit] {
+		return []HookStep{{Action: unitAction, Unit: unit, Unchanged: true}}
+	}
+	if p.units == nil {
+		p.units = make(map[string]bool)
+	}
+	p.units[unit] = true
+	return unitHookSteps(unitAction, done)
+}
+
+func unitHookSteps(action string, done []systemduser.Step) []HookStep {
+	steps := make([]HookStep, len(done))
+	for i, step := range done {
+		steps[i] = HookStep{Action: action, Unit: step.Unit, Operation: step.Operation, Source: step.Source, File: step.Path, Unchanged: step.Operation == systemduser.OpKeep}
+	}
+	return steps
+}
+
+func (s HookStep) unitStep() systemduser.Step {
+	return systemduser.Step{Operation: s.Operation, Unit: printable(s.Unit), Source: printable(s.Source), Path: printable(s.File)}
 }
 
 // RemovedKeys returns a copy of the startup lines already removed earlier in
@@ -164,14 +223,14 @@ func (p *HookPreview) steps(ctx context.Context, app types.AppConfig, source any
 	}
 	redact := state.AuditRedactor(source)
 	terminalErr := installers.CheckAppHookTerminal(ctx, app)
-	if pre, err = p.stage(ctx, "pre_install", app.PreInstall, redact, terminalErr); err != nil {
+	if pre, err = p.stage(ctx, app.Name, "pre_install", app.PreInstall, redact, terminalErr); err != nil {
 		return nil, nil, err
 	}
-	post, err = p.stage(ctx, "post_install", app.PostInstall, redact, terminalErr)
+	post, err = p.stage(ctx, app.Name, "post_install", app.PostInstall, redact, terminalErr)
 	return pre, post, err
 }
 
-func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.InstallCommand, redact func(string) string, terminalErr error) ([]HookStep, error) {
+func (p *HookPreview) stage(ctx context.Context, app, stage string, hooks []types.InstallCommand, redact func(string) string, terminalErr error) ([]HookStep, error) {
 	var steps []HookStep
 	for _, hook := range hooks {
 		privilege, err := utils.InstallHookPrivilege(hook)
@@ -205,6 +264,9 @@ func (p *HookPreview) stage(ctx context.Context, stage string, hooks []types.Ins
 				Source:      utils.ExpandUserPlaceholders(hook.Copy.Source, *plan.IntendedUser),
 				Destination: utils.ExpandUserPlaceholders(hook.Copy.Destination, *plan.IntendedUser),
 			})
+		}
+		for _, step := range p.unitSteps(ctx, app, hook) {
+			add(step)
 		}
 		if hook.Sleep > 0 {
 			add(HookStep{Action: "sleep", Seconds: hook.Sleep})
@@ -260,7 +322,7 @@ func (s HookStep) Lines() []string {
 		heading = "  Post-install"
 	}
 	if s.Error != "" {
-		what := strings.TrimSpace(s.Action + " " + printable(s.Line))
+		what := strings.TrimSpace(s.Action + " " + printable(s.Line+s.Unit))
 		return []string{fmt.Sprintf("%s %s would fail: %s", heading, what, printable(s.Error))}
 	}
 	switch s.Action {
@@ -282,6 +344,13 @@ func (s HookStep) Lines() []string {
 		return []string{fmt.Sprintf("%s copy: %s -> %s", heading, printable(s.Source), printable(s.Destination))}
 	case "sleep":
 		return []string{fmt.Sprintf("%s wait: %ds", heading, s.Seconds)}
+	case unitAction:
+		if s.Operation == "" {
+			return []string{fmt.Sprintf("%s %s: %s is already set up", heading, unitAction, printable(s.Unit))}
+		}
+		return []string{fmt.Sprintf("%s %s: %s", heading, unitAction, s.unitStep())}
+	case unitRemoveAction:
+		return []string{s.unitStep().Line(true)}
 	case shellRemoveAction:
 		return []string{fmt.Sprintf("  Would remove from %s: %s", printable(s.File), printable(s.Line))}
 	}

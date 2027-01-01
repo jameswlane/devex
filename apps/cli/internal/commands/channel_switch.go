@@ -20,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -176,6 +177,12 @@ func (plan channelSwitchPlan) preview(ctx context.Context, out io.Writer, repo t
 		fmt.Fprintf(out, "Warning: the shell startup lines of the old channel would not be removed: %v\n", err)
 	}
 	hooks.Remove(removed)
+	steps, _, err := systemduser.Deactivate(ctx, plan.App.Name, systemduser.RetireOptions{}, systemduser.Options{Dry: true})
+	printUnitSteps(out, steps, true)
+	if err != nil {
+		fmt.Fprintf(out, "Warning: the systemd user units of the old channel would not be stopped: %v\n", err)
+	}
+	hooks.Deactivate(plan.App.Name)
 	return true
 }
 
@@ -197,7 +204,14 @@ func uninstallChannel(ctx context.Context, settings config.CrossPlatformSettings
 
 func (run *channelSwitchRun) switchUninstallOldChannel(ctx context.Context, out io.Writer, plan channelSwitchPlan, repo types.Repository) error {
 	oldCfg := plan.OldConfig
-	if err := uninstallChannel(ctx, run.settings, oldCfg, repo); err != nil {
+	// Their files stay until the new channel is installed, which may use them.
+	units, err := stopUserUnits(ctx, oldCfg.Name, nil, out)
+	if err == nil {
+		if err = uninstallChannel(ctx, run.settings, oldCfg, repo); err != nil {
+			err = joinRestart(ctx, oldCfg.Name, units, err)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("cannot switch %s from channel %s to %s: uninstalling %s channel failed: %s; run 'devex uninstall --app %q' first", plan.App.Name, plan.OldChannel, plan.NewChannel, plan.OldChannel, plan.reason(run.settings, err), plan.App.Name)
 	}
 	run.removed = append(run.removed, plan)

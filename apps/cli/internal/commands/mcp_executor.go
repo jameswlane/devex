@@ -25,6 +25,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/mcpserver"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
+	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 )
@@ -176,7 +177,7 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	target := mcpserver.UninstallTarget{
 		Name: app.Name, Method: app.InstallMethod, Privileges: "unknown",
 		Config: kept(options.RemoveConfig), Data: kept(options.RemoveData),
-		ConfigFiles: []string{}, DataPaths: []string{}, ShellEntries: []string{},
+		ConfigFiles: []string{}, DataPaths: []string{}, ShellEntries: []string{}, SystemdUnits: []string{},
 	}
 	target.Command = mcpserver.Sanitize(newRemovalTarget(ctx, app).preview())
 	if providers.Policy(app.InstallMethod).ScriptDownload {
@@ -184,6 +185,11 @@ func (e *mcpExecutor) resolveTrackedUninstall(ctx context.Context, settings conf
 	} else {
 		target.UnknownEffects = true
 	}
+	units, err := systemduser.Recorded(app.Name)
+	if err != nil {
+		return uninstallResolution{}, err
+	}
+	target.SystemdUnits = append(target.SystemdUnits, units...)
 	shown := target.ShellEntries
 	if options.RemoveConfig {
 		record, err := configfiles.ReadResult(app.Name)

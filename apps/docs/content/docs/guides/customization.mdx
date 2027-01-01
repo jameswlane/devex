@@ -154,7 +154,7 @@ install:
 
 ### Custom Hooks
 
-Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `alias`, `path`, and `sleep`. Any other key fails validation. DevEx does not load a separate `hooks.yaml` file and does not support uninstall hooks.
+Define `hooks.pre_install` and `hooks.post_install` directly inside an application definition (at the application root or on an individual `install` option). Each hook entry accepts only `shell`, `scope` (`user` or `system`), `copy` (`source` and `destination`), `shell_init`, `alias`, `path`, `systemd_user` (`unit`, `source`, `enable` and `now`), and `sleep`. Any other key fails validation. DevEx does not load a separate `hooks.yaml` file and does not support uninstall hooks.
 
 ```yaml
 # ~/.config/devex/config/applications/development/my-tool.yaml

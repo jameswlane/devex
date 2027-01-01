@@ -173,18 +173,25 @@ func rootInputs(roots []types.CrossPlatformApp) (execinputs.Inputs, error) {
 				}
 			}
 			for _, hook := range append(append([]types.InstallCommand{}, opt.Hooks.PreInstall...), opt.Hooks.PostInstall...) {
-				if hook.Copy == nil {
+				unit := hook.SystemdUser
+				if hook.Copy == nil && (unit == nil || unit.Source == "") {
 					continue
 				}
 				if identity == nil {
 					plan, err := sdk.NewPrivilegeResolver().Plan(sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeUser}, Name: "install-hooks"})
 					if err != nil {
-						return inputs, fmt.Errorf("resolve the install user for copy hooks: %w", err)
+						return inputs, fmt.Errorf("resolve the install user for the files of install hooks: %w", err)
 					}
 					identity = plan.IntendedUser
 				}
-				source := utils.ExpandUserPlaceholders(hook.Copy.Source, *identity)
-				inputs.Files[source] = execinputs.Fingerprint(source)
+				if hook.Copy != nil {
+					source := utils.ExpandUserPlaceholders(hook.Copy.Source, *identity)
+					inputs.Files[source] = execinputs.Fingerprint(source)
+				}
+				if unit != nil && unit.Source != "" {
+					source := utils.SystemdUnitSource(*unit, *identity)
+					inputs.Files[source] = execinputs.Fingerprint(source)
+				}
 			}
 		}
 	}
