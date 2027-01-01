@@ -71,6 +71,9 @@ func main() {
 	case strings.Contains(remote, "--dry-run"):
 		data, _ := os.ReadFile(filepath.Join(dir, "plan.json"))
 		_, _ = os.Stdout.Write(data)
+		if strings.Contains(string(data), "\"refused\":") {
+			os.Exit(1)
+		}
 	case strings.Contains(remote, "--expect-plan"):
 		if _, err := os.Stat(filepath.Join(dir, "changed")); err == nil {
 			fmt.Fprintln(os.Stderr, "Error: the installation plan changed after it was confirmed (confirmed a, now b)")
@@ -189,6 +192,18 @@ var _ = Describe("Remote install command", func() {
 		Expect(output.String()).To(ContainSubstring("  skip fd (already installed)\n    Keep /home/me/.fd: changed since DevEx copied it\n"))
 		Expect(output.String()).NotTo(ContainSubstring("install curl"))
 		Expect(output.String()).To(ContainSubstring("  install docker (apt); effects: docker_daemon_setup\n    Would remove from /home/me/.bashrc: export OLD=1\n"))
+	})
+
+	It("shows what the remote host refuses, and fails the dry run (#1694)", func() {
+		plan := strings.Replace(remotePlanJSON, `"privileges":"unknown"}]`, `"privileges":"unknown"},{"name":"jq","method":"apt","effects":[],"refused":"its key must use https","hooks":[{"stage":"pre_install","action":"shell","scope":"user","command":"echo first"}]}]`, 1)
+		Expect(os.WriteFile(filepath.Join(dir, "plan.json"), []byte(plan), 0o600)).To(Succeed())
+		Expect(execute("git", "--dry-run")).To(MatchError("these applications would fail: jq"))
+		Expect(output.String()).To(And(ContainSubstring("  install git (apt)"), ContainSubstring("  jq would fail: its key must use https\n"), ContainSubstring("echo first"), ContainSubstring("Dry run: nothing was installed.")))
+		Expect(output.String()).NotTo(ContainSubstring("install jq"))
+
+		By("installing the others once confirmed, as a local install does")
+		Expect(execute("git", "--yes")).To(Succeed())
+		Expect(calls()).To(ContainSubstring("--expect-plan"))
 	})
 
 	It("shows a remote rollback policy for confirmation", func() {

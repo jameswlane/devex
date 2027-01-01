@@ -101,6 +101,19 @@ func (m *SetupModel) preflightOhMyZsh(ctx context.Context) error {
 	return nil
 }
 
+// ohMyZshRefusal returns why a real run would stop at preflightOhMyZsh, from
+// the preview of a dry run.
+func (m *SetupModel) ohMyZshRefusal() error {
+	step := m.ohMyZshStep()
+	if step == nil {
+		return nil
+	}
+	if preview := m.selections.pluginPreviews[step.key()]; preview.failed {
+		return fmt.Errorf("oh-my-zsh setup: %s", preview.reason)
+	}
+	return nil
+}
+
 // renderOhMyZshPreview lists the Oh My Zsh step's changes on Confirmation.
 func (m *SetupModel) renderOhMyZshPreview() string {
 	step := m.ohMyZshStep()

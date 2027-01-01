@@ -166,7 +166,7 @@ var _ = Describe("Install with an organization plan approval", func() {
 			cmd.SetArgs([]string{"git", "--channel", "script"})
 			err := cmd.Execute()
 			if dry {
-				Expect(err).NotTo(HaveOccurred())
+				Expect(err).To(MatchError("these applications would fail: git"))
 				Expect(output.String()).To(ContainSubstring("Would keep git on channel apt"))
 			} else {
 				Expect(err).To(MatchError(ContainSubstring("requires an approved plan")))

@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
@@ -191,6 +192,16 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		}
 		for _, failure := range failures {
 			cmd.PrintErrln(failure)
+		}
+		if viper.GetBool("dry-run") {
+			var refusals []error
+			if plan, refusals, err = acceptedMaintenance(cmd.Context(), action, plan, settings.Plugins); err != nil {
+				return err
+			}
+			for _, refusal := range refusals {
+				cmd.PrintErrln(refusal)
+			}
+			failures = append(failures, refusals...)
 		}
 		for _, op := range plan {
 			cmd.Println("Plugin invocation: " + maintenanceInvocation(op))
@@ -612,6 +623,82 @@ func planPluginStep(app, command string) (packageMaintenanceOperation, error) {
 		return packageMaintenanceOperation{}, fmt.Errorf("%s: upgrade_command must name a %s plugin, got %q", app, providers.PluginPrefix+"*", plugin)
 	}
 	return packageMaintenanceOperation{manager: manager, command: args[0], args: args, app: app, step: command}, nil
+}
+
+// previewMaintenance answers checkedMaintenanceRequest from the plugins on this
+// machine, because a dry run installs and updates none.
+type previewMaintenance struct{ *bootstrap.PreviewPlugins }
+
+func (p previewMaintenance) EnsureMaintenancePlugin(_ context.Context, name string) (sdk.PluginMetadata, error) {
+	return p.Metadata(name, "")
+}
+
+func (p previewMaintenance) EnsurePluginVersionWithContext(_ context.Context, name, minVersion string) (sdk.PluginMetadata, error) {
+	return p.Metadata(name, minVersion)
+}
+
+func (p previewMaintenance) RunPluginWithIO(ctx context.Context, name string, req sdk.Request, streams sdk.OperationIO) (sdk.Response, error) {
+	return p.DryRun(ctx, name, req, sdk.PluginRunOptions{IO: streams})
+}
+
+// acceptedMaintenance asks the installed plugins about each operation of a dry
+// run. It returns the operations they accept, and why they refuse the others
+// or single items. An operation that no plugin can describe is accepted.
+func acceptedMaintenance(ctx context.Context, action string, plan []packageMaintenanceOperation, settings map[string]map[string]any) (accepted []packageMaintenanceOperation, refusals []error, err error) {
+	previews, previewErr := bootstrap.NewPreviewPlugins(false)
+	if previewErr != nil {
+		log.Debug("Plugins can't describe this dry run", "error", previewErr)
+		return plan, nil, nil
+	}
+	needs := map[string][]string{}
+	for _, op := range plan {
+		needs[op.plugin()] = append(needs[op.plugin()], "")
+	}
+	previews.Prepare(ctx, needs)
+	for _, op := range plan {
+		reasons, whole := maintenanceRefusals(ctx, previews, op, settings)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		for _, reason := range reasons {
+			refusals = append(refusals, fmt.Errorf("%s %s: %s", op.label(), action, reason))
+		}
+		if !whole {
+			accepted = append(accepted, op)
+		}
+	}
+	return accepted, refusals, nil
+}
+
+// maintenanceRefusals returns why op's plugin refuses it, and whether it
+// refuses all of it.
+func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins, op packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
+	meta, err := previews.Metadata(op.plugin(), "")
+	if err != nil || op.step == "" && meta.Catalog == nil {
+		return nil, false // the real run installs or updates it first
+	}
+	req, err := checkedMaintenanceRequest(ctx, previewMaintenance{previews}, op)
+	if errors.Is(err, bootstrap.ErrPluginNotInstalled) {
+		return nil, false
+	}
+	if err != nil {
+		return []string{err.Error()}, true
+	}
+	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
+	defer cancel()
+	items := installpreview.ItemNames(req)
+	redact := installpreview.Redactor(req, settings)
+	description, err := previews.Describe(ctx, op.plugin(), req)
+	if reason := refusedReason(installpreview.Refusal(err, redact, items...)); reason != "" {
+		return []string{reason}, true
+	}
+	refused := installpreview.NotedRefusals(description, redact, items...)
+	for _, item := range items {
+		if reason := refused[item]; reason != "" {
+			reasons = append(reasons, item+": "+reason)
+		}
+	}
+	return reasons, len(reasons) > 0 && len(reasons) == len(items)
 }
 
 // Registry metadata supports planning. The executable must independently

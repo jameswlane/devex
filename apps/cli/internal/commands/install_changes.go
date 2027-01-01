@@ -7,22 +7,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
-	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
-	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// describeInstallTimeout bounds how long a dry run waits for one plugin.
-const describeInstallTimeout = 30 * time.Second
-
-// errOwnInstall marks an app that DevEx installs with its own script or hooks.
-var errOwnInstall = errors.New("no plugin installs this application")
+const describeInstallTimeout = installpreview.Timeout
 
 // installDescriber asks each app's plugin what installing it changes here.
 type installDescriber struct {
@@ -35,6 +29,8 @@ type installDescriber struct {
 	// checked holds the lines about download checks that an earlier app already
 	// shows, such as the signature of mise's installer for every mise tool.
 	checked map[string]bool
+	// switching holds the apps that remove another channel first.
+	switching map[string]bool
 }
 
 // newInstallDescriber returns a describer that may fetch a missing plugin into
@@ -52,16 +48,7 @@ func (d *installDescriber) prepare(ctx context.Context, apps []types.CrossPlatfo
 	if d.plugins == nil {
 		return
 	}
-	needs := map[string][]string{}
-	for _, app := range apps {
-		// Building the request names the plugin. An app it can't be built for
-		// is reported when that app is described.
-		_, _, _ = installers.InstallRequest(app, func(name, minVersion string) (sdk.PluginMetadata, error) {
-			needs[name] = append(needs[name], minVersion)
-			return sdk.PluginMetadata{}, nil
-		})
-	}
-	d.plugins.Prepare(ctx, needs)
+	installpreview.Prepare(ctx, d.plugins, apps)
 }
 
 // installChanges is what installing one app changes.
@@ -87,46 +74,19 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	if app.SelectedOption().Provider == types.InstallMethodConfig {
 		return changes, nil // the preview lists its files and hooks
 	}
-	if d.plugins == nil {
-		return changes, bootstrap.ErrPluginNotInstalled
-	}
-	plugin, req, err := installers.InstallRequest(app, func(name, minVersion string) (sdk.PluginMetadata, error) {
-		metadata, err := d.plugins.Metadata(name, minVersion)
-		changes.plugin = metadata.PluginInfo
-		return metadata, err
-	})
-	if err == nil && plugin == "" {
-		err = errOwnInstall
-		if opt := app.SelectedOption(); opt.Provider != "script" && !opt.IsHookDrivenCurlpipe() {
-			// The provider isn't known here, as offline before the first install.
-			err = bootstrap.ErrPluginNotInstalled
-		}
-	}
+	description, plugin, err := installpreview.Describe(ctx, d.plugins, app, d.settings, d.switching[app.Name])
+	changes.plugin = plugin
 	if err != nil {
-		return changes, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
-	defer cancel()
-	var description sdk.Description
-	if app.SelectedOption().IsVisualStudio() {
-		description, err = installers.DescribeVisualStudio(ctx, d.plugins.Source(plugin), req)
-	} else {
-		description, err = d.plugins.Describe(ctx, plugin, req)
-	}
-	if err != nil {
-		if app.SelectedOption().IsVisualStudio() {
+		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" {
 			changes.sideLines = []string{terminalText(err.Error())}
 		}
-		log.Debug("A plugin did not describe its install", "app", app.Name, "plugin", plugin, "error", err)
+		log.Debug("A plugin did not describe its install", "app", app.Name, "plugin", plugin.Name, "error", err)
 		return changes, err
 	}
 	installsForUser := slices.ContainsFunc(description.Actions, func(action sdk.PlannedAction) bool {
 		return action.Kind == sdk.ActionPackage && action.Scope == sdk.ScopeUser
 	})
-	redact := state.AuditRedactor(struct {
-		Option  types.InstallOption
-		Plugins map[string]map[string]any
-	}{app.SelectedOption(), d.settings})
+	redact := installpreview.Redactor(app.SelectedOption(), d.settings)
 	if app.SelectedOption().IsVisualStudio() {
 		for _, note := range description.Notes {
 			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
@@ -169,12 +129,22 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	return changes, nil
 }
 
+// refusedReason returns why an app's plugin refuses to install it, or "" when
+// err doesn't say that it does.
+func refusedReason(err error) string {
+	var refused *installpreview.RefusedError
+	if errors.As(err, &refused) {
+		return refused.Reason
+	}
+	return ""
+}
+
 // undescribedNote ends the scope detail of an app whose changes are unknown.
 func undescribedNote(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, errOwnInstall):
+	case errors.Is(err, installpreview.ErrOwnInstall):
 		return "; what its script changes is unknown"
 	default:
 		return "; its plugin can't describe its work"

@@ -27,6 +27,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -81,6 +82,7 @@ var _ = Describe("Automated dry-run installed plugin checks (#1324)", func() {
 				{Name: sdk.CommandInstall},
 				{Name: sdk.CommandIsInstalled},
 			},
+			SupportsDescribe: true,
 		})
 		Expect(err).NotTo(HaveOccurred())
 
@@ -99,6 +101,10 @@ printf '%%s\n' "$request" >> '%s'
 case "$request" in
 *'"command":"schema"'*)
   printf '{"type":"result","item":"schema","status":"installed","data":{"properties":{"item":{"type":"object"}}}}\n' > "$4" ;;
+*'"command":"describe"'*'"id":"refused"'*|*'"id":"refused"'*'"command":"describe"'*)
+  printf '{"type":"result","item":"refused","status":"failed","error":"key URL must use HTTPS"}\n' > "$4"
+  exit 1 ;;
+*'"command":"describe"'*) exit 3 ;;
 *)
   for id in git ripgrep "GitHub CLI"; do
     status=not_installed
@@ -204,6 +210,49 @@ esac
 			Expect(string(calls)).To(ContainSubstring(`"command":"is-installed"`))
 			Expect(after).To(Equal(before))
 			Expect(installers.IsInstallerSupported(context.Background(), "apt")).To(BeFalse())
+		})
+
+		It("gives the plugin's reason for refusing an app, and fails (#1694)", func() {
+			installFakeAptPlugin()
+			dependent := aptApp("dependent", "dependent", true)
+			dependent.DependsOn = []string{"refused"}
+			settings := config.CrossPlatformSettings{
+				HomeDir:              home,
+				ApplicationOverrides: []types.CrossPlatformApp{aptApp("git", "git", true), aptApp("refused", "refused", true), dependent},
+			}
+			before := snapshotDirTree(home)
+			var runErr error
+			out := sdktest.CaptureStdout(GinkgoT(), func() {
+				runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+			})
+			Expect(runErr).To(MatchError("these applications would fail: refused, dependent"))
+			Expect(out).To(And(
+				MatchRegexp("refused.* — cannot install"),
+				ContainSubstring("Total: 1 apps to install"),
+				ContainSubstring("refused would fail: key URL must use HTTPS\n"),
+				ContainSubstring("dependent would fail: dependency refused cannot be installed\n"),
+			))
+			Expect(snapshotDirTree(home)).To(Equal(before))
+		})
+
+		It("refuses an app for another terminal that needs a refused one (#1694)", func() {
+			installFakeAptPlugin()
+			originalPlan, originalSplit := planTerminalInstalls, splitsByTerminal
+			DeferCleanup(func() { planTerminalInstalls, splitsByTerminal = originalPlan, originalSplit })
+			splitsByTerminal = true
+			refused, dependent := aptApp("refused", "refused", true), aptApp("dependent", "dependent", true)
+			dependent.DependsOn = []string{"refused"}
+			planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+				return tui.TerminalPlan{Ready: []types.CrossPlatformApp{refused}, Other: []string{"dependent"}}
+			}
+			settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{refused, dependent}}
+			var runErr error
+			out := sdktest.CaptureStdout(GinkgoT(), func() {
+				runErr = RunAutomatedSetup(context.Background(), mocks.NewMockRepository(), settings)
+			})
+			Expect(runErr).To(MatchError("these applications would fail: refused, dependent"))
+			Expect(out).To(ContainSubstring("dependent would fail: dependency refused cannot be installed\n"))
+			Expect(out).NotTo(ContainSubstring("devex install"))
 		})
 
 		It("names a plugin that did not answer in the plan and lists its apps as not installed (#1329)", func() {
