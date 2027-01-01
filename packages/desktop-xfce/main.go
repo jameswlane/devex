@@ -449,6 +449,9 @@ func (p *XFCEPlugin) handleRestoreReq(ctx context.Context, cc *sdk.CommandContex
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 	if cc.Options.DryRun {
+		if _, err := readXFCEBackup(backupFile); err != nil {
+			return nil, err
+		}
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 	restored, err := p.handleRestoreContext(ctx, backupFile)
@@ -542,6 +545,18 @@ func (p *XFCEPlugin) handleBackupContext(ctx context.Context, backupDir string) 
 	return backupFile, nil
 }
 
+func readXFCEBackup(path string) (xfceBackup, error) {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return xfceBackup{}, fmt.Errorf("failed to read backup file: %w", err)
+	}
+	backup, err := parseXFCEBackup(content)
+	if err != nil {
+		return xfceBackup{}, fmt.Errorf("invalid backup %s: %w", path, err)
+	}
+	return backup, nil
+}
+
 // handleRestoreContext restores XFCE settings from a backup.
 func (p *XFCEPlugin) handleRestoreContext(ctx context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
@@ -551,6 +566,11 @@ func (p *XFCEPlugin) handleRestoreContext(ctx context.Context, backupFile string
 		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
+	backup, err := readXFCEBackup(backupFile)
+	if err != nil {
+		return false, err
+	}
+
 	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current XFCE settings!")
 	if err != nil {
 		return false, err
@@ -558,15 +578,6 @@ func (p *XFCEPlugin) handleRestoreContext(ctx context.Context, backupFile string
 	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return false, nil
-	}
-
-	content, err := os.ReadFile(backupFile)
-	if err != nil {
-		return false, fmt.Errorf("failed to read backup file: %w", err)
-	}
-	backup, err := parseXFCEBackup(content)
-	if err != nil {
-		return false, fmt.Errorf("invalid backup %s: %w", backupFile, err)
 	}
 
 	total := 0

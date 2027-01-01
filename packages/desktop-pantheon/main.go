@@ -491,6 +491,14 @@ func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 	if _, err := os.Stat(backupFile); err != nil {
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
+	content, err := os.ReadFile(backupFile)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read backup file: %w", err)
+	}
+	sections, err := parsePantheonBackup(string(content))
+	if err != nil {
+		return nil, fmt.Errorf("invalid backup %s: %w", backupFile, err)
+	}
 	if cc.Options.DryRun {
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
@@ -502,15 +510,6 @@ func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
-	}
-
-	content, err := os.ReadFile(backupFile)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read backup file: %w", err)
-	}
-	sections, err := parsePantheonBackup(string(content))
-	if err != nil {
-		return nil, fmt.Errorf("invalid backup %s: %w", backupFile, err)
 	}
 
 	var failures []string

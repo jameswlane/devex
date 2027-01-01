@@ -555,6 +555,21 @@ var _ = Describe("XFCE command contracts", func() {
 		Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{{Args: []string{"-c", "xfwm4", "-p", "/a", "-n", "-t", "string", "-s", "before\ufeffafter"}}}))
 	})
 
+	It("rejects an invalid backup in a dry run and before the prompt", func() {
+		backup := fixture("backup.xml", "")
+		dryRun := sdktest.NewRequest("restore").DryRun(true).Settings(&XFCESettings{BackupFile: backup}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, dryRun)
+		Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": not an XFCE settings backup")))
+
+		sdktest.CloseStdin(GinkgoT())
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+		})
+		Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": not an XFCE settings backup")))
+		Expect(output).NotTo(ContainSubstring("Continue?"))
+		noNativeCalls()
+	})
+
 	DescribeTable("rejects malformed or empty backups before restoring anything",
 		func(content, message string) {
 			backup := fixture("backup.xml", content)

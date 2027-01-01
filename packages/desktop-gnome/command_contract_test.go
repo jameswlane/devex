@@ -658,6 +658,19 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("no thanks", "no thanks\n"),
 	)
 
+	It("starts no dconf or gsettings read after the caller cancels", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		backup := fixture("backup.conf", "[/]\n")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err := NewBackupManager().RestoreBackup(ctx, backup)
+		Expect(err).To(MatchError(context.Canceled))
+		_, err = NewBackupManager().CreateBackup(ctx, fixtures)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(NewThemeManager().ListThemes(ctx)).To(Succeed())
+		noNativeCalls()
+	})
+
 	It("fails restore when stdin is closed or unattended", func() {
 		backup := fixture("backup.conf", "[/]\n")
 		sdktest.CloseStdin(GinkgoT())

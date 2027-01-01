@@ -274,7 +274,7 @@ var _ = Describe("Pantheon command contracts", func() {
 				Expect(output).NotTo(ContainSubstring("Restore cancelled."))
 			},
 			fails: func() {
-				backup := fixture("backup.conf", "[/]\n")
+				backup := fixture("backup.conf", "# Schema: /io/elementary/\n[a]\nk=1\n")
 				sdktest.CloseStdin(GinkgoT())
 				_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
 				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
@@ -384,6 +384,21 @@ var _ = Describe("Pantheon command contracts", func() {
 			Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{load("/org/gnome/desktop/"), load("/io/elementary/"), load("/net/launchpad/plank/")}))
 		})
 
+		It("rejects an invalid backup in a dry run and before the prompt", func() {
+			backup := fixture("backup.conf", "")
+			dryRun := sdktest.NewRequest("restore").DryRun(true).Settings(&PantheonSettings{BackupFile: backup}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, dryRun)
+			Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": no settings to restore")))
+
+			sdktest.CloseStdin(GinkgoT())
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+			})
+			Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": no settings to restore")))
+			Expect(output).NotTo(ContainSubstring("Continue?"))
+			noNativeCalls()
+		})
+
 		DescribeTable("rejects malformed or empty backups before loading anything",
 			func(content, message string) {
 				backup := fixture("backup.conf", content)
@@ -487,7 +502,7 @@ var _ = Describe("Pantheon command contracts", func() {
 	)
 
 	It("does not restore when the confirmation is declined", func() {
-		backup := fixture("backup.conf", "[/]\n")
+		backup := fixture("backup.conf", "# Schema: /io/elementary/\n[a]\nk=1\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
 			_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})

@@ -63,6 +63,12 @@ func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (
 		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
+	// Every member is validated before the prompt and before anything is written beneath HOME.
+	members, err := readBackupMembers(backupFile)
+	if err != nil {
+		return false, fmt.Errorf("failed to read backup: %w", err)
+	}
+
 	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current KDE settings!")
 	if err != nil {
 		return false, err
@@ -70,12 +76,6 @@ func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (
 	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return false, nil
-	}
-
-	// Every member is validated before anything is written beneath HOME.
-	members, err := readBackupMembers(backupFile)
-	if err != nil {
-		return false, fmt.Errorf("failed to read backup: %w", err)
 	}
 
 	restored, err := restoreBackupMembers(backupFile, os.Getenv("HOME"), members)

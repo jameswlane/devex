@@ -553,6 +553,9 @@ func (p *KDEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, i
 		if _, err := os.Stat(backupFile); err != nil {
 			return nil, fmt.Errorf("backup file not found: %s", backupFile)
 		}
+		if _, err := readBackupMembers(backupFile); err != nil {
+			return nil, fmt.Errorf("failed to read backup: %w", err)
+		}
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 	restored, err := p.backup.RestoreBackup(ctx, backupFile)

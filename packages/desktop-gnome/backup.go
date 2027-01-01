@@ -21,14 +21,14 @@ func NewBackupManager() *BackupManager {
 }
 
 // CreateBackup creates a backup of GNOME settings and returns the backup file path.
-func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, error) {
+func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, error) {
 	backupDir := bm.getBackupDirectory(dir)
 
 	if err := settingsfile.MakeBackupDir(backupDir, "gnome"); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	cmd := exec.Command("dconf", "dump", "/")
+	cmd := exec.CommandContext(ctx, "dconf", "dump", "/")
 	output, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("failed to dump dconf settings: %w", err)
@@ -72,7 +72,7 @@ func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (
 		return false, fmt.Errorf("failed to read backup file: %w", err)
 	}
 
-	cmd := exec.Command("dconf", "load", "/")
+	cmd := exec.CommandContext(ctx, "dconf", "load", "/")
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("failed to restore dconf settings: %w", err)

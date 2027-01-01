@@ -1035,6 +1035,27 @@ var _ = Describe("KDE command contracts", func() {
 		Entry("configure-fonts", "configure-fonts", "kde font configuration", func() []sdktest.Call { return fontCalls("JetBrains Mono,10,-1,5,50,0,0,0,0,0") }),
 	)
 
+	It("fails apply-theme when the name is no kind of theme", func() {
+		for _, tool := range []string{"plasma-apply-desktoptheme", "plasma-apply-colorscheme", "kwriteconfig5"} {
+			recorder.Fallback(tool, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
+		}
+		var err error
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("apply-theme").Settings(&KDESettings{Theme: "Nope"}).Build(), nil)
+		})
+		Expect(err).To(MatchError("kde theme applied no settings: all 3 writes failed: exit status 42"))
+		Expect(sdk.ExitStatus(err)).To(Equal(42))
+		Expect(output).NotTo(ContainSubstring("applied successfully"))
+	})
+
+	It("starts no theme command after the caller cancels", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		Expect(NewThemeManager().ApplyTheme(ctx, "BreezeDark")).To(MatchError(context.Canceled))
+		Expect(NewThemeManager().ListThemes(ctx)).To(Succeed())
+		noNativeCalls()
+	})
+
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {
 			all := calls()
@@ -1118,6 +1139,21 @@ var _ = Describe("KDE command contracts", func() {
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
 		Entry("absent backup", "restore", &KDESettings{BackupFile: "/nonexistent/kde.tar.gz"}, "backup file not found"),
 	)
+
+	It("rejects an invalid backup in a dry run and before the prompt", func() {
+		backup := fixture("kde.tar.gz", "archive")
+		dryRun := sdktest.NewRequest("restore").DryRun(true).Settings(&KDESettings{BackupFile: backup}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, dryRun)
+		Expect(err).To(MatchError(HavePrefix("failed to read backup: not a gzip-compressed tar archive: ")))
+
+		sdktest.CloseStdin(GinkgoT())
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = runKDE(plugin, "restore", &KDESettings{BackupFile: backup})
+		})
+		Expect(err).To(MatchError(HavePrefix("failed to read backup: not a gzip-compressed tar archive: ")))
+		Expect(output).NotTo(ContainSubstring("Continue?"))
+		noNativeCalls()
+	})
 
 	DescribeTable("cancels restore when the confirmation is declined", func(input string) {
 		backup := filepath.Join(fixtures, "kde.tar.gz")
