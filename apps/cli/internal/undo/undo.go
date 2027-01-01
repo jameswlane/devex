@@ -566,10 +566,9 @@ func (um *UndoManager) saveHistory(history *UndoHistory) error {
 		return fmt.Errorf("write undo history in %s: %w", dir, err)
 	}
 	temporary := file.Name()
-	writeErr := homeowner.Own(file)
-	if writeErr == nil {
-		writeErr = writeHistoryData(file, data)
-	}
+	// Some file systems can't change owners. Losing the history is worse.
+	_ = homeowner.Own(file)
+	writeErr := writeHistoryData(file, data)
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}

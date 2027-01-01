@@ -205,6 +205,7 @@ var _ = Describe("Config apply", func() {
 		Expect(configure()).To(Succeed())
 		Expect(read(dest)).To(Equal(after))
 		Expect(owned).To(ContainElement(ContainSubstring("config-apply")))
+		Expect(owned).To(ContainElement(ContainSubstring(undo.UndoHistoryFile)))
 		entries, err := os.ReadDir(filepath.Join(devexpaths.ForHome(home).State, "config-apply"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(HaveLen(1))
@@ -545,7 +546,8 @@ var _ = Describe("Config apply", func() {
 		Expect(read(shared)).To(ContainSubstring(after))
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(shared)).To(Equal(original))
-		Expect(filepath.Glob(path(shared + ".*"))).To(BeEmpty())
+		Expect(filepath.Glob(path(shared+".*.devex-bak"))).To(BeEmpty(), "the copy moved its backup back")
+		Expect(filepath.Glob(path(shared+".devex-bak-*"))).To(HaveLen(1), "a startup file keeps its first backup")
 	})
 	It("doesn't miss startup lines of a shell that is not in use", func() {
 		lines := shellrc.Actions{Init: map[string][]string{}}
@@ -576,14 +578,14 @@ var _ = Describe("Config apply", func() {
 		Expect(out.String()).To(ContainSubstring(missing))
 	})
 	It("follows a startup file linked outside home and restores only its block", func() {
-		real := filepath.Join(GinkgoT().TempDir(), "bashrc")
-		Expect(os.WriteFile(real, []byte("# private line\n"), 0o600)).To(Succeed())
-		if err := os.Symlink(real, path(rc)); err != nil {
+		linked := filepath.Join(GinkgoT().TempDir(), "bashrc")
+		Expect(os.WriteFile(linked, []byte("# private line\n"), 0o600)).To(Succeed())
+		if err := os.Symlink(linked, path(rc)); err != nil {
 			Skip("symbolic links are unavailable: " + err.Error())
 		}
 		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=linked"}}}
 		Expect(configure()).To(Succeed(), out.String())
-		content, err := os.ReadFile(real)
+		content, err := os.ReadFile(linked)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(ContainSubstring("EDITOR=linked"))
 		saved, err := filepath.Glob(filepath.Join(devexpaths.ForHome(home).State, "config-apply", "*.json"))
@@ -595,10 +597,10 @@ var _ = Describe("Config apply", func() {
 		Expect(json.Unmarshal(kept, &snapshot)).To(Succeed())
 		Expect(snapshot.Files).To(HaveLen(1), "only the copy is stored whole")
 		Expect(undoLast()).To(Succeed(), out.String())
-		content, err = os.ReadFile(real)
+		content, err = os.ReadFile(linked)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(content)).To(Equal("# private line\n"))
-		Expect(os.Readlink(path(rc))).To(Equal(real))
+		Expect(os.Readlink(path(rc))).To(Equal(linked))
 	})
 	It("removes a startup file it created", func() {
 		settings.ApplicationOverrides[0].Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export EDITOR=new"}}}
