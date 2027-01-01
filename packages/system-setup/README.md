@@ -380,15 +380,25 @@ features:
   and never restarts Windows. Restart Windows yourself, then run the command
   again to check that the changes are active (and to start any listed service
   that waited for the restart).
-- Windows can switch related optional features along with a listed one; DevEx
-  reports and records those too. Enabling `OpenSSH.Server` causes Windows to
-  add a firewall rule for TCP port 22. Enabling capabilities downloads them
-  from Windows Update, which can take several minutes.
+- Windows can switch related optional features and capabilities along with a
+  listed one. DevEx compares Windows before and after the run, and reports and
+  records those changes too.
+- Turning an item off also removes its services (for example `sshd` with
+  `OpenSSH.Server`). DevEx records how those services were set, and `--restore`
+  sets them again after turning the item back on.
+- Enabling `OpenSSH.Server` causes Windows to add the firewall rule
+  `OpenSSH-Server-In-TCP` (TCP port 22). If that run added the rule, DevEx
+  records it and `--restore` removes it. DevEx itself never adds a firewall
+  rule.
+- Enabling capabilities downloads them from Windows Update, which can take
+  several minutes.
 - Each `--apply` that changes something writes
   `%LOCALAPPDATA%\DevEx\backups\system\features-<time>.json`. Undo those
   changes with `devex plugin run system-setup features --restore=<file>` in an
   administrator terminal. Restore runs in reverse order and skips any service
-  whose startup type was changed since DevEx set it.
+  whose startup type was changed since DevEx set it. If the state after a
+  change cannot be read, DevEx reports the item as failed and keeps it in the
+  record.
 - For manual follow-up or recovery, open **Settings > System > Optional
   features** or run `optionalfeatures.exe`.
 - Supports Windows 10 1809 or later and Windows 11. Available feature and
