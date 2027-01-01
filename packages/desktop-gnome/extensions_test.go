@@ -11,6 +11,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -284,9 +286,14 @@ var _ = Describe("Declared extensions", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
 			Expect(resp.Results[0].Changes).To(HaveLen(1))
+			source, saved := archive, commands[1][3]
+			if runtime.GOOS == "windows" {
+				// A backslash makes DevEx quote the path.
+				source, saved = strconv.QuoteToGraphic(source), strconv.QuoteToGraphic(saved)
+			}
 			Expect(strings.Split(strings.TrimSpace(stderr), "\n")).To(Equal([]string{
-				"Would save extension " + label + " from " + archive + " to " + commands[1][3],
-				"Would run gnome-extensions install --force " + commands[1][3] + " for " + label,
+				"Would save extension " + label + " from " + source + " to " + saved,
+				"Would run gnome-extensions install --force " + saved + " for " + label,
 				"Would run gnome-extensions enable test@example.org for " + label,
 				"Would run gsettings set org.example.test enabled true for " + label,
 			}))
