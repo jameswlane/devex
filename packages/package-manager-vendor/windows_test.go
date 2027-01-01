@@ -369,7 +369,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			pc.signature.Version = "2.0.0"
 			resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
 			Expect(pc.runs).To(BeEmpty())
 		})
 

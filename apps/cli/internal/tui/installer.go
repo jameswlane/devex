@@ -834,8 +834,12 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	structuredProvider := installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config)
 	if structuredProvider || opt.Provider == "winget" {
 		timeout := si.config.InstallationTimeout
-		if opt.IsVisualStudio() {
+		switch {
+		case opt.IsVisualStudio():
 			timeout = max(timeout, 2*time.Hour)
+		case opt.Provider == types.InstallMethodVendor:
+			// The download counts too, and Docker Desktop's is over 500 MB.
+			timeout = max(timeout, time.Hour)
 		}
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout

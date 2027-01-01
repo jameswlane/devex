@@ -23,12 +23,19 @@ const BackendQuestion = "Docker Desktop runs Linux containers, so it needs one o
 
 // InstallNotes says what Docker's installer sets up besides the application,
 // which no plugin knows: on Windows it adds Docker Desktop to the programs that
-// open at sign-in.
+// open at sign-in, and for all users it sets up Hyper-V, whatever the backend.
 func InstallNotes(app types.CrossPlatformApp) []string {
 	if types.CatalogOS() != "windows" || !app.SelectedOption().SystemRequirements.DockerDesktop {
 		return nil
 	}
-	return []string{"Docker's installer makes Docker Desktop open each time you sign in to Windows. You can turn that off in Docker Desktop's settings."}
+	notes := []string{"Docker's installer makes Docker Desktop open each time you sign in to Windows. You can turn that off in Docker Desktop's settings."}
+	switch opt := app.SelectedOption(); {
+	case opt.SystemRequirements.DesktopBackend == types.BackendHyperV:
+		notes = append(notes, "Docker's installer turns on Hyper-V, installs Docker Desktop for all users and adds your account to the docker-users group. Windows then needs a restart.")
+	case opt.Provider != types.InstallMethodVendor || opt.Scope == "system":
+		notes = append(notes, "Docker's installer installs Docker Desktop for all users, so it also turns on Hyper-V where Windows has it, and adds your account to the docker-users group. Windows then needs a restart.")
+	}
+	return notes
 }
 
 // Backends lists what works on this computer, the recommended one first. The
