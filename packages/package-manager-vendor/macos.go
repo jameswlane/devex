@@ -332,7 +332,8 @@ exit 1`
 
 // installPkg installs a copy that only an administrator can change, and only
 // when it still is the file that was checked and has the right signer. A package
-// that chooses an account must still choose the one DevEx runs for.
+// that chooses an account must still choose the one DevEx runs for, also when
+// somebody else takes the screen while it installs.
 const installPkg = `set -eu
 PATH=$1; shift
 stage=$(mktemp -d /var/tmp/devex.XXXXXX)
@@ -351,6 +352,11 @@ if [ -n "$6" ] && { [ -e "$6" ] || [ -L "$6" ] || [ "$(stat -f %Su /dev/console)
 	echo "the package would set itself up for another account than $5: the one that is logged in on this Mac's screen, or that $6 names" >&2
 	exit 1
 fi
+if [ -n "$6" ]; then
+	# Fails when another program made the file just now.
+	(umask 077; set -C; printf '%s' "$7" >"$6")
+	trap 'rm -rf "$stage" "$6"' EXIT
+fi
 installer -pkg "$stage/download.pkg" -target /`
 
 // removeApp renames the application first: when macOS refuses to change it,
@@ -366,7 +372,7 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile)
+		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, accountName(), item.AccountFile, accountChoice(item.AccountKey))
 	}
 	replaces, version := "no", ""
 	if file.replaces != nil {
@@ -377,6 +383,20 @@ func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, sco
 
 func (m macOS) uninstall(ctx context.Context, item VendorItem, _ *installation, scope sdk.OperationScope) (restart bool, err error) {
 	return false, m.changeApp(ctx, item, scope, removeApp, m.appPath(item))
+}
+
+// accountChoice is a property list that names the account DevEx works for.
+func accountChoice(key string) string {
+	var text strings.Builder
+	escape := func(value string) {
+		_ = xml.EscapeText(&text, []byte(value)) // a Builder never fails
+	}
+	text.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict><key>")
+	escape(key)
+	text.WriteString("</key><string>")
+	escape(accountName())
+	text.WriteString("</string></dict></plist>\n")
+	return text.String()
 }
 
 // accountName is the account DevEx works for, also behind sudo.

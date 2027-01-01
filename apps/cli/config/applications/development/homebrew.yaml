@@ -28,6 +28,7 @@ install:
       # this file names:
       # https://github.com/Homebrew/brew/blob/main/Library/Homebrew/utils/macos_user.sh
       account_file: /var/tmp/.homebrew_pkg_user.plist
+      account_key: HOMEBREW_PKG_USER
   # On Linux, Homebrew's documented way is its script. It refuses to run as root
   # and would ask for sudo itself, so DevEx creates the folder it needs first.
   - provider: curlpipe

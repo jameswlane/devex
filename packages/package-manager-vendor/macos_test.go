@@ -62,7 +62,7 @@ shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
 stat) cat "$MAC/screen" ;;
-installer) cat "$2" > "$MAC/receipt" ;;
+installer) [ ! -e "$MAC/chosen" ] || cp -p "$MAC/chosen" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
 
@@ -545,7 +545,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		})
 
 		It("installs a package that chooses an account only for the one that runs DevEx", func() {
-			tool.AccountFile = filepath.Join(state, "chosen")
+			tool.AccountFile, tool.AccountKey = filepath.Join(state, "chosen"), "TOOL_USER"
 			install := func() error {
 				_, err := send(plugin, sdk.CommandInstall, "", tool)
 				return err
@@ -559,6 +559,12 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(os.Remove(tool.AccountFile)).To(Succeed())
 			Expect(install()).To(Succeed())
 			Expect(log()).To(ContainSubstring("installer -pkg /"))
+			pinned := filepath.Join(state, "pinned")
+			Expect(os.ReadFile(pinned)).To(ContainSubstring("<key>TOOL_USER</key><string>" + accountName() + "</string>"))
+			info, err := os.Stat(pinned)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+			Expect(tool.AccountFile).NotTo(BeAnExistingFile())
 		})
 
 		DescribeTable("refuses another signature", func(old, replacement string) {

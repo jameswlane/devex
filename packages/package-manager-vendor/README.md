@@ -85,7 +85,8 @@ section.
 | `publisher` | Yes | Expected signer. On macOS, a 10-character Apple Team ID (uppercase letters and digits). On Windows, the exact organization (`O=`) in the Authenticode certificate. |
 | `app` | macOS `.dmg` | Application bundle name in `/Applications`, such as `Example.app`. |
 | `pkg_id` | macOS `.pkg` | Receipt ID the `.pkg` leaves, as `pkgutil --pkgs` lists it. |
-| `account_file` | macOS `.pkg` | Set it for a `.pkg` that sets itself up for the account on the Mac's own screen, such as Homebrew's: the file in which an administrator can name another account. Right before it runs the installer, DevEx stops if that file exists or if the account on the screen isn't the one that runs DevEx. |
+| `account_file` | macOS `.pkg` | Set it for a `.pkg` that sets itself up for the account on the Mac's own screen, such as Homebrew's: the property list in which an administrator can name another account. Right before it runs the installer, DevEx stops if that file exists or if the account on the screen isn't the one that runs DevEx. It then names the account that runs DevEx in that file until the installer ends, so the package can't choose another one. |
+| `account_key` | With `account_file` | Key in that property list that holds the account's name. |
 | `product` | Windows | Application name (or Uninstall registry key name) in Windows **Installed apps**. |
 | `install_args` | No (Windows) | Arguments passed to the vendor's `.exe` installer, or added to `msiexec /i <file> /qn /norestart` for an `.msi`. Quotation marks, line breaks, and license-accepting arguments are refused. |
 | `upgrade_args` | No (Windows) | Arguments used instead of `install_args` when the installer replaces an older version. Use it to leave out choices that only the first install makes. |
