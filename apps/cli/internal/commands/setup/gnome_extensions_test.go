@@ -167,6 +167,8 @@ var _ = Describe("GNOME extensions in the configuration", func() {
 		Expect(os.MkdirAll(bin, 0o750)).To(Succeed())
 		for name, script := range map[string]string{
 			"gnome-shell": "echo 'GNOME Shell 48.2'",
+			// The one on macOS ignores TMPDIR.
+			"mktemp": `test "$*" = -d && mkdir "$SPEC_TEMP" && echo "$SPEC_TEMP"`,
 			// sha256sum isn't on every macOS, and the hash isn't this spec's subject.
 			"sha256sum": "cat >/dev/null; echo 'abc123  -'",
 			"devex":     `printf '%s\n' "$*" >> calls; case "$*" in *describe*) echo '[["plan"]]';; esac`,
@@ -180,24 +182,20 @@ var _ = Describe("GNOME extensions in the configuration", func() {
 			Expect(os.WriteFile(filepath.Join(work, name), []byte("mine"), 0o600)).To(Succeed())
 		}
 		temp := filepath.Join(home, "temp")
-		Expect(os.MkdirAll(temp, 0o750)).To(Succeed())
 		commands := strings.Join(regexp.MustCompile(`(?m)^  .*$`).FindAllString(model(gnome).renderGnomeExtensionsLeft(), -1), "\n")
 		cmd := exec.CommandContext(ctx, "sh", "-ec", commands)
 		cmd.Dir = work
-		cmd.Env = append(os.Environ(), "TMPDIR="+temp, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Env = append(os.Environ(), "SPEC_TEMP="+temp, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		output, err := cmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(output))
 
 		for _, name := range []string{"extensions.json", "plan.json"} {
 			Expect(os.ReadFile(filepath.Join(work, name))).To(BeEquivalentTo("mine"))
 		}
-		folders, err := filepath.Glob(filepath.Join(temp, "*"))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(folders).To(HaveLen(1))
-		declaration, err := os.ReadFile(filepath.Join(folders[0], "extensions.json"))
+		declaration, err := os.ReadFile(filepath.Join(temp, "extensions.json"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(declaration).To(MatchJSON(`{"shell_version":"48.2","extensions":[{"uuid":"caffeine@patapon.info","name":"It's 100% \"on\" \\n $(id)"}]}`))
-		calls, err := os.ReadFile(filepath.Join(folders[0], "calls"))
+		calls, err := os.ReadFile(filepath.Join(temp, "calls"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.Split(strings.TrimSpace(string(calls)), "\n")).To(Equal([]string{
 			"plugin run desktop-gnome describe install-extensions --extensions=extensions.json",
