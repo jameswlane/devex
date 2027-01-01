@@ -189,6 +189,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		fmt.Fprintf(&b, "  • Theme preference: %s\n", theme)
 	}
 	b.WriteString(m.renderDesktopPreview())
+	b.WriteString(m.renderGnomeExtensionsPreview())
 	b.WriteString(m.renderAIAgentsPreview())
 
 	b.WriteString(m.renderGitIdentityPreview())

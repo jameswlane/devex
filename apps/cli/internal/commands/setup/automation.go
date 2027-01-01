@@ -179,6 +179,9 @@ func printAutomatedSetupCompletion(model *SetupModel) {
 	if hints := model.renderSetupHints(); hints != "" {
 		fmt.Printf("\n%s", hints)
 	}
+	if left := model.renderGnomeExtensionsLeft(); left != "" {
+		fmt.Printf("\n%s", left)
+	}
 
 	if logFile := log.GetLogFile(); logFile != "" {
 		fmt.Printf("\n📋 Installation logs: %s\n", logFile)
@@ -573,6 +576,7 @@ func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, set
 	model.finishSystemUndo()
 	model.printHostResults(os.Stdout)
 	printSetupHints(apps, model.git.hostHints)
+	fmt.Print(model.renderGnomeExtensionsLeft())
 	model.logCompletion()
 
 	setupErr := model.CompletionError()
@@ -620,6 +624,7 @@ func (m *SetupModel) previewApplicationList(ctx context.Context, install func(co
 		}
 		m.printGitHostPlan(apps)
 	}
+	fmt.Print(m.renderGnomeExtensionsPreview())
 	return installErr
 }
 
