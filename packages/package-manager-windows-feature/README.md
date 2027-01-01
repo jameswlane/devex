@@ -10,7 +10,7 @@ entry names `provider: windows-feature`. Setup never picks it as a default.
 | --- | --- |
 | `install` | Turn on the listed features that are off, or install WSL. Leave everything that is on or installed alone. |
 | `is-installed` | Installed when all listed features are on, or when WSL is there. |
-| `uninstall` | Turn off the features DevEx turned on, or remove the WSL that DevEx installed. |
+| `uninstall` | Turn off the features DevEx turned on. WSL stays. |
 | `describe` | List each change, without making it. |
 
 ## Application examples
@@ -45,7 +45,7 @@ Set exactly one of these inside the `windows-feature:` section.
 
 | Field | What it sets |
 | --- | --- |
-| `features` | Names of Windows optional features. To list them, run `Get-WindowsOptionalFeature -Online` in an administrator PowerShell. No wildcards. DevEx changes nothing when your edition of Windows lacks one of them. |
+| `features` | Names of up to 16 Windows optional features. To list them, run `Get-WindowsOptionalFeature -Online` in an administrator PowerShell. No wildcards. DevEx changes nothing when your edition of Windows lacks one of them. |
 | `wsl` | `true` runs Microsoft's `wsl.exe --install --no-distribution`. This also turns on `VirtualMachinePlatform`, and on Windows 10 `Microsoft-Windows-Subsystem-Linux`. |
 
 ## Administrator rights
@@ -60,6 +60,9 @@ Changes need an administrator, because they change Windows for every user.
 
 `is-installed` and `describe` need no rights.
 
+With `--offline`, DevEx doesn't install WSL, and Windows turns on features only
+from files it already has.
+
 ## Restart
 
 DevEx never restarts Windows. When a restart is needed, it says so and sets
@@ -72,15 +75,10 @@ waits for a restart, also when an update is the reason.
 ## Undo
 
 - DevEx records each feature it turned on. `uninstall` turns off only those. A
-  feature that was on before stays on, and DevEx says so.
+  feature that was on before stays on, and DevEx says so. So does a feature
+  from a run that failed halfway, because DevEx can't tell who turned it on.
 - Other software can use the same feature: WSL 2 needs `VirtualMachinePlatform`,
   for example. DevEx doesn't check this before it turns a feature off.
-- DevEx removes WSL only when it installed it. It refuses while your account has
-  a Linux distribution, because the files in it would be lost. It can't see
-  distributions of other accounts on the PC.
-- The features that WSL uses stay on after WSL is removed.
-
-## Organization policy
-
-When a policy turned WSL off (`AllowWSL` is `0` in
-`HKEY_LOCAL_MACHINE\SOFTWARE\Policies\WSL`), DevEx doesn't install it.
+- DevEx never removes WSL, because every account on the PC uses the same one,
+  and the files in a Linux distribution can go away with it. To remove it
+  yourself, run `wsl --uninstall`. Windows can need a restart.

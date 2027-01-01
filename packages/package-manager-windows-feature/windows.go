@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf16"
 
@@ -127,20 +128,46 @@ func (s windowsState) waits() bool {
 	return slices.ContainsFunc(s.Features, func(f feature) bool { return strings.HasSuffix(f.State, "Pending") })
 }
 
-// switchArguments are the PowerShell arguments that turn exactly these features
-// on or off. A program started through the Windows prompt gets no environment
-// and no output from DevEx, so the names are in the command, and the exit code
-// says how it went. PSModulePath is reset, so that no module from the user's
-// own folders gets administrator rights.
-func switchArguments(on bool, names []string) []string {
-	verb := "Disable"
+// switchArguments are the PowerShell arguments that turn these features on or
+// off, except the ones that already are. A program started through the Windows
+// prompt gets no environment and no output from DevEx, so the names are in the
+// command, and the exit code says how it went: see switchResult. PSModulePath is
+// reset, so that no module from the user's own folders gets administrator rights.
+func switchArguments(on, offline bool, names []string) []string {
+	verb, already := "Disable", "Disabled"
 	if on {
-		verb = "Enable"
+		verb, already = "Enable", "Enabled"
 	}
-	return []string{"-NoProfile", "-NonInteractive", "-Command", `$env:PSModulePath = $PSHOME + '\Modules'; $code = 0; ` +
+	limit := ""
+	if on && offline {
+		limit = " -LimitAccess"
+	}
+	return []string{"-NoProfile", "-NonInteractive", "-Command", `$env:PSModulePath = $PSHOME + '\Modules'; $code = ` + strconv.Itoa(switchDone) + `; $bit = 2; ` +
 		`try { foreach ($name in '` + strings.Join(names, `', '`) + `') { ` +
-		`if (` + verb + `-WindowsOptionalFeature -Online -NoRestart -FeatureName $name -ErrorAction Stop -WarningAction SilentlyContinue | Where-Object { $_.RestartNeeded }) { $code = 3010 } ` +
+		`$state = [string](Get-WindowsOptionalFeature -Online -FeatureName $name -ErrorAction Stop).State; ` +
+		`if ($state -eq '` + verb + `Pending') { $code = $code -bor 1 } elseif ($state -ne '` + already + `') { ` +
+		`if (` + verb + `-WindowsOptionalFeature -Online -NoRestart` + limit + ` -FeatureName $name -ErrorAction Stop -WarningAction SilentlyContinue | Where-Object { $_.RestartNeeded }) { $code = $code -bor 1 }; ` +
+		`$code = $code -bor $bit }; $bit *= 2 ` +
 		`} } catch { exit $_.Exception.HResult }; exit $code`}
+}
+
+// switchDone marks the exit code of a switch that worked. Bit 0 then means that
+// Windows needs a restart, and bit n+1 that it switched feature n itself.
+const switchDone = 1 << 28
+
+// maxFeatures is how many features have a bit.
+const maxFeatures = 16
+
+func switchResult(code int, names []string) (changed []string, restart, ok bool) {
+	if code>>(maxFeatures+1) != switchDone>>(maxFeatures+1) {
+		return nil, false, false
+	}
+	for n, name := range names {
+		if code&(2<<n) != 0 {
+			changed = append(changed, name)
+		}
+	}
+	return changed, code&1 != 0, true
 }
 
 // WSL needs Virtual Machine Platform, and on Windows 10 also the feature that
@@ -185,29 +212,15 @@ func (w windowsOS) wsl(ctx context.Context) (installed bool, version string, err
 	return code != 1 || strings.Contains(output, "Wsl/"), "", nil
 }
 
-// distributions lists the Linux distributions of this account.
-func (w windowsOS) distributions(ctx context.Context) ([]string, error) {
-	output, code, err := w.run(ctx, wslProgram(), "--list", "--quiet", "--all")
-	if err == nil && code != 0 {
-		err = errors.New(failure(code, output))
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list the Linux distributions, which go away with WSL: %w", err)
-	}
-	var names []string
-	for line := range strings.Lines(output) {
-		if name := strings.TrimSpace(line); name != "" {
-			names = append(names, name)
-		}
-	}
-	return names, nil
-}
-
 // elevatedScript starts one program with administrator rights. Windows shows
-// its own prompt, which names the program and who signed it.
+// its own prompt, which names the program and who signed it. Start-Process
+// would turn a declined prompt into an error without its code.
 const elevatedScript = `
+$start = New-Object Diagnostics.ProcessStartInfo $request.name, $request.arguments
+$start.UseShellExecute = $true
+$start.Verb = 'runas'
 try {
-	$process = Start-Process -FilePath $request.name -ArgumentList $request.arguments -Verb RunAs -PassThru
+	$process = [Diagnostics.Process]::Start($start)
 } catch {
 	$cause = $_.Exception
 	while ($cause.InnerException) { $cause = $cause.InnerException }
@@ -229,42 +242,34 @@ const (
 )
 
 // change runs a program that changes Windows, and asks for administrator rights
-// for that program only. what completes "DevEx needs administrator rights to".
-func (w windowsOS) change(ctx context.Context, what, name string, args ...string) (restart bool, err error) {
-	var output string
-	var code int
+// for that program only. Without them already, it can't read the program's
+// output. what completes "DevEx needs administrator rights to".
+func (w windowsOS) change(ctx context.Context, what, name string, args ...string) (code int, output string, err error) {
 	if sdk.NewPrivilegeResolver().Elevated {
 		if output, code, err = w.run(ctx, name, args...); err != nil {
-			return false, fmt.Errorf("%s: %w", what, err)
+			return 0, "", fmt.Errorf("%s: %w", what, err)
 		}
-	} else {
-		if sdk.IsUnattended(ctx) {
-			return false, sdk.NewAuthorizationRequiredError("DevEx needs administrator rights to "+what+", and this run can't ask for them; run this command in a terminal opened with Run as administrator", nil)
-		}
-		fmt.Fprintf(os.Stderr, "Windows asks for administrator rights to %s. Once you agree, stopping DevEx doesn't stop it.\n", what)
-		var result struct {
-			Code     int  `json:"code"`
-			Declined bool `json:"declined"`
-		}
-		if err := w.script(ctx, elevatedScript, map[string]string{"name": name, "arguments": commandLine(args)}, &result); err != nil {
-			if ctx.Err() != nil {
-				// Without administrator rights DevEx can't stop it.
-				return false, fmt.Errorf("stopped waiting to %s, but it can still go on; DevEx won't undo it: %w", what, err)
-			}
-			return false, fmt.Errorf("%s: %w", what, err)
-		}
-		if result.Declined {
-			return false, sdk.NewAuthorizationDeniedError("the Windows prompt for administrator rights was declined, so nothing was changed", exitDeclined, nil)
-		}
-		code = result.Code
+		return code, output, nil
 	}
-	switch code {
-	case 0:
-		return false, nil
-	case exitRestartInitiated, exitRestartRequired:
-		return true, nil
+	if sdk.IsUnattended(ctx) {
+		return 0, "", sdk.NewAuthorizationRequiredError("DevEx needs administrator rights to "+what+", and this run can't ask for them; run this command in a terminal opened with Run as administrator", nil)
 	}
-	return false, fmt.Errorf("could not %s: %s", what, failure(code, output))
+	fmt.Fprintf(os.Stderr, "Windows asks for administrator rights to %s. Once you agree, stopping DevEx doesn't stop it.\n", what)
+	var result struct {
+		Code     int  `json:"code"`
+		Declined bool `json:"declined"`
+	}
+	if err := w.script(ctx, elevatedScript, map[string]string{"name": name, "arguments": commandLine(args)}, &result); err != nil {
+		if ctx.Err() != nil {
+			// Without administrator rights DevEx can't stop it.
+			return 0, "", fmt.Errorf("stopped waiting to %s, but it can still go on; DevEx won't undo it: %w", what, err)
+		}
+		return 0, "", fmt.Errorf("%s: %w", what, err)
+	}
+	if result.Declined {
+		return 0, "", sdk.NewAuthorizationDeniedError("the Windows prompt for administrator rights was declined, so nothing was changed", exitDeclined, nil)
+	}
+	return result.Code, "", nil
 }
 
 // failure describes an exit code. Windows gives its own errors in hexadecimal.

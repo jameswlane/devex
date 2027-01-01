@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io/fs"
 	"regexp"
-	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -30,7 +29,6 @@ type fakePC struct {
 	build     int
 	forbidden bool
 	wsl       bool
-	distros   []string
 
 	declined bool
 	// code is the exit code of the next change, which fails at the feature in
@@ -39,6 +37,8 @@ type fakePC struct {
 	broken  string
 	nothing bool
 	output  string
+	// meanwhile runs while the prompt waits.
+	meanwhile func()
 
 	// prompts are the programs started through the Windows prompt for
 	// administrator rights, and runs those that changed Windows without it.
@@ -50,7 +50,13 @@ var listed = regexp.MustCompile(`foreach \(\$name in ((?:'[^']*'(?:, )?)+)\)`)
 
 // change is what a program does to Windows.
 func (pc *fakePC) change(command string) int {
+	if pc.meanwhile != nil {
+		pc.meanwhile()
+	}
 	if pc.nothing {
+		if strings.Contains(command, "-WindowsOptionalFeature") {
+			return switchDone
+		}
 		return pc.code
 	}
 	state := "Enabled"
@@ -63,28 +69,29 @@ func (pc *fakePC) change(command string) int {
 			}
 		}
 		return pc.code
-	case strings.Contains(command, "wsl.exe --uninstall"):
-		pc.wsl = pc.code != 0
-		return pc.code
 	case strings.Contains(command, "Disable-WindowsOptionalFeature"):
 		state = "Disabled"
 	}
-	for name := range strings.SplitSeq(listed.FindStringSubmatch(command)[1], ", ") {
+	code := switchDone
+	if pc.code == exitRestartRequired {
+		code |= 1
+	}
+	for n, name := range strings.Split(listed.FindStringSubmatch(command)[1], ", ") {
 		name = strings.Trim(name, "'")
 		if name == pc.broken {
 			return pc.code
 		}
+		if pc.features[name] != state {
+			code |= 2 << n
+		}
 		pc.features[name] = state
 	}
-	return pc.code
+	return code
 }
 
 func (pc *fakePC) run(_ context.Context, name string, args ...string) (string, int, error) {
-	if name == wslProgram() && args[0] != "--install" && args[0] != "--uninstall" {
-		switch {
-		case slices.Equal(args, []string{"--list", "--quiet", "--all"}):
-			return strings.Join(pc.distros, "\r\n"), 0, nil
-		case pc.wsl:
+	if name == wslProgram() && args[0] != "--install" {
+		if pc.wsl {
 			return "WSL-Version: 2.6.3.0\r\nKernelversion: 6.6.87.2-1", 0, nil
 		}
 		return "Das Windows-Subsystem für Linux ist nicht installiert.", 1, nil
@@ -163,6 +170,11 @@ var _ = Describe("Windows features", func() {
 		Expect(resp.Results).To(HaveLen(1))
 		Expect(resp.Results[0].Item).To(Equal(item.ID))
 		return resp.Results[0], err
+	}
+	offline := func(command string, item FeatureItem) sdk.Request {
+		req := sdktest.NewRequest(command).Item(item).Build()
+		req.Options.Offline = true
+		return req
 	}
 	dryRun := func(command string, item FeatureItem) sdk.Result {
 		GinkgoHelper()
@@ -297,16 +309,31 @@ var _ = Describe("Windows features", func() {
 			unchanged()
 		})
 
-		It("reports and records what changed before a failure", func() {
+		It("reports what changed before a failure", func() {
 			pc.broken, pc.code = hypervisor, sourceGone
 			result, err := send(sdk.CommandInstall, vmm)
 			Expect(err).To(MatchError(And(ContainSubstring("Windows error 0x800F081F"), ContainSubstring("now on: VirtualMachinePlatform"))))
 			Expect(result.Status).To(Equal(sdk.StatusFailed))
 			Expect(names(result.Changes)).To(Equal([]string{platform}))
+			ours, _, err := split([]string{platform, hypervisor})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ours).To(BeEmpty(), "nobody knows who turned it on")
+		})
+
+		It("doesn't claim a feature that another program turned on during the prompt", func() {
+			pc.meanwhile = func() { pc.features[platform] = "Enabled" }
+			_, err := send(sdk.CommandInstall, vmm)
+			Expect(err).NotTo(HaveOccurred())
 			ours, others, err := split([]string{platform, hypervisor})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(ours).To(Equal([]string{platform}))
-			Expect(others).To(Equal([]string{hypervisor}))
+			Expect(ours).To(Equal([]string{hypervisor}))
+			Expect(others).To(Equal([]string{platform}))
+		})
+
+		It("lets Windows use only its own files offline", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, offline(sdk.CommandInstall, vmm))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pc.prompts).To(ConsistOf(ContainSubstring("Enable-WindowsOptionalFeature -Online -NoRestart -LimitAccess ")))
 		})
 
 		It("does not believe a success that changed nothing", func() {
@@ -369,7 +396,7 @@ var _ = Describe("Windows features", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.Actions).To(HaveLen(1))
 			Expect(plan.Actions[0].Target).To(Equal(hypervisor))
-			Expect(plan.Notes).To(ContainElement("DevEx did not turn on VirtualMachinePlatform, so uninstall leaves it on."))
+			Expect(plan.Notes).To(ContainElement("DevEx has no record that it turned on VirtualMachinePlatform, so uninstall leaves it on."))
 
 			result, err := send(sdk.CommandUninstall, vmm)
 			Expect(err).NotTo(HaveOccurred())
@@ -431,15 +458,11 @@ var _ = Describe("Windows features", func() {
 		})
 
 		It("is left alone when it is there", func() {
-			pc.wsl, pc.features[platform], pc.distros = true, "Enabled", []string{"Ubuntu"}
+			pc.wsl, pc.features[platform] = true, "Enabled"
 			result, err := send(sdk.CommandInstall, wsl)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Status).To(Equal(sdk.StatusAlreadyInstalled))
 			Expect(result.Version).To(Equal("2.6.3.0"))
-			result, err = send(sdk.CommandUninstall, wsl)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Status).To(Equal(sdk.StatusSkipped))
-			Expect(result.Error).To(ContainSubstring("did not install WSL"))
 			unchanged()
 		})
 
@@ -489,46 +512,35 @@ var _ = Describe("Windows features", func() {
 			Expect(err).To(MatchError(ContainSubstring("WSL is not there")))
 		})
 
-		It("is removed when DevEx installed it", func() {
+		It("is not removed, also when DevEx installed it", func() {
 			_, err := send(sdk.CommandInstall, wsl)
 			Expect(err).NotTo(HaveOccurred())
 			pc.prompts = nil
-
-			By("refusing while it has distributions")
-			pc.distros = []string{"Ubuntu-24.04", "docker-desktop"}
-			_, err = send(sdk.CommandUninstall, wsl)
-			Expect(err).To(MatchError(ContainSubstring("Ubuntu-24.04, docker-desktop")))
-			_, err = describe(sdk.CommandUninstall, wsl)
-			Expect(err).To(MatchError(ContainSubstring("Ubuntu-24.04, docker-desktop")))
-			unchanged()
-
-			pc.distros = nil
 			plan, err := describe(sdk.CommandUninstall, wsl)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(plan.Actions).To(HaveLen(1))
-			Expect(plan.Notes).To(ContainElement(ContainSubstring("VirtualMachinePlatform, stay on")))
+			Expect(plan.AlreadySatisfied).To(BeTrue())
+			Expect(plan.Notes).To(ConsistOf(wslStays))
 			result, err := send(sdk.CommandUninstall, wsl)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(result.Status).To(Equal(sdk.StatusRemoved))
-			Expect(pc.prompts).To(Equal([]string{wslProgram() + " --uninstall"}))
-			Expect(pc.features[platform]).To(Equal("Enabled"))
+			Expect(result.Status).To(Equal(sdk.StatusSkipped))
+			Expect(result.Error).To(ContainSubstring("run: wsl --uninstall"))
+			unchanged()
 
+			pc.wsl = false
 			result, err = send(sdk.CommandUninstall, wsl)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.Status).To(Equal(sdk.StatusNotInstalled))
 		})
 
-		It("is not removed when its distributions can't be listed", func() {
-			pc.wsl = true
-			record(wslRecord)
-			plugin.windows.run = func(ctx context.Context, name string, args ...string) (string, int, error) {
-				if args[0] == "--list" {
-					return "Error code: Wsl/0x80070422", 4294967295, nil
-				}
-				return pc.run(ctx, name, args...)
-			}
-			_, err := send(sdk.CommandUninstall, wsl)
-			Expect(err).To(MatchError(ContainSubstring("Wsl/0x80070422")))
+		It("does not take another program's restart for an installed WSL", func() {
+			pc.nothing, pc.pending = true, true
+			_, err := send(sdk.CommandInstall, wsl)
+			Expect(err).To(MatchError(ContainSubstring("WSL is not there")))
+		})
+
+		It("is not downloaded offline", func() {
+			_, err := sdktest.RunProvider(context.Background(), plugin, offline(sdk.CommandInstall, wsl))
+			Expect(err).To(MatchError(ContainSubstring("without --offline")))
 			unchanged()
 		})
 	})

@@ -3,9 +3,9 @@ package main
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -13,13 +13,21 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+type exitError int
+
+func (c exitError) ExitCode() int { return int(c) }
+func (c exitError) Error() string { return "exit" }
+
 var _ = Describe("The check for WSL", func() {
-	It("reads the UTF-16 output of wsl.exe", func() {
-		output := "Default Version: 2\r\n"
-		Expect(reportsWSL(output)).To(BeTrue())
-		Expect(reportsWSL(strings.Join(strings.Split(output, ""), "\x00") + "\x00")).To(BeTrue())
-		Expect(reportsWSL("U\x00s\x00a\x00g\x00e\x00")).To(BeFalse())
-	})
+	DescribeTable("works in every language", func(output string, err error, installed bool) {
+		Expect(hasWSL(output, err)).To(Equal(installed))
+	},
+		Entry("installed", "WSL-Version: 2.6.3.0", nil, true),
+		Entry("only the installer", "D\x00a\x00s\x00", exitError(1), false),
+		Entry("broken", "W\x00s\x00l\x00/\x00S\x00", exitError(1), true),
+		Entry("built into an older Windows", "", exitError(-1), true),
+		Entry("no wsl.exe", "", exec.ErrNotFound, false),
+	)
 	It("installs WSL without a distribution and says so", func() {
 		if runtime.GOOS == "windows" {
 			Skip("The recorder stands in for sudo")

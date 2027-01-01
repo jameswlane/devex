@@ -1000,13 +1000,20 @@ func (p *SystemSetupPlugin) applyWindowsTerminal() error {
 }
 
 func (p *SystemSetupPlugin) checkWSL() bool {
-	output, err := sdk.RunCommand("wsl", "--status")
-	return err == nil && reportsWSL(output)
+	return hasWSL(sdk.RunCommand("wsl", "--version"))
 }
 
-// reportsWSL reads the output of wsl.exe, which is UTF-16 when it is not a console.
-func reportsWSL(output string) bool {
-	return strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Default Version:")
+// hasWSL tells WSL from the wsl.exe that Windows has for installing it. That one
+// exits with 1. An installed WSL exits with 0, or names its error, such as
+// Wsl/Service/0x8007274c, and the one built into older Windows versions exits
+// with another code. All other text is in the language of Windows. The output is
+// UTF-16 when it is not a console.
+func hasWSL(output string, err error) bool {
+	var exit interface{ ExitCode() int }
+	if err == nil {
+		return true
+	}
+	return errors.As(err, &exit) && (exit.ExitCode() != 1 || strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Wsl/"))
 }
 
 // wslInstall leaves the choice of a distribution to the user, like the WSL

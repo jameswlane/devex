@@ -25,6 +25,9 @@ func UseFakeExitCodes(codes map[int]uint32) (restore func()) {
 	return func() { fakeExitCodes = nil }
 }
 
+// CheckBackend exposes the check for the computer's processor.
+var CheckBackend = checkBackend
+
 // HResult exposes the exit-status conversion for specs.
 func HResult(err error) (uint32, bool) { return hresult(err) }
 
