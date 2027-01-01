@@ -172,7 +172,7 @@ var _ = Describe("Installing Git at startup", func() {
 		provider, terminal = &fakeGitProvider{}, false
 		home = GinkgoT().TempDir()
 		testhelper.SetProfileEnv(GinkgoT(), home)
-		for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "DEVEX_INSTALL_GIT", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE", "DEVEX_DRY_RUN", "DEVEX_CONFIG"} {
+		for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "DEVEX_INSTALL_GIT", "DEVEX_NONINTERACTIVE", "DEVEX_NON_INTERACTIVE", "DEVEX_DRY_RUN", "DEVEX_OFFLINE", "DEVEX_CONFIG"} {
 			GinkgoT().Setenv(name, "")
 		}
 		GinkgoT().Setenv("TERM", "xterm-256color")
@@ -259,6 +259,16 @@ var _ = Describe("Installing Git at startup", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(provider.installs).To(Equal(1))
 	})
+
+	DescribeTable("downloads nothing with --offline", func(env string, args ...string) {
+		GinkgoT().Setenv("DEVEX_OFFLINE", env)
+		_, err := check("", append([]string{"install", "x", "--install-git"}, args...)...)
+		Expect(err).To(MatchError(SatisfyAll(ContainSubstring("--offline"), ContainSubstring("run 'install-it'"))))
+		Expect(provider.installs).To(BeZero())
+	},
+		Entry("from the flag", "", "--offline"),
+		Entry("from the environment", "1"),
+	)
 
 	DescribeTable("follows the organization policy", func(policy, want string) {
 		dir := filepath.Join(home, "team")

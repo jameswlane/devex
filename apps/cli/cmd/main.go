@@ -794,6 +794,7 @@ type toolCheck struct {
 	mayAsk bool
 	// installGit is the user's consent through --install-git.
 	installGit bool
+	offline    bool
 }
 
 func newToolCheck(args []string, use toolUse) toolCheck {
@@ -807,6 +808,7 @@ func newToolCheck(args []string, use toolUse) toolCheck {
 		quiet:      quiet,
 		mayAsk:     !quiet && canAsk(args),
 		installGit: startupBool(args, "install-git", "DEVEX_INSTALL_GIT"),
+		offline:    startupBool(args, "offline", "DEVEX_OFFLINE"),
 	}
 }
 
@@ -843,6 +845,7 @@ func (c toolCheck) run(ctx context.Context) error {
 			Provider:        provider,
 			DryRun:          c.dryRun,
 			PreviewNeedsGit: c.inPreview,
+			Offline:         c.offline,
 			Allowed:         c.installGit,
 			CheckPolicy:     checkGitPolicy,
 			Out:             out,

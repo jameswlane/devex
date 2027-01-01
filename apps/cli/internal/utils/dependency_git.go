@@ -46,6 +46,8 @@ type GitSetup struct {
 	DryRun bool
 	// PreviewNeedsGit marks a command whose dry run also runs Git.
 	PreviewNeedsGit bool
+	// Offline forbids downloads, so only the user can install Git.
+	Offline bool
 	// Allowed is the user's consent through InstallGitFlag.
 	Allowed bool
 	// Ask asks the user a yes/no question. It is nil in a run without prompts.
@@ -63,6 +65,10 @@ func (s GitSetup) Run(ctx context.Context) error {
 	}
 	if status.Path != "" {
 		return nil
+	}
+	if s.Offline && status.Install != "" {
+		status.Install = ""
+		status.Reason += ", and DevEx downloads nothing with --offline"
 	}
 	var refused error
 	if status.Install != "" {
