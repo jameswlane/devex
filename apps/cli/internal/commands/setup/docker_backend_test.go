@@ -16,7 +16,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
-	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -76,7 +75,6 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		DeferCleanup(channels.SetWindowsForTesting(false, false))
 		DeferCleanup(tui.SetDesktopStateForTesting(dockerdesktop.NotInstalled))
-		DeferCleanup(providers.SkipChecks())
 		oldCheck, oldBackends, oldSplit := installedAppsCheck, dockerBackends, splitsByTerminal
 		DeferCleanup(func() { installedAppsCheck, dockerBackends, splitsByTerminal = oldCheck, oldBackends, oldSplit })
 		splitsByTerminal = true

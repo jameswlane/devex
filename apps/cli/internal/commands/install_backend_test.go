@@ -18,7 +18,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
-	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -68,7 +67,6 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		}
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		DeferCleanup(channels.SetWindowsForTesting(false, false))
-		DeferCleanup(providers.SkipChecks())
 		viper.SetConfigFile(filepath.Join(home, filename))
 		configure(original)
 		viper.Set(state.DBPathConfigKey, filepath.Join(home, "state.db"))

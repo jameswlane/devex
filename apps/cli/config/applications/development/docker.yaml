@@ -155,6 +155,8 @@ install:
         policy: required
         checksum_url: https://desktop.docker.com/mac/main/amd64/checksums.txt
   # Docker recommends the per-user mode, which needs no administrator rights.
+  # DevEx replaces --backend and, for Hyper-V, --user and the scope with what the
+  # user chose: see `backends:` in config.yaml.
   - provider: vendor
     platforms: [windows/amd64]
     official: true
