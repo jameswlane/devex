@@ -329,8 +329,22 @@ if [ -e "$stage/old" ] && { [ -e "$app" ] || ! mv "$stage/old" "$app"; }; then
 fi
 exit 1`
 
+// account returns the owner of the Mac's screen for a .pkg file, whose scripts
+// can choose that account, as Homebrew's do.
+func (m macOS) account(ctx context.Context, item VendorItem) (string, error) {
+	if item.kind() != ".pkg" {
+		return "", nil
+	}
+	out, _, err := sdk.RunQuery(ctx, "stat", "-f", "%Su", "/dev/console")
+	if err != nil {
+		return "", fmt.Errorf("look who is logged in on this Mac's screen: %w", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
 // installPkg installs a copy that only an administrator can change, and only
-// when it still is the file that was checked and has the right signer.
+// when it still is the file that was checked, has the right signer, and would
+// find the same account on the Mac's screen as before the download.
 const installPkg = `set -eu
 PATH=$1; shift
 stage=$(mktemp -d /var/tmp/devex.XXXXXX)
@@ -343,6 +357,10 @@ if ! echo "$3  $stage/download.pkg" | shasum -a "$2" -c - >/dev/null 2>&1; then
 fi
 if ! pkgutil --check-signature "$stage/download.pkg" | grep -q "^ *1\. Developer ID Installer: .*($4) *\$"; then
 	echo "the download is not signed by Apple team $4" >&2
+	exit 1
+fi
+if [ "$(stat -f %Su /dev/console)" != "$5" ]; then
+	echo "another account took over this Mac's screen during the download, and the package could set itself up for that one; nothing was installed" >&2
 	exit 1
 fi
 installer -pkg "$stage/download.pkg" -target /`
@@ -360,7 +378,7 @@ rm -rf "$stage"`
 func (m macOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
 	if item.kind() == ".pkg" {
 		kind, digest, _ := strings.Cut(file.checksum, ":")
-		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher)
+		return false, m.script(ctx, scope, installPkg, file.path, strings.TrimPrefix(kind, "sha"), digest, item.Publisher, file.account)
 	}
 	replaces, version := "no", ""
 	if file.replaces != nil {

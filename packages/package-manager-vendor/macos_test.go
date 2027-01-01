@@ -59,6 +59,7 @@ xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" >
 shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
+stat) if [ -e "$MAC/other-account" ] && grep -q "^sudo" "$MAC/log"; then echo grace; else echo ada; fi ;;
 installer) cat "$2" > "$MAC/receipt" ;;
 esac
 `
@@ -90,7 +91,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		state, apps = GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "Applications")
 		Expect(os.Mkdir(apps, 0o755)).To(Succeed())
 		bin := GinkgoT().TempDir()
-		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv"} {
+		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv", "stat"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte(fakeMac), 0o755)).To(Succeed())
 		}
 		GinkgoT().Setenv("PATH", bin+":/usr/bin:/bin")
@@ -521,6 +522,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			flag("signature-of-copy", strings.Replace(signed, "ABCDE12345", "ZZZZZ99999", 1))
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("the download is not signed by Apple team ABCDE12345")))
+			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+		})
+
+		It("installs nothing when another account logs in during the download", func() {
+			flag("other-account", "")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(And(ContainSubstring("another account took over this Mac's screen"), ContainSubstring("nothing was installed"))))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		})
 

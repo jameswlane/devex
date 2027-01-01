@@ -165,6 +165,12 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		Expect(run("n\n", "Fd", "Editor")).To(Succeed())
 		Expect(installed).To(Equal([]string{"Editor"}))
 	})
+	It("leaves out an application whose sandbox prerequisite goes", func() {
+		settings.ApplicationOverrides[3].Install[0].SandboxPrerequisites = []string{"Fd"}
+		Expect(run("n\n", "Editor", "Finder")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Editor"))
+		Expect(installed).To(BeEmpty())
+	})
 	It("asks before it replaces a copy from another channel", func() {
 		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
 		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
@@ -242,35 +248,42 @@ var _ = Describe("Homebrew question (#1731)", func() {
 	})
 
 	It("stops a template that needs it, unless the template installs it", func() {
-		step := func(id, name, method string) templates.PlannedStep {
-			return templates.PlannedStep{ID: id, Type: templates.StepTypeApp, App: &types.AppConfig{BaseConfig: types.BaseConfig{Name: name}, InstallMethod: method}}
+		step := func(id, name, provider, command string) templates.PlannedStep {
+			planned := templates.PlannedStep{ID: id, Type: templates.StepTypePlugin}
+			if name != "" {
+				planned.Type, planned.App = templates.StepTypeApp, &types.AppConfig{BaseConfig: types.BaseConfig{Name: name}, InstallMethod: provider}
+			}
+			planned.Request.Plugin, planned.Request.Command = "package-manager-"+provider, command
+			return planned
 		}
-		steps := []templates.PlannedStep{step("homebrew", "Homebrew", "vendor"), step("fd", "Fd", "brew")}
-		declared := []templates.TemplateStepSpec{{ID: "fd"}}
-		withHomebrew := []templates.TemplateStepSpec{{ID: "fd"}, {ID: "homebrew"}}
-		steps[1].DependsOn = []string{"homebrew"} // as the planner orders them
-		Expect(requireTemplateHomebrew(&out, declared, steps, false)).To(MatchError(ContainSubstring("needs it for Fd")))
+		check := func(steps ...templates.PlannedStep) error { return requireTemplateHomebrew(&out, steps, false) }
+		own, added := step("homebrew", "Homebrew", "vendor", "install"), step("homebrew", "Homebrew", "vendor", "install")
+		added.Implicit = true
+		fd := step("fd", "Fd", "brew", "install")
+		fd.DependsOn = []string{"homebrew"} // as the planner orders them
+		Expect(check(added, fd)).To(MatchError(ContainSubstring("needs it for Fd")))
 		out.Reset()
-		Expect(requireTemplateHomebrew(&out, declared, steps, true)).To(Succeed())
+		Expect(requireTemplateHomebrew(&out, []templates.PlannedStep{added, fd}, true)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("This template would stop here: Homebrew isn't installed"))
-		Expect(requireTemplateHomebrew(&out, withHomebrew, steps, false)).To(Succeed())
-		Expect(requireTemplateHomebrew(&out, declared, steps[:1], false)).To(Succeed())
-		plugin := templates.PlannedStep{ID: "tools", Type: templates.StepTypePlugin}
-		plugin.Request.Plugin, plugin.Request.Command = "package-manager-brew", "ensure-installed"
-		Expect(requireTemplateHomebrew(&out, declared, []templates.PlannedStep{steps[0], plugin}, false)).To(MatchError(ContainSubstring("needs it for step tools")))
-		Expect(requireTemplateHomebrew(&out, withHomebrew, []templates.PlannedStep{steps[0], plugin}, false)).To(MatchError(ContainSubstring("needs it for step tools")), "it may run first")
-		plugin.DependsOn = []string{"homebrew"}
-		Expect(requireTemplateHomebrew(&out, withHomebrew, []templates.PlannedStep{steps[0], plugin}, false)).To(Succeed())
+		Expect(check(own, fd)).To(Succeed())
+		Expect(check(own)).To(Succeed())
 
-		query := step("ask", "Homebrew", "vendor")
-		query.Request.Command = "is-installed"
-		Expect(requireTemplateHomebrew(&out, []templates.TemplateStepSpec{{ID: "ask"}, {ID: "fd"}}, []templates.PlannedStep{query, steps[0], steps[1]}, false)).To(MatchError(ContainSubstring("needs it for Fd")))
+		tools := step("tools", "", "brew", "ensure-installed")
+		Expect(check(tools)).To(MatchError(ContainSubstring("needs it for step tools")))
+		Expect(check(own, tools)).To(MatchError(ContainSubstring("needs it for step tools")), "it may run first")
+		tools.DependsOn = []string{"homebrew"}
+		Expect(check(own, tools)).To(Succeed())
+		command := step("rg", "Rg", "brew", "install")
+		command.App.InstallMethod = types.InstallMethodPlugin
+		Expect(check(command)).To(MatchError(ContainSubstring("needs it for Rg")))
+		Expect(check(step("ask", "Homebrew", "vendor", "is-installed"), added, fd)).To(MatchError(ContainSubstring("needs it for Fd")))
+		Expect(check(step("old", "Fd", "brew", "uninstall"))).To(Succeed())
 
 		restore := homebrew.SetForTesting("", "nobody is logged in")
-		Expect(requireTemplateHomebrew(&out, withHomebrew, steps, false)).To(MatchError(ContainSubstring("nobody is logged in")))
+		Expect(check(own, fd)).To(MatchError(ContainSubstring("nobody is logged in")))
 		restore()
 		DeferCleanup(homebrew.SetForTesting(home, ""))
-		Expect(requireTemplateHomebrew(&out, declared, steps, false)).To(Succeed())
+		Expect(check(added, fd)).To(Succeed())
 	})
 
 	It("drops what depends on a dropped application", func() {

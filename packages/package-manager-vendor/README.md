@@ -182,6 +182,8 @@ Copy the `O=` (organization) value from the subject line.
   and skips the install when the download is the same or older (for example,
   after the app updated itself). If it can't tell which version is newer, such
   as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing and reports `skipped`.
+- A `.pkg` can set itself up for the account on the Mac's own screen. DevEx
+  installs nothing when another account logs in there during the download.
 - DevEx looks at the installed app again after the download. It changes nothing
   when the app was updated, removed or installed in the meantime, or started on
   macOS.

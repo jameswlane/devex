@@ -45,7 +45,9 @@ type artifact struct {
 	checksum string
 	// replaces is the installed application this one takes the place of.
 	replaces *installation
-	close    func()
+	// account is who was logged in on the screen before the download.
+	account string
+	close   func()
 }
 
 // system is what macOS and Windows do differently.
@@ -56,6 +58,9 @@ type system interface {
 	scope(item VendorItem, requested sdk.OperationScope) (scope sdk.OperationScope, reason string)
 	// ready refuses a change that can't work now, before a download.
 	ready(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) error
+	// account is who is logged in on the screen, when an installer can set the
+	// application up for that account, or "".
+	account(ctx context.Context, item VendorItem) (string, error)
 	// signedBy says which signature a download must have.
 	signedBy(item VendorItem) string
 	// open checks who signed a download, which must still have checksum.
@@ -230,6 +235,10 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err := p.host.ready(ctx, item, found, scope); err != nil {
 		return sdk.Result{}, err
 	}
+	account, err := p.host.account(ctx, item)
+	if err != nil {
+		return sdk.Result{}, err
+	}
 	verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
 	if err != nil {
 		return sdk.Result{}, err
@@ -316,7 +325,7 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 		}
 	}
 	cc.Progress(item.id(), strings.TrimSpace("Installing "+item.name()+" "+file.version), 0)
-	file.replaces = found
+	file.replaces, file.account = found, account
 	restart, err := p.host.install(ctx, item, file, scope)
 	if err != nil {
 		keep = errors.Is(err, errStillRunning)

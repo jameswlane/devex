@@ -86,7 +86,7 @@ func requireSetupHomebrew(selection *agentapi.SelectionResult, hostApps []types.
 
 // requireTemplateHomebrew stops a template that needs a Homebrew that isn't
 // there, unless the template itself installs it first. A dry run only says so.
-func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpec, planned []templates.PlannedStep, dryRun bool) error {
+func requireTemplateHomebrew(out io.Writer, planned []templates.PlannedStep, dryRun bool) error {
 	if homebrew.Present() {
 		return nil
 	}
@@ -94,13 +94,11 @@ func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpe
 	need.Planned = need.Problem == ""
 	installs := func(step templates.PlannedStep) bool {
 		// A step that only asks or removes needs no Homebrew and adds none.
-		return slices.Contains([]string{"", sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command) ||
-			step.App != nil && step.App.InstallMethod == types.InstallMethodPlugin
+		return slices.Contains([]string{"", sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade}, step.Request.Command)
 	}
 	own := ""
 	for _, step := range planned {
-		if step.Type == templates.StepTypeApp && step.App != nil && homebrew.IsApp(step.App.Name) && installs(step) && step.Request.Command != sdk.CommandUpgrade &&
-			slices.ContainsFunc(declared, func(spec templates.TemplateStepSpec) bool { return spec.ID == step.ID }) {
+		if !step.Implicit && step.App != nil && homebrew.IsApp(step.App.Name) && installs(step) && step.Request.Command != sdk.CommandUpgrade {
 			own = step.ID
 		}
 	}
@@ -111,11 +109,13 @@ func requireTemplateHomebrew(out io.Writer, declared []templates.TemplateStepSpe
 		if !installs(step) || own != "" && templates.WaitsFor(planned, step.ID, own) {
 			continue
 		}
-		switch {
-		case step.App == nil && templates.StepProvider(step) == "brew":
-			need.Apps = append(need.Apps, "step "+step.ID)
-		case step.Type == templates.StepTypeApp && step.App != nil && step.App.InstallMethod == "brew":
+		if templates.StepProvider(step) != "brew" {
+			continue
+		}
+		if step.App != nil {
 			need.Apps = append(need.Apps, step.App.Name)
+		} else {
+			need.Apps = append(need.Apps, "step "+step.ID)
 		}
 	}
 	if err := need.Refusal(); err != nil && !dryRun {
