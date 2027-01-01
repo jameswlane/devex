@@ -231,7 +231,12 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	if err != nil {
 		return sdk.Result{}, err
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
+	defer func() {
+		// An installer with administrator rights that DevEx can't stop keeps it.
+		if err := os.RemoveAll(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: delete the download for %s yourself when its installer has ended: %s\n", item.name(), dir)
+		}
+	}()
 	path := filepath.Join(dir, "download"+item.kind())
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		return sdk.Result{}, err
