@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 
@@ -144,7 +145,11 @@ func addConfigDrift(ctx context.Context, repo types.Repository, settings config.
 	}
 	findings := agentapi.ConfigDrift(ctx, merged, repo, apps)
 	for _, item := range result.Items {
+		undefined := slices.ContainsFunc(result.Drift, func(d inventory.Drift) bool { return d.App == item.Name && d.Kind == "no_definition" })
 		for _, d := range findings[item.Name] {
+			if undefined && d.Kind == agentapi.ConfigUnknown {
+				continue // the missing definition is why it can't be compared
+			}
 			result.Drift = append(result.Drift, inventory.Drift{App: item.Name, Kind: d.Kind, Detail: d.Detail})
 		}
 	}

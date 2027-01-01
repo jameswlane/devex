@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
@@ -234,7 +235,9 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 		}
 		return app
 	}
-	drift := ConfigDrift(ctx, s, repo, apps)
+	drift := ConfigDrift(ctx, s, repo, slices.DeleteFunc(slices.Clone(apps), func(app types.AppConfig) bool {
+		return r.Category != "" && !strings.EqualFold(app.Category, r.Category)
+	}))
 	failed := false
 	for _, app := range apps {
 		if err := ctx.Err(); err != nil {

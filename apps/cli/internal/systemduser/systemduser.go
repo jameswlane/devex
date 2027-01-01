@@ -285,8 +285,7 @@ func (s *session) planFile(want Wanted, e *entry) (filePlan, error) {
 	case same:
 		e.SHA256 = plan.sum
 	case e.SHA256 == plan.sum:
-		// Report an edit even while the source still matches the record.
-		plan.operation = OpKeep
+		// The user edited the file, and the source is the one DevEx installed.
 	default:
 		own, _, err := ownFile(*e)
 		if err != nil {

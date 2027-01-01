@@ -139,6 +139,15 @@ func Reactivate(ctx context.Context, app string, stopped []Stopped) error {
 	return err
 }
 
+// Restore is Reactivate after a configuration snapshot put the unit files and
+// records back. systemd rereads the files even if no unit has to run again.
+func Restore(ctx context.Context, app string, stopped []Stopped) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(len(stopped)+1)*reactivateTimeout)
+	defer cancel()
+	_, err := run(ctx, request{Action: actReactivate, App: app, Stopped: stopped, Options: Options{PreserveRecord: true}})
+	return err
+}
+
 // States returns the units of app.
 func States(ctx context.Context, app string) ([]State, error) {
 	var states []State
@@ -161,6 +170,30 @@ func Recorded(app string) ([]string, error) {
 		units[i] = e.Unit
 	}
 	return units, nil
+}
+
+// Differs returns the unit files of app that the user edited, and those that are
+// gone.
+func Differs(app string) (edited, missing []string, err error) {
+	rec, err := load(app)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, e := range rec.Units {
+		if e.Path == "" || e.Left {
+			continue
+		}
+		own, exists, err := ownFile(e)
+		switch {
+		case err != nil:
+			return edited, missing, err
+		case !exists:
+			missing = append(missing, e.Path)
+		case !own:
+			edited = append(edited, e.Path)
+		}
+	}
+	return edited, missing, nil
 }
 
 // Files returns the unit files that app's installs put in place.

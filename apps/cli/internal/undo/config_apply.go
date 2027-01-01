@@ -72,6 +72,7 @@ type appliedValue struct {
 }
 type appliedFile struct {
 	appliedValue
+	Mode   os.FileMode
 	Backup string
 }
 type appliedShell struct {
@@ -215,6 +216,9 @@ func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets
 				return fmt.Errorf("snapshot %s: %w", path, err)
 			}
 			f.Before = data
+			if f.Mode, err = d.Mode(path); err != nil {
+				return fmt.Errorf("snapshot %s: %w", path, err)
+			}
 		}
 		return nil
 	})
@@ -224,6 +228,17 @@ func (s *applySnapshot) captureFiles(home string, repo types.Repository, targets
 // The caller holds the configuration lock through the returned finish call.
 func (um *UndoManager) BeginConfigApply(ctx context.Context, repo types.Repository, targets []ApplyTarget) (func() error, error) {
 	home, err := utils.GetHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	err = configfiles.WithDestinations(dotfiles.ProtectedDirs(home), func(d configfiles.Destinations) error {
+		for _, target := range targets {
+			if err := d.FinishInterrupted(target.Name); err != nil {
+				return fmt.Errorf("finish interrupted copy of %s: %w", target.Name, err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +252,7 @@ func (um *UndoManager) BeginConfigApply(ctx context.Context, repo types.Reposito
 		return nil, err
 	}
 	ts := now()
-	op := &UndoOperation{ID: configApply + "-" + ts.Format("20060102-150405"), Operation: configApply, Description: "Apply application configuration", Timestamp: ts, CanUndo: true, CannotUndo: "config apply did not finish; its changes cannot be verified", Metadata: map[string]any{snapshotKey: id}}
+	op := &UndoOperation{ID: configApply + "-" + ts.Format("20060102-150405") + "-" + id[:8], Operation: configApply, Description: "Apply application configuration", Timestamp: ts, CanUndo: true, CannotUndo: "config apply did not finish; its changes cannot be verified", Metadata: map[string]any{snapshotKey: id}}
 	if err := um.saveToHistory(op); err != nil {
 		return nil, errors.Join(fmt.Errorf("save undo history: %w", err), records.Remove(home, dir, id))
 	}
@@ -280,7 +295,7 @@ func (um *UndoManager) finishApply(home, id string, changed bool) error {
 			op.CannotUndo = ""
 		}
 		history.Operations = append(history.Operations, op)
-		if key, ok := op.Metadata[snapshotKey].(string); ok && op.Operation == configApply {
+		if key, ok := op.Metadata[snapshotKey].(string); ok && op.Operation == configApply && op.CanUndo {
 			keep[fmt.Sprintf("%x.json", sha256.Sum256([]byte(key)))] = true
 		}
 	}
@@ -576,6 +591,14 @@ func (um *UndoManager) restoreConfigApply(op *UndoOperation) error {
 
 func (s *applySnapshot) restore(home string, repo types.Repository, d configfiles.Destinations) error {
 	ctx := context.Background()
+	// The datastore comes first: when it can't be written, no file has changed.
+	for name, v := range s.Definitions {
+		if checksum(v.Before) != v.After {
+			if err := repo.Set(definitionKey(name), string(v.Before)); err != nil {
+				return err
+			}
+		}
+	}
 	for name, u := range s.Units {
 		if _, err := u.deactivate(ctx, name, false); err != nil {
 			return err
@@ -597,15 +620,8 @@ func (s *applySnapshot) restore(home string, repo types.Repository, d configfile
 		}
 	}
 	for name, u := range s.Units {
-		if err := systemduser.Reactivate(ctx, name, u.Before); err != nil && (!u.idle() || !errors.Is(err, systemduser.ErrUnavailable)) {
+		if err := systemduser.Restore(ctx, name, u.Before); err != nil && (!u.idle() || !errors.Is(err, systemduser.ErrUnavailable)) {
 			return err
-		}
-	}
-	for name, v := range s.Definitions {
-		if checksum(v.Before) != v.After {
-			if err := repo.Set(definitionKey(name), string(v.Before)); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -630,5 +646,5 @@ func (f appliedFile) restore(path string, d configfiles.Destinations) error {
 	if checksum(current) != f.After {
 		return changedSince(path)
 	}
-	return d.Restore(path, f.Backup, f.Before, current)
+	return d.Restore(path, f.Backup, f.Before, f.Mode, current)
 }

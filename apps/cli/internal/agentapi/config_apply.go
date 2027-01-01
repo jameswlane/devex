@@ -76,13 +76,18 @@ func configNames(repo types.Repository, settings config.CrossPlatformSettings, n
 	return requested, source, nil
 }
 
+// needsInstall adds the command that makes an application eligible.
+func needsInstall(name string, err error) error {
+	return fmt.Errorf("%w. Run 'devex install %s'", err, tui.InstallArg(name))
+}
+
 func selectConfigApp(repo types.Repository, name string, app types.CrossPlatformApp, source inventory.ConfigSource) (types.CrossPlatformApp, error) {
 	tracked, err := repo.GetApp(name)
 	if err != nil && !strings.Contains(err.Error(), "not found") {
 		return app, err
 	}
 	if tracked == nil {
-		return app, errors.New("not installed by DevEx")
+		return app, needsInstall(name, errors.New("not installed by DevEx"))
 	}
 	if source.Path != "" && !source.Listed[normalizeInstallLookup(name)] {
 		file, err := inventory.ReadConfig(repo, name)
@@ -103,10 +108,10 @@ func selectConfigApp(repo types.Repository, name string, app types.CrossPlatform
 	channel := channels.InstalledChannelForApp(repo, app)
 	selected, _, err := channels.Resolve(app, channels.Preferences{}, channel)
 	if err != nil {
-		return app, fmt.Errorf("recorded channel %q is unavailable: %w", channel, err)
+		return app, needsInstall(name, fmt.Errorf("recorded channel %q is unavailable: %w", channel, err))
 	}
 	if err := tui.CheckInstalledDefinition(repo, selected); err != nil {
-		return app, err
+		return app, needsInstall(name, err)
 	}
 	return selected, nil
 }

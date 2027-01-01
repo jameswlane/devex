@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,6 +28,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
+	"github.com/jameswlane/devex/apps/cli/internal/state/records"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
@@ -332,6 +334,117 @@ var _ = Describe("Config apply", func() {
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(rc)).To(Equal("# keep\n# mine\n"))
 	})
+	It("fails when a file of an application with a package can't be copied", func() {
+		app.Install = []types.InstallOption{{Provider: "brew"}, {Provider: "apt"}, {Provider: "winget"}}
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set(key, string(data))).To(Succeed())
+		app.ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path("absent.txt"), Destination: path("other.cfg")})
+		settings.ApplicationOverrides[0] = app
+		for _, args := range [][]string{{dry}, nil} {
+			Expect(configure(args...)).To(MatchError(ContainSubstring("1 application(s)")), out.String())
+			Expect(out.String()).To(ContainSubstring("absent.txt"))
+			Expect(out.String()).To(ContainSubstring("0 updated, 1 failed"))
+		}
+		Expect(read(dest)).To(Equal(after), "the other file is applied")
+		Expect(undoLast()).To(Succeed())
+		Expect(read(dest)).To(Equal(before))
+	})
+	DescribeTable("can undo an apply that first finished an interrupted copy", func(written bool) {
+		const fresh, mine = "fresh.cfg", "my own"
+		backup := path(fresh + ".20270101T000000.000000000.devex-bak")
+		Expect(os.WriteFile(backup, []byte(mine), 0o600)).To(Succeed())
+		expected := mine
+		if written {
+			write(fresh, before)
+			expected = before
+		}
+		record, err := configfiles.ReadResult(name)
+		Expect(err).NotTo(HaveOccurred())
+		pending := record.Files[0]
+		pending.Destination, pending.Backup = path(fresh), backup
+		record.Pending = &pending
+		Expect(records.Save(home, records.Dir(home, "config-files"), name, record)).To(Succeed())
+		settings.ApplicationOverrides[0].ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path(source), Destination: path(fresh)})
+		Expect(configure()).To(Succeed(), out.String())
+		Expect(read(fresh)).To(Equal(after))
+		Expect(undoLast()).To(Succeed(), out.String())
+		Expect(read(fresh)).To(Equal(expected))
+		Expect(read(dest)).To(Equal(before))
+		record, err = configfiles.ReadResult(name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(record.Pending).To(BeNil())
+	}, Entry("that only moved the original away", false), Entry("that had written the copy", true))
+	It("undoes two applies, the later one first", func() {
+		Expect(configure()).To(Succeed())
+		write(source, "third copy")
+		Expect(configure()).To(Succeed())
+		history, err := manager.Last()
+		Expect(err).NotTo(HaveOccurred())
+		var listErr error
+		list := sdktest.CaptureStdout(GinkgoT(), func() { listErr = run("undo", "--list", format, jsonFmt) })
+		Expect(listErr).NotTo(HaveOccurred())
+		var listed []undo.UndoOperation
+		Expect(json.Unmarshal([]byte(list), &listed)).To(Succeed(), list)
+		Expect(listed).To(HaveLen(2))
+		Expect(list).NotTo(ContainSubstring(after))
+		for _, op := range listed {
+			if op.ID != history.ID {
+				Expect(run("undo", op.ID, "--force")).To(MatchError(ContainSubstring("changed since")))
+			}
+		}
+		Expect(undoLast()).To(Succeed())
+		Expect(read(dest)).To(Equal(after))
+		Expect(undoLast()).To(Succeed())
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("changes no file in undo when the datastore can't be written", func() {
+		settings.ApplicationOverrides[0].ConfigFiles = append(slices.Clone(app.ConfigFiles), types.ConfigFile{Source: path(source), Destination: path(extra)})
+		Expect(configure()).To(Succeed())
+		repo.failSet = true
+		Expect(undoLast()).NotTo(Succeed())
+		Expect(read(extra)).To(Equal(after))
+		Expect(read(dest)).To(Equal(after))
+		repo.failSet = false
+		Expect(undoLast()).To(Succeed())
+		Expect(path(extra)).NotTo(BeAnExistingFile())
+	})
+	It("doesn't claim updates when the undo entry can't be saved", func() {
+		stateDir := devexpaths.ForHome(home).State
+		Expect(os.MkdirAll(stateDir, 0o700)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(stateDir, undo.UndoHistoryFile), []byte("{"), 0o600)).To(Succeed())
+		Expect(configure()).To(MatchError(ContainSubstring("nothing was changed")))
+		Expect(out.String()).To(BeEmpty())
+	})
+	It("names every application it can't update before it changes any", func() {
+		Expect(configure("absent-one", slug, "absent-two")).To(MatchError(And(ContainSubstring("absent-one"), ContainSubstring("absent-two"))))
+		Expect(read(dest)).To(Equal(before))
+	})
+	It("doesn't miss startup lines of a shell that is not in use", func() {
+		lines := shellrc.Actions{Init: map[string][]string{}}
+		for shell, line := range map[string]string{bash: "export USED=1", "zsh": "export USED=1", "fish": "set -gx USED 1"} {
+			lines.Init[shell] = []string{line}
+		}
+		Expect(shellrc.InstallHook(context.Background(), name, types.InstallCommand{ShellInit: map[string]string{bash: "export USED=1"}})).To(Succeed())
+		Expect(shellrc.Register(name, lines)).To(Succeed())
+		app.Hooks.PostInstall = []types.InstallCommand{{ShellInit: map[string]string{bash: "export USED=1"}}}
+		data, err := json.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set(key, string(data))).To(Succeed())
+		settings.ApplicationOverrides[0] = app
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(missing))
+		Expect(os.Remove(path(rc))).To(Succeed())
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(missing))
+		Expect(out.String()).NotTo(ContainSubstring(".zshrc"))
+	})
+	It("still compares the files of an application that left the configuration", func() {
+		settings.ApplicationOverrides = nil
+		Expect(os.Remove(path(dest))).To(Succeed())
+		Expect(run(statusCmd, format, jsonFmt)).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(missing))
+	})
 	It("follows a startup file linked outside home and restores only its block", func() {
 		real := filepath.Join(GinkgoT().TempDir(), "bashrc")
 		Expect(os.WriteFile(real, []byte("# private line\n"), 0o600)).To(Succeed())
@@ -432,6 +545,9 @@ var _ = Describe("Config apply", func() {
 		Expect(configure()).To(Succeed())
 		Expect(undoLast()).To(Succeed(), out.String())
 		Expect(read(".config/systemd/user/" + unit)).To(Equal(definition))
+		info, err := os.Stat(path(installed))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o644)), "systemd's own mode, not that of a private copy")
 		Expect(fake.State(unit)).To(Equal("enabled active"))
 	})
 	It("undoes a unit file while no user systemd runs", func() {

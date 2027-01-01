@@ -43,9 +43,32 @@ func (d Destinations) Read(path string) ([]byte, error) {
 	return d.existing(rel)
 }
 
+// Mode returns the permissions of a file, or zero when it is absent.
+func (d Destinations) Mode(path string) (os.FileMode, error) {
+	rel, err := d.checkedPath(path)
+	if err != nil {
+		return 0, err
+	}
+	info, err := d.root.Lstat(rel)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return info.Mode().Perm(), nil
+}
+
+// FinishInterrupted completes a copy that a killed run left half done, as the
+// next install would, so that a snapshot never starts from that state.
+func (d Destinations) FinishInterrupted(app string) error {
+	_, err := d.loadForApply(app)
+	return err
+}
+
 // Restore puts a displaced original back by rename, including its permissions
-// and timestamps. Other copies use the same atomic replacement as install.
-func (d Destinations) Restore(path, backup string, before, current []byte) error {
+// and timestamps. Other files are replaced atomically and get mode.
+func (d Destinations) Restore(path, backup string, before []byte, mode os.FileMode, current []byte) error {
 	rel, err := d.checkedPath(path)
 	if err != nil {
 		return err
@@ -80,5 +103,8 @@ func (d Destinations) Restore(path, backup string, before, current []byte) error
 		}
 		return err
 	}
-	return writeCopy(d.root, d.home, rel, "", before, recheck)
+	if err := writeCopy(d.root, d.home, rel, "", before, recheck); err != nil {
+		return err
+	}
+	return d.root.Chmod(rel, mode)
 }

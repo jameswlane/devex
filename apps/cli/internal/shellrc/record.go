@@ -331,6 +331,13 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 		return err
 	}
 	found := map[string]bool{}
+	selected := SelectedShell(ctx)
+	declared := 0
+	for _, shell := range shells {
+		if len(a.Init[shell]) > 0 {
+			declared++
+		}
+	}
 	for _, shell := range shells {
 		if len(a.Init[shell])+len(a.Dirs) == 0 {
 			continue
@@ -339,6 +346,10 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 		_, entries, err := managed.Read(path)
 		if err != nil {
 			report(path, "", false, err)
+			continue
+		}
+		// An older install is recorded for every shell its hook supports, used or not.
+		if declared > 1 && shell != selected && len(entries) == 0 {
 			continue
 		}
 		for _, entry := range a.Init[shell] {
@@ -354,7 +365,7 @@ func (a Actions) Inspect(ctx context.Context, report func(path, entry string, ed
 	}
 	for _, dir := range a.Dirs {
 		if !found[dir] {
-			report(startupFile(home, SelectedShell(ctx)), "PATH "+dir, false, nil)
+			report(startupFile(home, selected), "PATH "+dir, false, nil)
 		}
 	}
 	return nil

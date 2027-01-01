@@ -22,7 +22,7 @@ const (
 	ConfigMissing = "config_missing"
 	configEdited  = "config_edited"
 	configChanged = "config_changed"
-	configUnknown = "config_unknown"
+	ConfigUnknown = "config_unknown"
 )
 
 type driftReport struct {
@@ -47,13 +47,14 @@ func ConfigDrift(ctx context.Context, settings config.CrossPlatformSettings, rea
 		wanted[app.Name] = true
 	}
 	apps, saved := selection.driftApps(repo, wanted)
-	results := selection.unavailableDrift(wanted)
 	owners := map[string]string{}
+	results := selection.unavailableDrift(ctx, repo, wanted, owners)
 	updates := tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
 	for i, u := range updates {
 		report := driftReport{name: u.Name, redact: tui.UpdateRedactor(settings, saved[u.Name], apps[i])}
 		report.preview(u)
 		report.copies(repo, u, owners)
+		report.units()
 		report.startup(ctx)
 		results[u.Name] = report.findings
 	}
@@ -76,14 +77,21 @@ func (selection ConfigSelection) driftApps(repo types.Repository, wanted map[str
 	return apps, saved
 }
 
-func (selection ConfigSelection) unavailableDrift(wanted map[string]bool) map[string][]status.ConfigDrift {
+func (selection ConfigSelection) unavailableDrift(ctx context.Context, repo types.Repository, wanted map[string]bool, owners map[string]string) map[string][]status.ConfigDrift {
 	results := map[string][]status.ConfigDrift{}
 	for name, app := range selection.unavailable {
-		if wanted[name] && app.Name != "" && hasConfiguration(app) {
-			report := driftReport{name: name, redact: state.AuditRedactor(app)}
-			report.add(configUnknown, "", selection.Skipped[name].Error())
-			results[name] = report.findings
+		if !wanted[name] {
+			continue
 		}
+		saved, _ := inventory.RecordedDefinition(repo, name)
+		report := driftReport{name: name, redact: state.AuditRedactor([]types.CrossPlatformApp{saved, app})}
+		if app.Name != "" && hasConfiguration(app) {
+			report.add(ConfigUnknown, "", selection.Skipped[name].Error())
+		}
+		report.copies(repo, tui.InstalledUpdate{}, owners)
+		report.units()
+		report.startup(ctx)
+		results[name] = report.findings
 	}
 	return results
 }
@@ -115,11 +123,11 @@ func (r *driftReport) add(kind, path, detail string) {
 
 func (r *driftReport) preview(u tui.InstalledUpdate) {
 	for _, problem := range u.Files.Problems {
-		r.add(configUnknown, problem.Destination, problem.Detail)
+		r.add(ConfigUnknown, problem.Destination, problem.Detail)
 	}
 	if u.Err != nil {
 		if len(u.Files.Problems) == 0 {
-			r.add(configUnknown, "", u.Err.Error())
+			r.add(ConfigUnknown, "", u.Err.Error())
 		}
 		return
 	}
@@ -150,19 +158,19 @@ func (r *driftReport) copies(repo types.Repository, u tui.InstalledUpdate, owner
 	record, err := configfiles.ReadResult(r.name)
 	if err != nil {
 		if len(u.Files.Problems) == 0 {
-			r.add(configUnknown, "", err.Error())
+			r.add(ConfigUnknown, "", err.Error())
 		}
 		return
 	}
 	for _, file := range record.Files {
 		path := file.Destination
-		if slices.Contains(u.Files.Matches, path) {
+		if slices.Contains(u.Files.Matches, path) || slices.ContainsFunc(u.Files.Problems, func(p configfiles.Problem) bool { return p.Destination == path }) {
 			continue
 		}
 		current, err := configfiles.CopyState(file)
 		switch {
 		case err != nil:
-			r.add(configUnknown, path, fmt.Sprintf("Cannot compare %s: %v", path, err))
+			r.add(ConfigUnknown, path, fmt.Sprintf("Cannot compare %s: %v", path, err))
 		case current == "missing":
 			r.add(ConfigMissing, path, "Configuration file "+path+" is missing")
 		case current == "modified":
@@ -177,6 +185,21 @@ func (r *driftReport) copies(repo types.Repository, u tui.InstalledUpdate, owner
 			}
 			r.add(configEdited, path, detail)
 		}
+	}
+}
+
+// units compares the unit files themselves: the preview leaves out an edit while
+// the source is unchanged.
+func (r *driftReport) units() {
+	changed, gone, err := systemduser.Differs(r.name)
+	if err != nil {
+		r.add(ConfigUnknown, "", err.Error())
+	}
+	for _, path := range changed {
+		r.add(configEdited, path, "Unit file "+path+editedSuffix)
+	}
+	for _, path := range gone {
+		r.add(ConfigMissing, path, "Unit file "+path+" is missing")
 	}
 }
 
@@ -207,15 +230,19 @@ func (r *driftReport) startup(ctx context.Context) {
 		err = actions.Inspect(ctx, func(path, line string, edited bool, err error) {
 			switch {
 			case err != nil:
-				r.add(configUnknown, path, err.Error())
+				r.add(ConfigUnknown, path, err.Error())
 			case edited:
 				r.add(configEdited, path, "An alias in "+path+editedSuffix)
 			default:
-				r.add(ConfigMissing, path, "Missing startup line in "+path+": "+line)
+				detail := "Missing startup line: " + line
+				if path != "" {
+					detail = "Missing startup line in " + path + ": " + line
+				}
+				r.add(ConfigMissing, path, detail)
 			}
 		})
 	}
 	if err != nil {
-		r.add(configUnknown, "", err.Error())
+		r.add(ConfigUnknown, "", err.Error())
 	}
 }

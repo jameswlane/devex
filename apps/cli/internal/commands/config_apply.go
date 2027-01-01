@@ -58,23 +58,32 @@ func applyConfiguration(ctx context.Context, out io.Writer, repo types.Repositor
 	if err != nil {
 		return err
 	}
+	var refused []error
 	for _, name := range slices.Sorted(maps.Keys(selection.Skipped)) {
-		reason := selection.Skipped[name]
 		if len(args) > 0 {
-			return fmt.Errorf("%s: %w. Run 'devex install %s'", name, reason, tui.InstallArg(name))
+			refused = append(refused, fmt.Errorf("%s: %w", name, selection.Skipped[name]))
+			continue
 		}
-		fmt.Fprintf(out, "Skipped %s: %v\n", name, reason)
+		fmt.Fprintf(out, "Skipped %s: %v\n", name, selection.Skipped[name])
 	}
-	apps := selection.Apps
-	results := tui.UpdateInstalled(ctx, repo, settings, apps, &tui.HookPreview{})
+	if len(refused) > 0 {
+		return errors.Join(refused...)
+	}
+	results := tui.UpdateInstalled(ctx, repo, settings, selection.Apps, &tui.HookPreview{})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var finishErr error
-	if !dry && ctx.Err() == nil {
-		finishErr = applyPending(ctx, repo, settings, apps, results)
+	if !dry {
+		results, finishErr = applyPending(ctx, repo, settings, selection.Apps, results)
+		if results == nil {
+			return finishErr
+		}
 	}
-	return errors.Join(ctx.Err(), reportConfigApply(out, results, len(selection.Skipped), dry, finishErr))
+	return errors.Join(ctx.Err(), reportConfigApply(out, results, len(selection.Skipped), dry), finishErr)
 }
 
-func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int, dry bool, finishErr error) error {
+func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int, dry bool) error {
 	updated, failed := 0, 0
 	for _, r := range results {
 		printLines(out, r.Lines)
@@ -82,7 +91,11 @@ func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int
 		case r.Err != nil:
 			failed++
 			fmt.Fprintln(out, r.Status())
-		case r.Pending() && finishErr == nil:
+		case len(r.Files.Problems) > 0:
+			// An install only warns, because the application itself is there.
+			failed++
+			fmt.Fprintf(out, "failed %s: %d configuration file(s) could not be copied\n", r.Name, len(r.Files.Problems))
+		case r.Pending():
 			updated++
 			verb := "updated"
 			if dry {
@@ -93,12 +106,13 @@ func reportConfigApply(out io.Writer, results []tui.InstalledUpdate, skipped int
 	}
 	fmt.Fprintf(out, "%d updated, %d failed, %d skipped\n", updated, failed, skipped+len(results)-updated-failed)
 	if failed > 0 {
-		finishErr = errors.Join(finishErr, fmt.Errorf("configuration failed for %d application(s)", failed))
+		return fmt.Errorf("configuration failed for %d application(s)", failed)
 	}
-	return finishErr
+	return nil
 }
 
-func applyPending(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, results []tui.InstalledUpdate) error {
+// applyPending returns no results when it fails before the first change.
+func applyPending(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, results []tui.InstalledUpdate) ([]tui.InstalledUpdate, error) {
 	var pending []types.CrossPlatformApp
 	var targets []undo.ApplyTarget
 	var indices []int
@@ -111,17 +125,17 @@ func applyPending(ctx context.Context, repo types.Repository, settings config.Cr
 		targets = append(targets, applyTarget(r))
 	}
 	if len(pending) == 0 {
-		return nil
+		return results, nil
 	}
 	manager := undo.NewUndoManager(devexpaths.ForHome(settings.HomeDir).Config)
 	release, err := manager.LockConfiguration()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer release()
 	finish, err := manager.BeginConfigApply(ctx, repo, targets)
 	if err != nil {
-		return fmt.Errorf("record config apply: %w", err)
+		return nil, fmt.Errorf("record config apply, so nothing was changed: %w", err)
 	}
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
 		Apps     []types.CrossPlatformApp
@@ -137,7 +151,7 @@ func applyPending(ctx context.Context, repo types.Repository, settings config.Cr
 		results[indices[i]] = r
 		ends[r.Name](r.Err)
 	}
-	return finish()
+	return results, finish()
 }
 
 func applyTarget(r tui.InstalledUpdate) undo.ApplyTarget {
@@ -145,6 +159,8 @@ func applyTarget(r tui.InstalledUpdate) undo.ApplyTarget {
 	for _, file := range r.Files.Copies {
 		target.Paths = append(target.Paths, file.Destination)
 	}
+	// Their sources can still change before the real pass.
+	target.Paths = append(target.Paths, r.Files.Matches...)
 	for _, step := range r.Steps {
 		if step.Unchanged {
 			continue
