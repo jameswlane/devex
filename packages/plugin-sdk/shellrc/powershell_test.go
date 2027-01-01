@@ -100,6 +100,12 @@ var _ = Describe("PowerShell startup lines", func() {
 		} {
 			Expect(dialect.HasPath(line, homeBin)).To(BeFalse(), line)
 		}
+		for _, example := range [][2]string{{"<#", "#>"}, {"$a = @'", "'@"}, {`$a = @"`, `"@`}} {
+			text := example[0] + "\r\n$env:PATH = '~\\.tool\\bin;'\r\nfunction ls {}\r\n" + example[1] + "\r\n"
+			Expect(dialect.HasPath(text, homeBin)).To(BeFalse(), text)
+			Expect(dialect.Conflicts(text, "function ls { dir }")).To(BeFalse(), text)
+			Expect(dialect.HasPath(text+"$env:PATH = '~\\.tool\\bin;'", homeBin)).To(BeTrue(), text)
+		}
 		Expect(dialect.HasPath(`Write-Host '$env:PATH = 1'; $env:PATH += ';' + "$HOME\.tool\bin"`, homeBin)).To(BeTrue())
 		Expect(dialect.HasPath(`# $env:PATH = "$HOME\.tool\bin;$env:PATH"`, homeBin)).To(BeFalse())
 		Expect(dialect.HasPath(`$env:Path = "$HOME\.tool\bin-extra"`, homeBin)).To(BeFalse())

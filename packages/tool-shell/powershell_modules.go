@@ -1020,8 +1020,22 @@ func checkLiteralPath(path string) error {
 	return nil
 }
 
+// checkNoFiles fails while folder holds files of a module that is gone. Only the
+// user can say that nothing in there is theirs.
+func checkNoFiles(folder string) error {
+	left, err := os.ReadDir(folder)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("its files are still in %s. Close every PowerShell window that uses the module, then delete that folder", folder)
+	}
+	return nil
+}
+
 // removableCopy returns the folder of rec's CurrentUser copy, or "" when it is
-// gone. It refuses a copy that Uninstall-Module could mistake for another one.
+// gone. It refuses a copy that Uninstall-Module could mistake for another one,
+// and one that an earlier uninstall removed only in part.
 func removableCopy(mods []psLocalModule, userRoot string, rec psModuleRecord) (string, error) {
 	var mine, other string
 	for _, mod := range mods {
@@ -1034,7 +1048,8 @@ func removableCopy(mods []psLocalModule, userRoot string, rec psModuleRecord) (s
 		}
 	}
 	if mine == "" {
-		return "", nil
+		version, _, _ := strings.Cut(rec.Version, "-") // the folder has no prerelease tag
+		return "", checkNoFiles(strings.Join([]string{userRoot, rec.Name, version}, "\\"))
 	}
 	if other != "" {
 		return "", fmt.Errorf("the same version is also in %s, and Uninstall-Module could remove that copy. Delete the one in %s by hand", other, mine)
@@ -1065,12 +1080,11 @@ func uninstallOneVersion(ctx context.Context, ed powershell.Edition, rec psModul
 		if userRoot, mods, err = listLocalModules(ctx, ed, []string{rec.Name}); err != nil {
 			return false, err
 		}
-		left, err := os.ReadDir(location)
-		if err != nil && !os.IsNotExist(err) {
+		if err := checkNoFiles(location); err != nil {
 			return false, err
 		}
-		if len(left) > 0 || hasCurrentUserModule(mods, userRoot, rec.Name, rec.Version) {
-			return false, fmt.Errorf("its files are still in %s. Close every PowerShell window that uses the module, then delete that folder", location)
+		if hasCurrentUserModule(mods, userRoot, rec.Name, rec.Version) {
+			return false, fmt.Errorf("PowerShell still lists it in %s", location)
 		}
 	}
 	state.remove(rec.Edition, rec.Name, rec.Version)
@@ -1079,7 +1093,13 @@ func uninstallOneVersion(ctx context.Context, ed powershell.Edition, rec psModul
 
 func executeOneRemoval(ctx context.Context, ed powershell.Edition, userRoot string, local []psLocalModule, rec psModuleRecord, state *psModuleState, changes *sdk.Changes, dryRun bool) (sdk.Result, error) {
 	detail := fmt.Sprintf("uninstall DevEx-managed PowerShell module %s %s from %s (scope %s)", rec.Name, rec.Version, ed.Name, psScopeCurrentUser)
-	if !hasCurrentUserModule(local, userRoot, rec.Name, rec.Version) {
+	location, err := removableCopy(local, userRoot, rec)
+	if err != nil {
+		msg := fmt.Sprintf("%s: uninstall %s %s: %v", ed.Name, rec.Name, rec.Version, err)
+		recordRefusal(changes, psResultItem(ed, rec.Name), msg)
+		return psFailedResult(psResultItem(ed, rec.Name), ed, rec.Name, msg, dryRun), errors.New(msg)
+	}
+	if location == "" {
 		msg := fmt.Sprintf("%s: %s %s is no longer in %s, so there is nothing to uninstall", ed.Name, rec.Name, rec.Version, userRoot)
 		changes.Note(msg)
 		if !dryRun {
@@ -1090,11 +1110,6 @@ func executeOneRemoval(ctx context.Context, ed powershell.Edition, userRoot stri
 			}
 		}
 		return psModuleResult(ed, rec.Name, rec.Version, "", "", sdk.StatusNotInstalled, nil, dryRun), nil
-	}
-	if _, err := removableCopy(local, userRoot, rec); err != nil {
-		msg := fmt.Sprintf("%s: uninstall %s %s: %v", ed.Name, rec.Name, rec.Version, err)
-		recordRefusal(changes, psResultItem(ed, rec.Name), msg)
-		return psFailedResult(psResultItem(ed, rec.Name), ed, rec.Name, msg, dryRun), errors.New(msg)
 	}
 	_ = changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionPackage,

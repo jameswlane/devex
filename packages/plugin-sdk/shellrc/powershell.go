@@ -25,6 +25,7 @@ var (
 	psHome     = regexp.MustCompile(`(?i)^(?:~|\$home|\$\{home\}|\$env:userprofile)(?:\\|$)`)
 	psName     = regexp.MustCompile(`^[a-zA-Z0-9_.:%][a-zA-Z0-9_.:@%+-]*$`)
 	psNumber   = regexp.MustCompile(`(?i)^(?:0x[\da-f]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(?:u?[ysln]?|d|un)?(?:[kmgtp]b)?$`)
+	psInert    = regexp.MustCompile(`(?ms)@'[ \t\r]*\n.*?^'@|@"[ \t\r]*\n.*?^"@|<#.*?#>`) // here-strings and block comments
 	psReserved = strings.Fields(`. : begin break class clean configuration continue data define do dynamicparam else end enum exit filter for foreach from function if parallel process return sequence switch throw trap try using var while workflow`)
 )
 
@@ -77,7 +78,7 @@ func (d Dialect) Conflicts(outside, entry string) bool {
 		return true
 	}
 	name, variable, key := psAliasName(entry), setting(entry), d.Key(entry)
-	for _, line := range strings.Split(outside, "\n") {
+	for _, line := range strings.Split(psInert.ReplaceAllString(outside, ""), "\n") {
 		line = strings.TrimSpace(line)
 		if d.Key(line) == key || (variable != "" && setting(line) == variable) || (name != "" && strings.EqualFold(psAliasName(line), name)) {
 			return true
@@ -181,7 +182,7 @@ func (d Dialect) HasPath(content, dir string) bool {
 		dir = home + dir
 	}
 	pattern := regexp.MustCompile(`(?i)(?:^|[;'"=+]\s*)` + regexp.QuoteMeta(dir) + `\\?(?:\s*$|[;'"])`)
-	for _, line := range strings.Split(outside, "\n") {
+	for _, line := range strings.Split(psInert.ReplaceAllString(outside, ""), "\n") {
 		line, quoted := psCode(strings.TrimSpace(line))
 		matches := psPath.FindAllStringIndex(line, -1)
 		i := slices.IndexFunc(matches, func(at []int) bool { return !quoted[at[0]] })

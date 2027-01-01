@@ -187,7 +187,7 @@ var _ = Describe("powershell-modules ownership", func() {
 			return env.run(ctx, ed, script)
 		}
 		_, err = run(psActionRemove)
-		Expect(err).To(MatchError(ContainSubstring("its files are still in")))
+		Expect(err).To(MatchError(ContainSubstring("PowerShell still lists it in")))
 		Expect(owned()).To(HaveLen(1))
 	})
 
@@ -200,7 +200,15 @@ var _ = Describe("powershell-modules ownership", func() {
 		Expect(os.WriteFile(filepath.Join(left, "payload.dll"), nil, 0o600)).To(Succeed())
 		_, err = run(psActionRemove)
 		Expect(err).To(MatchError(ContainSubstring("its files are still in " + left)))
+		Expect(preview(psActionRemove)).To(ContainSubstring("Would fail: "))
+		_, err = run(psActionRemove)
+		Expect(err).To(MatchError(ContainSubstring("its files are still in "+left)), "a retry must not forget it")
 		Expect(owned()).To(HaveLen(1))
+
+		Expect(os.Remove(filepath.Join(left, "payload.dll"))).To(Succeed())
+		_, err = run(psActionRemove)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(owned()).To(BeEmpty())
 	})
 
 	It("manages no module in a folder that PowerShellGet reads as a pattern", func() {

@@ -87,11 +87,6 @@ func Declared(hooks []types.InstallCommand) Actions {
 	return actions
 }
 
-// Install is InstallHook for shell_init lines and PATH directories.
-func Install(ctx context.Context, app string, init map[string]string, dirs []string) error {
-	return InstallHook(ctx, app, types.InstallCommand{ShellInit: init, Path: dirs})
-}
-
 // InstallHook is ApplyHook for an application: it also records the lines it
 // adds, so that uninstall can remove them once app no longer declares them. The
 // record comes first, so that an interrupted install leaves no unrecorded line.
