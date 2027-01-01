@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
@@ -225,14 +227,42 @@ var _ = Describe("Docker readiness", func() {
 	It("keeps stderr out of an answer and adds it to a failure", func() {
 		self, err := os.Executable()
 		Expect(err).NotTo(HaveOccurred())
+		run := func() ([]byte, error) { return answer(&exec.Cmd{Path: self, Args: []string{self}}) }
 		GinkgoT().Setenv(exitCodeEnv, "0")
-		out, err := runProbe(context.Background(), self)
+		out, err := run()
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(out)).To(Equal("answer"))
 		GinkgoT().Setenv(exitCodeEnv, "1")
-		out, err = runProbe(context.Background(), self)
+		out, err = run()
 		Expect(err).To(HaveOccurred())
 		Expect(string(out)).To(Equal("answernoise"))
+	})
+	It("runs only the programs it needs, from PATH", func() {
+		dir := GinkgoT().TempDir()
+		root, err := os.OpenRoot(dir)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = root.Close() }()
+		GinkgoT().Setenv("PATH", dir)
+		for _, name := range []string{"docker", "pgrep", "sw_vers", "powershell.exe", "wsl.exe"} {
+			Expect(probeCommand(context.Background(), name).Err).To(MatchError(exec.ErrNotFound), name)
+			file := name
+			if runtime.GOOS == "windows" && filepath.Ext(name) == "" {
+				file += ".exe"
+			}
+			Expect(root.WriteFile(file, nil, 0o700)).To(Succeed())
+			cmd := probeCommand(context.Background(), name, "one", "two")
+			Expect(cmd.Err).NotTo(HaveOccurred())
+			Expect(cmd.Path).To(Equal(filepath.Join(dir, file)))
+			Expect(cmd.Args[1:]).To(Equal([]string{"one", "two"}))
+		}
+		_, err = runProbe(context.Background(), "sh")
+		Expect(err).To(MatchError(ContainSubstring("not a Docker Desktop check")))
+	})
+	It("returns the cancellation instead of a failed check", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := runProbe(ctx, "docker", "info")
+		Expect(err).To(MatchError(context.Canceled))
 	})
 	It("does not treat permission errors as stopped", func() {
 		infoErr = fs.ErrPermission

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -47,13 +48,39 @@ func probeLimit(name string) time.Duration {
 func runProbe(ctx context.Context, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeLimit(name))
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.WaitDelay = time.Second
-	// A warning on stderr must not spoil a successful answer.
-	out, err := cmd.Output()
+	out, err := answer(probeCommand(ctx, name, args...))
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	return out, err
+}
+
+// probeCommand starts only the programs the checks need. PATH decides where
+// they are, because Windows and Docker can be installed elsewhere.
+func probeCommand(ctx context.Context, name string, args ...string) *exec.Cmd {
+	var cmd *exec.Cmd
+	switch name {
+	case "docker":
+		cmd = exec.CommandContext(ctx, "/usr/local/bin/docker", args...)
+	case "pgrep":
+		cmd = exec.CommandContext(ctx, "/usr/bin/pgrep", args...)
+	case "sw_vers":
+		cmd = exec.CommandContext(ctx, "/usr/bin/sw_vers", args...)
+	case "powershell.exe":
+		cmd = exec.CommandContext(ctx, "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", args...)
+	case "wsl.exe":
+		cmd = exec.CommandContext(ctx, "C:/Windows/System32/wsl.exe", args...)
+	default:
+		return &exec.Cmd{Err: fmt.Errorf("%q is not a Docker Desktop check", name)}
+	}
+	cmd.Path, cmd.Err = exec.LookPath(name)
+	return cmd
+}
+
+func answer(cmd *exec.Cmd) ([]byte, error) {
+	cmd.WaitDelay = time.Second
+	// A warning on stderr must not spoil a successful answer.
+	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		out = append(out, exit.Stderr...)
