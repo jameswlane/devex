@@ -172,8 +172,16 @@ func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandConte
 	if changeErr == nil && !ok {
 		changeErr = fmt.Errorf("could not %s: %s", what, failure(code, output))
 	}
+	if on {
+		// Another program can turn a feature on while the prompt waits, and that
+		// feature isn't DevEx's to turn off. After a failure nobody knows which.
+		record(switchedNames...)
+	}
 	var auth *sdk.AuthorizationError
 	if ctx.Err() != nil || errors.As(changeErr, &auth) {
+		if changeErr == nil {
+			changeErr = fmt.Errorf("stopped after Windows could %s: %w", what, ctx.Err())
+		}
 		return sdk.Result{}, changeErr
 	}
 	// Windows can have switched some of them before it failed.
@@ -185,11 +193,7 @@ func (p *featurePlugin) switchFeatures(ctx context.Context, cc *sdk.CommandConte
 	if restart {
 		changed = names // Some changes only show after the restart.
 	}
-	if on {
-		// Another program can turn a feature on while the prompt waits, and that
-		// feature isn't DevEx's to turn off. After a failure nobody knows which.
-		record(switchedNames...)
-	} else {
+	if !on {
 		forget(changed...)
 	}
 	result := sdk.Result{Status: status, Changes: switched(changed, word)}
@@ -273,7 +277,7 @@ func (p *featurePlugin) installWSL(ctx context.Context, cc *sdk.CommandContext, 
 const wslStays = "DevEx does not remove WSL, because every account on this PC uses the same one, and the files in a Linux distribution can go away with it. To remove it yourself, run: wsl --uninstall"
 
 func (p *featurePlugin) uninstallWSL(ctx context.Context, cc *sdk.CommandContext, item FeatureItem) (sdk.Result, error) {
-	installed, _, err := p.windows.wsl(ctx)
+	installed, _, _, err := p.windows.readWSL(ctx)
 	if !installed || err != nil {
 		return sdk.Result{Status: sdk.StatusNotInstalled}, err
 	}
