@@ -112,11 +112,13 @@ DevEx selects package managers through plugins based on your platform and channe
 - **brew** (Homebrew) - Primary package manager
 - **mas** (Mac App Store) - App Store applications
 - **macports** (MacPorts) - Alternative to Homebrew; install MacPorts yourself first
+- **vendor** - Verified downloads from the vendor (.dmg, .pkg)
 - **nixpkgs**, **nixflake** - Nix packages and flakes
 
 ### Windows
 - **winget** - Windows Package Manager
 - **chocolatey** (Chocolatey) - Alternative to winget; install Chocolatey CLI 2 or later yourself first
+- **vendor** - Verified downloads from the vendor (.exe, .msi)
 - **windows-feature** - Windows optional features, and WSL without a Linux distribution
 
 ### Cross-platform

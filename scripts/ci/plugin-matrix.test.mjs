@@ -212,6 +212,7 @@ describe("command line", () => {
 			"package-manager-npm",
 			"package-manager-pnpm",
 			"package-manager-snap",
+			"package-manager-vendor",
 			"package-manager-windows-feature",
 			"package-manager-winget",
 			"package-manager-yay",
