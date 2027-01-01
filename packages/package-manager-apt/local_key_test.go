@@ -126,7 +126,8 @@ var _ = Describe("APT keys from the configuration", func() {
 		plugin.SetAPTEtcDir(etcDir)
 		plugin.SetListsDir(listsDir)
 		plugin.SetOwnershipPath(filepath.Join(stateDir, "ownership.json"))
-		now = vendor.PrimaryKey.CreationTime.Add(time.Second)
+		// Later signatures use the real clock and must not lie in the future.
+		now = vendor.PrimaryKey.CreationTime.Add(10 * time.Minute)
 		plugin.SetNow(func() time.Time { return now })
 		writeFakeReleaseIndex(listsDir, "https://vendor.example/apt", "stable")
 		// Without CA roots every key download fails, and no key here needs one.
@@ -200,7 +201,9 @@ var _ = Describe("APT keys from the configuration", func() {
 	Describe("the place of key_file", func() {
 		It("follows a link that stays inside the configuration", func() {
 			writeConfig("keys/real.asc", armoredKeyring(vendor))
-			Expect(os.Symlink("real.asc", filepath.Join(config, "keys", "link.asc"))).To(Succeed())
+			if err := os.Symlink("real.asc", filepath.Join(config, "keys", "link.asc")); err != nil {
+				Skip("cannot create symlinks: " + err.Error())
+			}
 			Expect(plugin.ValidateAPTSource(fromFile("keys/link.asc"))).To(Succeed())
 		})
 
@@ -229,7 +232,7 @@ var _ = Describe("APT keys from the configuration", func() {
 		It("refuses a folder and a missing file", func() {
 			Expect(os.Mkdir(filepath.Join(config, "keys"), 0o755)).To(Succeed())
 			Expect(plugin.ValidateAPTSource(fromFile("keys"))).To(MatchError(ContainSubstring("not a regular file")))
-			Expect(plugin.ValidateAPTSource(fromFile("keys/gone.asc"))).To(MatchError(ContainSubstring("no such file")))
+			Expect(plugin.ValidateAPTSource(fromFile("keys/gone.asc"))).To(MatchError(os.ErrNotExist))
 		})
 
 		It("refuses a pipe without waiting for it", func() {
