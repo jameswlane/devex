@@ -38,7 +38,8 @@ func sdkRequest(command, product string, v any, ids ...string) sdk.Request {
 
 func fakeChannel(mode string) *atomic.Int32 {
 	hits := &atomic.Int32{}
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var server *httptest.Server
+	server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
 		if r.URL.Path == "/catalog" {
 			if mode == "invalid" {
@@ -57,12 +58,12 @@ func fakeChannel(mode string) *atomic.Int32 {
 			fmt.Fprint(w, "\ufeff"+catalog)
 			return
 		}
-		url := "https://" + r.Host + "/catalog"
+		url, plain := server.URL+"/catalog", strings.Replace(server.URL, "https:", "http:", 1)
 		switch mode {
 		case "insecure":
-			url = "http://" + r.Host
+			url = plain
 		case "redirect":
-			http.Redirect(w, r, "http://"+r.Host, http.StatusFound)
+			http.Redirect(w, r, plain, http.StatusFound)
 			return
 		case "large":
 			fmt.Fprint(w, strings.Repeat(" ", 1<<20))
