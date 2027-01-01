@@ -419,6 +419,8 @@ importers:
 
   packages/package-manager-rpm: {}
 
+  packages/package-manager-scoop: {}
+
   packages/package-manager-snap: {}
 
   packages/package-manager-winget: {}
