@@ -890,15 +890,13 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 					return
 				}
 				Expect(err).NotTo(HaveOccurred())
-				if configCode != 1 {
-					Expect(recorded[4:]).To(Equal([][]string{extensionQuery}))
-				}
+				Expect(recorded[4:]).To(Equal([][]string{extensionQuery}))
 				if baseCode != 0 || configCode != 0 {
 					Expect(resp.Results[0].Data).To(MatchJSON(`{"restart_required":true}`))
 				}
 			}, Entry("fresh", true, uint32(0), uint32(0)), Entry("modify", false, uint32(0), uint32(0)),
 				Entry("restart first", true, uint32(0x8A150109), uint32(0)), Entry("restart second", false, uint32(0), uint32(3010)),
-				Entry("blocked until restart", false, uint32(3010), uint32(1)), Entry("cancelled first", false, uint32(1602), uint32(0)), Entry("cancelled second", false, uint32(0), uint32(5004)))
+				Entry("installed despite exit 1", false, uint32(3010), uint32(1)), Entry("cancelled first", false, uint32(1602), uint32(0)), Entry("cancelled second", false, uint32(0), uint32(5004)))
 			DescribeTable("fails with guidance if setup did not install the extension", func(code string) {
 				start(fixture(some, false))
 				GinkgoT().Setenv("DEVEX_FAKE_AFTER_CONFIG", fixture(some, false))
@@ -907,6 +905,15 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				Expect(err).To(MatchError(ContainSubstring("extensions not installed: " + marketName + ". Check that each one exists, is signed")))
 				checkFile(calls()[1])
 			}, Entry("silent failure", "0"), Entry("invalid signature", "1"))
+			It("fails while a restart is pending if the extension is still missing", func() {
+				start(inventory(shell))
+				GinkgoT().Setenv("DEVEX_FAKE_AFTER_CONFIG", fixture(some, false))
+				script(baseArgs, 3010, "", "")
+				GinkgoT().Setenv("DEVEX_FAKE_CONFIG_EXIT", "1")
+				resp, err := sdktest.RunProvider(context.Background(), plugin, request())
+				Expect(err).To(MatchError(ContainSubstring("extensions not installed: " + marketName + ". Restart Windows, then run the install again.")))
+				Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
+			})
 			It("does not count a component without the extension flag", func() {
 				start(fixture(some, false))
 				req := request()

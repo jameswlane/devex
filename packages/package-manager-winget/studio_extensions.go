@@ -101,12 +101,16 @@ func extensionConfig(extensions []StudioExtension) (string, error) {
 	return file.Name(), errors.Join(err, file.Close())
 }
 
-func extensionFailure(missing []StudioExtension) error {
+func extensionFailure(missing []StudioExtension, restart bool) error {
 	names := make([]string, 0, len(missing))
 	for _, ext := range missing {
 		names = append(names, ext.Name)
 	}
-	return fmt.Errorf("extensions not installed: %s. Check that each one exists, is signed, and supports this Visual Studio version. Logs: %%TEMP%%\\dd_*.log", strings.Join(names, ", "))
+	advice := ""
+	if restart {
+		advice = "Restart Windows, then run the install again. If that does not help: "
+	}
+	return fmt.Errorf("extensions not installed: %s. "+advice+"Check that each one exists, is signed, and supports this Visual Studio version. Logs: %%TEMP%%\\dd_*.log", strings.Join(names, ", "))
 }
 
 func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, state studioState, restart bool) (studioState, bool, error) {
@@ -118,16 +122,10 @@ func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, s
 		return state, restart, err
 	}
 	again, err := p.runStudio(ctx, state.extensionCommand(path), item.itemID())
-	if err != nil {
-		code, ok := hresult(err)
-		if !ok || code != 1 {
-			return state, restart, err
-		}
-		if restart {
-			fmt.Fprintln(os.Stderr, "Notice: Restart Windows, then rerun the install to add the missing Visual Studio extensions.")
-			return state, true, nil
-		}
-		return state, false, extensionFailure(state.extensions)
+	// setup.exe exits 1 for a refused extension, and sometimes 0. Only the
+	// instance itself says which ones are there.
+	if code, ok := hresult(err); err != nil && (!ok || code != 1) {
+		return state, restart, err
 	}
 	after, err := item.inspectStudio(ctx)
 	restart = restart || again || (after.current != nil && after.current.Restart)
@@ -135,7 +133,7 @@ func (p *WingetPlugin) installExtensions(ctx context.Context, item WingetItem, s
 		err = item.verifyBase(after)
 	}
 	if err == nil && len(after.extensions) > 0 {
-		err = extensionFailure(after.extensions)
+		err = extensionFailure(after.extensions, restart)
 	}
 	return after, restart, err
 }
