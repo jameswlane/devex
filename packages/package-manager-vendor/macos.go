@@ -294,9 +294,13 @@ PATH=$1; shift
 new=$1 app=$2 requirement=$3 replaces=$4 version=$5
 stage=$(mktemp -d "$(dirname "$app")/.devex.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-trap 'exit 1' HUP INT TERM
 copy="$stage/$(basename "$app")"
-ditto "$new" "$copy"
+# A shell only acts on a signal once its command ended, except while it waits.
+ditto "$new" "$copy" &
+copying=$!
+trap 'kill "$copying" 2>/dev/null || :; wait "$copying" || :; exit 1' HUP INT TERM
+wait "$copying"
+trap 'exit 1' HUP INT TERM
 if [ "$(id -u)" = 0 ]; then
 	# The image names an account of the vendor's own computer.
 	owner=root:admin
