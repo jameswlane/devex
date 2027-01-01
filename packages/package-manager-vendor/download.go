@@ -141,7 +141,7 @@ func unchanged(path, checksum string) error {
 }
 
 // compareVersions compares dotted versions by number, so 4.9 is older than
-// 4.10 and 4.103.0 equals 4.103.0.0. A fourth number is a build number, which
+// 4.10 and 4.103.0 equals 4.103. A fourth number is a build number, which
 // only counts when both have one: Docker's installer says 4.103.0.249122, and
 // Windows lists the installed application as 4.103.0. Text after the numbers, as
 // in 2.5.0-beta.2, has no order of its own: ok is false when only that differs,
@@ -169,16 +169,14 @@ func splitVersion(version string) (numbers, suffix string) {
 
 func compareNumbers(a, b string) (order int, ok bool) {
 	left, right := strings.Split(a, "."), strings.Split(b, ".")
-	if len(left) == 3 && len(right) == 4 || len(left) == 4 && len(right) == 3 {
-		left, right = left[:3], right[:3]
-	}
+	oneBuild := (len(left) == 4) != (len(right) == 4)
 	for i := range max(len(left), len(right)) {
 		x, okX := versionPart(left, i)
 		y, okY := versionPart(right, i)
 		if !okX || !okY {
 			return 0, false
 		}
-		if order == 0 {
+		if order == 0 && (i != 3 || !oneBuild) {
 			order = cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y))
 		}
 	}
