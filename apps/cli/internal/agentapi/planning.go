@@ -261,6 +261,7 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	if !r.SkipChannels && r.RecordedChannel == nil {
 		warnings = append(warnings, stackNotes(expanded, filtered, planChannelPreferences(r), prereqPrefs)...)
 	}
+	warnings = append(warnings, SharedDestinationWarnings(expanded, r.Repo)...)
 	return SelectionResult{
 		Apps:     expanded,
 		Settings: s,
