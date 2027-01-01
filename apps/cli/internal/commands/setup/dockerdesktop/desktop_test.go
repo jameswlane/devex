@@ -207,6 +207,25 @@ var _ = Describe("Desktop prerequisites", func() {
 		p.arch, backend = "arm64", ""
 		Expect(checkOne("backend")).To(And(HaveField("Outcome", Failed), HaveField("Message", ContainSubstring("organization policy"))))
 	})
+	It("refuses a WSL that a policy denies, whatever the WSL there answers", func() {
+		facts.WSLDenied = true
+		backend = types.BackendWSL2
+		Expect(checkOne("WSL 2")).To(And(HaveField("Outcome", Failed), HaveField("Message", ContainSubstring("organization policy"))))
+	})
+	DescribeTable("uses a WSL that is there only when it adds nothing", func(platform, hyperV int, denied, ready, allUsers bool) {
+		facts.WSLDenied = denied
+		facts.Features = map[string]int{machinePlatform: platform}
+		if hyperV != 0 {
+			facts.Features[hyperVFeature] = hyperV
+		}
+		gotReady, gotAllUsers := facts.wslReady()
+		Expect([]bool{gotReady, gotAllUsers}).To(Equal([]bool{ready, allUsers}))
+	},
+		Entry("Hyper-V is off", 1, 2, false, true, false),
+		Entry("Hyper-V is on", 1, 1, false, true, true),
+		Entry("Windows Home", 1, 0, false, true, true),
+		Entry("its platform is off", 2, 1, false, false, false),
+		Entry("a policy denies it", 1, 1, true, false, false))
 	It("says what winget's install for all users adds", func() {
 		for _, option := range p.backends(facts, "winget") {
 			Expect(option.Effect).To(ContainSubstring("Hyper-V"))

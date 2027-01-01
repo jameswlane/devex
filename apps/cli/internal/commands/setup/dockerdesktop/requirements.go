@@ -174,10 +174,10 @@ func (p probes) windowsChecks(ctx context.Context, arch Check, provider, backend
 // wslChecks fails only for a WSL that is there and can't be used. One that is
 // missing is an application of its own, which the plan installs first.
 func (p probes) wslChecks(ctx context.Context, facts windowsFacts) []Check {
-	wsl := p.wsl(ctx)
-	if wsl.Message == installWSL && facts.WSLDenied {
-		return []Check{check(wsl.Name, false, "An organization policy turned off WSL on this PC. Choose another backend, or ask whoever manages this PC.")}
+	if facts.WSLDenied {
+		return []Check{check("WSL 2", false, "An organization policy turned off WSL on this PC. Choose another backend, or ask whoever manages this PC.")}
 	}
+	wsl := p.wsl(ctx)
 	if wsl.Message == installWSL {
 		return []Check{{wsl.Name, Warning, installWSL}}
 	}
@@ -192,8 +192,21 @@ func (p probes) wslChecks(ctx context.Context, facts windowsFacts) []Check {
 	return []Check{wsl, platform}
 }
 
-// WSLReady reports whether this computer has a WSL 2 that Docker can use.
-func WSLReady(ctx context.Context) bool { return host().wsl(ctx).Outcome == Passed }
+// WSLReady reports whether this computer has a WSL 2 that Docker can use, and
+// whether an install for all users with it turns on no other Windows feature.
+func WSLReady(ctx context.Context) (ready, allUsers bool) {
+	p := host()
+	if p.wsl(ctx).Outcome != Passed {
+		return false, false
+	}
+	return p.facts(ctx).wslReady()
+}
+
+func (f windowsFacts) wslReady() (ready, allUsers bool) {
+	ready = !f.WSLDenied && f.Features[machinePlatform] == featureOn
+	hyperV, exists := f.Features[hyperVFeature]
+	return ready, ready && (!exists || hyperV == featureOn)
+}
 
 // WSLPresent reports whether this computer has WSL, also an old one.
 func WSLPresent(ctx context.Context) bool {

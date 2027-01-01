@@ -161,6 +161,31 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		Expect(installed).To(Equal([]string{"WSL=", "Docker=wsl-2"}))
 		Expect(read()).To(Equal(original))
 	})
+	It("asks when winget's install for all users would add Hyper-V to a WSL 2 that is there", func() {
+		DeferCleanup(channels.SetWindowsForTesting(false, true))
+		settings.ApplicationOverrides[0].Install[0].Provider = "winget"
+		settings.ApplicationOverrides[0].Install[0].Config = map[string]any{"packages": []any{"Docker.DockerDesktop"}}
+		Expect(run("q\n", "Docker")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(dockerdesktop.BackendQuestion))
+		Expect(installed).To(BeEmpty())
+	})
+	It("says why and installs the rest when Docker has no backend for this PC", func() {
+		dockerBackends = func(context.Context, string) []dockerdesktop.Backend { return nil }
+		Expect(run("", "Docker", "Editor")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(dockerdesktop.NoBackend), ContainSubstring("Docker won't be installed.")))
+		Expect(installed).To(Equal([]string{"Editor="}))
+	})
+	It("neither asks for nor saves a channel of a Docker that is declined", func() {
+		docker := &settings.ApplicationOverrides[0]
+		docker.Install = append(docker.Install, types.InstallOption{Provider: "winget", Platforms: []string{"windows"}, Config: map[string]any{"packages": []any{"Docker.DockerDesktop"}}})
+		docker.Install[1].SystemRequirements.DockerDesktop = true
+		settings.ApplicationOverrides[3].Install[0].DependsOn = []string{"Docker"}
+		Expect(run("2\nn\n", "Editor")).To(Succeed())
+		Expect(strings.Count(out.String(), "Choose a channel for Docker")).To(Equal(1))
+		Expect(strings.Index(out.String(), "Choose a channel")).To(BeNumerically("<", strings.Index(out.String(), question)))
+		Expect(out.String()).NotTo(ContainSubstring(confirm))
+		Expect(read()).To(Equal(original))
+	})
 	It("doesn't ask for a Docker Desktop that is installed", func() {
 		DeferCleanup(channels.SetWindowsForTesting(true, false))
 		Expect(run("", "Docker")).To(Succeed())
@@ -176,6 +201,12 @@ var _ = Describe("Docker backend question (#1740)", func() {
 			ContainSubstring("docker-vmm: "), ContainSubstring("wsl-2: "),
 			ContainSubstring("Cannot install Docker"), ContainSubstring("Would install Editor")))
 		Expect(out.String()).NotTo(ContainSubstring("Would install W"))
+	})
+	It("refuses Docker in the JSON plan while nobody chose", func() {
+		viper.Set("dry-run", true)
+		Expect(run("", "Docker", "Editor", "--format", "json")).To(HaveOccurred())
+		Expect(out.String()).To(And(ContainSubstring(`"refused":"Docker system requirements failed: `), ContainSubstring("docker-vmm: ")))
+		Expect(out.String()).NotTo(ContainSubstring("package_install\"],\"privileges\":\"system"))
 	})
 	It("shows the backend in the plan as JSON", func() {
 		configure("backends: {Docker: docker-vmm}\n")

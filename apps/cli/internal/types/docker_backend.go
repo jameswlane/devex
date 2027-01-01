@@ -69,6 +69,18 @@ func withDockerBackend(opt InstallOption, backend string) InstallOption {
 	return opt
 }
 
+// KeepingScope returns opt for the copy that is installed with scope, which an
+// upgrade can't change. Docker's installer takes its scope as an argument.
+func (opt InstallOption) KeepingScope(scope string) InstallOption {
+	opt.Scope = scope
+	args, ok := opt.Config[vendorUpgradeArguments].([]any)
+	if scope == "system" && ok && opt.SystemRequirements.DockerDesktop {
+		opt.Config = maps.Clone(opt.Config)
+		opt.Config[vendorUpgradeArguments] = slices.DeleteFunc(slices.Clone(args), func(arg any) bool { return arg == dockerForThisUserFlag })
+	}
+	return opt
+}
+
 func backendArguments(raw any, backend string) any {
 	list, ok := raw.([]any)
 	if !ok {

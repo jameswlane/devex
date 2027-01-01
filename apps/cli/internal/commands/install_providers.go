@@ -64,6 +64,22 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			}
 			continue
 		}
+		// The channel comes first, because it decides what a backend changes.
+		choices := agentapi.OpenProviderChoices(ctx, withoutDeclined(selection), request)
+		if err := ctx.Err(); err != nil {
+			return selection, false, err
+		}
+		if len(choices) > 0 {
+			answer, err := askProvider(ctx, cmd, choices[0])
+			if err != nil || answer == "" {
+				return selection, false, providerCancellation(cmd, err)
+			}
+			if request.AppChannels == nil {
+				request.AppChannels = make(map[string]string)
+			}
+			request.AppChannels[choices[0].Name] = answer
+			continue
+		}
 		if app, open := agentapi.OpenBackend(selection.Apps); open {
 			backend, err := askBackend(ctx, cmd, app)
 			if err != nil || backend == "" {
@@ -71,29 +87,16 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			}
 			if backend == types.BackendNone {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s won't be installed. To install it later, run 'devex install docker'.\n", terminalText(app.Name))
+				delete(request.AppChannels, app.Name) // Nothing to save for it.
 			}
 			request.Backends = map[string]string{app.Name: backend}
 			continue
 		}
-		choices := agentapi.OpenProviderChoices(ctx, selection, request)
-		if err := ctx.Err(); err != nil {
-			return selection, false, err
+		if len(request.AppChannels)+len(request.Choices)+len(chosenBackends(selection.Apps, request)) == 0 {
+			selection = withoutDeclined(selection)
+			return selection, len(selection.Apps) > 0, nil
 		}
-		if len(choices) == 0 {
-			if len(request.AppChannels)+len(request.Choices)+len(chosenBackends(selection.Apps, request)) == 0 {
-				selection = withoutDeclined(selection)
-				return selection, len(selection.Apps) > 0, nil
-			}
-			return confirmProviderPlan(ctx, cmd, selection, request, provider)
-		}
-		answer, err := askProvider(ctx, cmd, choices[0])
-		if err != nil || answer == "" {
-			return selection, false, providerCancellation(cmd, err)
-		}
-		if request.AppChannels == nil {
-			request.AppChannels = make(map[string]string)
-		}
-		request.AppChannels[choices[0].Name] = answer
+		return confirmProviderPlan(ctx, cmd, selection, request, provider)
 	}
 }
 

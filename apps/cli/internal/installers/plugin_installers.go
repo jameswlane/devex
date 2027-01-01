@@ -909,7 +909,7 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 		}
 		return false, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
-	if (types.InstallOption{Provider: p.method, Config: providerConfig}).IsVisualStudio() {
+	if notesRestarts(pluginName) || (types.InstallOption{Provider: p.method, Config: providerConfig}).IsVisualStudio() {
 		NoteStudioCheck(appName, resp)
 	}
 	return len(resp.MissingItems()) == 0, nil

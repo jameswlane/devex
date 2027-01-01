@@ -27,6 +27,10 @@ func askBackend(ctx context.Context, cmd *cobra.Command, app types.CrossPlatform
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if len(backends) == 0 {
+		fmt.Fprintln(out, dockerdesktop.NoBackend)
+		return types.BackendNone, nil
+	}
 	fmt.Fprintf(out, "%s\n\n", dockerdesktop.BackendQuestion)
 	var numbers []string
 	for i, backend := range backends {

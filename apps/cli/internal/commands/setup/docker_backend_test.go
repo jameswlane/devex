@@ -131,6 +131,13 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		choose(types.BackendDockerVMM)
 		Expect(names()).To(ContainElement("Docker"))
 	})
+	It("leaves out Docker and says why when nothing works on this PC", func() {
+		dockerBackends = func(context.Context, string) []dockerdesktop.Backend { return nil }
+		start()
+		Expect(model.validatePlanChannels()).To(Succeed())
+		Expect(names()).To(Equal([]string{"Redis"}))
+		Expect(model.renderInstallPlan()).To(And(ContainSubstring(dockerdesktop.NoBackend), ContainSubstring("[x] Don't install Docker.")))
+	})
 	DescribeTable("doesn't ask when something already decided it", func(decide func(), backend string) {
 		decide()
 		start()

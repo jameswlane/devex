@@ -24,15 +24,26 @@ const BackendQuestion = "Docker Desktop runs Linux containers, so it needs one o
 // Backends lists what works on this computer, the recommended one first.
 func Backends(ctx context.Context, provider string) []Backend {
 	p := host()
-	return p.backends(p.facts(ctx), provider)
+	backends := p.backends(p.facts(ctx), provider)
+	for i, backend := range backends {
+		if backend.Name == types.BackendWSL2 && p.wsl(ctx).Outcome == Passed {
+			backends[i].Effect = "Docker's default. Uses the WSL that this PC already has." + strings.TrimPrefix(backend.Effect, wslEffect)
+		}
+	}
+	return backends
 }
+
+const wslEffect = "Docker's default. Installs Windows Subsystem for Linux, without Ubuntu or another distribution, and turns on Virtual Machine Platform. Needs a restart."
+
+// NoBackend says why Docker Desktop can't run Linux containers on this PC.
+const NoBackend = "Docker Desktop can't run on this PC: an organization policy turns off WSL (AllowWSL is 0 in HKLM\\SOFTWARE\\Policies\\WSL), and Docker has no other backend for Windows on Arm."
 
 // backends leaves out Docker VMM on Arm, where Docker doesn't have it, and
 // Hyper-V on Arm and on Windows Home, which doesn't have it, and WSL 2 where an
 // organization policy denies it.
 func (p probes) backends(facts windowsFacts, provider string) []Backend {
 	vmm := Backend{types.BackendDockerVMM, "Docker VMM", "Docker's own virtual machine. No WSL. Turns on two Windows features, Virtual Machine Platform and Windows Hypervisor Platform. May need a restart."}
-	wsl := Backend{types.BackendWSL2, "WSL 2", "Docker's default. Installs Windows Subsystem for Linux, without Ubuntu or another distribution, and turns on Virtual Machine Platform. Needs a restart."}
+	wsl := Backend{types.BackendWSL2, "WSL 2", wslEffect}
 	hyperV := Backend{types.BackendHyperV, "Hyper-V", "Windows' own virtual machines. Turns on Hyper-V, installs Docker Desktop for all users and adds your account to the docker-users group. Needs a restart."}
 	_, hasHyperV := facts.Features[hyperVFeature]
 	if provider != types.InstallMethodVendor && hasHyperV {
@@ -67,7 +78,7 @@ func (p probes) backendCheck(facts windowsFacts, provider, backend string) Check
 	}
 	switch {
 	case len(names) == 0:
-		return check(name, false, "Docker Desktop can't run on this PC: an organization policy turns off WSL (AllowWSL is 0 in HKLM\\SOFTWARE\\Policies\\WSL), and Docker has no other backend for Windows on Arm.")
+		return check(name, false, NoBackend)
 	case backend == types.BackendHyperV && len(facts.Features) == 0:
 		return unknown(name)
 	case backend != "":

@@ -17,6 +17,7 @@ type AppStatus struct {
 	Services          []ServiceStatus     `json:"services,omitempty"`
 	PathStatus        bool                `json:"in_path"`
 	ConfigStatus      bool                `json:"config_valid"`
+	RestartRequired   bool                `json:"restart_required,omitempty"` // Windows has to restart before it works
 	HealthCheckResult string              `json:"health_check"`
 	Performance       *PerformanceMetrics `json:"performance,omitempty"`
 	UninstallInfo     *UninstallInfo      `json:"uninstall_info,omitempty"`

@@ -17,7 +17,8 @@ const BackendKey = "backends"
 
 // WithBackend decides how a new Docker Desktop on Windows runs Linux containers:
 // as the config says, or with WSL 2 when that is there already. Otherwise the
-// backend stays empty, and DevEx asks or stops. One that is installed keeps its
+// backend stays empty, and DevEx asks or stops: also when an install for all
+// users would turn on Hyper-V next to that WSL. One that is installed keeps its
 // own, because images and containers don't move to another backend.
 func WithBackend(app types.CrossPlatformApp, prefs Preferences) (types.CrossPlatformApp, error) {
 	app.Backend = ""
@@ -30,7 +31,7 @@ func WithBackend(app types.CrossPlatformApp, prefs Preferences) (types.CrossPlat
 			return app, fmt.Errorf("%s has no backend %q; set backends: {%s: ...} to %s", app.Name, backend, app.Name, strings.Join(types.DockerBackends, ", "))
 		}
 		app.Backend = backend
-	} else if wslReady() {
+	} else if ready, allUsers := wslReady(); ready && (allUsers || app.SelectedOption().Provider == types.InstallMethodVendor) {
 		app.Backend = types.BackendWSL2
 	}
 	return app, nil
@@ -52,14 +53,14 @@ func DesktopInstalled() bool { return dockerdesktop.Installed() }
 var (
 	// A WSL that DevEx installs works only after a restart, so the first answer
 	// holds for the whole run.
-	wslReady = sync.OnceValue(func() bool { return dockerdesktop.WSLReady(context.Background()) })
+	wslReady = sync.OnceValues(func() (ready, allUsers bool) { return dockerdesktop.WSLReady(context.Background()) })
 )
 
 // SetWindowsForTesting replaces what this computer reports about Docker Desktop
 // and WSL, and returns a restore function.
 func SetWindowsForTesting(docker, wsl bool) func() {
 	restore, previous := dockerdesktop.SetInstalledForTesting(docker), wslReady
-	wslReady = func() bool { return wsl }
+	wslReady = func() (ready, allUsers bool) { return wsl, false }
 	return func() {
 		restore()
 		wslReady = previous

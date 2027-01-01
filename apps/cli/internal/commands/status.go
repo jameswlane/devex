@@ -581,6 +581,10 @@ func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagn
 // integrity and health details to an installed application's status.
 func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	configures := app.InstallMethod == types.InstallMethodConfig
+	if installers.TakeRestartRequired(app.Name) {
+		appStatus.RestartRequired = true
+		appStatus.Issues = append(appStatus.Issues, "Restart Windows to finish")
+	}
 	// Get version information
 	if !configures {
 		appStatus.Version = getAppVersion(ctx, app)

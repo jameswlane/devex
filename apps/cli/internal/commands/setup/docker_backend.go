@@ -97,7 +97,11 @@ func (m *SetupModel) renderBackend(b *strings.Builder, highlighted planItem) {
 	}
 	b.WriteString("Docker (Space or c to change)\n")
 	fmt.Fprintln(b, prefix+dockerdesktop.BackendQuestion)
-	if len(choice.options) == 0 {
+	switch {
+	case len(choice.options) > 0:
+	case choice.answer == types.BackendNone:
+		fmt.Fprintln(b, "    "+dockerdesktop.NoBackend)
+	default:
 		fmt.Fprintln(b, "    Checking what works on this PC...")
 	}
 	line := func(name, text string) {

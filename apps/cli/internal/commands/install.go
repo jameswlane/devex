@@ -959,6 +959,14 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			planned[i].refuse(dependencyRefusal(dependency), nil)
 			continue
 		}
+		if requirements := app.SelectedOption().SystemRequirements; requirements.DockerDesktop {
+			// The warnings already have the other checks.
+			if err := system.CheckApplicationRequirements(ctx, app.Name, requirements, func(string) {}); err != nil {
+				refused = append(refused, app.Name)
+				planned[i].refuse(err.Error(), nil)
+				continue
+			}
+		}
 		changes, err := describer.describe(ctx, app)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1407,6 +1415,7 @@ func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformS
 
 func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapshot, terminal tui.TerminalPlan, installed map[string]bool) {
 	showReport := len(terminal.Waiting) > 0
+	refused := map[string]bool{}
 	for _, app := range snapshot.Roots {
 		req := app.SelectedOption().SystemRequirements
 		showReport = showReport || req.DockerDesktop
@@ -1414,12 +1423,17 @@ func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapsh
 			if err := system.CheckApplicationRequirements(ctx, app.Name, req, func(message string) {
 				snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, message)
 			}); err != nil {
+				refused[app.Name] = true
 				terminal.RefuseDesktop()
 			}
 		}
 	}
 	for i := range snapshot.Plan.Apps {
 		app := &snapshot.Plan.Apps[i]
+		if refused[app.Name] {
+			app.Effects = []string{"Nothing: this computer doesn't meet its requirements"}
+			app.UnknownEffects = false
+		}
 		if slices.Contains(terminal.Waiting, app.Name) {
 			app.AlreadyInstalled = false
 			app.Effects = append([]string{"Waiting for Docker: " + terminal.WaitReason}, app.Effects...)
