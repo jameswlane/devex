@@ -43,7 +43,7 @@ The setup command includes:
 | `--no-defaults` | | `bool` | `false` | Skip the default tools; install only what you select |
 | `--non-interactive` | | `bool` | `false` | Run automated setup without user interaction |
 | `--setup-config` | | `string` | | Path or URL of a custom setup workflow file (YAML or JSON) (env `DEVEX_SETUP_CONFIG`) |
-| `--shell` | | `string` | current login shell | Shell for automated setup (`bash`, `zsh`, `fish`); config key `setup.shell`. Under `sudo`, defaults to the invoking user's login shell (see [Running under sudo](/docs/files-and-directories#running-under-sudo)) |
+| `--shell` | | `string` | current login shell or `bash` | Shell for automated setup (`bash`, `zsh`, `fish`, and `powershell` on Windows); config key `setup.shell`. Under `sudo`, defaults to the invoking user's login shell (see [Running under sudo](/docs/files-and-directories#running-under-sudo)) |
 | `--skip-default` | | `strings` | | Skip a default tool by name (repeatable or comma-separated; config key `setup.skip_defaults`) |
 | `--verbose` | `-v` | `bool` | `false` | Enable verbose output |
 | `--windows-prerequisites` | | `strings` | | On Windows, fix these prerequisites without asking: `developer-mode`, `long-paths`, `powershell`, `windows-terminal`, or `all` (config key `setup.windows.prerequisites`) |
@@ -76,7 +76,7 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
     
     Choose your preferred shell and configure it with useful plugins and themes.
     
-    <Tabs items={['zsh', 'bash', 'fish']}>
+    <Tabs items={['zsh', 'bash', 'fish', 'powershell']}>
       <Tab value="zsh">
         - Optional Oh My Zsh setup in a separate, default-off step
         - Reuse an existing installation unchanged, or install a pinned commit
@@ -92,6 +92,12 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
         - Fish shell with modern features
         - Built-in autocompletion
         - Syntax highlighting
+      </Tab>
+      <Tab value="powershell">
+        - Offered on Windows alongside `zsh`, `bash`, and `fish` (the default stays the current shell, or `bash`)
+        - Configures each installed edition (PowerShell 7 or later, and Windows PowerShell 5.1) through `tool-shell` 0.4.0 or newer
+        - Writes default aliases (`ll`, `la`, `..`, `...`) and PSReadLine history deduplication into the `# >>> devex >>>` block
+        - Preserves file encoding and line endings, never changes execution policy, and requires opening a new PowerShell window to load changes
       </Tab>
     </Tabs>
   </Step>
@@ -278,6 +284,12 @@ login shell as part of this opt-in.
 Under `sudo`, the Oh My Zsh step runs as the invoking user (`SUDO_USER`), so
 that user owns the files it creates. Running as root without an invoking user
 sets up root's own home directory.
+
+PowerShell setup on Windows requires `tool-shell` 0.4.0 or newer. Setup updates
+an older `tool-shell` plugin itself unless `--offline` or
+`--skip-plugin-download` is set. Under `--dry-run`, setup previews each
+installed PowerShell edition's profile and reports any blocked execution policy
+without installing or updating plugins.
 
 Git setup under `sudo` needs plugins that act as the invoking user: `tool-git`
 0.6.5 or newer, and `tool-github` or `tool-gitlab` 0.1.7 or newer when you use
@@ -513,6 +525,7 @@ Setup adapts to your platform:
     - Never runs `sudo`; run user-scope installs and hooks from a regular terminal, and machine-scope packages or `scope: system` shell hooks from a terminal opened with **Run as administrator**
     - Uses `winget` for Windows packages, `vendor` for verified downloads such as [Docker Desktop](/platforms/windows#docker-desktop), and `curlpipe` (PowerShell) for vendor install scripts such as `mise`
     - Makes up to three attempts when a `winget` installed check returns `0x8A150001`. If the winget plugin is missing, DevEx warns once for all winget applications. If an individual check still fails, DevEx shows `Warning: DevEx couldn't check <app> with winget: <err>. It may already be installed.` (inline on the interactive Confirmation screen, or on stderr in automated setup) and keeps the application in the plan
+    - Shows the shell selection step (`zsh`, `bash`, `fish`, `powershell`), defaulting to the current shell or `bash`. Choosing `powershell` configures each installed PowerShell edition (5.1 and 7+) through `tool-shell` 0.4.0 or newer; open a new PowerShell window afterward ([PowerShell profiles](/docs/platforms/windows#powershell-profiles-and-modules))
     - Plans `mise` automatically before `mise`-managed languages such as Node.js
     - Checks both package scope and `shell` hook scope before installing: refuses applications whose hooks cannot run and lists each refusal once in the setup errors (exit code `1`), installs the apps that fit the current terminal, runs its other setup steps, prints follow-up commands for apps that need the other terminal or wait for Docker Desktop, and exits `3` when all attempted steps succeed ([two terminals](/platforms/windows#installs-that-need-two-terminals), [Docker Desktop](/platforms/windows#docker-desktop))
     - Allows Visual Studio installations at least two hours and reports distinct **Restart needed** and **Administrator rights needed** groups in the final summary
@@ -568,10 +581,12 @@ not anything else a `type: execute` command or a `type: plugin` action does.
 
 Undo restores:
 
-- the DevEx-managed block (`# >>> devex >>>`) in `~/.bashrc`, `~/.zshrc` and
-  `~/.config/fish/config.fish`, as it was before setup ran. Lines outside the
-  block, including edits you made after setup, are left alone. Undo deletes an
-  rc file setup created, unless you have added your own content to it.
+- the DevEx-managed block (`# >>> devex >>>`) in `~/.bashrc`, `~/.zshrc`,
+  `~/.config/fish/config.fish`, and (on Windows) each installed PowerShell
+  edition's `Microsoft.PowerShell_profile.ps1`, as it was before setup ran.
+  Lines outside the block, including edits you made after setup, are left alone.
+  Undo deletes a startup file setup created, unless you have added your own
+  content to it.
 - bundled Zsh default files setup created, provided their contents and recorded
   resolved paths are still unchanged. Existing or subsequently customized files
   are never removed. For older undo records without a resolved path, DevEx

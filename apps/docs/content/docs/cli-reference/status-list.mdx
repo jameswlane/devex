@@ -154,7 +154,7 @@ For applications DevEx tracks, `devex status` compares each application's config
 | `config_changed` | The configured source, startup lines, or unit changed; the detail names the `devex config apply` command to apply it |
 | `config_edited` | You edited the copied file, alias, or unit file (or another installed application supplied the current copy) |
 | `config_missing` | The copied file, unit file, or startup line is gone |
-| `config_unknown` | DevEx could not compare the configuration (for example, the source file is missing or unreadable) |
+| `config_unknown` | DevEx could not compare the configuration (for example, the source file is missing or unreadable, or PowerShell doesn't say where its profiles are) |
 
 In table output, each finding is printed under the application even without `--verbose`. In `--format json` and `--format yaml`, findings appear in `config_drift` (omitted when empty), with `kind`, `path`, and `detail` fields. `devex status` never changes its exit code for configuration drift.
 

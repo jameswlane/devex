@@ -119,9 +119,9 @@ var _ = Describe("Declarative shell actions", func() {
 
 			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: init, Path: dirs})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(preview.File).To(Equal(path))
+			Expect(preview.Actions[0].File).To(Equal(path))
 			Expect(preview.Actions).To(HaveLen(3))
-			Expect(preview.Actions[0]).To(Equal(rc.Action{Entry: "export DEMO=1"}))
+			Expect(preview.Actions[0]).To(Equal(rc.Action{File: path, Entry: "export DEMO=1"}))
 			Expect(preview.Actions[1]).To(And(HaveField("Dir", "~/.demo/bin"), HaveField("Present", false)))
 			Expect(preview.Actions[2]).To(And(HaveField("Dir", "~/.local/bin"), HaveField("Present", true)))
 			Expect(os.ReadFile(path)).To(Equal(original))
@@ -142,7 +142,7 @@ var _ = Describe("Declarative shell actions", func() {
 			Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte("export DEMO=mine\n"), 0o600)).To(Succeed())
 			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=1"}})
 			Expect(err).NotTo(HaveOccurred())
-			Expect(preview.Actions).To(Equal([]rc.Action{{Entry: "export DEMO=1", Present: true}}))
+			Expect(preview.Actions).To(Equal([]rc.Action{{File: filepath.Join(home, ".bashrc"), Entry: "export DEMO=1", Present: true}}))
 		})
 
 		It("reports the errors a real run stops at", func() {
@@ -278,8 +278,8 @@ var _ = Describe("Declarative shell actions", func() {
 			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "export B=1", "zsh": "export Z=1"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(called).To(BeTrue())
-			Expect(preview).To(Equal(rc.Preview{File: filepath.Join(aliceHome, ".zshrc"), Actions: []rc.Action{{Entry: "export Z=1"}}}))
-			Expect(preview.File).NotTo(BeAnExistingFile())
+			Expect(preview).To(Equal(rc.Preview{Shell: "zsh", Actions: []rc.Action{{File: filepath.Join(aliceHome, ".zshrc"), Entry: "export Z=1"}}}))
+			Expect(preview.Actions[0].File).NotTo(BeAnExistingFile())
 		})
 
 		It("removes actions from the invoking user's files as that user", func(ctx SpecContext) {
@@ -290,7 +290,7 @@ var _ = Describe("Declarative shell actions", func() {
 			removed, err := rc.RemoveActions(ctx, rc.Actions{Init: map[string][]string{"zsh": {init["zsh"]}}, Dirs: []string{"/opt/nvim/bin"}}, rc.Actions{Dirs: []string{"/opt/nvim/bin"}}, false)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(called).To(BeTrue())
-			Expect(removed).To(Equal([]rc.Removed{{Path: filepath.Join(aliceHome, ".zshrc"), Entries: []string{init["zsh"]}}}))
+			Expect(removed).To(Equal([]rc.Removed{{Shell: "zsh", Path: filepath.Join(aliceHome, ".zshrc"), Entries: []string{init["zsh"]}}}))
 			data, err := os.ReadFile(filepath.Join(aliceHome, ".zshrc"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(string(data)).To(And(ContainSubstring("/opt/nvim/bin"), Not(ContainSubstring("zoxide"))))

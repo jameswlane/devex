@@ -9,6 +9,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
+	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
@@ -32,9 +33,13 @@ func (m *SetupModel) homeDir() string {
 }
 
 // beginSystemUndo snapshots shell rc files before anything can change them.
-func (m *SetupModel) beginSystemUndo() {
+func (m *SetupModel) beginSystemUndo(ctx context.Context) {
 	if home := m.homeDir(); home != "" {
-		m.systemUndo.rc = setupundo.SnapshotShellRC(setupundo.ShellRCPaths(home))
+		paths, err := setupundo.ShellRCPaths(ctx, home, m.getSelectedShell() == shellrc.PowerShell || shellrc.HasProfileHistory(home))
+		if err != nil {
+			m.installation.addChange(fmt.Sprintf("Cannot snapshot PowerShell profiles for undo: %v", err))
+		}
+		m.systemUndo.rc = setupundo.SnapshotShellRC(paths)
 	}
 }
 
@@ -59,6 +64,11 @@ func (m *SetupModel) captureDesktopSettings(ctx context.Context) []setupundo.Cha
 // this run made and tells the user how to reverse them.
 func (m *SetupModel) finishSystemUndo() {
 	changes := append(m.systemUndo.rc.Changes(), m.systemUndo.changes...)
+	for _, change := range changes {
+		if change.Kind == setupundo.KindShellRC && filepath.Ext(change.Path) == ".ps1" {
+			m.installation.addChange(change.Description)
+		}
+	}
 	if len(changes) == 0 {
 		return
 	}

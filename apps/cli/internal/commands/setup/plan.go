@@ -313,7 +313,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	plugins := m.pluginBootstrap
 	settings := m.settings
 	shell := m.getSelectedShell()
-	ohMyZsh := m.ohMyZshStep()
+	shellStep := m.shellPreviewStep()
 	backend := m.selections.backend
 	var skipChecks []string
 	if m.backendUnanswered() {
@@ -354,7 +354,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			terminal.RefuseDesktop()
 		}
 		skip := skippedApps(alreadyInstalled, terminal.DeferredApps(), terminal.Refused)
-		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, ohMyZsh)
+		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, shellStep)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
 		backends, noBackend := backend.loadBackends(ctx)

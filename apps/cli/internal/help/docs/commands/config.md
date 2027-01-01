@@ -35,7 +35,7 @@ devex config apply [app...] [flags]
       --dry-run           Show changes without applying them
 ```
 
-Without names, `devex config apply` checks every installed application that the configuration still defines and prints `Skipped <app>: <reason>` for any it cannot update. With names, it refuses the whole request without changing anything if any named application cannot be updated. It always uses the installed channel, so a changed channel preference causes no switch. Files you edited or deleted are kept (DevEx copies files and does not link them). A file that cannot be copied makes the command fail, unlike `devex install`, which only warns for package-backed applications. Run `devex undo` to reverse the last apply if nothing it touched changed since.
+Without names, `devex config apply` checks every installed application that the configuration still defines and prints `Skipped <app>: <reason>` for any it cannot update. With names, it refuses the whole request without changing anything if any named application cannot be updated. It always uses the installed channel, so a changed channel preference causes no switch. Files you edited or deleted are kept (DevEx copies files and does not link them). A file that cannot be copied makes the command fail, unlike `devex install`, which only warns for package-backed applications. On Windows, it updates the DevEx block in every PowerShell profile, and changes nothing for an application while an edition can't load its profile. Run `devex undo` to reverse the last apply if nothing it touched changed since.
 
 **Examples:**
 ```bash

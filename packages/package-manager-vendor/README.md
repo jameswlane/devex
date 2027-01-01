@@ -177,7 +177,8 @@ Copy the `O=` (organization) value from the subject line.
   checksum changed before downloading the installer. Otherwise it downloads the
   installer and compares the versions.
 - When the installed app is older than the version DevEx put there (for example,
-  somebody copied an old one over it), DevEx installs the download again.
+  somebody copied an old one over it), DevEx installs the download again and
+  names the version that it replaces.
 - An entry whose `app`, `pkg_id` or `product` now names another application
   doesn't own that one, so DevEx leaves it alone.
 - An installer that reports success but leaves the old version fails.
@@ -187,7 +188,9 @@ Copy the `O=` (organization) value from the subject line.
   as `2.5.0` and `2.5.0-beta.2`, DevEx changes nothing and reports `skipped`.
 - DevEx looks at the installed app again after the download. It changes nothing
   when the app was updated, removed or installed in the meantime, or started on
-  macOS.
+  macOS. It can't look again while Windows asks for administrator rights. When an
+  app updates itself during that prompt, its installer decides what happens to
+  the newer version.
 - On macOS, DevEx does not replace a running `.app` (quit it and run again) or
   an `.app` signed by another Apple Team ID.
 

@@ -27,10 +27,10 @@ const (
 	StepDatabases
 	StepAIAgents      // Optional AI coding agents, editors, and local models
 	StepAIAgentPreset // Permission preset when a configurable harness agent is selected
-	StepShell         // Only for compatible systems (Linux/macOS)
-	StepOhMyZsh       // Optional framework setup, only for Zsh
-	StepTheme         // Theme selection after shell
-	StepGitConfig     // Full name & email for git configuration
+	StepShell
+	StepOhMyZsh   // Optional framework setup, only for Zsh
+	StepTheme     // Theme selection after shell
+	StepGitConfig // Full name & email for git configuration
 	StepConfirmation
 	StepInstalling
 	StepComplete
