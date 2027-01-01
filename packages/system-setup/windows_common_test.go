@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -18,6 +19,16 @@ var _ = Describe("The check for WSL", func() {
 		Expect(reportsWSL(output)).To(BeTrue())
 		Expect(reportsWSL(strings.Join(strings.Split(output, ""), "\x00") + "\x00")).To(BeTrue())
 		Expect(reportsWSL("U\x00s\x00a\x00g\x00e\x00")).To(BeFalse())
+	})
+	It("installs WSL without a distribution and says so", func() {
+		if runtime.GOOS == "windows" {
+			Skip("The recorder stands in for sudo")
+		}
+		recorder := sdktest.NewRecorder(GinkgoT(), "wsl")
+		plugin := &SystemSetupPlugin{}
+		Expect(plugin.applyWSL()).To(Succeed())
+		Expect(recorder.Calls("wsl")).To(HaveExactElements(HaveField("Args", []string{"--install", "--no-distribution"})))
+		Expect(plugin.windowsConfigs()).To(ContainElement(And(HaveField("ID", "wsl"), HaveField("Description", ContainSubstring("without Ubuntu")))))
 	})
 })
 

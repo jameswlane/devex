@@ -9,12 +9,20 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-const desktopID = "Docker.DockerDesktop"
+const (
+	desktopID      = "Docker.DockerDesktop"
+	defaultBackend = "wsl-2"
+)
+
+// desktopBackends are the values of --backend that Docker's installer takes. It
+// fails without a reason for any other.
+var desktopBackends = []string{"docker-vmm", defaultBackend, "hyper-v"}
 
 // WingetItem is the per-item payload accepted by the winget plugin.
 type WingetItem struct {
 	sdk.PackagesItem
 	LeaveTerms   bool          `json:"leave_terms,omitempty"`
+	Backend      string        `json:"backend,omitempty" devex:"enum=docker-vmm|wsl-2|hyper-v,description=How a new Docker Desktop runs Linux containers; an upgrade keeps the one it uses"`
 	Scope        string        `json:"scope,omitempty"`
 	Query        string        `json:"query,omitempty"`
 	VisualStudio *VisualStudio `json:"visual_studio,omitempty" devex:"description=Required workloads and components for one Visual Studio product at system scope"`
@@ -50,6 +58,7 @@ type WingetSettings struct {
 type request struct {
 	offline bool
 	ids     []string
+	backend string // for a new Docker Desktop
 	scope   string // "", "user" or "machine"
 }
 
@@ -124,12 +133,24 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 				return req, err
 			}
 		}
+		if item.Backend != "" {
+			if !slices.Contains(desktopBackends, item.Backend) {
+				return req, fmt.Errorf("backend must be %s, not %q", strings.Join(desktopBackends, ", "), item.Backend)
+			}
+			if req.backend != "" && req.backend != item.Backend {
+				return req, fmt.Errorf("conflicting backend values %q and %q", req.backend, item.Backend)
+			}
+			req.backend = item.Backend
+		}
 		if len(pkgs) == 0 {
 			return req, fmt.Errorf("invalid winget package identifier %q: use the exact Id column from winget search, such as Git.Git or 9NBLGGH4NNS1", item.ID)
 		}
 		for _, id := range pkgs {
 			if item.LeaveTerms && !strings.EqualFold(id, desktopID) {
 				return req, fmt.Errorf("leave_terms: no installer override for %s", id)
+			}
+			if item.Backend != "" && !strings.EqualFold(id, desktopID) {
+				return req, fmt.Errorf("backend: only %s has one, not %s", desktopID, id)
 			}
 			if !seen[id] {
 				seen[id] = true
@@ -157,7 +178,7 @@ func (r request) scopeArgs() []string {
 func (r request) changeArgs(command, id string) []string {
 	verb := nativeVerb[command]
 	argv := []string{verb, "--id", id, "--exact"}
-	argv = append(argv, changeFlags(command, id)...)
+	argv = append(argv, changeFlags(command, id, r.backend)...)
 	if verb == "install" {
 		argv = append(argv, "--no-upgrade")
 	}

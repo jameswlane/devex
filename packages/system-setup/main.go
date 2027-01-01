@@ -496,8 +496,8 @@ func (p *SystemSetupPlugin) windowsConfigs() []SystemConfig {
 		},
 		{
 			ID:          "wsl",
-			Name:        "Enable WSL",
-			Description: "Enable Windows Subsystem for Linux",
+			Name:        "Install WSL",
+			Description: "Install Windows Subsystem for Linux, without Ubuntu or another Linux distribution. It works after a restart",
 			Check:       p.checkWSL,
 			Apply:       p.applyWSL,
 		},
@@ -1009,8 +1009,12 @@ func reportsWSL(output string) bool {
 	return strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Default Version:")
 }
 
+// wslInstall leaves the choice of a distribution to the user, like the WSL
+// entry in the catalog. Plain --install also installs Ubuntu.
+var wslInstall = []string{"--install", "--no-distribution"}
+
 func (p *SystemSetupPlugin) applyWSL() error {
-	return sdk.ExecCommandWithContext(context.Background(), true, "wsl", "--install")
+	return sdk.ExecCommandWithContext(context.Background(), true, "wsl", wslInstall...)
 }
 
 var defaultLinuxBackupSources = []string{
