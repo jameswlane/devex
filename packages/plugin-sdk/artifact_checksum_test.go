@@ -75,7 +75,7 @@ var _ = Describe("Checksum files", func() {
 		files[sums] = body
 		result, err := fetch(ArtifactVerification{Policy: "required", ChecksumURL: sums})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(result).To(Equal(VerificationResult{ChecksumVerified: true}))
+		Expect(result).To(Equal(VerificationResult{ChecksumVerified: true, Checksum: "sha256:" + digest}))
 		Expect(os.ReadFile(destination)).To(Equal(payload))
 	},
 		Entry("digest alone", digest+"\n"),
@@ -217,6 +217,63 @@ var _ = Describe("Checksum files", func() {
 			Expect(ArtifactAvailableOffline(context.Background(), metadata)).To(BeFalse())
 			_, err = FetchArtifact(context.Background(), source, destination, metadata, ArtifactFetchOptions{Offline: true}, download)
 			Expect(err).To(MatchError(ContainSubstring("cannot be fetched offline")))
+		})
+	})
+
+	Describe("upgrades", func() {
+		const signature = "https://vendor.test/latest/tool.deb.asc"
+		latest := func(metadata ArtifactVerification) ArtifactPin {
+			pin, err := LatestPin(context.Background(), source, metadata, ArtifactFetchOptions{})
+			Expect(err).NotTo(HaveOccurred())
+			return pin
+		}
+		decide := func(metadata ArtifactVerification) UpgradeDecision {
+			decision, err := DecideArtifactUpgrade("p", "tool", latest(metadata), true)
+			Expect(err).NotTo(HaveOccurred())
+			return decision
+		}
+
+		DescribeTable("reinstalls when the checksum file lists another checksum", func(metadata ArtifactVerification) {
+			files[sums] = digest + "  tool.deb\n"
+			pin := InstalledPin(source, metadata, VerificationResult{Checksum: "sha256:" + digest})
+			Expect(latest(metadata)).To(Equal(pin))
+			pin.SHA256 = other // the file's own digest, as deb keeps it
+			Expect(RecordArtifactPin("p", "tool", pin)).To(Succeed())
+			Expect(decide(metadata)).To(Equal(UpgradeSkip))
+
+			files[sums] = other + "  tool.deb\n"
+			Expect(decide(metadata)).To(Equal(UpgradeReinstall))
+			Expect(downloads).To(BeZero())
+		},
+			Entry("alone", ArtifactVerification{ChecksumURL: sums}),
+			Entry("with a signature", ArtifactVerification{ChecksumURL: sums, SignatureURL: signature}),
+		)
+
+		It("keeps an install when the catalog drops checksum_url", func() {
+			Expect(RecordArtifactPin("p", "tool", ArtifactPin{URL: source, SignatureURL: signature, Checksum: "sha256:" + digest})).To(Succeed())
+			Expect(decide(ArtifactVerification{SignatureURL: signature})).To(Equal(UpgradeSkip))
+			Expect(decide(ArtifactVerification{SHA256: digest})).To(Equal(UpgradeReinstall))
+		})
+
+		It("leaves the checksum file alone when sha256 already fixes the artifact", func() {
+			metadata := ArtifactVerification{SHA256: digest, ChecksumURL: sums}
+			Expect(latest(metadata)).To(Equal(ArtifactPin{URL: source, SHA256: digest}))
+			Expect(InstalledPin(source, metadata, VerificationResult{Checksum: "sha256:" + digest})).To(Equal(latest(metadata)))
+			Expect(requests).To(BeEmpty())
+		})
+
+		It("says why it can't tell", func() {
+			_, err := LatestPin(context.Background(), source, ArtifactVerification{ChecksumURL: sums}, ArtifactFetchOptions{})
+			Expect(err).To(MatchError(ContainSubstring("unavailable")))
+			_, err = LatestPin(context.Background(), source, ArtifactVerification{ChecksumURL: sums}, ArtifactFetchOptions{Offline: true})
+			Expect(err).To(MatchError(ContainSubstring("cannot be fetched offline")))
+		})
+
+		It("reports the checksum with the result", func() {
+			result := Result{Changes: []Change{{Kind: "package"}, {Kind: "package", Detail: VerificationResult{Checksum: "sha256:" + digest}.Detail()}}}
+			Expect(InstalledChecksum(result)).To(Equal("sha256:" + digest))
+			Expect(InstalledChecksum(Result{})).To(BeEmpty())
+			Expect(VerificationResult{}.Detail()).To(BeNil())
 		})
 	})
 

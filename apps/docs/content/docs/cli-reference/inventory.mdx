@@ -25,6 +25,7 @@ For every application DevEx tracks:
 | `managed_by` | `devex` for applications DevEx tracks, `none` for unmanaged software listed with `--include-unmanaged` |
 | `definition_recorded` | Whether DevEx recorded the definition when it installed the application |
 | `recorded_version` | The version the package manager reported right after DevEx installed the application (omitted when it was not recorded) |
+| `recorded_checksum` | The checksum DevEx checked the download against, as `sha256:<hex>` or `sha512:<hex>` (omitted when there was none) |
 | `installed_at` | When DevEx installed the application (omitted for installs from before DevEx recorded it) |
 
 DevEx asks locally installed providers that declare `catalog.inventory` for the package state and version through `is-installed`. An unavailable provider or failed query leaves the state `unknown`. For applications installed by DevEx versions that did not record definitions, the current catalog definition is used and the drift entry says so.
@@ -33,7 +34,7 @@ An application is `missing` only when its package manager answers that the packa
 
 ## Install receipts
 
-When DevEx installs an application, it records a receipt: the manager, the native package identifiers, the version the package manager reports right after the install, the install time, the salted machine ID (see below) and `managed_by: devex`. Uninstalling the application removes its receipt. Applications installed by earlier DevEx versions have no receipt until they are reinstalled; they are still reported, without `recorded_version` and `installed_at`.
+When DevEx installs an application, it records a receipt: the manager, the native package identifiers, the version the package manager reports right after the install, the checksum its download was checked against, the install time, the salted machine ID (see below) and `managed_by: devex`. When `devex upgrade` installs a new file for an application from a `curlpipe`, `deb` or `appimage` option, it updates the receipt. Uninstalling the application removes its receipt. Applications installed by earlier DevEx versions have no receipt until they are reinstalled; they are still reported, without `recorded_version` and `installed_at`.
 
 ## Drift
 

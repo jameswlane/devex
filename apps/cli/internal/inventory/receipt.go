@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -23,10 +24,13 @@ func ReceiptKey(name string) string {
 // Receipt records what DevEx installed, as the native package manager
 // reported it right after the install.
 type Receipt struct {
-	Manager     string    `json:"manager"`
-	Channel     string    `json:"channel,omitempty"`
-	Packages    []string  `json:"packages"`
-	Version     string    `json:"version,omitempty"`
+	Manager  string   `json:"manager"`
+	Channel  string   `json:"channel,omitempty"`
+	Packages []string `json:"packages"`
+	Version  string   `json:"version,omitempty"`
+	// Checksum is the one the download was checked against, as "sha256:<hex>"
+	// or "sha512:<hex>".
+	Checksum    string    `json:"checksum,omitempty"`
 	InstalledAt time.Time `json:"installed_at"`
 	// MachineID is the salted machine hash Machine.ID reports, so records
 	// copied from another machine can be recognized.
@@ -45,6 +49,7 @@ type RecordOptions struct {
 	Query         Query
 	Now           func() time.Time
 	MachineIDPath string
+	Checksum      string
 }
 
 // Record writes the install receipt for an application DevEx just installed.
@@ -67,7 +72,7 @@ func Record(ctx context.Context, repo Writer, app types.CrossPlatformApp, option
 	}
 	receipt := Receipt{
 		Manager: item.Manager, Channel: opt.OptionID(), Packages: item.Packages, InstalledAt: options.Now().UTC(),
-		MachineID: machineID(options.MachineIDPath), ManagedBy: "devex",
+		MachineID: machineID(options.MachineIDPath), ManagedBy: "devex", Checksum: options.Checksum,
 	}
 	if item.State == StateInstalled {
 		receipt.Version = item.Version
@@ -107,10 +112,30 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 			definitionErr = err
 		}
 	}
-	if err := Record(ctx, repo, app, RecordOptions{}); err != nil && onReceiptError != nil {
+	checksum, downloaded := installers.InstalledChecksum(app.Name)
+	if !downloaded {
+		// Nothing was downloaded, so the recorded file is still the installed one.
+		if receipt, ok := ReadReceipt(repo, app.Name); ok && receipt.Manager == app.SelectedOption().Provider {
+			checksum = receipt.Checksum
+		}
+	}
+	if err := Record(ctx, repo, app, RecordOptions{Checksum: checksum}); err != nil && onReceiptError != nil {
 		onReceiptError(err)
 	}
 	return definitionErr
+}
+
+// RecordUpgrade refreshes the receipt of an application that a plugin upgraded
+// from a download checked against checksum, which may be empty. An application
+// without a receipt was not installed by DevEx and gets none.
+func RecordUpgrade(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, checksum string) error {
+	if repo == nil {
+		return nil
+	}
+	if _, ok := ReadReceipt(repo, app.Name); !ok {
+		return nil
+	}
+	return Record(ctx, repo, app, RecordOptions{Checksum: checksum})
 }
 
 // declaredShellLines returns the startup lines of the definition saved at key.
@@ -156,7 +181,7 @@ func compareReceipt(repo Reader, item *Item, currentMachine string) []Drift {
 	if !ok {
 		return nil
 	}
-	item.RecordedVersion = receipt.Version
+	item.RecordedVersion, item.RecordedChecksum = receipt.Version, receipt.Checksum
 	if !receipt.InstalledAt.IsZero() {
 		installedAt := receipt.InstalledAt
 		item.InstalledAt = &installedAt

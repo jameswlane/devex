@@ -42,10 +42,11 @@ type Item struct {
 	ManagedBy  string   `json:"managed_by" yaml:"managed_by"`
 	Definition bool     `json:"definition_recorded" yaml:"definition_recorded"`
 	Detail     string   `json:"detail,omitempty" yaml:"detail,omitempty"`
-	// RecordedVersion and InstalledAt come from the receipt DevEx wrote when
-	// it installed the application.
-	RecordedVersion string     `json:"recorded_version,omitempty" yaml:"recorded_version,omitempty"`
-	InstalledAt     *time.Time `json:"installed_at,omitempty" yaml:"installed_at,omitempty"`
+	// RecordedVersion, RecordedChecksum and InstalledAt come from the receipt
+	// DevEx wrote when it installed the application.
+	RecordedVersion  string     `json:"recorded_version,omitempty" yaml:"recorded_version,omitempty"`
+	RecordedChecksum string     `json:"recorded_checksum,omitempty" yaml:"recorded_checksum,omitempty"`
+	InstalledAt      *time.Time `json:"installed_at,omitempty" yaml:"installed_at,omitempty"`
 }
 
 // Machine identifies the host without revealing it.

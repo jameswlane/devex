@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,7 +66,8 @@ esac
 var _ = Describe("DEB upgrade", func() {
 	const url = "https://example.test/latest/tool.deb"
 	var state string
-	var served []byte
+	var served, sums []byte
+	var downloads int
 	var plugin *main.DebInstaller
 
 	BeforeEach(func() {
@@ -83,8 +86,14 @@ var _ = Describe("DEB upgrade", func() {
 		GinkgoT().Setenv("DPKG_STATE", state)
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		previous := http.DefaultTransport
-		http.DefaultTransport = roundTripFunc(func(*http.Request) (*http.Response, error) {
-			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/vnd.debian.binary-package"}}, Body: io.NopCloser(bytes.NewReader(served))}, nil
+		downloads = 0
+		http.DefaultTransport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := sums
+			if strings.HasSuffix(r.URL.Path, ".deb") {
+				body = served
+				downloads++
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/vnd.debian.binary-package"}}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 		})
 		DeferCleanup(func() { http.DefaultTransport = previous })
 		plugin = main.NewDebPlugin()
@@ -157,6 +166,91 @@ var _ = Describe("DEB upgrade", func() {
 		Entry("pinned, its postinst fails", true, "postinst-fails", "tool 1.0 was put back"),
 		Entry("unpinned, its postinst fails", false, "postinst-fails", "tool 1.0 was put back"),
 	)
+
+	Context("with a checksum file (#852)", func() {
+		request := func(command, checksumURL string) *sdktest.RequestBuilder {
+			return sdktest.NewRequest(command).Item(main.DebItem{
+				DownloadItemBase: sdk.DownloadItemBase{ID: "tool", Packages: []string{"tool"}}, URL: url,
+				Verification: sdk.ArtifactVerification{Policy: "required", ChecksumURL: checksumURL},
+			})
+		}
+		// serve publishes a version in both formats.
+		serve := func(version, behaviour string) (sha512Hex string) {
+			served = []byte("tool\t" + version + "\t" + behaviour + "\n")
+			sum := sha512.Sum512(served)
+			sums = fmt.Appendf(nil, "# %x  tool.deb\npath: tool.deb\nsha512: %s\n", sha256.Sum256(served), base64.StdEncoding.EncodeToString(sum[:]))
+			return fmt.Sprintf("sha512:%x", sum)
+		}
+		const info = "https://example.test/latest/latest-linux.yml"
+		run := func(command string) (sdk.Result, error) {
+			resp, err := sdktest.RunProvider(context.Background(), plugin, request(command, info).Build())
+			if len(resp.Results) == 0 {
+				return sdk.Result{}, err
+			}
+			return resp.Results[0], err
+		}
+
+		It("downloads the package only when the file lists another checksum", func() {
+			first := serve("1.0", "ok")
+			result, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sdk.InstalledChecksum(result)).To(Equal(first))
+			downloads = 0
+
+			result, err = run(sdk.CommandUpgrade)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(downloads).To(BeZero())
+
+			second := serve("1.1", "ok")
+			result, err = run(sdk.CommandUpgrade)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusUpgraded))
+			Expect(sdk.InstalledChecksum(result)).To(Equal(second))
+			Expect(installed()).To(Equal("install ok installed\t1.1"))
+		})
+
+		It("puts the old version back when the new one fails to install", func() {
+			serve("1.0", "ok")
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			serve("2.0", "postinst-fails")
+			_, err = run(sdk.CommandUpgrade)
+			Expect(err).To(MatchError(ContainSubstring("tool 1.0 was put back")))
+
+			serve("2.1", "ok")
+			result, err := run(sdk.CommandUpgrade)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result.Status).To(Equal(sdk.StatusUpgraded))
+		})
+
+		It("records the checksum of a package that was installed without it", func() {
+			serve("1.0", "ok")
+			item := main.DebItem{DownloadItemBase: sdk.DownloadItemBase{ID: "tool", Packages: []string{"tool"}}, URL: url}
+			_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+
+			for range 2 {
+				result, err := run(sdk.CommandUpgrade)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.Status).To(Equal(sdk.StatusAlreadyInstalled))
+			}
+			Expect(downloads).To(Equal(2), "the install and the first upgrade")
+			Expect(installs()).To(Equal(1))
+		})
+
+		It("changes nothing when the checksum file is missing its entry or the machine is offline", func() {
+			serve("1.0", "ok")
+			_, err := run(sdk.CommandInstall)
+			Expect(err).NotTo(HaveOccurred())
+			sums = []byte("path: other.deb\n")
+			_, err = run(sdk.CommandUpgrade)
+			Expect(err).To(MatchError(ContainSubstring("has no entry")))
+			_, err = sdktest.RunProvider(context.Background(), plugin, request(sdk.CommandUpgrade, info).Options(sdk.RequestOptions{Offline: true}).Build())
+			Expect(err).To(MatchError(ContainSubstring("cannot be fetched offline")))
+			Expect(installs()).To(Equal(1))
+		})
+	})
 
 	It("says so when it has no copy of the old package to put back", func() {
 		Expect(os.WriteFile(filepath.Join(state, "tool"), []byte("install ok installed\t1.0\n"), 0o600)).To(Succeed())

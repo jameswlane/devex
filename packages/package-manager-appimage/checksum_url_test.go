@@ -76,6 +76,38 @@ var _ = Describe("AppImages with a checksum file (#852)", func() {
 		Entry("mismatch", strings.Repeat("0", 64)+"  Tool.AppImage\n", "checksum mismatch"),
 	)
 
+	It("upgrades only when the checksum file lists another checksum", func() {
+		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
+		const sums = "https://vendor.test/SHA256SUMS"
+		serve := func(content string) string {
+			files[url] = content
+			files[sums] = fmt.Sprintf("%x  Tool.AppImage\n", sha256.Sum256([]byte(content)))
+			return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(content)))
+		}
+		run := func(command string) sdk.Result {
+			resp, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), request(command, sums))
+			Expect(err).NotTo(HaveOccurred())
+			return resp.Results[0]
+		}
+		first := serve("one")
+		Expect(run(sdk.CommandUpgrade).Status).To(Equal(sdk.StatusNotInstalled))
+		Expect(sdk.InstalledChecksum(run(sdk.CommandInstall))).To(Equal(first))
+		files[url] = "not downloaded"
+		Expect(run(sdk.CommandUpgrade).Status).To(Equal(sdk.StatusAlreadyInstalled))
+
+		second := serve("two")
+		result := run(sdk.CommandUpgrade)
+		Expect(result.Status).To(Equal(sdk.StatusUpgraded))
+		Expect(sdk.InstalledChecksum(result)).To(Equal(second))
+		Expect(os.ReadFile(installed)).To(Equal([]byte("two")))
+
+		// Installed again, or by an older DevEx: no record of the checksum.
+		Expect(sdk.ForgetArtifactPin(pluginName, "tool")).To(Succeed())
+		Expect(run(sdk.CommandUpgrade).Status).To(Equal(sdk.StatusAlreadyInstalled), "the same file again")
+		files[url] = "not downloaded"
+		Expect(run(sdk.CommandUpgrade).Status).To(Equal(sdk.StatusAlreadyInstalled), "now from the record")
+	})
+
 	It("leaves no folder behind when the check fails on a first install", func() {
 		files["https://vendor.test/SHA256SUMS"] = strings.Repeat("0", 64) + "  Tool.AppImage\n"
 		_, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), request(sdk.CommandInstall, "https://vendor.test/SHA256SUMS"))
