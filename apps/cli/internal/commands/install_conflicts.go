@@ -20,7 +20,7 @@ import (
 // conflict: the refusal names that one, so this names the others.
 func showConflictPreview(ctx context.Context, out io.Writer, settings config.CrossPlatformSettings, request agentapi.PlanRequest, selection agentapi.SelectionResult) {
 	named := false
-	for _, c := range agentapi.DetectConflicts(selection.Apps) {
+	for _, c := range agentapi.DetectConflicts(selection.Apps, request.Repo) {
 		switch {
 		case c.File != "":
 			fmt.Fprintln(out, terminalText(c.Warning()))

@@ -30,7 +30,7 @@ func selectResolved(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	if err != nil {
 		return plan, err
 	}
-	apps, notes, err := ResolveSelection(plan.Apps, choices, r.Repo, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
+	apps, notes, err := ResolveSelection(plan.Apps, choices, plan.Settings.GetAllApps(), r.Repo, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
 		var e error
 		plan, e = selectExpanded(ctx, s, r, omit)
 		return plan.Apps, e
@@ -55,7 +55,7 @@ func PendingSelection(ctx context.Context, s config.CrossPlatformSettings, r Pla
 	if err != nil {
 		return plan, nil, err
 	}
-	return plan, DetectConflicts(plan.Apps), nil
+	return plan, DetectConflicts(plan.Apps, r.Repo), nil
 }
 
 func (r PlanRequest) Options(ctx context.Context, s config.CrossPlatformSettings, plan SelectionResult, c Conflict) Conflict {

@@ -130,6 +130,29 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 			Expect(savedAtStart).To(ContainSubstring("keep: " + defaultApp))
 			Expect(started[len(started)-1].SelectedOption().ConfigFiles).To(BeEmpty())
 		})
+		It("saves the selected theme before the installer applies it, and plans with it", func() {
+			for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM"} {
+				GinkgoT().Setenv(name, "")
+			}
+			base := &model.settings.ApplicationOverrides[0]
+			base.Conflicts = nil
+			base.ConfigFiles = []types.ConfigFile{{Source: "one", Destination: "~/.sharedrc"}}
+			model.system.aiAgentApps[0].Themes = []types.Theme{{Name: "Day"}, {Name: "Night", Files: []types.ConfigFile{{Source: "two", Destination: "~/.sharedrc"}}}}
+			model.system.themes = []string{"Day", "Night"}
+			model.installPlan()
+			Expect(model.selections.conflicts.rows).To(BeEmpty())
+			model.selections.selectedTheme = 1
+			model.installPlan()
+			Expect(model.selections.conflicts.rows).To(HaveLen(1))
+			theme := ""
+			start := runAppInstallation
+			runAppInstallation = func(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, initialize func() error, prepare func([]types.CrossPlatformApp) error) error {
+				theme, _ = repo.Get("global_theme")
+				return start(ctx, apps, repo, settings, out, initialize, prepare)
+			}
+			model.installSelectedApps()
+			Expect(theme).To(Equal("Night"))
+		})
 	})
 
 	It("moves past defaults, ignores Space and follows a dependency across replans", func() {

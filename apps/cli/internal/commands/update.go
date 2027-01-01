@@ -180,7 +180,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			resolvedApps = append(resolvedApps, resolved)
 		}
-		resolvedApps, skippedFiles := agentapi.FilterFiles(resolvedApps, choices, repo)
+		resolvedApps, skippedFiles := agentapi.FilterFiles(resolvedApps, choices, settings.GetAllApps(), repo)
 		for _, note := range slices.Concat(notes, skippedFiles) {
 			cmd.Println(note)
 		}

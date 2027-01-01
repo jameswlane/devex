@@ -367,7 +367,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
 	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
-		for _, c := range agentapi.DetectConflicts(selection.Apps) {
+		for _, c := range agentapi.DetectConflicts(selection.Apps, repo) {
 			fmt.Fprintf(out, "In a terminal, install asks which copy to use for %s.\n", terminalText(c.File))
 		}
 	}

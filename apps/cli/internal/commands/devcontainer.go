@@ -205,7 +205,7 @@ func containerSelection(apps []types.CrossPlatformApp, image string) ([]types.Cr
 		}
 		checked[i].Install = opts
 	}
-	for _, c := range agentapi.DetectConflicts(checked) {
+	for _, c := range agentapi.DetectConflicts(checked, nil) {
 		if c.File == "" {
 			return nil, fmt.Errorf("%s: choose one application with --apps or conflict_choices", c.Title())
 		}

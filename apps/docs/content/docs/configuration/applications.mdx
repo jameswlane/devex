@@ -776,7 +776,8 @@ disabled by default; press `s` to opt in. It passes the accepted plan's SHA-256
 to `configure --expected-plan=HASH`; a different plugin plan fails before any
 setting is written. Plugins without a compatible preview are skipped. Automated
 setup leaves desktop settings disabled. Setup saves the selected theme
-preference without implicitly running a desktop plugin's `apply-theme` command.
+preference before it installs the applications, so their theme files apply in
+the same run, without implicitly running a desktop plugin's `apply-theme` command.
 
 Keep previews free of writes, package installation, session requirements, and
 native-tool execution. When changing a desktop configure operation, update the

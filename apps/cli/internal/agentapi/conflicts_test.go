@@ -193,6 +193,14 @@ var _ = Describe("Proposed application conflicts (#179)", func() {
 			Expect(r.Repo.Set(inventory.ReceiptKey(alpha), `{"channel":"apt","manager":"apt"}`)).To(Succeed())
 			Expect(selectPlan().Apps[0].SelectedOption().Hooks.PostInstall).To(BeEmpty())
 		})
+		It("keeps the other copy when the chosen application was installed through a channel without the file", func() {
+			a.Install[0].ConfigFiles, a.ConfigFiles = a.ConfigFiles, nil
+			a.Install = append(a.Install, types.InstallOption{Provider: channel, Config: types.ProviderConfig([]string{alpha}, nil)})
+			r = r.WithResolution(options()[0])
+			r.Names = []string{beta}
+			Expect(r.Repo.Set(inventory.ReceiptKey(alpha), `{"channel":"snap","manager":"snap"}`)).To(Succeed())
+			Expect(selectPlan().Apps[0].SelectedOption().Hooks.PostInstall).To(HaveLen(1))
+		})
 		It("keeps the other copy when the chosen application doesn't write the file through its channel", func() {
 			a.ConfigFiles = nil
 			a.Install[0].ConfigFiles = []types.ConfigFile{{Source: "first-source", Destination: shared}}
@@ -202,12 +210,33 @@ var _ = Describe("Proposed application conflicts (#179)", func() {
 			r.AppChannels = map[string]string{alpha: channel}
 			Expect(selectPlan().Apps[1].SelectedOption().Hooks.PostInstall).To(HaveLen(1))
 		})
-		It("filters theme copies without changing shared theme slices", func() {
-			b.Hooks = types.Hooks{}
-			b.Themes = []types.Theme{{Files: []types.ConfigFile{{Source: other, Destination: shared}}}}
-			r = r.WithResolution(options()[0])
-			Expect(selectPlan().Apps[1].SelectedOption().Themes[0].Files).To(BeEmpty())
-			Expect(b.Themes[0].Files).To(HaveLen(1))
+		Context("when one copy belongs to a theme", func() {
+			const night = "Night"
+			BeforeEach(func() {
+				for _, name := range []string{"CI", "GITHUB_ACTIONS", "GITLAB_CI", "TERM"} {
+					GinkgoT().Setenv(name, "")
+				}
+				b.Hooks = types.Hooks{}
+				b.Themes = []types.Theme{{Name: "Day"}, {Name: night, Files: []types.ConfigFile{{Source: other, Destination: shared}}}}
+			})
+			DescribeTable("filters it without changing shared theme slices", func(setting string) {
+				Expect(r.Repo.Set(setting, night)).To(Succeed())
+				r = r.WithResolution(options()[0])
+				Expect(selectPlan().Apps[1].SelectedOption().Themes[1].Files).To(BeEmpty())
+				Expect(b.Themes[1].Files).To(HaveLen(1))
+			}, Entry("global theme", "global_theme"), Entry("theme applied before", "app_theme_"+beta))
+			It("lets the theme replace the other copy only in a run that applies it", func() {
+				Expect(r.Repo.Set("global_theme", night)).To(Succeed())
+				r = r.WithResolution(options()[1])
+				Expect(selectPlan().Apps[0].SelectedOption().ConfigFiles).To(BeEmpty())
+				viper.Set("non-interactive", true)
+				Expect(selectPlan().Apps[0].SelectedOption().ConfigFiles).To(HaveLen(1))
+				viper.Set("non-interactive", false)
+				Expect(r.Repo.Set("global_theme", "Day")).To(Succeed())
+				plan := selectPlan()
+				Expect(plan.Apps[0].SelectedOption().ConfigFiles).To(HaveLen(1))
+				Expect(plan.Warnings).To(BeEmpty())
+			})
 		})
 		It("skips a config-only app left with no action", func() {
 			a.Install = []types.InstallOption{{Provider: types.InstallMethodConfig}}
@@ -217,6 +246,16 @@ var _ = Describe("Proposed application conflicts (#179)", func() {
 			a.DependsOn = []string{tool}
 			Expect(selectPlan().Apps).To(ConsistOf(HaveField("Name", beta)))
 			Expect(selectPlan().Warnings).To(ContainElement(ContainSubstring("Skipped alpha")))
+		})
+		It("plans an application whose only prerequisite is a config-only app left with no action", func() {
+			a.Install = []types.InstallOption{{Provider: types.InstallMethodConfig}}
+			s.ApplicationOverrides[2].DependsOn = []string{alpha}
+			r.Names = []string{tool, beta}
+			r = r.WithResolution(options()[1])
+			plan, err := agentapi.PlanInstall(ctx, s, r)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(plan.DependencyOrder).To(ConsistOf(tool, beta))
+			Expect(plan.Warnings).To(ContainElement(ContainSubstring("Skipped alpha")))
 		})
 	})
 	It("reports only conflicts when it checks the configured selection", func() {

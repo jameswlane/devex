@@ -230,7 +230,7 @@ In an interactive text dry run, DevEx adds `In a terminal, install asks which ch
 Before installing, DevEx checks the planned applications for two kinds of conflicts:
 
 - **Application conflicts**: Either application's `conflicts:` list names the other application, or names an install command, package, npm/pnpm `package`, or mise `tool` (without `keep_on_uninstall: true`) of the other application's chosen install option.
-- **File conflicts**: Two or more applications in the plan write different source files to the same destination through `config_files`, `pre_install` or `post_install` `copy` hooks, or `themes`. Destination paths are expanded and cleaned before comparing (ignoring letter case on macOS and Windows). Writing the same source file does not conflict.
+- **File conflicts**: Two or more applications in the plan write different source files to the same destination through `config_files`, `pre_install` or `post_install` `copy` hooks, or `themes`. Destination paths are expanded and cleaned before comparing (ignoring letter case on macOS and Windows). Writing the same source file does not conflict. A theme's files count only when this run applies that theme: the one saved by `devex setup`, in an interactive run.
 
 ### Choosing in a terminal
 
@@ -261,7 +261,7 @@ conflict_choices:
 - Each entry must have two non-empty string keys: `{keep: <app>, leave_out: <other-app>}` with distinct application names, or `{file: <path>, keep: <app>}`. Duplicate decisions for the same pair of applications or the same destination path are rejected.
 - Choosing a compatible channel for a conflicting application saves it under `channels:` instead of `conflict_choices:`.
 - Saving a new choice for the same pair of applications or the same destination path replaces the earlier entry in `conflict_choices:`.
-- A saved file choice omits other applications' copies of that file only while the kept application still supplies it (its chosen option in the plan writes it, or DevEx recorded that it is already installed). If leaving out a copy leaves a `provider: config` application with no configuration to apply, DevEx skips that application.
+- A saved file choice omits other applications' copies of that file only while the kept application still supplies it (its chosen option in the plan writes it, or the option DevEx recorded as installed does). If leaving out a copy leaves a `provider: config` application with no configuration to apply, DevEx skips that application.
 
 The same configuration applies the same choices on later runs of `devex install` and `devex setup` without asking again. `devex update` and `devex upgrade` skip an application that a saved choice leaves out, unless it is already installed. `devex devcontainer generate` also applies `conflict_choices:` and stops on unresolved application conflicts.
 

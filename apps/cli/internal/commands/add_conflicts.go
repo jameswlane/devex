@@ -60,14 +60,31 @@ func (a *addition) conflicts(ctx context.Context, settings config.CrossPlatformS
 		if ctx.Err() == nil && !errors.Is(err, agentapi.ErrConflict) {
 			// Such as a configured application with an unknown channel. An install
 			// reports it, and it is no reason to refuse another application.
-			return nil, nil
+			return nil, a.declaredConflict(settings, err)
 		}
 		return nil, err
 	}
 	a.selection = plan
-	return slices.DeleteFunc(conflicts, func(c agentapi.Conflict) bool {
-		return !slices.ContainsFunc(a.definitions, func(app types.CrossPlatformApp) bool { return slices.Contains(c.Apps, app.Name) })
-	}), nil
+	return slices.DeleteFunc(conflicts, func(c agentapi.Conflict) bool { return !a.adds(c) }), nil
+}
+
+func (a *addition) adds(c agentapi.Conflict) bool {
+	return slices.ContainsFunc(a.definitions, func(app types.CrossPlatformApp) bool { return slices.Contains(c.Apps, app.Name) })
+}
+
+// declaredConflict checks the definitions themselves when planErr prevents a
+// plan. Without a plan there are no choices to offer, so a conflict with an
+// added application refuses it and names the error to fix first.
+func (a *addition) declaredConflict(settings config.CrossPlatformSettings, planErr error) error {
+	selected := slices.DeleteFunc(settings.GetAllApps(), func(app types.CrossPlatformApp) bool {
+		return !slices.Contains(a.request.Names, app.Name) || !app.IsSupported()
+	})
+	for _, c := range agentapi.DetectConflicts(selected, a.request.Repo) {
+		if c.File == "" && a.adds(c) {
+			return fmt.Errorf("%s. DevEx can't show the choices until you fix another problem: %w", c.Title(), planErr)
+		}
+	}
+	return nil
 }
 
 func (a *addition) resolve(cmd *cobra.Command, opts customAddOptions) (bool, error) {

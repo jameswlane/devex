@@ -183,8 +183,8 @@ func validatePlan(ctx context.Context, settings config.CrossPlatformSettings, co
 		var messages []string
 		for _, diagnostic := range result.Diagnostics {
 			if diagnostic.Severity == config.SeverityError {
-				if real, ok := sources[diagnostic.File]; ok {
-					diagnostic.File = real
+				if source, ok := sources[diagnostic.File]; ok {
+					diagnostic.File = source
 				}
 				messages = append(messages, fmt.Sprintf("%s: %s: %s", diagnostic.File, diagnostic.Field, diagnostic.Message))
 			}

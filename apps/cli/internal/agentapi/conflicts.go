@@ -45,6 +45,7 @@ type Conflict struct {
 	Apps    []string
 	File    string
 	Options []Resolution
+	records channels.RecordReader
 }
 
 func (c Conflict) Title() string {
@@ -89,18 +90,20 @@ func conflictsWith(a, b types.CrossPlatformApp) bool {
 	return false
 }
 
-func DetectConflicts(apps []types.CrossPlatformApp) []Conflict {
+// DetectConflicts returns the applications in apps that conflict, and those
+// that write different copies of a file. Records tell which theme applies.
+func DetectConflicts(apps []types.CrossPlatformApp, records channels.RecordReader) []Conflict {
 	var found []Conflict
 	for i, a := range apps {
 		for _, b := range apps[i+1:] {
 			if !strings.EqualFold(a.Name, b.Name) && (conflictsWith(a, b) || conflictsWith(b, a)) {
-				found = append(found, Conflict{Apps: []string{a.Name, b.Name}})
+				found = append(found, Conflict{Apps: []string{a.Name, b.Name}, records: records})
 			}
 		}
 	}
-	for _, claim := range fileClaims(apps) {
+	for _, claim := range fileClaims(apps, records) {
 		if len(claim.apps) > 1 && len(claim.sources) > 1 {
-			found = append(found, Conflict{Apps: claim.apps, File: claim.path})
+			found = append(found, Conflict{Apps: claim.apps, File: claim.path, records: records})
 		}
 	}
 	return found
@@ -119,12 +122,12 @@ func WithoutOmitted(apps []types.CrossPlatformApp) Rebuild {
 
 // ResolveSelection applies the saved choices to a selection: first which
 // applications to leave out, then which copies of a shared file.
-func ResolveSelection(before []types.CrossPlatformApp, choices []channels.ConflictChoice, repo types.Repository, rebuild Rebuild) ([]types.CrossPlatformApp, []string, error) {
+func ResolveSelection(before []types.CrossPlatformApp, choices []channels.ConflictChoice, known []types.CrossPlatformApp, records channels.RecordReader, rebuild Rebuild) ([]types.CrossPlatformApp, []string, error) {
 	after, omitted, warnings, err := resolveApps(before, choices, rebuild)
 	if err != nil {
 		return nil, nil, err
 	}
-	filtered, notes := FilterFiles(after, choices, repo)
+	filtered, notes := FilterFiles(after, choices, known, records)
 	warnings = append(warnings, notes...)
 	if len(filtered) == len(after) {
 		return filtered, warnings, nil
@@ -140,7 +143,7 @@ func ResolveSelection(before []types.CrossPlatformApp, choices []channels.Confli
 	if err != nil {
 		return nil, nil, err
 	}
-	filtered, notes = FilterFiles(after, choices, repo)
+	filtered, notes = FilterFiles(after, choices, known, records)
 	return filtered, uniqueWarnings(warnings, notes), nil
 }
 
@@ -253,16 +256,16 @@ func (c Conflict) persists(other Conflict) bool {
 func (c Conflict) WithOptions(apps []types.CrossPlatformApp, replan func(Resolution) ([]types.CrossPlatformApp, error)) Conflict {
 	for _, a := range c.candidates(apps) {
 		next, err := replan(a)
-		if err != nil || slices.ContainsFunc(DetectConflicts(next), c.persists) {
+		if err != nil || slices.ContainsFunc(DetectConflicts(next, c.records), c.persists) {
 			continue
 		}
-		a.Effect = effects(apps, next, a)
+		a.Effect = c.effects(apps, next, a)
 		c.Options = append(c.Options, a)
 	}
 	return c
 }
 
-func effects(before, after []types.CrossPlatformApp, a Resolution) string {
+func (c Conflict) effects(before, after []types.CrossPlatformApp, a Resolution) string {
 	var changes []string
 	if a.Choice.File != "" {
 		changes = append(changes, fmt.Sprintf("Use %s's copy of %s only", a.Choice.Keep, a.Choice.File))
@@ -286,7 +289,7 @@ func effects(before, after []types.CrossPlatformApp, a Resolution) string {
 		}
 	}
 	if a.Choice.File == "" {
-		changes = append(changes, changedCopies(before, after)...)
+		changes = append(changes, changedCopies(before, after, c.records)...)
 	}
 	return strings.Join(changes, ", ")
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -16,7 +17,7 @@ type fileClaim struct {
 	sources []string
 }
 
-func fileClaims(apps []types.CrossPlatformApp) []*fileClaim {
+func fileClaims(apps []types.CrossPlatformApp, records channels.RecordReader) []*fileClaim {
 	var claims []*fileClaim
 	index := map[string]*fileClaim{}
 	for _, app := range apps {
@@ -35,12 +36,15 @@ func fileClaims(apps []types.CrossPlatformApp) []*fileClaim {
 				c.sources = append(c.sources, src)
 			}
 		}
-		visitCopies(app.SelectedOption(), add)
+		visitCopies(app, records, add)
 	}
 	return claims
 }
 
-func visitCopies(opt types.InstallOption, add func(string, string)) {
+// visitCopies passes add the destination and source of each file that
+// installing app writes.
+func visitCopies(app types.CrossPlatformApp, records channels.RecordReader, add func(string, string)) {
+	opt := app.SelectedOption()
 	for _, file := range opt.ConfigFiles {
 		add(file.Destination, file.Source)
 	}
@@ -49,25 +53,43 @@ func visitCopies(opt types.InstallOption, add func(string, string)) {
 			add(hook.Copy.Destination, hook.Copy.Source)
 		}
 	}
-	// Theme selection happens during installation. Any offered theme can write.
-	for _, theme := range opt.Themes {
-		for _, file := range theme.Files {
-			add(file.Destination, file.Source)
-		}
+	for _, file := range appliedTheme(app.Name, opt.Themes, records).Files {
+		add(file.Destination, file.Source)
 	}
 }
 
-func FilterFiles(apps []types.CrossPlatformApp, choices []channels.ConflictChoice, repo types.Repository) ([]types.CrossPlatformApp, []string) {
+// appliedTheme returns the theme that this run applies: the saved global
+// theme, or else the one applied to this application before. It applies none
+// when the application offers neither, or when the run isn't interactive.
+func appliedTheme(name string, themes []types.Theme, records channels.RecordReader) types.Theme {
+	if records == nil || !interaction.IsInteractiveMode() {
+		return types.Theme{}
+	}
+	for _, key := range []string{"global_theme", "app_theme_" + name} {
+		saved, err := records.Get(key)
+		if err != nil || saved == "" {
+			continue
+		}
+		if i := slices.IndexFunc(themes, func(theme types.Theme) bool { return theme.Name == saved }); i >= 0 {
+			return themes[i]
+		}
+	}
+	return types.Theme{}
+}
+
+// FilterFiles leaves out the copies of a shared file that the saved choices
+// don't keep. Known has the definitions of the applications outside apps.
+func FilterFiles(apps []types.CrossPlatformApp, choices []channels.ConflictChoice, known []types.CrossPlatformApp, records channels.RecordReader) ([]types.CrossPlatformApp, []string) {
 	var warnings []string
 	if len(choices) == 0 {
 		return apps, nil
 	}
 	apps = slices.Clone(apps)
 	for _, c := range choices {
-		if c.File == "" || !keepsFile(c, apps, repo) {
+		if c.File == "" || !keepsFile(c, apps, known, records) {
 			continue
 		}
-		warnings = append(warnings, omitOtherCopies(apps, c)...)
+		warnings = append(warnings, omitOtherCopies(apps, c, records)...)
 	}
 	if len(warnings) > 0 {
 		apps = slices.DeleteFunc(apps, func(app types.CrossPlatformApp) bool {
@@ -81,11 +103,11 @@ func FilterFiles(apps []types.CrossPlatformApp, choices []channels.ConflictChoic
 	return apps, warnings
 }
 
-func omitOtherCopies(apps []types.CrossPlatformApp, c channels.ConflictChoice) []string {
+func omitOtherCopies(apps []types.CrossPlatformApp, c channels.ConflictChoice, records channels.RecordReader) []string {
 	var warnings []string
 	key := configfiles.FileKey(c.File)
 	for i, app := range apps {
-		if strings.EqualFold(app.Name, c.Keep) || !writesFile(app, key) {
+		if strings.EqualFold(app.Name, c.Keep) || !writesFile(app, key, records) {
 			continue
 		}
 		apps[i] = withoutFile(app, key)
@@ -95,19 +117,29 @@ func omitOtherCopies(apps []types.CrossPlatformApp, c channels.ConflictChoice) [
 }
 
 // keepsFile reports whether the chosen application really supplies the file:
-// its option in this plan writes it, or an earlier run installed it. Without
-// that, leaving out the other copies would leave no copy at all.
-func keepsFile(c channels.ConflictChoice, apps []types.CrossPlatformApp, repo types.Repository) bool {
-	i := slices.IndexFunc(apps, func(app types.CrossPlatformApp) bool { return strings.EqualFold(app.Name, c.Keep) })
-	if i < 0 {
-		return channels.InstalledChannelForApp(repo, types.CrossPlatformApp{Name: c.Keep}) != ""
+// its option in this plan writes it, or the option that an earlier run
+// installed does. Without that, leaving out the other copies would leave no
+// copy at all.
+func keepsFile(c channels.ConflictChoice, apps, known []types.CrossPlatformApp, records channels.RecordReader) bool {
+	key := configfiles.FileKey(c.File)
+	chosen := func(app types.CrossPlatformApp) bool { return strings.EqualFold(app.Name, c.Keep) }
+	if i := slices.IndexFunc(apps, chosen); i >= 0 {
+		return writesFile(apps[i], key, records)
 	}
-	return writesFile(apps[i], configfiles.FileKey(c.File))
+	app := types.CrossPlatformApp{Name: c.Keep}
+	if i := slices.IndexFunc(known, chosen); i >= 0 {
+		app = known[i]
+	}
+	if channels.InstalledChannelForApp(records, app) == "" {
+		return false
+	}
+	installed, err := channels.InstalledDefinition(records, app)
+	return err == nil && writesFile(installed, key, records)
 }
 
-func writesFile(app types.CrossPlatformApp, key string) bool {
+func writesFile(app types.CrossPlatformApp, key string, records channels.RecordReader) bool {
 	found := false
-	visitCopies(app.SelectedOption(), func(path, _ string) { found = found || configfiles.FileKey(path) == key })
+	visitCopies(app, records, func(path, _ string) { found = found || configfiles.FileKey(path) == key })
 	return found
 }
 
@@ -141,13 +173,13 @@ func withoutFile(app types.CrossPlatformApp, key string) types.CrossPlatformApp 
 	return app
 }
 
-func changedCopies(before, after []types.CrossPlatformApp) []string {
+func changedCopies(before, after []types.CrossPlatformApp, records channels.RecordReader) []string {
 	remaining := map[string][]string{}
-	for _, f := range fileClaims(after) {
+	for _, f := range fileClaims(after, records) {
 		remaining[configfiles.FileKey(f.path)] = f.apps
 	}
 	var changes []string
-	for _, f := range fileClaims(before) {
+	for _, f := range fileClaims(before, records) {
 		if len(f.apps) < 2 || len(f.sources) < 2 {
 			continue
 		}

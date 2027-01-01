@@ -70,6 +70,15 @@ func (m *SetupModel) installSelectedApps() {
 		return
 	}
 
+	// The installer applies the saved theme, so save it first.
+	if theme := m.getSelectedTheme(); theme != "" {
+		if err := m.saveThemePreference(); err != nil {
+			m.installation.addError(err.Error())
+			return
+		}
+		m.installation.addChange("Theme preference saved: " + theme)
+	}
+
 	// Convert selections to CrossPlatformApp objects
 	apps := planApps(plan)
 
@@ -184,15 +193,6 @@ func (m *SetupModel) finalizeSetup(ctx context.Context) error {
 	// 4. AI coding agents configuration and diagnostics (scoped so apply failures
 	// are reported as warnings in the summary rather than failing setup).
 	m.handleAIAgentsConfiguration(ctx, pluginBootstrap)
-
-	// Save selected theme preference (using internal implementation)
-	if m.getSelectedTheme() != "" {
-		if err := m.saveThemePreference(); err != nil {
-			log.Error("Failed to save theme preference", err)
-			return err
-		}
-		m.installation.addChange("Theme preference saved: " + m.getSelectedTheme())
-	}
 
 	return nil
 }

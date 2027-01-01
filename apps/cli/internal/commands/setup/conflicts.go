@@ -38,9 +38,31 @@ func (m *SetupModel) planningCopy() *SetupModel {
 		selections: m.selections, dependencyPresent: m.dependencyPresent, pluginBootstrap: m.pluginBootstrap}
 }
 
+// themedRecords reads the theme selected in the wizard as the saved one,
+// because setup saves it before it installs the applications.
+type themedRecords struct {
+	channels.RecordReader
+	theme string
+}
+
+func (r themedRecords) Get(key string) (string, error) {
+	if key == "global_theme" {
+		return r.theme, nil
+	}
+	return r.RecordReader.Get(key)
+}
+
+func (m *SetupModel) records() channels.RecordReader {
+	theme := m.getSelectedTheme()
+	if m.repo == nil || theme == "" {
+		return m.repo
+	}
+	return themedRecords{m.repo, theme}
+}
+
 func (m *SetupModel) resolvedPlan(choices []channels.ConflictChoice) ([]planItem, []string, error) {
 	plan := m.unfilteredPlan()
-	apps, notes, err := agentapi.ResolveSelection(planApps(plan), choices, m.repo, func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
+	apps, notes, err := agentapi.ResolveSelection(planApps(plan), choices, m.settings.GetAllApps(), m.records(), func(omit map[string]bool) ([]types.CrossPlatformApp, error) {
 		reduced := m.planningCopy()
 		reduced.selections.omitted = omit
 		plan = reduced.unfilteredPlan()
@@ -107,7 +129,7 @@ func (m *SetupModel) installPlan() []planItem {
 		plan, notes, state.err = working.resolvedPlan(choices)
 	}
 	state.warnings = notes
-	for _, c := range agentapi.DetectConflicts(planApps(plan)) {
+	for _, c := range agentapi.DetectConflicts(planApps(plan), m.records()) {
 		c = working.options(plan, c, choices)
 		selected := -1
 		if c.File != "" {
@@ -124,7 +146,7 @@ func (m *SetupModel) installPlan() []planItem {
 }
 
 func (m *SetupModel) answeredRow(plan []planItem, choices []channels.ConflictChoice, a agentapi.Resolution) (conflictRow, bool) {
-	for _, c := range agentapi.DetectConflicts(planApps(plan)) {
+	for _, c := range agentapi.DetectConflicts(planApps(plan), m.records()) {
 		c = m.options(plan, c, choices)
 		for i, opt := range c.Options {
 			if opt.YAML() == a.YAML() {

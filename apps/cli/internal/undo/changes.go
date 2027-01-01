@@ -37,10 +37,18 @@ func changesFiles(operation string) bool {
 // canChange reports whether operation can have changed file. A file that the
 // user edited while it ran isn't its change.
 func canChange(operation string, file backup.File) bool {
-	if operation == "choices" || operation == "add-choices" && file.Part == backup.PartSettings {
-		return file.Part == backup.PartSettings
+	settings := file.Part == backup.PartSettings
+	application := !settings && strings.HasPrefix(file.Path, "applications")
+	switch operation {
+	case "init":
+		return true
+	case "choices":
+		return settings
+	case "add-choices":
+		return settings || application
+	default:
+		return application
 	}
-	return operation == "init" || file.Part != backup.PartSettings && strings.HasPrefix(file.Path, "applications")
 }
 
 // LockConfiguration keeps other devex commands from changing the configuration

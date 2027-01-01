@@ -111,6 +111,12 @@ var _ = Describe("Add dependency planning", func() {
 		viper.Set("channels", map[string]string{"first": "nowhere"})
 		Expect(execute("reader", "--yes")).To(Succeed())
 		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(4))
+
+		rival := app("rival")
+		rival.Conflicts = []string{"editor"}
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, rival)
+		Expect(execute("rival", "--yes")).To(MatchError(SatisfyAll(ContainSubstring("conflicts with"), ContainSubstring("nowhere"))))
+		Expect(config.LoadApplicationConfigs(settings.GetConfigDir())).To(HaveLen(4))
 	})
 	It("requests the shared catalog before add command execution", func() {
 		Expect(requiresCatalog(NewAddCmd(mocks.NewMockRepository(), settings))).To(BeTrue())
