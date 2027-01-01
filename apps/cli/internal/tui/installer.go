@@ -21,6 +21,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/performance"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -1228,6 +1229,8 @@ func StartInstallation(ctx context.Context, apps []types.CrossPlatformApp, repo 
 // StartInstallationWithPreparation lets install switch channels only for apps
 // that can run here. Setup refuses switches and needs no preparation.
 func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, report io.Writer, initialize func() error, prepare func([]types.CrossPlatformApp) error) (result error) {
+	ctx, release := keepawake.NewRun(ctx)
+	defer release()
 	if unchanged := UnchangedInstall(ctx, repo, settings, apps, nil); len(unchanged) > 0 {
 		for _, u := range unchanged {
 			if report != nil && (prepare != nil || outcomeRecorder(ctx) == nil) {

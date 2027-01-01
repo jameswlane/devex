@@ -75,7 +75,8 @@ var _ = Describe("Aliases (#849)", func() {
 			Expect(strings.TrimRight(string(out), "\n")).To(HaveSuffix(value))
 			Expect(marker).NotTo(BeAnExistingFile())
 		},
-		Entry("bash", "bash", `printf '%s\n' "${BASH_ALIASES[x]}"`),
+		// Not BASH_ALIASES: the bash 3.2 of macOS has none.
+		Entry("bash", "bash", `quoted=$(alias x); eval "printf '%s\n' ${quoted#*=}"`),
 		Entry("zsh", "zsh", `printf '%s\n' "${aliases[x]}"`),
 		Entry("fish", "fish", `eval "set -l words "(abbr --show | string match -- '*-- x *'); printf '%s\n' $words[-1]`),
 	)

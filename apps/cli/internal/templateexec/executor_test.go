@@ -356,7 +356,7 @@ var _ = Describe("Template Execution Runtime", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(result.StepsExecuted).To(Equal(1))
 		Expect(plugin.calls).To(HaveLen(1))
-		Expect(plugin.calls[0].ctx).To(Equal(ctx))
+		Expect(plugin.calls[0].ctx.Value(testCtxKey{})).To(Equal("test-value"))
 		Expect(plugin.calls[0].name).To(Equal("package-manager-docker"))
 		Expect(plugin.calls[0].req.Command).To(Equal(sdk.CommandInstall))
 		Expect(string(plugin.calls[0].req.Settings)).To(MatchJSON(`{"name":"devex-postgres"}`))
