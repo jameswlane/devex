@@ -356,6 +356,7 @@ var _ = Describe("Provider requirements (#862)", func() {
 
 				Expect(run(true, "--apps", tool+","+user)).To(Succeed(), out.String())
 				text := out.String()
+				Expect(text).To(And(ContainSubstring("Would uninstall "+user), ContainSubstring("Would uninstall "+tool)))
 				Expect(strings.Index(text, "Would uninstall "+user)).To(BeNumerically("<", strings.Index(text, "Would uninstall "+tool)), text)
 			},
 			Entry("uv", "uv", "Mistral Vibe"),
