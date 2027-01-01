@@ -12,11 +12,33 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var isTerminal = func() bool {
 	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+}
+
+// showsHelp reports whether cmd only shows help: "devex help", or another
+// command with --help-context.
+func showsHelp(cmd *cobra.Command) bool {
+	contextual, _ := cmd.Flags().GetBool("help-context")
+	return cmd.Name() == "help" || contextual
+}
+
+// loadHelpConfig reads the config file cmd would normally use, so help knows
+// whether it may prompt. It ignores a file that can't be read and validates
+// nothing, because help must work when the configuration is broken.
+func loadHelpConfig(cmd *cobra.Command) {
+	interaction.BindEnvironment()
+	_ = viper.BindEnv("config", "DEVEX_CONFIG")
+	// Several commands bind this key to a flag of their own, and the last one
+	// registered wins. Use the flag of the command that runs.
+	_ = viper.BindPFlag("non-interactive", cmd.Flags().Lookup("non-interactive"))
+	if err := loadCLIConfig(viper.GetString("config")); err != nil {
+		log.Debug("Showing help without the config file", "error", err)
+	}
 }
 
 // isInteractiveHelp determines if interactive help should be shown
