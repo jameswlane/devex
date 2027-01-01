@@ -104,21 +104,38 @@ func Installed() bool {
 
 // Data returns the folder with Docker Desktop's images, containers and volumes
 // that its Windows uninstaller deletes, or "" when there is none. Each backend
-// has its own. On a Mac they stay when the application is removed.
+// has its own, and a user can move it. A place that can't be read counts as
+// data. On a Mac the data stays when the application is removed.
 func Data() string {
 	if types.CatalogOS() != "windows" {
 		return ""
 	}
+	var folders []string
 	for _, folder := range []struct{ variable, path string }{
 		{"LOCALAPPDATA", "Docker/vm-data"},
 		{"LOCALAPPDATA", "Docker/wsl"},
 		{"ProgramData", "DockerDesktop/vm-data"},
 	} {
 		if root := os.Getenv(folder.variable); root != "" {
-			if info, err := fs.Stat(os.DirFS(root), folder.path); err == nil && info.IsDir() {
-				return filepath.Join(root, filepath.FromSlash(folder.path))
-			}
+			folders = append(folders, filepath.Join(root, filepath.FromSlash(folder.path)))
 		}
+	}
+	var moved struct{ CustomWslDistroDir, DataFolder string }
+	data, err := readSettings()
+	if err == nil {
+		err = json.Unmarshal(data, &moved)
+	}
+	for _, folder := range append(folders, moved.CustomWslDistroDir, moved.DataFolder) {
+		if folder == "" {
+			continue
+		}
+		info, err := fs.Stat(os.DirFS(filepath.Dir(folder)), filepath.Base(folder))
+		if err == nil && info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return folder
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "a folder that DevEx can't look up, because it can't read Docker Desktop's settings"
 	}
 	return ""
 }

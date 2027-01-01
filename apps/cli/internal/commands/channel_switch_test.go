@@ -394,6 +394,21 @@ esac
 		Expect(err).To(Equal(context.Canceled))
 	}, Entry("checking", "check"), Entry("authorizing", "authorize"), Entry("removing", "remove"))
 
+	It("keeps a Docker Desktop whose uninstaller would delete data", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		for _, name := range []string{"APPDATA", "ProgramData"} {
+			GinkgoT().Setenv(name, "")
+		}
+		local := GinkgoT().TempDir()
+		GinkgoT().Setenv("LOCALAPPDATA", local)
+		Expect(os.MkdirAll(filepath.Join(local, "Docker", "wsl"), 0o700)).To(Succeed())
+		app := types.CrossPlatformApp{Name: "Docker"}
+		plan := channelSwitchPlan{App: app, OldChannel: "winget", NewChannel: "vendor", CanRemove: true,
+			OldConfig: types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "winget"}}
+		Expect(plan.check(context.Background(), settings, true, nil)).To(MatchError(And(
+			ContainSubstring("set 'docker: winget' under channels"), ContainSubstring("--remove-docker-data"))))
+	})
+
 	It("redacts secrets from plugin settings and the recorded uninstall definition", func() {
 		old := apt(probe)
 		old.Config["password"] = "old-value"

@@ -1512,13 +1512,18 @@ func handleOrphanRemoval(ctx context.Context) {
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
 }
 
+// desktopData names the data that removing app deletes as well, if any.
+func desktopData(app types.AppConfig) string {
+	if !strings.EqualFold(app.Name, "docker") || app.InstallMethod != types.InstallMethodVendor && app.InstallMethod != "winget" {
+		return ""
+	}
+	return dockerdesktop.Data()
+}
+
 // checkDesktopData stops an uninstall on Windows that deletes more than the
 // application: Docker Desktop's own uninstaller also deletes its data.
 func checkDesktopData(app types.AppConfig, agreed bool) error {
-	if agreed || !strings.EqualFold(app.Name, "docker") || app.InstallMethod != types.InstallMethodVendor && app.InstallMethod != "winget" {
-		return nil
-	}
-	if data := dockerdesktop.Data(); data != "" {
+	if data := desktopData(app); data != "" && !agreed {
 		return fmt.Errorf("the uninstaller of Docker Desktop also deletes its images, containers and volumes (in %s); back up what you need, then add --remove-docker-data", data)
 	}
 	return nil
