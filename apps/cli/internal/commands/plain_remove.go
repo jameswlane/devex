@@ -24,6 +24,9 @@ var uninstallApplication = func(cmd *cobra.Command, app types.CrossPlatformApp, 
 	if err := checkInlineRemoval(cmd.Context(), app, settings, false); err != nil {
 		return sdk.Response{}, err
 	}
+	if opt.Provider == types.InstallMethodConfig {
+		return sdk.Response{}, nil // the caller takes back its files and hooks
+	}
 	if opt.Provider == "script" {
 		return sdk.Response{}, removeScriptApplication(cmd.Context(), settings, legacy)
 	}
@@ -66,6 +69,9 @@ func checkInlineRemoval(ctx context.Context, app types.CrossPlatformApp, setting
 		return err
 	}
 	provider := app.SelectedOption().Provider
+	if provider == types.InstallMethodConfig {
+		return nil
+	}
 	if provider == "script" {
 		return installers.CheckScriptCommand(settings, app.Name, legacy.UninstallCommand)
 	}

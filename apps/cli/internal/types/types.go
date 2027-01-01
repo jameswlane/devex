@@ -90,6 +90,12 @@ func (a *AppConfig) Validate() error {
 	if providers.Policy(a.InstallMethod).ScriptDownload && a.DownloadURL() == "" && !a.IsHookDrivenCurlpipe() {
 		return fmt.Errorf("%s app %s needs a url in its %s section, or install hooks", a.InstallMethod, a.Name, a.InstallMethod)
 	}
+	if a.InstallMethod == InstallMethodConfig {
+		if a.InstallCommand != "" || a.UninstallCommand != "" || len(a.Packages)+len(a.Options)+len(a.ProviderConfig) > 0 {
+			return fmt.Errorf("app %s: install method %s takes no command, packages or options", a.Name, InstallMethodConfig)
+		}
+		return InstallOption{Provider: a.InstallMethod, ConfigFiles: a.ConfigFiles, Hooks: Hooks{PreInstall: a.PreInstall, PostInstall: a.PostInstall}}.CheckConfigMethod()
+	}
 	// A provider-owned item (mise tools, say) is checked by the plugin's schema.
 	if a.InstallCommand == "" && len(a.Packages) == 0 && !a.IsHookDrivenCurlpipe() && !HasStructuredProviderFields(a.ProviderConfig) {
 		return fmt.Errorf("install command is required for app %s", a.Name)
@@ -613,6 +619,9 @@ func (app *CrossPlatformApp) ValidateDefinition() error {
 	for i, opt := range app.Install {
 		if err := opt.ValidateShellActions(); err != nil {
 			return err
+		}
+		if err := app.ResolvedOption(opt).CheckConfigMethod(); err != nil {
+			return fmt.Errorf("install[%d]: %w", i, err)
 		}
 		if strings.EqualFold(strings.TrimSpace(opt.ID), ChannelOfficial) {
 			return fmt.Errorf("install[%d]: id %q is reserved", i, ChannelOfficial)

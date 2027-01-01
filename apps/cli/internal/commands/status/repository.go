@@ -35,7 +35,7 @@ func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
 }
 
 func packageDiagnostics(ctx context.Context, app *types.AppConfig, command string) []string {
-	if app == nil || app.InstallMethod == "" || app.InstallMethod == "script" || app.InstallMethod == types.InstallMethodPlugin {
+	if app == nil || app.InstallMethod == "" || types.InstallsWithoutPlugin(app.InstallMethod) || app.InstallMethod == types.InstallMethodPlugin {
 		return nil
 	}
 	messages, err := installers.InstalledPackageQuery(ctx, *app, command, statusPackageName(app))

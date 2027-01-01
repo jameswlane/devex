@@ -216,6 +216,7 @@ URL prefixes. `privilege.max_scope: user` rejects system-scope hooks, and
 `security.deny_commands` rejects matching shell hooks before any user override.
 Both also apply to the command of a `provider: script` option. Source rules don't:
 no plugin reads that command, so deny the `script` install method to refuse it.
+`plugins` rules don't apply to a `provider: config` option, which runs no plugin.
 
 `security.minimum_level` clamps a more permissive user security level, and
 `allow_user_overrides: false` ignores user `global_overrides` and

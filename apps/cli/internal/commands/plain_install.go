@@ -56,6 +56,9 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 		satisfied, known := installers.DockerReady(ctx)
 		return known && satisfied, nil
 	}
+	if opt.Provider == types.InstallMethodConfig {
+		return true, nil // nothing but DevEx's record shows that it's applied
+	}
 	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
 	}

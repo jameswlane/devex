@@ -527,6 +527,9 @@ func (si *StreamingInstaller) preparePackageRun(ctx context.Context, allApps, al
 		si.precheck = nil
 	} else {
 		check = resolveAndCheckInstalled(ctx, allowedApps)
+		si.repoMutex.Lock()
+		markConfigured(si.repo, allowedApps, check.installed)
+		si.repoMutex.Unlock()
 	}
 	for _, w := range check.warnings {
 		si.sendLog("WARN", w.message)

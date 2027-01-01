@@ -82,7 +82,7 @@ func catalogAppBinaries(settings config.CrossPlatformSettings, name, declared st
 	for _, app := range settings.GetAllApps() {
 		if app.Name == resolved.Name {
 			opt := app.SelectedOption()
-			if strings.TrimSpace(opt.Provider) == "" {
+			if strings.TrimSpace(opt.Provider) == "" || opt.Provider == types.InstallMethodConfig {
 				return nil
 			}
 			var binaries []string

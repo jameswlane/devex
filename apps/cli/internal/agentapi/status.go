@@ -144,6 +144,19 @@ func RequestedApplication(repo StatusReader, settings config.CrossPlatformSettin
 	return &types.AppConfig{BaseConfig: types.BaseConfig{Name: saved}}, nil
 }
 
+// ProbeInstalled asks probe whether app is installed. An app with a config option
+// has nothing on the host to ask about: it is installed once DevEx tracks it.
+func ProbeInstalled(ctx context.Context, repo StatusReader, app types.AppConfig, probe StatusProbe) (bool, error) {
+	if app.InstallMethod != types.InstallMethodConfig || repo == nil {
+		return probe(ctx, app)
+	}
+	tracked, err := repo.GetApp(app.Name)
+	if err != nil && !strings.Contains(err.Error(), "not found") {
+		return false, fmt.Errorf("failed to read installation record for %s: %w", app.Name, err)
+	}
+	return err == nil && tracked != nil, nil
+}
+
 // Status checks installation, plus the caller's Diagnose checks for installed
 // applications. Status itself never repairs, runs lifecycle health hooks,
 // creates backup managers, or initializes/downloads plugins.
@@ -241,7 +254,7 @@ func Status(ctx context.Context, s config.CrossPlatformSettings, repo StatusRead
 			result.Issues = append(result.Issues, "Install method unknown: the application is not in the DevEx configuration")
 		}
 		if probe != nil && app.InstallMethod != "" {
-			installed, e := probe(ctx, app)
+			installed, e := ProbeInstalled(ctx, repo, app, probe)
 			if ctx.Err() != nil {
 				return results, APIError(ctx.Err())
 			}

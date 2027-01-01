@@ -157,7 +157,15 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 			}
 			resolvedApps = append(resolvedApps, resolved)
 		}
-		apps = resolvedApps
+		apps = slices.DeleteFunc(resolvedApps, func(app types.CrossPlatformApp) bool {
+			if app.SelectedOption().Provider != types.InstallMethodConfig {
+				return false
+			}
+			if action == "upgrade" {
+				cmd.Printf("%s installs no package; 'devex install %q' applies a changed configuration\n", app.Name, app.Name)
+			}
+			return true
+		})
 		var hookUpgrades []hookUpgrade
 		var notices []string
 		var hookFailures []error

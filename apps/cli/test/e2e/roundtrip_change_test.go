@@ -90,6 +90,7 @@ var (
 	changeMiseBlockRe = regexp.MustCompile(`(?s)\n# Mise configuration\nif command -v mise .*?\nfi\n`)
 
 	changeInstallRe     = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: .+\) \(scope: .+\)$`)
+	changeConfigureRe   = regexp.MustCompile(`^Would configure (\S+) via channel config \(channels: config \(default\)\) \(installs no package\)$`)
 	changeActivationRe  = regexp.MustCompile(`^Would append mise activation to (\S+)$`)
 	changeCheckRe       = regexp.MustCompile(`^Would check https://mise\.run against signature https://github\.com/jdx/mise/releases/latest/download/install\.sh\.sig from key [0-9A-F]{40}$`)
 	changeInstalledRe   = regexp.MustCompile(`^Already installed: (\S+)$`)
@@ -169,6 +170,7 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 		Expect(s.Apps).To(HaveKeyWithValue(app, channel), "the dry run removes %s from a channel that devex status doesn't report", app)
 		delete(next.Apps, app)
 		switch channel {
+		case "config": // it has no package
 		case "mise":
 			next.Shfmt = ""
 		case "curlpipe":
@@ -196,6 +198,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 		} else if changeCheckRe.MatchString(line) {
 			Expect(s.Mise).To(BeFalse(), "the dry run checks mise's installer although mise is there")
 			Expect(strings.Count(dryRun, line)).To(Equal(1), "the dry run repeats a line")
+		} else if m := changeConfigureRe.FindStringSubmatch(line); m != nil {
+			next.Apps[m[1]] = "config"
 		} else if m := changeInstalledRe.FindStringSubmatch(line); m != nil {
 			Expect(s.Apps).To(HaveKey(m[1]), "the dry run says %s is installed, devex status doesn't", m[1])
 		} else if m := changeSwitchRe.FindStringSubmatch(line); m != nil {
@@ -650,7 +654,7 @@ var _ = Describe("Changed configuration round trip", func() {
 
 					userBashrc = changeOriginalBashrc
 					Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte(userBashrc), 0640)).To(Succeed())
-					for _, app := range []string{"stay", "move", "pin"} {
+					for _, app := range []string{"stay", "move", "pin", "conf"} {
 						writeAsUser(app, app+" original\n")
 					}
 					useVersion("v1")
@@ -662,19 +666,19 @@ var _ = Describe("Changed configuration round trip", func() {
 					combined, _, after := followPlan("v1", command, "--non-interactive")
 					Expect(after.Apps).To(Equal(map[string]string{
 						"change-stay": nativeMethod(), "change-drop": nativeMethod(), "change-move": nativeMethod(),
-						"change-pin": "mise", "mise": "curlpipe",
+						"change-pin": "mise", "mise": "curlpipe", "change-conf": "config",
 					}))
-					Expect(combined).To(ContainSubstring("installed 5 of 5 applications"))
+					Expect(combined).To(ContainSubstring("installed 6 of 6 applications"))
 					Expect(after.Packages).To(Equal([]string{"dos2unix", "git-lfs", "tree"}))
-					for _, app := range []string{"stay", "drop", "move", "pin"} {
+					for _, app := range []string{"stay", "drop", "move", "pin", "conf"} {
 						for _, file := range []string{"settings.conf", "edited.conf"} {
 							key := app + "/" + file
 							Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v1", key)}))
 						}
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v1", "PATH .local/share/change/"+app+"-v1"))
 					}
-					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v1"'`))
-					Expect(after.Units).To(Equal(changeUnits("v1", "stay", "drop", "move", "pin")))
+					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v1"'`, `alias change-conf='echo conf v1'`))
+					Expect(after.Units).To(Equal(changeUnits("v1", "stay", "drop", "move", "pin", "conf")))
 					if command == "setup" {
 						undoIDs = append(undoIDs, changeUndoIDRe.FindStringSubmatch(combined)[1])
 					}
@@ -802,7 +806,7 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.Apps).To(HaveKeyWithValue("change-move", "curlpipe"))
 					Expect(after.Packages).NotTo(ContainElement("git-lfs"))
 					Expect(after.Release).To(Equal(changeReleaseVersion))
-					units := changeUnits("v2", "stay", "move", "add")
+					units := changeUnits("v2", "stay", "move", "add", "conf")
 					maps.Copy(units, changeUnits("v1", "drop"))
 					Expect(after.Units).To(Equal(units))
 					// change-stay stays installed, so only its files and lines change.
@@ -813,23 +817,28 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(after.Files).To(HaveKeyWithValue("stay/edited.conf.devex-bak", []string{"stay original\n"}))
 					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
 					Expect(combined).To(ContainSubstring("updated change-stay (already installed)"))
-					for _, app := range []string{"stay", "move", "pin"} {
+					// change-conf has no package, so the run updates what it placed.
+					Expect(after.Apps).To(HaveKeyWithValue("change-conf", "config"))
+					Expect(after.Files).To(HaveKeyWithValue("conf/edited.conf.devex-bak", []string{"conf original\n"}))
+					Expect(combined).To(ContainSubstring("updated change-conf (already installed)"))
+					Expect(after.ShellLines).NotTo(ContainElement("alias change-conf='echo conf v1'"))
+					for _, app := range []string{"stay", "move", "pin", "conf"} {
 						Expect(after.ShellLines).NotTo(ContainElement("export DEVEX_CHANGE_" + strings.ToUpper(app) + "=v1"))
 						Expect(after.ShellLines).NotTo(ContainElement("PATH .local/share/change/" + app + "-v1"))
 					}
-					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v2"'`))
+					Expect(after.ShellLines).To(ContainElements(`alias change-Dir='cd ..'`, `alias change-say='echo '\''it is'\'' "stay v2"'`, `alias change-conf='echo conf v2'`))
 					Expect(after.ShellLines).NotTo(ContainElement(ContainSubstring("stay v1")))
 					Expect(after.Apps).To(HaveKeyWithValue("change-pin", "mise"))
 					Expect(after.Mise).To(BeTrue(), "mise must be in ~/.local/bin")
 					Expect(after.Shfmt).To(Equal(changePins["v2"]))
-					for _, app := range []string{"move", "pin", "add"} {
+					for _, app := range []string{"move", "pin", "add", "conf"} {
 						for _, file := range []string{"settings.conf", "edited.conf"} {
 							if key := app + "/" + file; key != "add/edited.conf" {
 								Expect(after.Files).To(HaveKeyWithValue(key, []string{changeFixture("v2", key)}))
 							}
 						}
 					}
-					for _, app := range []string{"stay", "move", "pin", "add"} {
+					for _, app := range []string{"stay", "move", "pin", "add", "conf"} {
 						Expect(after.ShellLines).To(ContainElements("export DEVEX_CHANGE_"+strings.ToUpper(app)+"=v2", "PATH .local/share/change/"+app+"-v2"))
 					}
 					for _, app := range []string{"move", "pin"} {
@@ -855,10 +864,10 @@ var _ = Describe("Changed configuration round trip", func() {
 					Expect(releaseSum()).To(Equal(release))
 					changed := changedFiles(files, snapshotHomeForRepeat(home))
 					Expect(changed).To(BeEmpty(), "files changed")
-					for _, app := range []string{"change-stay", "change-move", "change-pin", "change-add"} {
+					for _, app := range []string{"change-stay", "change-move", "change-pin", "change-add", "change-conf"} {
 						Expect(combined).To(ContainSubstring("skipped " + app + " (already installed)"))
 					}
-					Expect(combined).To(ContainSubstring("installed 0 of 4 applications"))
+					Expect(combined).To(ContainSubstring("installed 0 of 5 applications"))
 					assertDropped(combined)
 					Expect(combined).To(ContainSubstring("Keep " + edited("stay") + ": changed since DevEx copied it"))
 					Expect(readState()).To(Equal(before))
@@ -878,6 +887,8 @@ var _ = Describe("Changed configuration round trip", func() {
 						}
 					}
 					Expect(listed).To(ContainElements("change-move", "change-pin"))
+					Expect(listed).NotTo(ContainElement("change-conf"))
+					Expect(plan).To(ContainSubstring("change-conf installs no package"))
 
 					packages := installedPackages(home)
 					stdout, stderr, err := run("upgrade", "--non-interactive")
@@ -914,13 +925,13 @@ var _ = Describe("Changed configuration round trip", func() {
 				It("7. uninstalls every app and keeps or restores the user's files", func() {
 					// mise has no uninstall command in the catalog, so it stays.
 					_, before, after := followPlan("v2", "uninstall", "--apps",
-						"change-stay,change-drop,change-move,change-pin,change-add", "--force")
+						"change-stay,change-drop,change-move,change-pin,change-add,change-conf", "--force")
 					Expect(slices.Collect(maps.Keys(after.Apps))).To(ConsistOf("mise"))
 					Expect(after.Packages).To(BeEmpty())
 					Expect(after.Release).To(BeEmpty())
 					Expect(after.Shfmt).To(BeEmpty())
 					Expect(after.Units).To(BeEmpty())
-					for _, app := range []string{"stay", "drop", "move", "pin", "add"} {
+					for _, app := range []string{"stay", "drop", "move", "pin", "add", "conf"} {
 						Expect(systemctl.State("change-" + app + ".service")).To(BeEmpty())
 					}
 
@@ -938,6 +949,7 @@ var _ = Describe("Changed configuration round trip", func() {
 							assertModeOwned(filepath.Join(home, ".config/change", key), 0640, testerUID, testerGID)
 						}
 					}
+					Expect(after.Files).To(HaveKeyWithValue("conf/edited.conf", []string{"conf original\n"}), "uninstall must put the user's own file back")
 					Expect(after.ShellLines).To(BeEmpty(), "startup lines left: %s", strings.Join(after.ShellLines, ", "))
 				})
 

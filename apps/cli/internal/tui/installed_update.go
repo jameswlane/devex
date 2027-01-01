@@ -183,6 +183,10 @@ func (c *installedChange) compare(ctx context.Context, repo types.Repository, se
 	if err := errors.Join(result.Changed, files.Err, ctx.Err()); err != nil {
 		return err
 	}
+	// As in an install, its files are all there is to such an app.
+	if next.Provider == types.InstallMethodConfig && len(result.Warnings) > 0 {
+		return errors.New(c.redact("apply configuration files: " + strings.Join(result.Warnings, "; ")))
+	}
 	c.earlier = AppShellActions(saved)
 	c.Updated = files.Changed
 	c.needsSave = files.Recovered

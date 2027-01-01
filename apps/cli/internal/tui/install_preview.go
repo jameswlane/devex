@@ -42,6 +42,7 @@ func PreviewInstalledApps(ctx context.Context, repo types.Repository, apps []typ
 		defer installers.UsePluginBootstrap(plugins)()
 	}
 	installed := InstalledApps(ctx, apps)
+	markConfigured(repo, apps, installed)
 	for name := range switching {
 		delete(installed, name)
 	}

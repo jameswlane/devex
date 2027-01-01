@@ -118,7 +118,7 @@ func planWindowsInstalls(ctx context.Context, apps []types.CrossPlatformApp, rep
 		}
 		opt := app.SelectedOption()
 		name := types.InstallPluginName(opt.Provider, opt.InstallCommand())
-		if BinaryPresent(opt) {
+		if BinaryPresent(opt) || Configured(repo, app) {
 			return true
 		}
 		if manager == nil || opt.Provider == types.InstallMethodPlugin || len(opt.Packages()) == 0 {

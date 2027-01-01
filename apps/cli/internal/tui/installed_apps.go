@@ -63,6 +63,20 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 	}
 }
 
+// Configured reports whether DevEx has applied a config option of app. Nothing
+// else on the host can tell, so the program it configures doesn't count.
+func Configured(repo types.Repository, app types.CrossPlatformApp) bool {
+	return app.SelectedOption().Provider == types.InstallMethodConfig && CanUpdateInstalled(repo, app)
+}
+
+func markConfigured(repo types.Repository, apps []types.CrossPlatformApp, installed map[string]bool) {
+	for _, app := range apps {
+		if Configured(repo, app) {
+			installed[app.Name] = true
+		}
+	}
+}
+
 // installedProviderApps checks installed state for all apps targeting provider
 // with one plugin is-installed request per install scope, so a copy at another
 // scope does not count. Failed or unavailable probes are

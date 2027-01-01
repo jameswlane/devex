@@ -527,7 +527,10 @@ owns itself (`config_files`, theme files and copy hooks) are checked too. The
 command of a `provider: script` option runs in the shell, not through a plugin, so
 `sources` rules don't cover what it downloads. It is checked like a hook, against
 `security.deny_commands` and `privilege.max_scope`; to refuse all script options,
-add `script` to `install_methods.deny`. When
+add `script` to `install_methods.deny`. A `provider: config` option installs
+nothing and runs no plugin, so `plugins` rules don't apply to it; its hooks and
+`config_files` are checked as usual, and `config` in `install_methods.deny`
+refuses it. When
 the policy has source rules and a plugin's schema can't be read, for example
 offline with the plugin not installed, its section is refused rather than
 skipped. Deny rules win over allow rules; an empty allow list allows everything

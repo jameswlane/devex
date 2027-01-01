@@ -22,12 +22,14 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/utils"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -462,6 +464,28 @@ func printMissingPluginHints(w io.Writer, results []status.AppStatus) {
 	}
 }
 
+// addConfigFileStatus reports the files that the app's install placed and that
+// are gone. One the user has changed is theirs, so it isn't an issue.
+func addConfigFileStatus(name string, appStatus *status.AppStatus) {
+	record, err := configfiles.ReadResult(name)
+	appStatus.ConfigStatus = err == nil
+	if err != nil {
+		appStatus.Issues = append(appStatus.Issues, status.FailedCheck("configuration files", err))
+	}
+	for _, file := range record.Files {
+		state, err := configfiles.CopyState(file)
+		switch {
+		case err != nil:
+			appStatus.Issues = append(appStatus.Issues, status.FailedCheck(file.Destination, err))
+		case state == "missing":
+			appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Configuration file %s is missing; DevEx leaves a deleted file deleted until its source changes", file.Destination))
+		default:
+			continue
+		}
+		appStatus.ConfigStatus = false
+	}
+}
+
 // Issues for checks that failed to run, as opposed to checks that ran and
 // found something missing or stopped.
 const (
@@ -490,7 +514,7 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 		return appStatus
 	}
 
-	installed, err := statusProbe(ctx, *app)
+	installed, err := agentapi.ProbeInstalled(ctx, repo, *app, statusProbe)
 	var unchecked *agentapi.Error
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
@@ -556,9 +580,12 @@ func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagn
 // diagnoseInstalledApp adds version, dependency, PATH, service, configuration,
 // integrity and health details to an installed application's status.
 func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
+	configures := app.InstallMethod == types.InstallMethodConfig
 	// Get version information
-	appStatus.Version = getAppVersion(ctx, app)
-	if verbose {
+	if !configures {
+		appStatus.Version = getAppVersion(ctx, app)
+	}
+	if verbose && !configures {
 		appStatus.LatestVersion = "check manually" // Placeholder for now
 	}
 
@@ -573,6 +600,18 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 				appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Missing dependency: %s", dep.Name))
 			}
 		}
+	}
+
+	if configures {
+		// The checks below look for a program with the app's name, which DevEx
+		// only configures.
+		if tui.LifecycleUnfinished(repo, app.Name) {
+			appStatus.Issues = append(appStatus.Issues, fmt.Sprintf("Its last install did not finish; run 'devex install %s' to apply the configuration", app.Name))
+		}
+		addConfigFileStatus(app.Name, appStatus)
+		addUserUnitStatus(ctx, appStatus)
+		appStatus.UninstallInfo = collectUninstallInfo(app, appStatus.Services)
+		return
 	}
 
 	// Check if app is in PATH
@@ -1483,7 +1522,7 @@ func collectUninstallInfo(app *types.AppConfig, services []status.ServiceStatus)
 	dm := NewDependencyManager(mockRepo)
 
 	// Check if this is a system package that shouldn't be uninstalled
-	if dm.IsSystemPackage(app.Name) {
+	if app.InstallMethod != types.InstallMethodConfig && dm.IsSystemPackage(app.Name) {
 		info.CanUninstall = false
 		info.UninstallRisks = append(info.UninstallRisks, "Critical system package - uninstall not recommended")
 	}

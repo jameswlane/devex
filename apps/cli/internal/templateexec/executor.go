@@ -736,11 +736,12 @@ func (e PluginStepExecutor) HasItemSchema(ctx context.Context, provider string) 
 
 func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.PlannedStep) (map[string]any, error) {
 	isScript := step.App != nil && step.App.InstallMethod == "script"
+	configures := step.App != nil && step.App.InstallMethod == types.InstallMethodConfig
 	// A plugin-method app installs with its own plugin command, such as
 	// ensure-installed; the planner accepts no other action for it.
 	installs := step.App != nil && (step.Request.Command == sdk.CommandInstall || step.App.InstallMethod == types.InstallMethodPlugin)
 	hookDriven := installs && step.App.IsHookDrivenCurlpipe()
-	skipPlugin := isScript || hookDriven
+	skipPlugin := isScript || configures || hookDriven
 
 	if !skipPlugin {
 		if e.PluginExecutor == nil {
@@ -756,7 +757,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 
 	var req sdk.Request
 	structured := !skipPlugin && templates.IsStructuredCatalogStep(ctx, step, e.HasItemSchema)
-	if !isScript {
+	if !isScript && !configures {
 		if structured {
 			if err := templates.ValidateStructuredCatalogStepArgs(step); err != nil {
 				return nil, err
@@ -856,6 +857,9 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 					log.Info("Executing hook-driven curlpipe installation", "app", step.App.Name)
 					return nil
 				}
+				if configures {
+					return nil
+				}
 				if isScript {
 					command, cmdErr := installers.ScriptInstallCommand(*step.App)
 					if cmdErr != nil {
@@ -880,6 +884,8 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 		} else {
 			return nil, fmt.Errorf("script app %s does not support command %q", step.App.Name, step.Request.Command)
 		}
+	case configures:
+		return nil, fmt.Errorf("app %s installs no package and does not support command %q", step.App.Name, step.Request.Command)
 	default:
 		resp, err := e.PluginExecutor.RunPlugin(ctx, step.Request.Plugin, req, opts)
 		if err != nil {

@@ -191,6 +191,9 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		if target.Kind != yaml.MappingNode {
 			return fmt.Errorf("provider section %q must be a YAML mapping (line %d)", provider, providerSection.Line)
 		}
+		if provider == InstallMethodConfig && len(target.Content) > 0 {
+			return fmt.Errorf("provider %s installs no package and takes no section (line %d): put config_files and hooks beside provider", provider, providerSection.Line)
+		}
 		if err := validateProviderSectionNode(provider, target); err != nil {
 			return err
 		}
@@ -675,8 +678,12 @@ func (opt InstallOption) CleanupFiles() []string {
 
 // InstalledBinary returns the executable that shows the app is present: the
 // provider section's installed_binary (which download providers check in
-// is-installed and upgrade) or else the app-level verify.binary.
+// is-installed and upgrade) or else the app-level verify.binary. A config option
+// places none: a program it only configures doesn't show that it was applied.
 func (opt InstallOption) InstalledBinary() string {
+	if opt.Provider == InstallMethodConfig {
+		return ""
+	}
 	if binary := stringValue(opt.Config, "installed_binary"); binary != "" {
 		return binary
 	}

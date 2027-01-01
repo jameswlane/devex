@@ -69,7 +69,7 @@ func needsSystemAccess(ctx context.Context, plugins pluginSystemAccessDescriber,
 // decides the shape of the request.
 func InstallRequest(app types.CrossPlatformApp, metadata func(pluginName, minVersion string) (sdk.PluginMetadata, error)) (string, sdk.Request, error) {
 	opt := app.SelectedOption()
-	if opt.Provider == "" || opt.Provider == "script" || opt.IsHookDrivenCurlpipe() || !providers.Policy(opt.Provider).Known {
+	if opt.Provider == "" || types.InstallsWithoutPlugin(opt.Provider) || opt.IsHookDrivenCurlpipe() || !providers.Policy(opt.Provider).Known {
 		return "", sdk.Request{}, nil
 	}
 	if opt.Provider == types.InstallMethodPlugin {
