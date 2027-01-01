@@ -90,12 +90,50 @@ func (d *fakeDefender) change(input []byte) []any {
 
 func (d *fakeDefender) added(file string) []string {
 	GinkgoHelper()
+	return d.record(file).Added
+}
+
+func (d *fakeDefender) record(file string) defenderRecord {
+	GinkgoHelper()
 	data, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
 	Expect(err).NotTo(HaveOccurred())
 	var record defenderRecord
 	Expect(json.Unmarshal(data, &record)).To(Succeed())
-	return record.Added
+	return record
 }
+
+// before runs do just before the change of an apply or restore reaches Windows.
+func (d *fakeDefender) before(do func()) {
+	answer := d.answer
+	d.answer = func(script string, input []byte) ([]any, error) {
+		if script == defenderApplyScript {
+			do()
+		}
+		return answer(script, input)
+	}
+}
+
+func writeDefenderConfig(config string) string {
+	GinkgoHelper()
+	path := filepath.Join(GinkgoT().TempDir(), "config.yaml")
+	Expect(os.WriteFile(path, []byte(config), 0o600)).To(Succeed())
+	return path
+}
+
+var _ = Describe("Defender record", func() {
+	It("only claims what an apply surely added", func() {
+		record := defenderRecord{Pending: []string{"added", "unread", "blocked", "others", "unsure", "unreported"}}
+		record.confirm(map[string]defenderReport{
+			"added":   {After: true},
+			"unread":  {Unread: "hidden"},
+			"blocked": {Error: "denied"},
+			"others":  {Before: true, After: true},
+			"unsure":  {After: true, Error: "failed"},
+		})
+		Expect(record.Added).To(Equal([]string{"added", "unread"}))
+		Expect(record.Pending).To(Equal([]string{"unsure", "unreported"}))
+	})
+})
 
 var _ = Describe("Defender exclusions", func() {
 	var windows *fakeDefender
@@ -204,7 +242,7 @@ var _ = Describe("Defender exclusions", func() {
 		By("previewing the restore")
 		_, output, err = windows.run(defenderCommand, map[string]any{"restore": file, "dry_run": true})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(output).To(ContainSubstring(`C:\code: Defender scans this folder again`))
+		Expect(output).To(ContainSubstring(`C:\code: DevEx removes its exclusion, and Defender scans this folder again unless another exclusion covers it`))
 		Expect(windows.applied).To(BeEmpty())
 
 		By("removing it, and not again when the user adds it later")
@@ -323,7 +361,101 @@ var _ = Describe("Defender exclusions", func() {
 		response, _, err := apply()
 		Expect(err).To(MatchError(ContainSubstring("PowerShell stopped before the end")))
 		Expect(statusOf(response, `C:\Code`)).To(Equal(sdk.StatusFailed))
-		Expect(windows.added(windows.records(defenderCommand)[0])).To(Equal([]string{`C:\Code`}))
+		file := windows.records(defenderCommand)[0]
+		Expect(windows.record(file).Added).To(BeEmpty())
+		Expect(windows.record(file).Pending).To(Equal([]string{`C:\Code`}))
+
+		By("naming it later, but not removing what someone else may have added")
+		windows.cut, windows.answer, windows.applied = false, answer, nil
+		for _, settings := range []map[string]any{{"restore": file}, {"config": writeDefenderConfig("defender: null\n")}} {
+			response, output, err := windows.run(defenderCommand, settings)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(SatisfyAll(ContainSubstring("DevEx can't tell who added the exclusion"), ContainSubstring(`Remove-MpPreference -ExclusionPath 'C:\Code'`)))
+			Expect(statusOf(response, `C:\Code`)).To(Equal(sdk.StatusSkipped))
+		}
+		Expect(windows.applied).To(BeEmpty())
+		Expect(windows.has(`C:\Code`)).To(BeTrue())
+
+		By("forgetting it once it is gone")
+		windows.excluded = nil
+		_, _, err = windows.run(defenderCommand, map[string]any{"restore": file})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.record(file).Pending).To(BeEmpty())
+	})
+
+	It("does not remove an exclusion that someone else adds after DevEx's own is gone", func() {
+		windows.elevated = true
+		windows.writeConfig(defenderCode)
+		_, _, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		first := windows.records(defenderCommand)[0]
+
+		By("dropping it from an older record when it is added again")
+		windows.excluded = nil
+		_, _, err = windows.run(defenderCommand, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.added(first)).To(HaveLen(1), "a preview changes nothing")
+		_, _, err = apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.added(first)).To(BeEmpty())
+		records := windows.records(defenderCommand)
+		Expect(records).To(HaveLen(2))
+		second := records[0]
+		if second == first {
+			second = records[1]
+		}
+		Expect(windows.added(second)).To(Equal([]string{`C:\Code`}))
+
+		By("dropping it when a restore finds it gone")
+		windows.excluded = nil
+		_, _, err = windows.run(defenderCommand, map[string]any{"restore": second, "dry_run": true})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(windows.added(second)).To(HaveLen(1))
+		response, _, err := windows.run(defenderCommand, map[string]any{"restore": second})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, `C:\Code`)).To(Equal(sdk.StatusNotInstalled))
+		windows.excluded = []string{`C:\Code`}
+		for _, file := range records {
+			_, _, err = windows.run(defenderCommand, map[string]any{"restore": file})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(windows.has(`C:\Code`)).To(BeTrue())
+	})
+
+	It("does not claim an exclusion that someone else adds at the same moment", func() {
+		windows.elevated = true
+		windows.writeConfig(defenderCode)
+		windows.before(func() { windows.excluded = []string{`C:\Code`} })
+		response, output, err := apply()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(statusOf(response, `C:\Code`)).To(Equal(sdk.StatusAlreadyInstalled))
+		Expect(output).NotTo(ContainSubstring("To undo"))
+		Expect(windows.records(defenderCommand)).To(BeEmpty())
+	})
+
+	It("adds nothing when a folder becomes a link after the plan", func() {
+		windows.elevated = true
+		windows.writeConfig(defenderCode)
+		answer := windows.answer
+		windows.answer = func(script string, input []byte) ([]any, error) {
+			realFolder = func(string) (string, error) { return `C:\Windows`, nil }
+			return answer(script, input)
+		}
+		_, _, err := apply()
+		Expect(err).To(MatchError(SatisfyAll(ContainSubstring("nothing was changed"), ContainSubstring(`leads to C:\Windows`))))
+		Expect(windows.applied).To(BeEmpty())
+		Expect(windows.records(defenderCommand)).To(BeEmpty())
+	})
+
+	It("prints the record when it can't be saved", func() {
+		windows.elevated = true
+		windows.writeConfig(defenderCode)
+		windows.before(func() {
+			Expect(os.RemoveAll(filepath.Join(sdk.PathsForHome(windows.home).Backups(), "system"))).To(Succeed())
+		})
+		_, output, err := apply()
+		Expect(err).To(MatchError(ContainSubstring("write the defender record")))
+		Expect(output).To(ContainSubstring(`pass it to --restore: {"version":1,"command":"defender","added":["C:\\Code"]}`))
 	})
 
 	It("adds nothing where an organization manages the exclusions", func() {
@@ -374,6 +506,7 @@ var _ = Describe("Defender exclusions", func() {
 		Entry("another command's record", `{"version":1,"command":"features","items":[]}`),
 		Entry("a wildcard", `{"version":1,"command":"defender","added":["C:\\*"]}`),
 		Entry("another spelling", `{"version":1,"command":"defender","added":["C:/Code/"]}`),
+		Entry("a pending wildcard", `{"version":1,"command":"defender","added":[],"pending":["C:\\Code\\*"]}`),
 	)
 
 	It("describes the same plan", func() {
@@ -413,6 +546,17 @@ var _ = Describe("Defender folder rules", func() {
 			"TEMP": `E:\scratch`, "TMP": "",
 		} {
 			GinkgoT().Setenv(name, value)
+		}
+		real, accounts := realFolder, otherAccounts
+		DeferCleanup(func() { realFolder, otherAccounts = real, accounts })
+		realFolder = func(folder string) (string, error) {
+			if folder == defenderHome+`\Downloads` {
+				return `F:\Incoming`, nil
+			}
+			return "", errNoFolder
+		}
+		otherAccounts = func() []windowsAccount {
+			return []windowsAccount{{home: `G:\People\carol`, downloads: []string{`H:\Inbox\New`, `%userprofile%\Saved`}, temp: []string{`H:\Work\Scrap`}}}
 		}
 	})
 
@@ -456,6 +600,11 @@ var _ = Describe("Defender folder rules", func() {
 		Entry("a folder around the temp folder", `~\AppData\Local`, "contains the temp folder"),
 		Entry("the temp folder that is set", `E:\scratch\x`, "is in the temp folder"),
 		Entry("a temp folder on the drive", `C:\tmp\build`, "is a downloads or temp folder"),
+		Entry("where the downloads folder leads to", `F:\Incoming\x`, "is in the downloads folder"),
+		Entry("a home folder in another place", `G:\People\Carol`, "is a home folder"),
+		Entry("a folder around another account's downloads", `H:\Inbox`, "contains the downloads folder"),
+		Entry("another account's downloads in its home folder", `G:\People\carol\Saved`, "is the downloads folder"),
+		Entry("another account's temp folder", `H:\Work\Scrap\x`, "is in the temp folder"),
 		Entry("a wildcard", `C:\Code\*`, "has a wildcard"),
 		Entry("a single wildcard", `C:\Cod?`, "has a wildcard"),
 		Entry("a variable", `%USERPROFILE%\Code`, "has a variable"),

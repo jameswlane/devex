@@ -9,3 +9,5 @@ func finalFolder(string) (string, error) {
 }
 
 func downloadsFolder() string { return "" }
+
+func windowsAccounts() []windowsAccount { return nil }

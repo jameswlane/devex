@@ -51,6 +51,8 @@ func cleanWindowsFolder(raw, home string) (string, error) {
 	return strings.Join(parts, `\`), nil
 }
 
+const profileVariable = "%USERPROFILE%"
+
 // guardedFolder is a folder that must not be excluded, and neither may a folder
 // that contains it. With inside, the folders in it are refused as well.
 type guardedFolder struct {
@@ -58,24 +60,49 @@ type guardedFolder struct {
 	inside     bool
 }
 
+// windowsAccount has the folders of one account that DevEx must not exclude.
+type windowsAccount struct {
+	home string
+	// downloads and temp can be empty or start with %USERPROFILE%.
+	downloads, temp []string
+}
+
+// otherAccounts returns the accounts of this computer. An administrator can run
+// DevEx for someone who works without administrator rights. Specs replace it.
+var otherAccounts = windowsAccounts
+
 // guardedFolders lists the folders that hold Windows, programs and everything
 // that comes from the internet.
 func guardedFolders(home string) []guardedFolder {
-	guarded := []guardedFolder{{path: home, what: "your home folder"}}
-	if i := strings.LastIndex(home, `\`); i > 0 {
-		guarded = append(guarded, guardedFolder{home[:i] + `\Public`, "the folder that all users share", true})
-	}
-	add := func(what string, paths ...string) {
+	var guarded []guardedFolder
+	add := func(what, home string, inside bool, paths ...string) {
 		for _, path := range paths {
-			if path, err := cleanWindowsFolder(path, home); err == nil {
-				guarded = append(guarded, guardedFolder{path, what, true})
+			if len(path) > len(profileVariable) && strings.EqualFold(path[:len(profileVariable)], profileVariable) {
+				path = home + path[len(profileVariable):]
+			}
+			path, err := cleanWindowsFolder(path, home)
+			if err != nil {
+				continue
+			}
+			guarded = append(guarded, guardedFolder{path, what, inside})
+			// The folder can be a link, and its path can have short names.
+			if real, err := realFolder(path); err == nil && !strings.EqualFold(real, path) {
+				guarded = append(guarded, guardedFolder{real, what, inside})
 			}
 		}
 	}
-	add("a system folder", `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`,
+	add("your home folder", home, false, home)
+	if i := strings.LastIndex(home, `\`); i > 0 {
+		add("the folder that all users share", home, true, home[:i]+`\Public`)
+	}
+	add("a system folder", home, true, `C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`, `C:\ProgramData`,
 		os.Getenv("SystemRoot"), os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramW6432"), os.Getenv("ProgramData"))
-	add("the temp folder", home+`\AppData\Local\Temp`, os.Getenv("TEMP"), os.Getenv("TMP"))
-	add("the downloads folder", home+`\Downloads`, downloadsFolder())
+	mine := windowsAccount{home: home, downloads: []string{downloadsFolder()}, temp: []string{os.Getenv("TEMP"), os.Getenv("TMP")}}
+	for _, account := range append([]windowsAccount{mine}, otherAccounts()...) {
+		add("a home folder", account.home, false, account.home)
+		add("the temp folder", account.home, true, append(account.temp, account.home+`\AppData\Local\Temp`)...)
+		add("the downloads folder", account.home, true, append(account.downloads, account.home+`\Downloads`)...)
+	}
 	return guarded
 }
 

@@ -13,16 +13,17 @@ import (
 )
 
 const defenderStubs = `
-$script:paths = @('C:\Mine\', 'D:\More')
+$script:excluded = @('C:\Mine\', 'D:\More')
 $script:unreadable = $false
-function Get-MpPreference { if ($script:unreadable) { throw 'The RPC server is unavailable.' }; [pscustomobject]@{ ExclusionPath = $script:paths } }
+function Get-MpPreference { if ($script:unreadable) { throw 'The RPC server is unavailable.' }; [pscustomobject]@{ ExclusionPath = $script:excluded } }
 function Add-MpPreference($ExclusionPath) {
 	if ($ExclusionPath -eq 'C:\Denied') { throw 'Access is denied.' }
 	if ($ExclusionPath -eq 'C:\Last') { $script:unreadable = $true }
-	$script:paths = @($script:paths) + $ExclusionPath
+	if ($ExclusionPath -eq 'C:\Hide') { $script:excluded = @('N/A: hidden'); return }
+	$script:excluded = @($script:excluded) + $ExclusionPath
 }
-function Remove-MpPreference($ExclusionPath) { $script:paths = @($script:paths | Where-Object { $_ -cne $ExclusionPath }) }
-function Get-ItemProperty($LiteralPath, $ErrorAction) { [pscustomobject]@{ DisableLocalAdminMerge = 1 } }
+function Remove-MpPreference($ExclusionPath) { $script:excluded = @($script:excluded | Where-Object { -not [string]::Equals($_, $ExclusionPath, 'Ordinal') }) }
+function Get-ItemProperty($LiteralPath, $ErrorAction) { if ($LiteralPath -like '*Policy Manager') { [pscustomobject]@{ DisableLocalAdminMerge = 1 } } }
 `
 
 var _ = Describe("Defender scripts in PowerShell", func() {
@@ -61,12 +62,37 @@ var _ = Describe("Defender scripts in PowerShell", func() {
 		Expect(change(false, `C:\Last`)[`C:\Last`].Unread).To(Equal("The RPC server is unavailable."))
 	})
 
+	It("never takes a hidden list for an empty one", func() {
+		Expect(change(false, `C:\Hide`)[`C:\Hide`].Unread).To(ContainSubstring("Windows hides the exclusions"))
+
+		By("changing nothing when the list is hidden from the start")
+		for _, hidden := range []string{
+			"$script:excluded = @('N/A: Must be an administrator')",
+			"function Get-ItemProperty($LiteralPath, $ErrorAction) { [pscustomobject]@{ HideExclusionsFromLocalAdmins = 1 } }",
+		} {
+			stubs := defenderStubs + hidden + "\nfunction Add-MpPreference { throw 'must not run' }\n"
+			sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: stubs}
+			Expect(change(false, `C:\Code`)[`C:\Code`].Error).To(ContainSubstring("hides the exclusions of Defender"))
+			plan := defenderPlan{exact: true, steps: []defenderStep{{path: `C:\Code`}}}
+			Expect(plan.inspect(GinkgoT().Context())).To(MatchError(ContainSubstring("hides the exclusions of Defender")))
+		}
+	})
+
+	It("tells two folders with the same look apart", func() {
+		composed := "C:\\Caf\u00e9"
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: defenderStubs + "$script:excluded = @(('C:\\Cafe' + [char]0x301), ('C:\\Caf' + [char]0xe9))\n"}
+		Expect(change(true, composed)[composed]).To(Equal(defenderReport{Path: composed, Before: true}))
+		sdk.DefaultPrivilegeAdapter = stubbedPowerShell{stubs: defenderStubs + "$script:excluded = @(('C:\\Cafe' + [char]0x301))\n"}
+		Expect(change(false, composed)[composed]).To(Equal(defenderReport{Path: composed, After: true}))
+	})
+
 	It("reads the exclusions and the policy", func() {
-		plan := defenderPlan{exact: true, steps: []defenderStep{{path: `C:\mine`}, {path: `C:\Code`}}, left: []string{`D:\more`, `D:\gone`}}
+		plan := defenderPlan{exact: true, steps: []defenderStep{{path: `C:\mine`}, {path: `C:\Code`}}, left: []defenderLeft{{path: `D:\more`}, {path: `D:\gone`}}}
 		Expect(plan.inspect(GinkgoT().Context())).To(Succeed())
 		Expect(plan.managed).To(BeTrue())
 		Expect(plan.steps).To(Equal([]defenderStep{{path: `C:\mine`, done: true}, {path: `C:\Code`}}))
-		Expect(plan.left).To(Equal([]string{`D:\more`}))
+		Expect(plan.left).To(Equal([]defenderLeft{{path: `D:\more`}}))
+		Expect(plan.gone).To(Equal([]string{`C:\Code`, `D:\gone`}))
 	})
 })
 
@@ -90,5 +116,6 @@ var _ = Describe("The real place of a folder", func() {
 		_, err = finalFolder(file)
 		Expect(err).To(MatchError(ContainSubstring("is not a folder")))
 		Expect(downloadsFolder()).NotTo(BeEmpty())
+		Expect(windowsAccounts()).To(ContainElement(WithTransform(func(account windowsAccount) string { return account.home }, MatchRegexp(`(?i)^[a-z]:\\`))))
 	})
 })
