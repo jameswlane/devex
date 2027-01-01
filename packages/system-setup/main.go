@@ -134,17 +134,7 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 			},
 			wallpaperCommand,
 			featuresInfo,
-			{
-				Name:        "terminal",
-				Description: "Merge settings into Windows Terminal",
-				Usage:       "terminal [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
-				Flags: map[string]string{
-					"apply":   "Apply the terminal: section of system/windows/config.yaml",
-					"dry-run": "Show the planned changes without making them",
-					"config":  "Read the terminal: section from this YAML file",
-					"restore": "Undo the changes recorded in this file",
-				},
-			},
+			terminalInfo,
 			{
 				Name:        "backup",
 				Description: "Backup system configuration",

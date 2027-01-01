@@ -16,6 +16,18 @@ import (
 
 const terminalCommand = "terminal"
 
+var terminalInfo = sdk.PluginCommand{
+	Name:        terminalCommand,
+	Description: "Merge settings into Windows Terminal",
+	Usage:       "terminal [--apply] [--dry-run] [--config FILE] [--restore RECORD]",
+	Flags: map[string]string{
+		"apply":   "Apply the terminal: section of system/windows/config.yaml",
+		"dry-run": "Show the planned changes without making them",
+		"config":  "Read the terminal: section from this YAML file",
+		"restore": "Undo the changes recorded in this file",
+	},
+}
+
 // TerminalConfig is the `terminal:` section of system/windows/config.yaml. The
 // keys inside an entry are Windows Terminal's own.
 type TerminalConfig struct {
