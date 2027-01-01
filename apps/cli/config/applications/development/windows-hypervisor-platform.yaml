@@ -1,6 +1,7 @@
 name: Windows Hypervisor Platform
 description: Two optional features of Windows that let other programs run virtual machines. Docker Desktop needs them for Docker VMM.
 category: Development Tools
+role: system-packages
 default: false
 install:
   # Docker VMM runs on the Windows Hypervisor Platform, which needs Virtual

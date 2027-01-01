@@ -175,6 +175,9 @@ func (p probes) windowsChecks(ctx context.Context, arch Check, provider, backend
 // missing is an application of its own, which the plan installs first.
 func (p probes) wslChecks(ctx context.Context, facts windowsFacts) []Check {
 	wsl := p.wsl(ctx)
+	if wsl.Message == installWSL && facts.WSLDenied {
+		return []Check{check(wsl.Name, false, "An organization policy turned off WSL on this PC. Choose another backend, or ask whoever manages this PC.")}
+	}
 	if wsl.Message == installWSL {
 		return []Check{{wsl.Name, Warning, installWSL}}
 	}
