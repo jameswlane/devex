@@ -132,6 +132,7 @@ func NewSystemSetupPlugin() *SystemSetupPlugin {
 					"restore": "Go back to the DevEx profiles in this backup",
 				},
 			},
+			wallpaperCommand,
 			{
 				Name:        "backup",
 				Description: "Backup system configuration",
@@ -159,6 +160,7 @@ func (p *SystemSetupPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle("dock", p.handleDock)
 	prov.Handle("spotlight", p.handleSpotlight)
 	prov.Handle("iterm2", p.handleIterm2)
+	prov.Handle("wallpaper", p.handleWallpaper)
 	prov.HandleDescribe(p.handleDescribe)
 	p.provider = prov
 }
@@ -176,8 +178,8 @@ func (p *SystemSetupPlugin) ExecuteRequest(ctx context.Context, req sdk.Request,
 	if p.provider == nil {
 		p.initProvider(p.BasePlugin.Info())
 	}
-	// Under sudo, the files this writes in the user's home must belong to the user.
-	if req.Command == "iterm2" {
+	// Under sudo, the files these write in the user's home must belong to the user.
+	if req.Command == "iterm2" || req.Command == "wallpaper" {
 		if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emitter); handled || err != nil {
 			return results, err
 		}
@@ -205,6 +207,8 @@ func (p *SystemSetupPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandC
 		return p.describeSpotlight(ctx, cc, items, settings)
 	case "iterm2":
 		return p.describeIterm2(ctx, items, settings)
+	case "wallpaper":
+		return p.describeWallpaper(ctx, items, settings)
 	case "configure", "apply":
 		desc := sdk.Description{
 			SchemaVersion: sdk.DescriptionSchemaVersion,
