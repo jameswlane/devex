@@ -40,6 +40,7 @@ supports:
   install: true
   configure: true
   theming: true
+  applets: true
   traditional_desktop: true
 # Priority (lower number = higher priority)
 priority: 60

@@ -198,7 +198,7 @@ Backups are readable only by your user (`0600`, with `0700` for directories DevE
 
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
-`backup` dumps all of dconf (`/`) via `dconf dump /` to `<dir>/gnome-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/` with `dconf load /` (pass the file as the argument or with `--backup-file=<file>`). `list-backups` lists `gnome-settings-*` files in the default or given backup directory.
+`backup` dumps all of dconf (`/`) via `dconf dump /` to `<dir>/gnome-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` loads the file back into `/` with `dconf load /` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`. `list-backups` lists `gnome-settings-*` files in the default or given backup directory.
 
 ```bash
 # Create a backup in the default backup directory
@@ -438,7 +438,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-gnome
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **GNOME Project**: https://www.gnome.org/
 - **GNOME Extensions**: https://extensions.gnome.org/
 - **GNOME Shell**: https://wiki.gnome.org/Projects/GnomeShell

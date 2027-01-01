@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,11 +38,7 @@ type PantheonPlugin struct {
 	provider *sdk.Provider[PantheonItem, PantheonSettings]
 }
 
-type gsettingEntry struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingEntry struct{ Schema, Key, Value string }
 
 var pantheonConfigureSettings = []gsettingEntry{
 	// Interface settings
@@ -209,7 +202,7 @@ func (p *PantheonPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext
 	for _, cfg := range entries {
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionShell,
-			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.schema, cfg.key, cfg.value),
+			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.Schema, cfg.Key, cfg.Value),
 			Scope:  sdk.ScopeUser,
 			Detail: "Apply Pantheon desktop setting",
 		})
@@ -245,22 +238,8 @@ func (p *PantheonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 	}
 	fmt.Println("Configuring Pantheon desktop environment...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range pantheonConfigureSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err("pantheon configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "pantheon configuration", sdk.GSettingWrites(pantheonConfigureSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -301,13 +280,7 @@ func (p *PantheonPlugin) handleSetBackground(ctx context.Context, cc *sdk.Comman
 	if err := setGSetting(ctx, "org.gnome.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.background.picture-uri", Detail: map[string]any{"path": wallpaperPath}}},
-	}}, nil
+	return sdk.WallpaperSet(ctx, wallpaperPath, "gsetting", "org.gnome.desktop.background.picture-uri")
 }
 
 func (p *PantheonPlugin) handleConfigureDock(ctx context.Context, cc *sdk.CommandContext, _ []PantheonItem, _ PantheonSettings) ([]sdk.Result, error) {
@@ -319,26 +292,15 @@ func (p *PantheonPlugin) handleConfigureDock(ctx context.Context, cc *sdk.Comman
 	}
 	fmt.Println("Configuring Pantheon dock (Plank)...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range pantheonDockSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
+	var batch sdk.SettingsBatch
+	changes := batch.Apply(ctx, sdk.GSettingWrites(pantheonDockSettings, setGSetting))
+	if err := batch.Err(ctx, "pantheon dock configuration"); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
 		}
-	}
-
-	if err := batch.err("pantheon dock configuration"); err != nil {
 		return nil, fmt.Errorf("%w; Plank may not be installed or running, install it with: sudo apt install plank", err)
 	}
-	if batch.failed > 0 {
+	if batch.Failed > 0 {
 		fmt.Println("Note: Some dock settings failed. Plank may not be installed or running.")
 		fmt.Println("Install Plank with: sudo apt install plank")
 	}
@@ -356,26 +318,15 @@ func (p *PantheonPlugin) handleConfigureWingpanel(ctx context.Context, cc *sdk.C
 	}
 	fmt.Println("Configuring Pantheon top panel (Wingpanel)...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range pantheonWingpanelSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
+	var batch sdk.SettingsBatch
+	changes := batch.Apply(ctx, sdk.GSettingWrites(pantheonWingpanelSettings, setGSetting))
+	if err := batch.Err(ctx, "pantheon wingpanel configuration"); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
 		}
-	}
-
-	if err := batch.err("pantheon wingpanel configuration"); err != nil {
 		return nil, fmt.Errorf("%w; the Wingpanel schemas may not be installed", err)
 	}
-	if batch.failed > 0 {
+	if batch.Failed > 0 {
 		fmt.Println("Note: Some wingpanel settings failed. This is normal on non-elementary systems.")
 	}
 
@@ -412,13 +363,7 @@ func (p *PantheonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 			fmt.Printf("Note: Failed to set cursor theme.\n")
 		}
 	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.gnome.desktop.interface.gtk-theme", Detail: map[string]any{"theme": themeName}}},
-	}}, nil
+	return sdk.ThemeApplied(ctx, themeName, "gsetting", "org.gnome.desktop.interface.gtk-theme")
 }
 
 func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []PantheonItem, settings PantheonSettings) ([]sdk.Result, error) {
@@ -443,11 +388,11 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 	var allOutput strings.Builder
 	fmt.Fprintf(&allOutput, "# Pantheon Settings Backup - %s\n", time.Now().Format(time.RFC3339))
 
-	var dumped settingsBatch
+	var dumped sdk.SettingsBatch
 	for _, schema := range pantheonSchemas {
 		cmd := exec.CommandContext(ctx, "dconf", "dump", schema)
 		output, err := cmd.Output()
-		if dumped.record(err) != nil {
+		if dumped.Record(err) != nil {
 			fmt.Printf("Warning: Failed to dump %s: %v\n", schema, err)
 			continue
 		}
@@ -455,8 +400,11 @@ func (p *PantheonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContex
 		fmt.Fprintf(&allOutput, "\n%s%s\n", pantheonSchemaHeader, schema)
 		allOutput.Write(output)
 	}
-	if dumped.applied == 0 {
-		return nil, fmt.Errorf("failed to back up Pantheon settings: no schema could be dumped: %w", dumped.first)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("backup interrupted: %w", err)
+	}
+	if dumped.Applied == 0 {
+		return nil, fmt.Errorf("failed to back up Pantheon settings: no schema could be dumped: %w", dumped.First)
 	}
 
 	if _, err := parsePantheonBackup(allOutput.String()); err != nil {
@@ -494,23 +442,6 @@ func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 	if _, err := os.Stat(backupFile); err != nil {
 		return nil, fmt.Errorf("backup file not found: %s", backupFile)
 	}
-	if cc.Options.DryRun {
-		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
-	}
-
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current Pantheon settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
-	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
-		fmt.Println("Restore cancelled.")
-		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
-	}
-
 	content, err := os.ReadFile(backupFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read backup file: %w", err)
@@ -518,6 +449,18 @@ func (p *PantheonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 	sections, err := parsePantheonBackup(string(content))
 	if err != nil {
 		return nil, fmt.Errorf("invalid backup %s: %w", backupFile, err)
+	}
+	if cc.Options.DryRun {
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
+	}
+
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current Pantheon settings!")
+	if err != nil {
+		return nil, err
+	}
+	if !confirmed {
+		fmt.Println("Restore cancelled.")
+		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}
 
 	var failures []string
@@ -579,7 +522,7 @@ func parsePantheonBackup(content string) ([]pantheonSection, error) {
 		}
 		if len(body) > 0 {
 			if first := strings.TrimSpace(body[0]); !strings.HasPrefix(first, "[") || !strings.HasSuffix(first, "]") {
-				return fmt.Errorf("schema %s does not start with a [group] line; recreate the backup with 'devex desktop-pantheon backup'", current.schema)
+				return fmt.Errorf("schema %s does not start with a [group] line; recreate the backup with 'devex plugin run desktop-pantheon backup'", current.schema)
 			}
 			current.content = strings.Join(body, "\n") + "\n"
 			sections = append(sections, *current)

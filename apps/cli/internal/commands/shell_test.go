@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -40,6 +41,9 @@ var _ = Describe("Shell user resolution", func() {
 	}
 
 	BeforeEach(func() {
+		if runtime.GOOS == "windows" {
+			Skip("chsh is not supported on Windows")
+		}
 		prevDryRun := viper.GetBool("dry-run")
 		viper.Set("dry-run", false)
 		DeferCleanup(func() {

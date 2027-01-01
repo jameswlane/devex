@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 
@@ -40,6 +41,9 @@ var _ = Describe("Docker daemon selected by DOCKER_HOST or a context", func() {
 
 	Context("when only root can open the selected socket", func() {
 		BeforeEach(func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: "permission denied while trying to connect to the docker API at " + otherSocket + "\n"})
 			scriptDockerEndpoint(recorder, otherSocket)
 			recorder.Script("sudo", []string{"--", "docker", "--host", otherSocket, "info"}, sdktest.Response{})

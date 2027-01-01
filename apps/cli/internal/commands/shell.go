@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -22,11 +23,12 @@ func NewShellCmd(repo types.Repository, settings config.CrossPlatformSettings) *
 	return &cobra.Command{
 		Use:   "shell [shell-name]",
 		Short: "Switch your default shell",
-		Long: `Switch your default shell interactively with password prompt.
+		Long: `Switch your default login shell interactively with password prompt on Linux and macOS.
 
-This command changes your system's default shell using the 'chsh' command.
+This command changes your system's default login shell using the 'chsh' command.
 You'll be prompted for your password for security verification.
 When run under sudo, it changes the login shell of the user who ran sudo; running as root directly changes root's own.
+Not supported on Windows (Windows has no login shell to change; pick the shell in Windows Terminal under Settings > Startup > Default profile).
 
 Supported shells:
   • bash - Bourne Again Shell
@@ -58,6 +60,10 @@ func executeShellSwitch(ctx context.Context, targetShell string, verbose, dryRun
 		"verbose", verbose,
 		"dry-run", dryRun,
 	)
+
+	if runtime.GOOS == "windows" {
+		return utils.ErrShellChangeUnsupportedOnWindows
+	}
 
 	// Validate shell name
 	supportedShells := []string{"bash", "zsh", "fish"}

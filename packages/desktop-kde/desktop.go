@@ -33,22 +33,8 @@ func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 
 	configs := dm.getDefaultConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range configs {
-		if err := batch.record(dm.setKDEConfig(ctx, config)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.Group, config.Key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.Group, config.Key, config.Value)
-			changes = append(changes, sdk.Change{
-				Kind:   "kconfig",
-				Action: "set",
-				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
-				Detail: map[string]any{"value": config.Value},
-			})
-		}
-	}
-	if err := batch.err("kde configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "kde configuration", kdeWrites(configs, KDEConfig.byKey, dm.setKDEConfig))
+	if err != nil {
 		return nil, err
 	}
 
@@ -106,22 +92,8 @@ func (dm *DesktopManager) ConfigurePanel(ctx context.Context) ([]sdk.Change, err
 
 	panelConfigs := dm.getPanelConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range panelConfigs {
-		if err := batch.record(dm.setKDEConfig(ctx, config)); err != nil {
-			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
-		} else {
-			fmt.Printf("✓ Set %s\n", config.Desc)
-			changes = append(changes, sdk.Change{
-				Kind:   "kconfig",
-				Action: "set",
-				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
-				Detail: map[string]any{"value": config.Value},
-			})
-		}
-	}
-	if err := batch.err("kde panel configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "kde panel configuration", kdeWrites(panelConfigs, KDEConfig.byDescription, dm.setKDEConfig))
+	if err != nil {
 		return nil, err
 	}
 

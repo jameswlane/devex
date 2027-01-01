@@ -149,6 +149,9 @@ func (d *DockerInstaller) ensureInstalled(ctx context.Context, changes *sdk.Chan
 		return d.addUserIfSocketDenied(ctx, changes, addUser)
 
 	case dockerStateNoAccess:
+		if !d.sudoSupported() {
+			return &dockerEndpointDeniedError{output: st.Detail}
+		}
 		if !describing {
 			d.logger.Success("Docker Engine is already installed and running")
 		}
@@ -247,7 +250,7 @@ func (d *DockerInstaller) installAndStartDockerEngine(ctx context.Context, chang
 // addUserIfSocketDenied adds the user to the docker group when Docker was
 // already installed but this user can reach it only through sudo.
 func (d *DockerInstaller) addUserIfSocketDenied(ctx context.Context, changes *sdk.Changes, addUser bool) error {
-	if !addUser {
+	if !addUser || !d.sudoSupported() {
 		return nil
 	}
 	// Under sudo the socket is always reachable, so check the invoking

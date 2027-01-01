@@ -67,31 +67,18 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sd
 	}
 
 	// Apply font settings using kwriteconfig5
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range fontConfigs {
-		if err := batch.record(fm.setKDEConfig(ctx, config)); err != nil {
-			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
-		} else {
-			fmt.Printf("✓ Set %s\n", config.Desc)
-			changes = append(changes, sdk.Change{
-				Kind:   "kconfig",
-				Action: "set",
-				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
-				Detail: map[string]any{"value": config.Value},
-			})
-		}
-	}
+	var batch sdk.SettingsBatch
+	changes := batch.Apply(ctx, kdeWrites(fontConfigs, KDEConfig.byDescription, fm.setKDEConfig))
 
 	// Configure font rendering
 	changes = append(changes, fm.configureFontRendering(ctx, &batch)...)
-	if err := batch.err("kde font configuration"); err != nil {
+	if err := batch.Err(ctx, "kde font configuration"); err != nil {
 		return nil, err
 	}
 
 	fmt.Println("\nFont configuration complete!")
 	fmt.Println("You may need to restart KDE Plasma or log out for all changes to take effect.")
-	fmt.Println("Run 'devex desktop-kde restart-plasma' to restart Plasma Shell.")
+	fmt.Println("Run 'devex plugin run desktop-kde restart-plasma' to restart Plasma Shell.")
 	return changes, nil
 }
 
@@ -154,7 +141,7 @@ func (fm *FontManager) setKDEConfig(ctx context.Context, config KDEConfig) error
 
 // configureFontRendering configures KDE font rendering settings, recording
 // each write in the font configuration's batch.
-func (fm *FontManager) configureFontRendering(ctx context.Context, batch *settingsBatch) []sdk.Change {
+func (fm *FontManager) configureFontRendering(ctx context.Context, batch *sdk.SettingsBatch) []sdk.Change {
 	fmt.Println("\nConfiguring font rendering...")
 	renderingConfigs := []KDEConfig{
 		{
@@ -180,20 +167,7 @@ func (fm *FontManager) configureFontRendering(ctx context.Context, batch *settin
 		},
 	}
 
-	var changes []sdk.Change
-	for _, config := range renderingConfigs {
-		if err := batch.record(fm.setKDEConfig(ctx, config)); err != nil {
-			fmt.Printf("Warning: Failed to set %s: %v\n", config.Desc, err)
-		} else {
-			changes = append(changes, sdk.Change{
-				Kind:   "kconfig",
-				Action: "set",
-				Name:   fmt.Sprintf("%s:%s.%s", config.File, config.Group, config.Key),
-				Detail: map[string]any{"value": config.Value},
-			})
-		}
-	}
-	return changes
+	return batch.Apply(ctx, kdeWrites(renderingConfigs, KDEConfig.byDescription, fm.setKDEConfig))
 }
 
 // validateFontName validates font name arguments to prevent injection

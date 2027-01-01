@@ -4,9 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // ThemeManager handles GNOME theme operations
@@ -18,7 +19,7 @@ func NewThemeManager() *ThemeManager {
 }
 
 // ListThemes lists available GNOME themes.
-func (tm *ThemeManager) ListThemes(_ context.Context) error {
+func (tm *ThemeManager) ListThemes(ctx context.Context) error {
 	fmt.Println("Available GNOME themes:")
 
 	if err := tm.listGTKThemes(); err != nil {
@@ -33,7 +34,7 @@ func (tm *ThemeManager) ListThemes(_ context.Context) error {
 		fmt.Printf("Warning: Failed to list icon themes: %v\n", err)
 	}
 
-	if err := tm.showCurrentThemes(); err != nil {
+	if err := tm.showCurrentThemes(ctx); err != nil {
 		fmt.Printf("Warning: Failed to show current themes: %v\n", err)
 	}
 
@@ -63,6 +64,9 @@ func (tm *ThemeManager) ApplyTheme(ctx context.Context, themeName string) error 
 	// Apply shell theme (requires user-theme extension)
 	if err := setGSettingWithContext(ctx, "org.gnome.shell.extensions.user-theme", "name", themeName); err != nil {
 		fmt.Printf("Note: Failed to set shell theme. User Theme extension may not be installed.\n")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("theme was only partly applied: %w", err)
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
@@ -163,18 +167,18 @@ func (tm *ThemeManager) listIconThemes() error {
 }
 
 // showCurrentThemes displays current theme settings
-func (tm *ThemeManager) showCurrentThemes() error {
+func (tm *ThemeManager) showCurrentThemes(ctx context.Context) error {
 	fmt.Println("\nCurrent theme settings:")
 
-	if output, err := tm.getCurrentGSetting("org.gnome.desktop.interface", "gtk-theme"); err == nil {
+	if output, err := tm.getCurrentGSetting(ctx, "org.gnome.desktop.interface", "gtk-theme"); err == nil {
 		fmt.Printf("  GTK Theme: %s", output)
 	}
 
-	if output, err := tm.getCurrentGSetting("org.gnome.desktop.interface", "icon-theme"); err == nil {
+	if output, err := tm.getCurrentGSetting(ctx, "org.gnome.desktop.interface", "icon-theme"); err == nil {
 		fmt.Printf("  Icon Theme: %s", output)
 	}
 
-	if output, err := tm.getCurrentGSetting("org.gnome.shell.extensions.user-theme", "name"); err == nil {
+	if output, err := tm.getCurrentGSetting(ctx, "org.gnome.shell.extensions.user-theme", "name"); err == nil {
 		fmt.Printf("  Shell Theme: %s", output)
 	}
 
@@ -205,7 +209,7 @@ func (tm *ThemeManager) isIconTheme(themePath string) bool {
 }
 
 // getCurrentGSetting gets a current gsetting value
-func (tm *ThemeManager) getCurrentGSetting(schema, key string) ([]byte, error) {
-	cmd := exec.Command("gsettings", "get", schema, key)
+func (tm *ThemeManager) getCurrentGSetting(ctx context.Context, schema, key string) ([]byte, error) {
+	cmd := sdk.NewCommandContext(ctx, "gsettings", "get", schema, key)
 	return cmd.Output()
 }

@@ -336,7 +336,7 @@ func parseXFCEBackup(content []byte) (xfceBackup, error) {
 		}
 	}
 	if properties == 0 {
-		return backup, errors.New("no settings to restore; the backup has no properties (backups made before channel listing was fixed are empty), create a new one with 'devex desktop-xfce backup'")
+		return backup, errors.New("no settings to restore; the backup has no properties (backups made before channel listing was fixed are empty), create a new one with 'devex plugin run desktop-xfce backup'")
 	}
 	return backup, nil
 }

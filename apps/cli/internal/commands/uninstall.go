@@ -1177,8 +1177,11 @@ var systemdRuntimeDir = "/run/systemd/system"
 // appUnits returns the systemd units app has on this host. The names of its
 // services are alternatives, so a host usually lacks some of them, and others
 // are aliases, which systemctl enable refuses: each unit is returned once,
-// under its own name.
+// under its own name. Windows has none, even with a systemctl on PATH.
 func appUnits(ctx context.Context, app *types.AppConfig) ([]string, error) {
+	if runtime.GOOS == "windows" {
+		return nil, nil
+	}
 	names := getAppServicesForUninstall(app)
 	if len(names) == 0 {
 		return nil, nil

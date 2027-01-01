@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -21,14 +20,14 @@ func NewBackupManager() *BackupManager {
 }
 
 // CreateBackup creates a backup of GNOME settings and returns the backup file path.
-func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, error) {
+func (bm *BackupManager) CreateBackup(ctx context.Context, dir string) (string, error) {
 	backupDir := bm.getBackupDirectory(dir)
 
 	if err := settingsfile.MakeBackupDir(backupDir, "gnome"); err != nil {
 		return "", fmt.Errorf("failed to create backup directory: %w", err)
 	}
 
-	cmd := exec.Command("dconf", "dump", "/")
+	cmd := sdk.NewCommandContext(ctx, "dconf", "dump", "/")
 	output, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("failed to dump dconf settings: %w", err)
@@ -49,7 +48,7 @@ func (bm *BackupManager) CreateBackup(_ context.Context, dir string) (string, er
 }
 
 // RestoreBackup reports whether the user confirmed and restored the GNOME settings.
-func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bool, error) {
+func (bm *BackupManager) RestoreBackup(ctx context.Context, backupFile string) (bool, error) {
 	if backupFile == "" {
 		return false, fmt.Errorf("please provide path to backup file")
 	}
@@ -58,10 +57,11 @@ func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bo
 		return false, fmt.Errorf("backup file not found: %s", backupFile)
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current GNOME settings!")
-
-	if !bm.confirmRestore() {
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current GNOME settings!")
+	if err != nil {
+		return false, err
+	}
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return false, nil
 	}
@@ -71,7 +71,7 @@ func (bm *BackupManager) RestoreBackup(_ context.Context, backupFile string) (bo
 		return false, fmt.Errorf("failed to read backup file: %w", err)
 	}
 
-	cmd := exec.Command("dconf", "load", "/")
+	cmd := sdk.NewCommandContext(ctx, "dconf", "load", "/")
 	cmd.Stdin = strings.NewReader(string(data))
 	if err := cmd.Run(); err != nil {
 		return false, fmt.Errorf("failed to restore dconf settings: %w", err)
@@ -108,16 +108,4 @@ func (bm *BackupManager) getBackupDirectory(dir string) string {
 		return dir
 	}
 	return filepath.Join(sdk.PathsForHome("").Backups(), "gnome")
-}
-
-// confirmRestore prompts user for confirmation before restore
-func (bm *BackupManager) confirmRestore() bool {
-	fmt.Print("Continue? [y/N]: ")
-
-	var response string
-	if _, err := fmt.Scanln(&response); err != nil {
-		return false
-	}
-
-	return strings.ToLower(response) == "y"
 }

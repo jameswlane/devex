@@ -53,22 +53,17 @@ func (fm *FontManager) ConfigureFonts(ctx context.Context, fonts []string) ([]sd
 		}
 	}
 
-	var batch settingsBatch
-	var changes []sdk.Change
+	settings := make([]sdk.GSetting, 0, len(fontSettings))
 	for _, setting := range fontSettings {
-		if err := batch.record(setGSettingWithContext(ctx, setting.schema, setting.key, setting.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s: %v\n", setting.desc, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", setting.desc, setting.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   setting.schema + "." + setting.key,
-				Detail: map[string]any{"value": setting.value},
-			})
-		}
+		settings = append(settings, sdk.GSetting{Schema: setting.schema, Key: setting.key, Value: setting.value})
 	}
-	if err := batch.err("gnome font configuration"); err != nil {
+	writes := sdk.GSettingWrites(settings, setGSettingWithContext)
+	for i, setting := range fontSettings {
+		writes[i].Name = setting.desc
+	}
+
+	changes, err := sdk.ApplySettings(ctx, "gnome font configuration", writes)
+	if err != nil {
 		return nil, err
 	}
 

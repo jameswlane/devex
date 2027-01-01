@@ -294,7 +294,7 @@ Configure the Docker daemon in `/etc/docker/daemon.json`:
 
 ## Troubleshooting
 
-`devex plugin run package-manager-docker status` distinguishes five states: not installed, only partly installed, daemon not running (with the start command), no access to the socket, and running. When only sudo can reach the socket, it warns you to log out and back in and reports Docker as running.
+`devex plugin run package-manager-docker status` distinguishes five states: not installed, only partly installed, daemon not running (with the start command), no access to the socket, and running. On Linux and macOS, when only sudo can reach the socket, it warns you to log out and back in and reports Docker as running. On Windows, DevEx never runs `sudo` and returns Docker's own error.
 
 ### Docker Daemon Not Running
 
@@ -305,11 +305,15 @@ devex plugin run package-manager-docker status
 
 ### Permission Denied
 
+On Linux:
+
 ```bash
 sudo usermod -aG docker "$USER"
 newgrp docker
 groups | grep docker
 ```
+
+On Windows, DevEx never runs `sudo`; check that Docker Desktop is running and your account is in the `docker-users` group.
 
 ### Conflicting Packages
 

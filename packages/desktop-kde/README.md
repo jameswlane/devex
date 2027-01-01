@@ -106,7 +106,7 @@ devex plugin run desktop-kde configure-widget
 ### Wallpaper, Themes, and Fonts
 
 - `set-background` takes a local image path (or `--wallpaper=<path>`) and sets the wallpaper using `plasma-apply-wallpaperimage` (or `kwriteconfig5` fallback).
-- `apply-theme` takes a theme name (or `--theme=<name>`) and tries to apply it as Plasma desktop theme (`plasma-apply-desktoptheme` or `kwriteconfig5`), color scheme (`plasma-apply-colorscheme` or `kwriteconfig5`), and widget style (`kdeglobals`). It reports each one that fails but still succeeds.
+- `apply-theme` takes a theme name (or `--theme=<name>`) and tries to apply it as Plasma desktop theme (`plasma-apply-desktoptheme` or `kwriteconfig5`), color scheme (`plasma-apply-colorscheme` or `kwriteconfig5`), and widget style (`kdeglobals`, only when that style is installed). It reports each one that fails, and fails itself when none of the three could be applied.
 - `list-themes` lists installed Plasma themes, color schemes, known Qt/KDE application styles, icon themes, and current settings via `kreadconfig5`.
 - `install-fonts` installs distribution font packages (default set or named font arguments) and refreshes the font and KDE caches if `fc-cache` and `kbuildsycoca5` are available.
 - `configure-fonts` sets default `kdeglobals` fonts (`Noto Sans` 10/8, `JetBrains Mono` 10 for fixed width) and Xft rendering (`XftAntialias=true`, `XftHintStyle=hintslight`, `XftSubPixel=rgb`). Passing one font name overrides the fixed-width font.
@@ -135,7 +135,7 @@ Backups are readable only by your user (`0600`, with `0700` for directories DevE
 
 If you answer anything other than `y` or `Y` at the restore prompt, the plugin leaves your settings unchanged and reports the restore as skipped.
 
-`backup` archives existing KDE config files under `~/.config` (`kdeglobals`, `kwinrc`, `plasmarc`, `plasmashellrc`, `kscreenlockerrc`, `kcminputrc`, `dolphinrc`, `konsolerc`, `kate*`, `plasma*`) and `~/.local/share` (`plasma*`, `kactivitymanagerd`) into `<dir>/kde-settings-<time>.tar.gz` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`), validates every member of the `.tar.gz` archive, and extracts files back under `~/.config` and `~/.local/share` (pass the file as the argument or with `--backup-file=<file>`). `list-backups` lists `kde-settings-*` files in the default or given backup directory.
+`backup` archives existing KDE config files under `~/.config` (`kdeglobals`, `kwinrc`, `plasmarc`, `plasmashellrc`, `kscreenlockerrc`, `kcminputrc`, `dolphinrc`, `konsolerc`, `kate*`, `plasma*`) and `~/.local/share` (`plasma*`, `kactivitymanagerd`) into `<dir>/kde-settings-<time>.tar.gz` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` validates every member of the `.tar.gz` archive and extracts files back under `~/.config` and `~/.local/share` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`. `list-backups` lists `kde-settings-*` files in the default or given backup directory.
 
 ```bash
 # Create a backup in the default backup directory
@@ -177,7 +177,7 @@ when the settings backend or schemas are unavailable), the command fails with
 `<operation> applied no settings: all <n> writes failed: <first native error>`,
 and the plugin exits with that native exit status.
 
-This applies to `configure`, `configure-panel` and `configure-fonts`.
+This applies to `configure`, `configure-panel`, `configure-fonts` and `apply-theme`.
 
 `install-fonts` declares system privilege scope. The selected package manager
 (`apt-get`, `dnf`, `pacman` or `zypper`) runs directly when DevEx is already
@@ -388,7 +388,7 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-kde
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
 - **KDE Plasma**: https://kde.org/plasma-desktop/
 - **KDE Community**: https://kde.org/community/
 - **KDE Store**: https://store.kde.org/

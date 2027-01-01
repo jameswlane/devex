@@ -25,22 +25,8 @@ func (dm *DesktopManager) Configure(ctx context.Context) ([]sdk.Change, error) {
 
 	configs := dm.getDefaultConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range configs {
-		if err := batch.record(setGSettingWithContext(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err("gnome configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "gnome configuration", sdk.GSettingWrites(configs, setGSettingWithContext))
+	if err != nil {
 		return nil, err
 	}
 
@@ -78,10 +64,21 @@ func (dm *DesktopManager) SetBackground(ctx context.Context, wallpaperPath strin
 	if err := setGSettingWithContext(ctx, "org.gnome.desktop.background", "picture-uri-dark", uri); err != nil {
 		fmt.Printf("Warning: Failed to set dark mode wallpaper: %v\n", err)
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("wallpaper was only partly applied: %w", err)
+	}
 
 	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
 	return nil
 }
+
+// dockExtensionHint says how to install Dash to Dock. install-extensions needs a
+// declaration file and the hash of its accepted plan, so it can't run alone.
+const dockExtensionHint = "To install it, declare it in extensions.json, review the plan from " +
+	"'devex plugin run desktop-gnome describe install-extensions --extensions=extensions.json', then run " +
+	"'devex plugin run desktop-gnome install-extensions --extensions=extensions.json --expected-plan=HASH'. " +
+	"The file format and the hash are explained at " +
+	"https://github.com/jameswlane/devex/tree/main/packages/desktop-gnome#shell-extension-management"
 
 // ConfigureDock configures the GNOME dock.
 func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, error) {
@@ -89,26 +86,18 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 
 	dashToDockConfigs := dm.getDashToDockConfigurations()
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range dashToDockConfigs {
-		if batch.record(setGSettingWithContext(ctx, config.schema, config.key, config.value)) == nil {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
+	var batch sdk.SettingsBatch
+	changes := batch.Apply(ctx, sdk.GSettingWrites(dashToDockConfigs, setGSettingWithContext))
 
-	if err := batch.err("gnome dock configuration"); err != nil {
-		return nil, fmt.Errorf("%w; the Dash-to-dock extension may not be installed, run 'devex desktop-gnome install-extensions'", err)
+	if err := batch.Err(ctx, "gnome dock configuration"); err != nil {
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w; the Dash to Dock extension may not be installed. %s", err, dockExtensionHint)
 	}
-	if batch.failed > 0 {
-		fmt.Println("Note: Some dock settings failed. Dash-to-dock extension may not be installed.")
-		fmt.Println("Run 'devex desktop-gnome install-extensions' to install recommended extensions.")
+	if batch.Failed > 0 {
+		fmt.Println("Note: Some dock settings failed. The Dash to Dock extension may not be installed.")
+		fmt.Println(dockExtensionHint)
 	}
 
 	fmt.Println("Dock configuration complete!")
@@ -116,11 +105,7 @@ func (dm *DesktopManager) ConfigureDock(ctx context.Context) ([]sdk.Change, erro
 }
 
 // gsettingConfig represents a GSetting configuration.
-type gsettingConfig struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingConfig struct{ Schema, Key, Value string }
 
 // getDefaultConfigurations returns the default GNOME configurations.
 func (dm *DesktopManager) getDefaultConfigurations() []gsettingConfig {
@@ -156,7 +141,7 @@ func (dm *DesktopManager) configurePlan() [][]string {
 	settings := dm.getDefaultConfigurations()
 	commands := make([][]string, 0, len(settings))
 	for _, setting := range settings {
-		commands = append(commands, []string{"gsettings", "set", setting.schema, setting.key, setting.value})
+		commands = append(commands, []string{"gsettings", "set", setting.Schema, setting.Key, setting.Value})
 	}
 	return commands
 }

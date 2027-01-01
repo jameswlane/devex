@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,11 +36,7 @@ type MATEPlugin struct {
 	provider *sdk.Provider[MATEItem, MATESettings]
 }
 
-type gsettingEntry struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingEntry struct{ Schema, Key, Value string }
 
 var mateConfigureSettings = []gsettingEntry{
 	// Panel settings
@@ -78,6 +71,7 @@ var matePanelSettings = []gsettingEntry{
 	{"org.mate.panel.general", "enable-animations", "true"},
 	{"org.mate.panel.general", "show-program-list", "false"},
 	{"org.mate.panel.general", "confirm-panel-removal", "true"},
+	{"org.mate.panel", "default-layout", "default"},
 }
 
 // NewMATEPlugin creates a new MATE plugin wired for protocol v2.
@@ -181,14 +175,14 @@ func (p *MATEPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, ta
 	case "configure":
 		entries = mateConfigureSettings
 	case "configure-panel":
-		entries = append(append([]gsettingEntry{}, matePanelSettings...), gsettingEntry{"org.mate.panel", "default-layout", "default"})
+		entries = matePanelSettings
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
 	for _, cfg := range entries {
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionShell,
-			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.schema, cfg.key, cfg.value),
+			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.Schema, cfg.Key, cfg.Value),
 			Scope:  sdk.ScopeUser,
 			Detail: "Apply MATE desktop setting",
 		})
@@ -223,22 +217,8 @@ func (p *MATEPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandContext
 	}
 	fmt.Println("Configuring MATE desktop environment...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range mateConfigureSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err("mate configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "mate configuration", sdk.GSettingWrites(mateConfigureSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -278,13 +258,7 @@ func (p *MATEPlugin) handleSetBackground(ctx context.Context, cc *sdk.CommandCon
 	if err := setGSetting(ctx, "org.mate.background", "draw-background", "true"); err != nil {
 		fmt.Printf("Warning: Failed to enable wallpaper: %v\n", err)
 	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.mate.background.picture-filename", Detail: map[string]any{"path": wallpaperPath}}},
-	}}, nil
+	return sdk.WallpaperSet(ctx, wallpaperPath, "gsetting", "org.mate.background.picture-filename")
 }
 
 func (p *MATEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandContext, _ []MATEItem, _ MATESettings) ([]sdk.Result, error) {
@@ -296,34 +270,8 @@ func (p *MATEPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandCo
 	}
 	fmt.Println("Configuring MATE panel...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range matePanelSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-
-	if err := batch.record(setGSetting(ctx, "org.mate.panel", "default-layout", "default")); err != nil {
-		fmt.Printf("Warning: Failed to set default panel layout: %v\n", err)
-	} else {
-		fmt.Println("✓ Set default panel layout")
-		changes = append(changes, sdk.Change{
-			Kind:   "gsetting",
-			Action: "set",
-			Name:   "org.mate.panel.default-layout",
-			Detail: map[string]any{"value": "default"},
-		})
-	}
-	if err := batch.err("mate panel configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "mate panel configuration", sdk.GSettingWrites(matePanelSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -394,13 +342,7 @@ func (p *MATEPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandContex
 	if err := setGSetting(ctx, "org.mate.Marco.general", "theme", themeName); err != nil {
 		fmt.Printf("Note: Failed to set Marco theme. Theme may not be installed.\n")
 	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.mate.interface.gtk-theme", Detail: map[string]any{"theme": themeName}}},
-	}}, nil
+	return sdk.ThemeApplied(ctx, themeName, "gsetting", "org.mate.interface.gtk-theme")
 }
 
 func (p *MATEPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []MATEItem, settings MATESettings) ([]sdk.Result, error) {
@@ -463,15 +405,11 @@ func (p *MATEPlugin) handleRestore(ctx context.Context, cc *sdk.CommandContext, 
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current MATE settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current MATE settings!")
+	if err != nil {
+		return nil, err
 	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

@@ -342,14 +342,33 @@ var _ = Describe("Cinnamon command contracts", func() {
 		Entry("absent backup", "restore", &CinnamonSettings{BackupFile: "/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	It("does not restore when the confirmation is declined or unreadable", func() {
+	It("does not restore when the confirmation is declined, unreadable, or unattended", func() {
 		backup := fixture("backup.conf", "[/]\n")
-		sdktest.ProvideStdin(GinkgoT(), "n\n")
+		sdktest.ProvideStdin(GinkgoT(), "\n")
 		_, err := runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
 		Expect(err).NotTo(HaveOccurred())
 		sdktest.CloseStdin(GinkgoT())
 		_, err = runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
-		Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+		GinkgoT().Setenv(sdk.UnattendedEnv, "1")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = runCinnamon(plugin, "restore", &CinnamonSettings{BackupFile: backup})
+		Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *CinnamonSettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", &CinnamonSettings{Theme: "Arc-Dark"}, "applied successfully"),
+		Entry("set-background", "set-background", &CinnamonSettings{Wallpaper: "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-panel", "configure-panel", nil, "complete!"),
+	)
 })

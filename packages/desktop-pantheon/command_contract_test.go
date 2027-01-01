@@ -274,10 +274,14 @@ var _ = Describe("Pantheon command contracts", func() {
 				Expect(output).NotTo(ContainSubstring("Restore cancelled."))
 			},
 			fails: func() {
-				backup := fixture("backup.conf", "[/]\n")
+				backup := fixture("backup.conf", "# Schema: /io/elementary/\n[a]\nk=1\n")
 				sdktest.CloseStdin(GinkgoT())
 				_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
-				Expect(err).To(MatchError(ContainSubstring("failed to read user input")))
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+				sdktest.ProvideStdin(GinkgoT(), "y\n")
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("restore").Unattended(true).Settings(&PantheonSettings{BackupFile: backup}).Build())
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 				noNativeCalls()
 			},
 		},
@@ -380,6 +384,21 @@ var _ = Describe("Pantheon command contracts", func() {
 			Expect(recorder.Calls("dconf")).To(Equal([]sdktest.Call{load("/org/gnome/desktop/"), load("/io/elementary/"), load("/net/launchpad/plank/")}))
 		})
 
+		It("rejects an invalid backup in a dry run and before the prompt", func() {
+			backup := fixture("backup.conf", "")
+			dryRun := sdktest.NewRequest("restore").DryRun(true).Settings(&PantheonSettings{BackupFile: backup}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, dryRun)
+			Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": no settings to restore")))
+
+			sdktest.CloseStdin(GinkgoT())
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
+			})
+			Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": no settings to restore")))
+			Expect(output).NotTo(ContainSubstring("Continue?"))
+			noNativeCalls()
+		})
+
 		DescribeTable("rejects malformed or empty backups before loading anything",
 			func(content, message string) {
 				backup := fixture("backup.conf", content)
@@ -394,7 +413,7 @@ var _ = Describe("Pantheon command contracts", func() {
 			Entry("settings before any schema", "[org/gnome/desktop/interface]\ngtk-theme='x'\n", `line 1: settings appear before the first "# Schema:" header; this is not a Pantheon backup`),
 			Entry("unsupported schema", "# Schema: /\n[org]\nkey=1\n", `line 1: unsupported schema "/"; expected one of /org/gnome/desktop/, /io/elementary/, /net/launchpad/plank/`),
 			Entry("duplicate schema", "# Schema: /io/elementary/\n[a]\nk=1\n# Schema: /io/elementary/\n[b]\nk=2\n", "line 4: schema /io/elementary/ appears more than once"),
-			Entry("section without a group", "# Schema: /io/elementary/\nsidebar-width=200\n", "schema /io/elementary/ does not start with a [group] line; recreate the backup with 'devex desktop-pantheon backup'"),
+			Entry("section without a group", "# Schema: /io/elementary/\nsidebar-width=200\n", "schema /io/elementary/ does not start with a [group] line; recreate the backup with 'devex plugin run desktop-pantheon backup'"),
 		)
 	})
 
@@ -436,6 +455,14 @@ var _ = Describe("Pantheon command contracts", func() {
 		Entry("configure-dock", "configure-dock", "pantheon dock configuration", func() []sdktest.Call { return dockCalls }),
 		Entry("configure-wingpanel", "configure-wingpanel", "pantheon wingpanel configuration", func() []sdktest.Call { return wingpanelCalls }),
 	)
+
+	It("writes no backup when cancelled between two dumps", func() {
+		recorder.Fallback("dconf", sdktest.Response{Stdout: "[files/preferences]\ndefault-viewmode='list'\n"})
+		ctx := recorder.CancelAfter("dconf", 2)
+		_, err := plugin.ExecuteRequest(ctx, sdktest.NewRequest("backup").Settings(&PantheonSettings{BackupDir: fixtures}).Build(), nil)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(filepath.Glob(filepath.Join(fixtures, "pantheon-settings-*"))).To(BeEmpty())
+	})
 
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {
@@ -483,7 +510,7 @@ var _ = Describe("Pantheon command contracts", func() {
 	)
 
 	It("does not restore when the confirmation is declined", func() {
-		backup := fixture("backup.conf", "[/]\n")
+		backup := fixture("backup.conf", "# Schema: /io/elementary/\n[a]\nk=1\n")
 		sdktest.ProvideStdin(GinkgoT(), "n\n")
 		output := sdktest.CaptureStdout(GinkgoT(), func() {
 			_, err := runPantheon(plugin, "restore", &PantheonSettings{BackupFile: backup})
@@ -492,4 +519,21 @@ var _ = Describe("Pantheon command contracts", func() {
 		Expect(output).To(ContainSubstring("Restore cancelled."))
 		noNativeCalls()
 	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *PantheonSettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(err).NotTo(MatchError(ContainSubstring("may not be installed")))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", &PantheonSettings{Theme: "elementary"}, "applied successfully"),
+		Entry("set-background", "set-background", &PantheonSettings{Wallpaper: "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-dock", "configure-dock", nil, "complete!"),
+		Entry("configure-wingpanel", "configure-wingpanel", nil, "complete!"),
+	)
 })

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -15,16 +16,40 @@ import (
 const dockerGroupReloginHint = "this session isn't in the docker group yet, so log out and back in, then run the same command again"
 
 // dockerSocketPermissionDenied matches the docker CLI error for a user who
-// can't open the daemon socket, such as a user added to the docker group in
-// this login session.
+// can't open the daemon socket or Windows named pipe, such as a user added to
+// the docker group in this login session.
 func dockerSocketPermissionDenied(output string) bool {
+	lower := strings.ToLower(output)
 	// Older clients say "the Docker daemon socket", newer ones "the docker API".
-	return strings.Contains(strings.ToLower(output), "permission denied while trying to connect to the docker")
+	if strings.Contains(lower, "permission denied while trying to connect to the docker") {
+		return true
+	}
+	normalized := strings.ReplaceAll(lower, "\\", "/")
+	return strings.Contains(normalized, "access is denied") &&
+		strings.Contains(normalized, "//./pipe/docker")
 }
 
 // dockerEndpointFormat prints the endpoint docker uses in this session: from
 // DOCKER_HOST, DOCKER_CONTEXT or the context chosen with `docker context use`.
 const dockerEndpointFormat = "{{.Endpoints.docker.Host}}"
+
+func (d *DockerInstaller) effectiveGOOS() string {
+	if d.goos != "" {
+		return d.goos
+	}
+	return runtime.GOOS
+}
+
+func (d *DockerInstaller) sudoSupported() bool {
+	return d.effectiveGOOS() != "windows"
+}
+
+func dockerPermissionOutput(stderr, stdout string) string {
+	if msg := strings.TrimSpace(stderr); msg != "" {
+		return msg
+	}
+	return strings.TrimSpace(stdout)
+}
 
 // selectedDockerSocket returns the unix socket this session's docker commands
 // go to. sudo drops DOCKER_HOST and DOCKER_CONTEXT, and root has its own

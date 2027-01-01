@@ -140,6 +140,9 @@ var _ = Describe("Failed uninstall and rollback steps", func() {
 	)
 
 	It("needs systemctl only on a host that runs systemd", func() {
+		if runtime.GOOS == "windows" {
+			Skip("systemd does not run on Windows")
+		}
 		previous := systemdRuntimeDir
 		DeferCleanup(func() { systemdRuntimeDir = previous })
 		config := app("nginx")

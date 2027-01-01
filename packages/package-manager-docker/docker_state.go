@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -67,13 +66,25 @@ func (d *DockerInstaller) dockerStatus(ctx context.Context, elevate bool) (docke
 		// Permission denied on the socket does not prove dockerd is running:
 		// Debian leaves /run/docker.sock behind after the daemon stops.
 		if dockerSocketPermissionDenied(stdout + "\n" + stderr) {
+			if !d.sudoSupported() {
+				msg := dockerPermissionOutput(stderr, stdout)
+				if elevate {
+					return dockerStatus{}, &dockerEndpointDeniedError{output: msg}
+				}
+				return dockerStatus{
+					State:  dockerStateNoAccess,
+					HasCLI: true,
+					Daemon: daemon,
+					Detail: msg,
+				}, nil
+			}
 			if elevate && !sdk.NewPrivilegeResolver().Elevated {
 				host, ok := selectedDockerSocket(ctx)
 				if ctx.Err() != nil {
 					return dockerStatus{}, ctx.Err()
 				}
 				if !ok {
-					return dockerStatus{}, &dockerEndpointDeniedError{output: strings.TrimSpace(stderr)}
+					return dockerStatus{}, &dockerEndpointDeniedError{output: dockerPermissionOutput(stderr, stdout)}
 				}
 				d.dockerHost = host
 				sOut, sErr, elevatedErr := execCaptured(ctx, true, "docker", d.withSelectedHost([]string{"info"})...)
@@ -202,11 +213,7 @@ func (d *DockerInstaller) dockerdPIDAlive() bool {
 
 // hostRunsDaemon reports whether dockerd runs on this operating system itself.
 func (d *DockerInstaller) hostRunsDaemon() bool {
-	goos := d.goos
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	return goos == "linux"
+	return d.effectiveGOOS() == "linux"
 }
 
 // startDaemonHint returns a host-appropriate instruction for starting dockerd.

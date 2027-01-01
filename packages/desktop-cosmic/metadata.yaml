@@ -36,10 +36,9 @@ conflicts:
   - desktop-xfce
 # Capabilities
 supports:
-  install: true
+  install: false
   configure: true
   theming: true
-  tiling: true
 # Priority (lower number = higher priority)
 priority: 60
 # Tags for discovery

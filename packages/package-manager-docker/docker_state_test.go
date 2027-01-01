@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -136,6 +137,9 @@ var _ = Describe("Docker state reporting", func() {
 		),
 		Entry("no access: daemon running, user outside docker group",
 			func(installer *DockerInstaller) *sdktest.Recorder {
+				if runtime.GOOS == "windows" {
+					Skip("sudo fallback is not supported on Windows")
+				}
 				rec := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "pacman", "systemctl", "getent", "groupadd", "usermod", "id")
 				rec.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
 				scriptDockerEndpoint(rec, defaultDockerSocket)
@@ -259,6 +263,9 @@ var _ = Describe("Docker state reporting", func() {
 		})
 
 		It("confirms via sudo when elevate is true and reports stopped if sudo docker info cannot connect", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})
@@ -272,6 +279,9 @@ var _ = Describe("Docker state reporting", func() {
 		})
 
 		It("falls back to the pid file when sudo itself cannot run", func() {
+			if runtime.GOOS == "windows" {
+				Skip("sudo fallback is not supported on Windows")
+			}
 			recorder := sdktest.NewRecorder(GinkgoT(), "docker", "dockerd", "dpkg-query")
 			recorder.Fallback("dpkg-query", sdktest.Response{ExitCode: 1})
 			recorder.Script("docker", []string{"info"}, sdktest.Response{ExitCode: 1, Stderr: socketDenied})

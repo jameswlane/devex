@@ -198,7 +198,8 @@ var _ = Describe("GNOME command contracts", func() {
 					_, err := runGNOME(plugin, "configure-dock", nil)
 					Expect(err).NotTo(HaveOccurred())
 				})
-				Expect(output).To(ContainSubstring("Dash-to-dock extension may not be installed"))
+				Expect(output).To(ContainSubstring("Dash to Dock extension may not be installed"))
+				Expect(output).To(ContainSubstring(dockExtensionHint))
 				Expect(recorder.Calls("gsettings")).To(Equal(dockCalls))
 			},
 		},
@@ -555,6 +556,9 @@ var _ = Describe("GNOME command contracts", func() {
 				_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest(command).Build(), nil)
 			})
 			Expect(err).To(MatchError(HavePrefix(fmt.Sprintf("%s applied no settings: all %d writes failed: exit status 42", operation, len(calls())))))
+			if command == "configure-dock" {
+				Expect(err).To(MatchError(ContainSubstring(dockExtensionHint)))
+			}
 			Expect(sdk.ExitStatus(err)).To(Equal(42))
 			Expect(output).NotTo(ContainSubstring("configuration complete!"))
 			Expect(recorder.Calls("gsettings")).To(Equal(calls()))
@@ -563,6 +567,17 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("configure-dock", "configure-dock", "gnome dock configuration", func() []sdktest.Call { return dockCalls }),
 		Entry("configure-fonts", "configure-fonts", "gnome font configuration", func() []sdktest.Call { return fontCalls("JetBrains Mono 10") }),
 	)
+
+	It("explains a failed dock with install-extensions commands that have what they need", func() {
+		for _, text := range []string{
+			"describe install-extensions --extensions=extensions.json",
+			"install-extensions --extensions=extensions.json --expected-plan=HASH",
+			"/packages/desktop-gnome#shell-extension-management",
+		} {
+			Expect(dockExtensionHint).To(ContainSubstring(text))
+		}
+		Expect(os.ReadFile("README.md")).To(ContainSubstring("\n### Shell Extension Management\n"))
+	})
 
 	DescribeTable("succeeds when a single settings write applies",
 		func(command string, calls func() []sdktest.Call) {
@@ -641,13 +656,9 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("absent backup", "restore", []string{"/nonexistent/backup.conf"}, "backup file not found"),
 	)
 
-	DescribeTable("does not restore when the confirmation is declined or unreadable", func(input string) {
+	DescribeTable("cancels restore when the confirmation is declined", func(input string) {
 		backup := fixture("backup.conf", "[/]\n")
-		if input == "" {
-			sdktest.CloseStdin(GinkgoT())
-		} else {
-			sdktest.ProvideStdin(GinkgoT(), input)
-		}
+		sdktest.ProvideStdin(GinkgoT(), input)
 		resp, err := runGNOME(plugin, "restore", nil, backup)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(Equal([]sdk.Result{{Item: backup, Status: sdk.StatusSkipped}}))
@@ -656,6 +667,47 @@ var _ = Describe("GNOME command contracts", func() {
 		Entry("n", "n\n"),
 		Entry("Enter", "\n"),
 		Entry("no thanks", "no thanks\n"),
-		Entry("closed stdin", ""),
+	)
+
+	It("starts no dconf or gsettings read after the caller cancels", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		backup := fixture("backup.conf", "[/]\n")
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err := NewBackupManager().RestoreBackup(ctx, backup)
+		Expect(err).To(MatchError(context.Canceled))
+		_, err = NewBackupManager().CreateBackup(ctx, fixtures)
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(NewThemeManager().ListThemes(ctx)).To(Succeed())
+		noNativeCalls()
+	})
+
+	It("fails restore when stdin is closed or unattended", func() {
+		backup := fixture("backup.conf", "[/]\n")
+		sdktest.CloseStdin(GinkgoT())
+		_, err := runGNOME(plugin, "restore", nil, backup)
+		Expect(err).To(MatchError(ContainSubstring(sdk.ErrRestoreConfirmationRequired.Error())))
+		sdktest.ProvideStdin(GinkgoT(), "y\n")
+		_, err = sdktest.RunProvider(context.Background(), plugin,
+			sdktest.NewRequest("restore").Unattended(true).Item(GNOMEItem{ID: backup}).Build())
+		Expect(err).To(MatchError(ContainSubstring(sdk.ErrRestoreConfirmationRequired.Error())))
+		noNativeCalls()
+	})
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings map[string]any, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "gsettings")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(err).NotTo(MatchError(ContainSubstring("may not be installed")))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("gsettings")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", map[string]any{"theme": "Arc-Dark"}, "applied successfully"),
+		Entry("set-background", "set-background", map[string]any{"wallpaper": "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-dock", "configure-dock", nil, "complete!"),
+		Entry("configure-fonts", "configure-fonts", nil, "complete!"),
 	)
 })

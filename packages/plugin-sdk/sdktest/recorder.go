@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -269,6 +270,68 @@ func (r *Recorder) Calls(command string) []Call {
 		}
 		calls = append(calls, call)
 		fields = fields[argCount+2:]
+	}
+	return calls
+}
+
+// CancelAfter returns a context that is cancelled once command has been called
+// the given number of times, as when the user presses Ctrl-C during a series of
+// native commands. The last of these calls may be killed while it runs, and no
+// command starts after it.
+func (r *Recorder) CancelAfter(command string, calls int) context.Context {
+	r.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	r.t.Cleanup(cancel)
+	return &cancelAfter{Context: ctx, cancel: cancel, log: filepath.Join(r.logDir, command), calls: calls}
+}
+
+// RunCancelled runs a request that is cancelled during the second call of
+// command, so after one that worked. It returns what the handler wrote to stdout
+// and its error.
+func (r *Recorder) RunCancelled(handler sdk.RequestHandler, req sdk.Request, command string) (output string, err error) {
+	r.t.Helper()
+	ctx := r.CancelAfter(command, 2)
+	output = CaptureStdout(r.t, func() { _, err = handler.ExecuteRequest(ctx, req, nil) })
+	return output, err
+}
+
+// cancelAfter looks at the call log whenever it is asked for its state.
+type cancelAfter struct {
+	context.Context
+	cancel context.CancelFunc
+	log    string
+	calls  int
+}
+
+func (c *cancelAfter) Done() <-chan struct{} {
+	c.update()
+	return c.Context.Done()
+}
+
+func (c *cancelAfter) Err() error {
+	c.update()
+	return c.Context.Err()
+}
+
+func (c *cancelAfter) update() {
+	if data, err := os.ReadFile(c.log); err == nil && loggedCalls(data) >= c.calls {
+		c.cancel()
+	}
+}
+
+// loggedCalls counts the calls in a log that a command may still be writing to.
+// A call is an elevation marker, the number of arguments and the arguments.
+func loggedCalls(data []byte) int {
+	fields := bytes.Split(data, []byte{0})
+	fields = fields[:len(fields)-1]
+	calls := 0
+	for len(fields) >= 2 {
+		args, err := strconv.Atoi(string(fields[1]))
+		if err != nil || len(fields) < args+2 {
+			break
+		}
+		fields = fields[args+2:]
+		calls++
 	}
 	return calls
 }

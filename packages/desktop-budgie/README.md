@@ -98,7 +98,7 @@ devex plugin run desktop-budgie install-applets
 
 Backups are readable only by your user (`0600`, with `0700` for directories DevEx creates). An existing directory you pass keeps its permissions, and earlier DevEx backups in the directory are tightened to `0600` on the next backup.
 
-`backup` dumps only `/com/solus-project/budgie-panel/` via `dconf dump` to `<dir>/budgie-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` prompts for confirmation (`[y/N]`) and loads the file back into `/com/solus-project/budgie-panel/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`).
+`backup` dumps only `/com/solus-project/budgie-panel/` via `dconf dump` to `<dir>/budgie-settings-<time>.conf` (pass a directory as the argument or with `--backup-dir=<dir>`). `restore` loads the file back into `/com/solus-project/budgie-panel/` with `dconf load` (pass the file as the argument or with `--backup-file=<file>`). It asks you to type `y` before it changes anything, so run it in a terminal without `--non-interactive`.
 
 ```bash
 # Create a backup in the default backup directory
@@ -273,8 +273,8 @@ This plugin is part of the DevEx project and is licensed under the [Apache Licen
 ## Links
 
 - **DevEx Project**: https://github.com/jameswlane/devex
-- **Plugin Documentation**: https://docs.devex.sh/plugins/desktop-budgie
-- **Budgie Desktop**: https://budgie-desktop.org/
+- **Plugin Documentation**: https://docs.devex.sh/cli-reference/plugin
+- **Budgie Desktop**: https://buddiesofbudgie.org/
 - **Solus Project**: https://getsol.us/
 - **Issue Tracker**: https://github.com/jameswlane/devex/issues
 - **Community Discussions**: https://github.com/jameswlane/devex/discussions

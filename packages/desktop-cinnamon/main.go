@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,11 +36,7 @@ type CinnamonPlugin struct {
 	provider *sdk.Provider[CinnamonItem, CinnamonSettings]
 }
 
-type gsettingEntry struct {
-	schema string
-	key    string
-	value  string
-}
+type gsettingEntry struct{ Schema, Key, Value string }
 
 var cinnamonConfigureSettings = []gsettingEntry{
 	// Panel settings
@@ -178,7 +171,7 @@ func (p *CinnamonPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext
 	for _, cfg := range entries {
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionShell,
-			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.schema, cfg.key, cfg.value),
+			Target: fmt.Sprintf("gsettings set %s %s %s", cfg.Schema, cfg.Key, cfg.Value),
 			Scope:  sdk.ScopeUser,
 			Detail: "Apply Cinnamon desktop setting",
 		})
@@ -213,22 +206,8 @@ func (p *CinnamonPlugin) handleConfigure(ctx context.Context, cc *sdk.CommandCon
 	}
 	fmt.Println("Configuring Cinnamon desktop environment...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range cinnamonConfigureSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s.%s to %s\n", config.schema, config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err("cinnamon configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "cinnamon configuration", sdk.GSettingWrites(cinnamonConfigureSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -266,13 +245,7 @@ func (p *CinnamonPlugin) handleSetBackground(ctx context.Context, cc *sdk.Comman
 	if err := setGSetting(ctx, "org.cinnamon.desktop.background", "picture-options", "zoom"); err != nil {
 		fmt.Printf("Warning: Failed to set wallpaper options: %v\n", err)
 	}
-
-	fmt.Printf("✓ Wallpaper set to: %s\n", wallpaperPath)
-	return []sdk.Result{{
-		Item:    wallpaperPath,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.cinnamon.desktop.background.picture-uri", Detail: map[string]any{"path": wallpaperPath}}},
-	}}, nil
+	return sdk.WallpaperSet(ctx, wallpaperPath, "gsetting", "org.cinnamon.desktop.background.picture-uri")
 }
 
 func (p *CinnamonPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.CommandContext, _ []CinnamonItem, _ CinnamonSettings) ([]sdk.Result, error) {
@@ -284,22 +257,8 @@ func (p *CinnamonPlugin) handleConfigurePanel(ctx context.Context, cc *sdk.Comma
 	}
 	fmt.Println("Configuring Cinnamon panel...")
 
-	var batch settingsBatch
-	var changes []sdk.Change
-	for _, config := range cinnamonPanelSettings {
-		if err := batch.record(setGSetting(ctx, config.schema, config.key, config.value)); err != nil {
-			fmt.Printf("Warning: Failed to set %s.%s: %v\n", config.schema, config.key, err)
-		} else {
-			fmt.Printf("✓ Set %s to %s\n", config.key, config.value)
-			changes = append(changes, sdk.Change{
-				Kind:   "gsetting",
-				Action: "set",
-				Name:   config.schema + "." + config.key,
-				Detail: map[string]any{"value": config.value},
-			})
-		}
-	}
-	if err := batch.err("cinnamon panel configuration"); err != nil {
+	changes, err := sdk.ApplySettings(ctx, "cinnamon panel configuration", sdk.GSettingWrites(cinnamonPanelSettings, setGSetting))
+	if err != nil {
 		return nil, err
 	}
 
@@ -368,13 +327,7 @@ func (p *CinnamonPlugin) handleApplyTheme(ctx context.Context, cc *sdk.CommandCo
 	if err := setGSetting(ctx, "org.cinnamon.theme", "name", themeName); err != nil {
 		fmt.Printf("Note: Failed to set Cinnamon theme. Theme may not be installed.\n")
 	}
-
-	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
-	return []sdk.Result{{
-		Item:    themeName,
-		Status:  sdk.StatusInstalled,
-		Changes: []sdk.Change{{Kind: "gsetting", Action: "set", Name: "org.cinnamon.desktop.interface.gtk-theme", Detail: map[string]any{"theme": themeName}}},
-	}}, nil
+	return sdk.ThemeApplied(ctx, themeName, "gsetting", "org.cinnamon.desktop.interface.gtk-theme")
 }
 
 func (p *CinnamonPlugin) handleBackup(ctx context.Context, cc *sdk.CommandContext, items []CinnamonItem, settings CinnamonSettings) ([]sdk.Result, error) {
@@ -437,15 +390,11 @@ func (p *CinnamonPlugin) handleRestore(ctx context.Context, cc *sdk.CommandConte
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusPlanned}}, nil
 	}
 
-	fmt.Printf("Restoring from backup: %s\n", backupFile)
-	fmt.Println("WARNING: This will overwrite your current Cinnamon settings!")
-	fmt.Print("Continue? [y/N]: ")
-
-	response, err := bufio.NewReader(os.Stdin).ReadString('\n')
-	if err != nil && (!errors.Is(err, io.EOF) || response == "") {
-		return nil, fmt.Errorf("failed to read user input: %w", err)
+	confirmed, err := sdk.ConfirmRestore(ctx, backupFile, "WARNING: This will overwrite your current Cinnamon settings!")
+	if err != nil {
+		return nil, err
 	}
-	if strings.ToLower(strings.TrimSpace(response)) != "y" {
+	if !confirmed {
 		fmt.Println("Restore cancelled.")
 		return []sdk.Result{{Item: backupFile, Status: sdk.StatusSkipped}}, nil
 	}

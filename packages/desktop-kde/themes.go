@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -20,7 +19,7 @@ func NewThemeManager() *ThemeManager {
 }
 
 // ListThemes lists available KDE themes.
-func (tm *ThemeManager) ListThemes(_ context.Context) error {
+func (tm *ThemeManager) ListThemes(ctx context.Context) error {
 	fmt.Println("Available KDE Plasma themes:")
 
 	if err := tm.listPlasmaThemes(); err != nil {
@@ -39,7 +38,7 @@ func (tm *ThemeManager) ListThemes(_ context.Context) error {
 		fmt.Printf("Warning: Failed to list icon themes: %v\n", err)
 	}
 
-	if err := tm.showCurrentThemes(); err != nil {
+	if err := tm.showCurrentThemes(ctx); err != nil {
 		fmt.Printf("Warning: Failed to show current themes: %v\n", err)
 	}
 
@@ -47,26 +46,33 @@ func (tm *ThemeManager) ListThemes(_ context.Context) error {
 }
 
 // ApplyTheme applies KDE themes.
-func (tm *ThemeManager) ApplyTheme(_ context.Context, themeName string) error {
+func (tm *ThemeManager) ApplyTheme(ctx context.Context, themeName string) error {
 	if themeName == "" {
 		return fmt.Errorf("please provide a theme name")
 	}
 
 	fmt.Printf("Applying theme: %s\n", themeName)
 
+	// A name need not be every kind of theme, but it must be at least one.
+	var batch sdk.SettingsBatch
+
 	// Apply Plasma theme
-	if err := tm.applyPlasmaTheme(themeName); err != nil {
+	if err := batch.Record(tm.applyPlasmaTheme(ctx, themeName)); err != nil {
 		fmt.Printf("Warning: Failed to set Plasma theme: %v\n", err)
 	}
 
 	// Apply color scheme if it exists
-	if err := tm.applyColorScheme(themeName); err != nil {
+	if err := batch.Record(tm.applyColorScheme(ctx, themeName)); err != nil {
 		fmt.Printf("Note: '%s' may not be a color scheme\n", themeName)
 	}
 
 	// Apply widget style
-	if err := tm.applyWidgetStyle(themeName); err != nil {
+	if err := batch.Record(tm.applyWidgetStyle(ctx, themeName)); err != nil {
 		fmt.Printf("Note: '%s' may not be a widget style\n", themeName)
+	}
+
+	if err := batch.Err(ctx, "kde theme"); err != nil {
+		return err
 	}
 
 	fmt.Printf("✓ Theme '%s' applied successfully!\n", themeName)
@@ -131,10 +137,10 @@ func (tm *ThemeManager) listColorSchemes() error {
 func (tm *ThemeManager) listApplicationStyles() error {
 	fmt.Println("\nApplication Styles:")
 	// These are typically provided by packages and registered with Qt
-	styles := tm.getKnownStyles()
-
-	for _, style := range styles {
-		fmt.Printf("  - %s\n", style)
+	for _, style := range tm.getKnownStyles() {
+		if widgetStyleInstalled(style) {
+			fmt.Printf("  - %s\n", style)
+		}
 	}
 
 	return nil
@@ -171,7 +177,7 @@ func (tm *ThemeManager) listIconThemes() error {
 }
 
 // showCurrentThemes displays current theme settings
-func (tm *ThemeManager) showCurrentThemes() error {
+func (tm *ThemeManager) showCurrentThemes(ctx context.Context) error {
 	fmt.Println("\nCurrent theme settings:")
 
 	if !sdk.CommandExists("kreadconfig5") {
@@ -180,22 +186,22 @@ func (tm *ThemeManager) showCurrentThemes() error {
 	}
 
 	// Read current Plasma theme
-	if output, err := tm.readKDESetting("plasmarc", "Theme", "name"); err == nil {
+	if output, err := tm.readKDESetting(ctx, "plasmarc", "Theme", "name"); err == nil {
 		fmt.Printf("  Plasma Theme: %s", output)
 	}
 
 	// Read current color scheme
-	if output, err := tm.readKDESetting("kdeglobals", "General", "ColorScheme"); err == nil {
+	if output, err := tm.readKDESetting(ctx, "kdeglobals", "General", "ColorScheme"); err == nil {
 		fmt.Printf("  Color Scheme: %s", output)
 	}
 
 	// Read current icon theme
-	if output, err := tm.readKDESetting("kdeglobals", "Icons", "Theme"); err == nil {
+	if output, err := tm.readKDESetting(ctx, "kdeglobals", "Icons", "Theme"); err == nil {
 		fmt.Printf("  Icon Theme: %s", output)
 	}
 
 	// Read current widget style
-	if output, err := tm.readKDESetting("kdeglobals", "KDE", "widgetStyle"); err == nil {
+	if output, err := tm.readKDESetting(ctx, "kdeglobals", "KDE", "widgetStyle"); err == nil {
 		fmt.Printf("  Widget Style: %s", output)
 	}
 
@@ -203,32 +209,36 @@ func (tm *ThemeManager) showCurrentThemes() error {
 }
 
 // applyPlasmaTheme applies a Plasma desktop theme
-func (tm *ThemeManager) applyPlasmaTheme(themeName string) error {
+func (tm *ThemeManager) applyPlasmaTheme(ctx context.Context, themeName string) error {
 	if !sdk.CommandExists("plasma-apply-desktoptheme") {
 		// Fallback to kwriteconfig5
-		cmd := exec.Command("kwriteconfig5", "--file", "plasmarc", "--group", "Theme", "--key", "name", themeName)
+		cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "plasmarc", "--group", "Theme", "--key", "name", themeName)
 		return cmd.Run()
 	}
 
-	cmd := exec.Command("plasma-apply-desktoptheme", themeName)
+	cmd := sdk.NewCommandContext(ctx, "plasma-apply-desktoptheme", themeName)
 	return cmd.Run()
 }
 
 // applyColorScheme applies a color scheme
-func (tm *ThemeManager) applyColorScheme(schemeName string) error {
+func (tm *ThemeManager) applyColorScheme(ctx context.Context, schemeName string) error {
 	if !sdk.CommandExists("plasma-apply-colorscheme") {
 		// Fallback to kwriteconfig5
-		cmd := exec.Command("kwriteconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme", schemeName)
+		cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "General", "--key", "ColorScheme", schemeName)
 		return cmd.Run()
 	}
 
-	cmd := exec.Command("plasma-apply-colorscheme", schemeName)
+	cmd := sdk.NewCommandContext(ctx, "plasma-apply-colorscheme", schemeName)
 	return cmd.Run()
 }
 
-// applyWidgetStyle applies a widget style
-func (tm *ThemeManager) applyWidgetStyle(styleName string) error {
-	cmd := exec.Command("kwriteconfig5", "--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle", styleName)
+// applyWidgetStyle applies an installed widget style. kwriteconfig5 stores any
+// name, so a name that is no style must not count as applied.
+func (tm *ThemeManager) applyWidgetStyle(ctx context.Context, styleName string) error {
+	if !widgetStyleInstalled(styleName) {
+		return fmt.Errorf("no installed widget style is named %q", styleName)
+	}
+	cmd := sdk.NewCommandContext(ctx, "kwriteconfig5", "--file", "kdeglobals", "--group", "KDE", "--key", "widgetStyle", styleName)
 	return cmd.Run()
 }
 
@@ -239,9 +249,36 @@ func (tm *ThemeManager) isIconTheme(themePath string) bool {
 }
 
 // readKDESetting reads a KDE configuration setting
-func (tm *ThemeManager) readKDESetting(file, group, key string) ([]byte, error) {
-	cmd := exec.Command("kreadconfig5", "--file", file, "--group", group, "--key", key)
+func (tm *ThemeManager) readKDESetting(ctx context.Context, file, group, key string) ([]byte, error) {
+	cmd := sdk.NewCommandContext(ctx, "kreadconfig5", "--file", file, "--group", group, "--key", key)
 	return cmd.Output()
+}
+
+// widgetStyleInstalled reports whether Qt can load a widget style: Fusion and
+// Windows are built in, and the others are style plugins such as breeze6.so,
+// adwaita.so (which also provides Adwaita-Dark) or libkvantum.so. Qt ignores the
+// case of a style's name.
+func widgetStyleInstalled(name string) bool {
+	name = strings.ToLower(name)
+	if name == "fusion" || name == "windows" {
+		return true
+	}
+	name = strings.TrimSuffix(name, "-dark")
+	folders := filepath.SplitList(os.Getenv("QT_PLUGIN_PATH"))
+	for _, pattern := range []string{"/usr/lib*/qt*/plugins", "/usr/lib/*/qt*/plugins"} {
+		found, _ := filepath.Glob(pattern)
+		folders = append(folders, found...)
+	}
+	for _, folder := range folders {
+		entries, _ := os.ReadDir(filepath.Join(folder, "styles"))
+		for _, entry := range entries {
+			plugin, isPlugin := strings.CutSuffix(strings.ToLower(entry.Name()), ".so")
+			if isPlugin && strings.TrimRight(strings.TrimPrefix(plugin, "lib"), "0123456789") == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // getKnownStyles returns a list of commonly available Qt/KDE styles

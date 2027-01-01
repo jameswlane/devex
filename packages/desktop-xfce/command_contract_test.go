@@ -334,21 +334,27 @@ var _ = Describe("XFCE command contracts", func() {
 				Expect(recorder.Calls("xfconf-query")).To(Equal(restoreFixtureCalls))
 			},
 			fails: func() {
-				// An unreadable confirmation is treated as a decline.
+				// Declining cancels cleanly; missing stdin or unattended fails.
 				backup := fixture("backup.xml", backupFixtureXML)
-				sdktest.CloseStdin(GinkgoT())
+				sdktest.ProvideStdin(GinkgoT(), "\n")
 				output := sdktest.CaptureStdout(GinkgoT(), func() {
 					_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
 					Expect(err).NotTo(HaveOccurred())
 				})
 				Expect(output).To(ContainSubstring("Restore cancelled."))
+				sdktest.CloseStdin(GinkgoT())
+				_, err := runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
+				sdktest.ProvideStdin(GinkgoT(), "y\n")
+				_, err = sdktest.RunProvider(context.Background(), plugin,
+					sdktest.NewRequest("restore").Unattended(true).Settings(&XFCESettings{BackupFile: backup}).Build())
+				Expect(err).To(MatchError(sdk.ErrRestoreConfirmationRequired.Error()))
 				noNativeCalls()
 
 				// A failed property is reported; the others are still restored.
 				backup = fixture("backup.xml", backupFixtureXML)
 				fail(restoreFixtureCalls[0])
 				sdktest.ProvideStdin(GinkgoT(), "y\n")
-				var err error
 				output = sdktest.CaptureStdout(GinkgoT(), func() {
 					_, err = plugin.ExecuteRequest(context.Background(), sdktest.NewRequest("restore").Settings(&XFCESettings{BackupFile: backup}).Build(), nil)
 				})
@@ -549,6 +555,21 @@ var _ = Describe("XFCE command contracts", func() {
 		Expect(recorder.Calls("xfconf-query")).To(Equal([]sdktest.Call{{Args: []string{"-c", "xfwm4", "-p", "/a", "-n", "-t", "string", "-s", "before\ufeffafter"}}}))
 	})
 
+	It("rejects an invalid backup in a dry run and before the prompt", func() {
+		backup := fixture("backup.xml", "")
+		dryRun := sdktest.NewRequest("restore").DryRun(true).Settings(&XFCESettings{BackupFile: backup}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin, dryRun)
+		Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": not an XFCE settings backup")))
+
+		sdktest.CloseStdin(GinkgoT())
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			_, err = runXFCE(plugin, "restore", &XFCESettings{BackupFile: backup})
+		})
+		Expect(err).To(MatchError(HavePrefix("invalid backup " + backup + ": not an XFCE settings backup")))
+		Expect(output).NotTo(ContainSubstring("Continue?"))
+		noNativeCalls()
+	})
+
 	DescribeTable("rejects malformed or empty backups before restoring anything",
 		func(content, message string) {
 			backup := fixture("backup.xml", content)
@@ -570,8 +591,8 @@ var _ = Describe("XFCE command contracts", func() {
 		Entry("truncated markup after the root", validBackupXML+"<", "invalid trailing XML: XML syntax error"),
 		Entry("truncated XML", "<xfce-config><channel name=\"xfwm4\">", "not an XFCE settings backup: XML syntax error"),
 		Entry("other root element", "<channel name=\"xfwm4\"/>", "not an XFCE settings backup: expected element type <xfce-config> but have <channel>"),
-		Entry("no properties", "<xfce-config>\n</xfce-config>\n", "no settings to restore; the backup has no properties"),
-		Entry("legacy backup of misparsed channels", "<xfce-config>\n  <channel name=\"Channels:\">\n  </channel>\n</xfce-config>\n", "no settings to restore; the backup has no properties"),
+		Entry("no properties", "<xfce-config>\n</xfce-config>\n", "no settings to restore; the backup has no properties (backups made before channel listing was fixed are empty), create a new one with 'devex plugin run desktop-xfce backup'"),
+		Entry("legacy backup of misparsed channels", "<xfce-config>\n  <channel name=\"Channels:\">\n  </channel>\n</xfce-config>\n", "no settings to restore; the backup has no properties (backups made before channel listing was fixed are empty), create a new one with 'devex plugin run desktop-xfce backup'"),
 		Entry("foreign format", `<xfce-config format="other"/>`, `unsupported backup format "other"`),
 		Entry("newer version", `<xfce-config format="devex-xfce-backup" version="3"/>`, "backup version 3 is newer than this plugin supports (2)"),
 		Entry("channel name with whitespace", `<xfce-config><channel name="  xfwm4"><property name="/a" value="1"/></channel></xfce-config>`, `invalid channel name "  xfwm4"`),
@@ -648,5 +669,21 @@ var _ = Describe("XFCE command contracts", func() {
 		Entry("missing theme", "apply-theme", nil, "please provide a theme name"),
 		Entry("missing backup", "restore", nil, "please provide path to backup file"),
 		Entry("absent backup", "restore", &XFCESettings{BackupFile: "/nonexistent/backup.xml"}, "backup file not found"),
+	)
+
+	// The writes after the first are best-effort, so a cancellation must not pass
+	// for a partial success.
+	DescribeTable("fails when cancelled after the first write",
+		func(command string, settings *XFCESettings, success string) {
+			output, err := recorder.RunCancelled(plugin, sdktest.NewRequest(command).Settings(settings).Build(), "xfconf-query")
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(output).NotTo(ContainSubstring(success))
+			Expect(recorder.Calls("xfconf-query")).To(HaveLen(2))
+		},
+		Entry("apply-theme", "apply-theme", &XFCESettings{Theme: "Arc-Dark"}, "applied successfully"),
+		Entry("set-background", "set-background", &XFCESettings{Wallpaper: "README.md"}, "✓ Wallpaper set to"),
+		Entry("configure", "configure", nil, "complete!"),
+		Entry("configure-panel", "configure-panel", nil, "complete!"),
+		Entry("configure-wm", "configure-wm", nil, "complete!"),
 	)
 })

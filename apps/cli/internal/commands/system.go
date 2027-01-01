@@ -47,7 +47,7 @@ func runSystemCommand(settings config.CrossPlatformSettings) error {
 	log.Print("🖥️ Desktop Environment:\n")
 	log.Print("  devex plugin run desktop-gnome configure    # For GNOME\n")
 	log.Print("  devex plugin run desktop-kde configure      # For KDE\n\n")
-	log.Print("For more information, see: https://docs.devex.sh/plugins/\n")
+	log.Print("For more information, see: https://docs.devex.sh/cli-reference/plugin\n")
 
 	return nil
 }
