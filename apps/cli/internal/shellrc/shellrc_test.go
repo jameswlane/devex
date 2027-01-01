@@ -12,6 +12,7 @@ import (
 
 	rc "github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
@@ -53,7 +54,7 @@ var _ = Describe("Declarative shell actions", func() {
 	It("honors setup's selection and never creates another shell's rc", func() {
 		init := map[string]string{"bash": `eval "$(zoxide init bash)"`, "zsh": `eval "$(zoxide init zsh)"`, "fish": "zoxide init fish | source"}
 		ctx := rc.WithShell(context.Background(), "zsh")
-		changed, err := rc.ApplyActions(ctx, init, []string{"/opt/nvim/bin"})
+		changed, err := rc.ApplyHook(ctx, types.InstallCommand{ShellInit: init, Path: []string{"/opt/nvim/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeTrue())
 		path := filepath.Join(home, ".zshrc")
@@ -61,7 +62,7 @@ var _ = Describe("Declarative shell actions", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(first)).To(ContainSubstring("zoxide init zsh"))
 		Expect(string(first)).To(ContainSubstring(`case ":$PATH:"`))
-		changed, err = rc.ApplyActions(ctx, init, []string{"/opt/nvim/bin"})
+		changed, err = rc.ApplyHook(ctx, types.InstallCommand{ShellInit: init, Path: []string{"/opt/nvim/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeFalse())
 		second, err := os.ReadFile(path)
@@ -71,9 +72,9 @@ var _ = Describe("Declarative shell actions", func() {
 		Expect(filepath.Join(home, ".config/fish/config.fish")).NotTo(BeAnExistingFile())
 	})
 	It("derives the current shell and retains entries across different apps", func() {
-		_, err := rc.ApplyActions(context.Background(), map[string]string{"bash": "source ~/.tools/init"}, nil)
+		_, err := rc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "source ~/.tools/init"}})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = rc.ApplyActions(context.Background(), nil, []string{"/opt/nvim/bin", "/opt/nvim/bin"})
+		_, err = rc.ApplyHook(context.Background(), types.InstallCommand{Path: []string{"/opt/nvim/bin", "/opt/nvim/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		data, err := os.ReadFile(filepath.Join(home, ".bashrc"))
 		Expect(err).NotTo(HaveOccurred())
@@ -84,7 +85,7 @@ var _ = Describe("Declarative shell actions", func() {
 		original := []byte("export PATH=\"$HOME/.local/bin:$PATH\"\n")
 		path := filepath.Join(home, ".bashrc")
 		Expect(os.WriteFile(path, original, 0600)).To(Succeed())
-		changed, err := rc.ApplyActions(context.Background(), nil, []string{"~/.local/bin"})
+		changed, err := rc.ApplyHook(context.Background(), types.InstallCommand{Path: []string{"~/.local/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeFalse())
 		data, err := os.ReadFile(path)
@@ -93,13 +94,13 @@ var _ = Describe("Declarative shell actions", func() {
 	})
 	It("does not create an rc file for a directory already on PATH", func() {
 		GinkgoT().Setenv("PATH", strings.Join([]string{"/usr/bin", "/opt/nvim/bin"}, string(os.PathListSeparator)))
-		changed, err := rc.ApplyActions(context.Background(), nil, []string{"/opt/nvim/bin"})
+		changed, err := rc.ApplyHook(context.Background(), types.InstallCommand{Path: []string{"/opt/nvim/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(changed).To(BeFalse())
 		Expect(filepath.Join(home, ".bashrc")).NotTo(BeAnExistingFile())
 	})
 	It("emits fish syntax for fish only", func() {
-		_, err := rc.ApplyActions(rc.WithShell(context.Background(), "fish"), nil, []string{"/opt/nvim/bin"})
+		_, err := rc.ApplyHook(rc.WithShell(context.Background(), "fish"), types.InstallCommand{Path: []string{"/opt/nvim/bin"}})
 		Expect(err).NotTo(HaveOccurred())
 		data, err := os.ReadFile(filepath.Join(home, ".config/fish/config.fish"))
 		Expect(err).NotTo(HaveOccurred())
@@ -116,7 +117,7 @@ var _ = Describe("Declarative shell actions", func() {
 			init := map[string]string{"bash": "export DEMO=1", "zsh": "export DEMO=zsh"}
 			dirs := []string{"~/.demo/bin", "~/.local/bin"}
 
-			preview, err := rc.PreviewActions(context.Background(), init, dirs)
+			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: init, Path: dirs})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(preview.File).To(Equal(path))
 			Expect(preview.Actions).To(HaveLen(3))
@@ -126,28 +127,28 @@ var _ = Describe("Declarative shell actions", func() {
 			Expect(os.ReadFile(path)).To(Equal(original))
 			Expect(os.ReadDir(home)).To(HaveLen(1))
 
-			_, err = rc.ApplyActions(context.Background(), init, dirs)
+			_, err = rc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: init, Path: dirs})
 			Expect(err).NotTo(HaveOccurred())
 			_, entries, err := managed.Read(path)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(entries).To(Equal([]string{preview.Actions[0].Entry, preview.Actions[1].Entry}))
 
-			preview, err = rc.PreviewActions(context.Background(), init, dirs)
+			preview, err = rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: init, Path: dirs})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(preview.Actions).To(HaveEach(HaveField("Present", true)))
 		})
 
 		It("marks a line the user's own setting overrides", func() {
 			Expect(os.WriteFile(filepath.Join(home, ".bashrc"), []byte("export DEMO=mine\n"), 0o600)).To(Succeed())
-			preview, err := rc.PreviewActions(context.Background(), map[string]string{"bash": "export DEMO=1"}, nil)
+			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "export DEMO=1"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(preview.Actions).To(Equal([]rc.Action{{Entry: "export DEMO=1", Present: true}}))
 		})
 
 		It("reports the errors a real run stops at", func() {
-			_, err := rc.PreviewActions(rc.WithShell(context.Background(), "tcsh"), map[string]string{"bash": "x"}, nil)
+			_, err := rc.PreviewHook(rc.WithShell(context.Background(), "tcsh"), types.InstallCommand{ShellInit: map[string]string{"bash": "x"}})
 			Expect(err).To(MatchError(ContainSubstring(`unsupported or unset shell "tcsh"`)))
-			_, err = rc.PreviewActions(context.Background(), map[string]string{"bash": "one\ntwo"}, nil)
+			_, err = rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "one\ntwo"}})
 			Expect(err).To(MatchError(ContainSubstring("must be single lines")))
 		})
 	})
@@ -165,7 +166,7 @@ var _ = Describe("Declarative shell actions", func() {
 			Expect(os.MkdirAll(filepath.Join(home, ".config", "fish"), 0700)).To(Succeed())
 			for file, shell := range map[string]string{".bashrc": "bash", fish: "fish"} {
 				Expect(os.WriteFile(filepath.Join(home, file), []byte("# mine\n"), 0600)).To(Succeed())
-				_, err := rc.ApplyActions(rc.WithShell(ctx, shell), map[string]string{shell: zoxide.Init[shell][0]}, zoxide.Dirs)
+				_, err := rc.ApplyHook(rc.WithShell(ctx, shell), types.InstallCommand{ShellInit: map[string]string{shell: zoxide.Init[shell][0]}, Path: zoxide.Dirs})
 				Expect(err).NotTo(HaveOccurred())
 			}
 			GinkgoT().Setenv("SHELL", "/bin/zsh")
@@ -180,7 +181,7 @@ var _ = Describe("Declarative shell actions", func() {
 		})
 
 		It("keeps a directory another application spells differently", func(ctx SpecContext) {
-			_, err := rc.ApplyActions(ctx, nil, zoxide.Dirs)
+			_, err := rc.ApplyHook(ctx, types.InstallCommand{Path: zoxide.Dirs})
 			Expect(err).NotTo(HaveOccurred())
 			keep := rc.Actions{Dirs: []string{filepath.Join(home, ".zoxide", "bin") + "/"}}
 			_, err = rc.RemoveActions(ctx, zoxide, keep, false)
@@ -259,7 +260,7 @@ var _ = Describe("Declarative shell actions", func() {
 				"bash": `eval "$(zoxide init bash)"`,
 				"zsh":  `eval "$(zoxide init zsh)"`,
 			}
-			changed, err := rc.ApplyActions(context.Background(), init, []string{"/opt/nvim/bin"})
+			changed, err := rc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: init, Path: []string{"/opt/nvim/bin"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(changed).To(BeTrue())
 			Expect(called).To(BeTrue())
@@ -274,7 +275,7 @@ var _ = Describe("Declarative shell actions", func() {
 		})
 
 		It("previews the invoking user's startup file without creating it (#1409)", func() {
-			preview, err := rc.PreviewActions(context.Background(), map[string]string{"bash": "export B=1", "zsh": "export Z=1"}, nil)
+			preview, err := rc.PreviewHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": "export B=1", "zsh": "export Z=1"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(called).To(BeTrue())
 			Expect(preview).To(Equal(rc.Preview{File: filepath.Join(aliceHome, ".zshrc"), Actions: []rc.Action{{Entry: "export Z=1"}}}))
@@ -283,7 +284,7 @@ var _ = Describe("Declarative shell actions", func() {
 
 		It("removes actions from the invoking user's files as that user", func(ctx SpecContext) {
 			init := map[string]string{"zsh": `eval "$(zoxide init zsh)"`}
-			_, err := rc.ApplyActions(ctx, init, []string{"/opt/nvim/bin"})
+			_, err := rc.ApplyHook(ctx, types.InstallCommand{ShellInit: init, Path: []string{"/opt/nvim/bin"}})
 			Expect(err).NotTo(HaveOccurred())
 			called = false
 			removed, err := rc.RemoveActions(ctx, rc.Actions{Init: map[string][]string{"zsh": {init["zsh"]}}, Dirs: []string{"/opt/nvim/bin"}}, rc.Actions{Dirs: []string{"/opt/nvim/bin"}}, false)
@@ -301,7 +302,7 @@ var _ = Describe("Declarative shell actions", func() {
 				"zsh":  `eval "$(zoxide init zsh)"`,
 				"fish": "zoxide init fish | source",
 			}
-			changed, err := rc.ApplyActions(rc.WithShell(context.Background(), "fish"), init, []string{"/opt/nvim/bin"})
+			changed, err := rc.ApplyHook(rc.WithShell(context.Background(), "fish"), types.InstallCommand{ShellInit: init, Path: []string{"/opt/nvim/bin"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(changed).To(BeTrue())
 			Expect(called).To(BeTrue())
@@ -323,7 +324,7 @@ var _ = Describe("Declarative shell actions", func() {
 				return childErr
 			}
 
-			changed, err := rc.ApplyActions(context.Background(), map[string]string{"zsh": "eval init"}, nil)
+			changed, err := rc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"zsh": "eval init"}})
 			Expect(changed).To(BeFalse())
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("cannot write rc file: permission denied"))
@@ -335,7 +336,7 @@ var _ = Describe("Declarative shell actions", func() {
 			resolver.Getenv = func(string) string { return "" }
 			sdk.NewPrivilegeResolver = func() sdk.PrivilegeResolver { return resolver }
 
-			changed, err := rc.ApplyActions(context.Background(), map[string]string{"bash": `eval "$(zoxide init bash)"`}, []string{"/opt/nvim/bin"})
+			changed, err := rc.ApplyHook(context.Background(), types.InstallCommand{ShellInit: map[string]string{"bash": `eval "$(zoxide init bash)"`}, Path: []string{"/opt/nvim/bin"}})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(changed).To(BeTrue())
 			Expect(called).To(BeFalse())

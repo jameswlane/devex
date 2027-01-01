@@ -36,7 +36,7 @@ type actionsRequest struct {
 	Preview bool `json:"preview,omitempty"`
 }
 
-// Action is one line ApplyActions puts in a startup file.
+// Action is one line ApplyHook puts in a startup file.
 type Action struct {
 	// Entry is the line; Dir is the PATH directory it adds and Alias the alias it
 	// defines. Both are empty for shell_init.
@@ -47,7 +47,7 @@ type Action struct {
 	Present bool `json:"present,omitempty"`
 }
 
-// Preview lists what ApplyActions would put in File.
+// Preview lists what ApplyHook would put in File.
 type Preview struct {
 	File    string   `json:"file"`
 	Actions []Action `json:"actions,omitempty"`
@@ -109,11 +109,6 @@ func SelectedShell(ctx context.Context) string {
 	return strings.TrimSuffix(filepath.Base(os.Getenv("SHELL")), ".exe")
 }
 
-// ApplyActions is ApplyHook for shell_init lines and PATH directories.
-func ApplyActions(ctx context.Context, init map[string]string, dirs []string) (bool, error) {
-	return ApplyHook(ctx, types.InstallCommand{ShellInit: init, Path: dirs})
-}
-
 // ApplyHook merges a hook's shell actions with other managed shell entries.
 func ApplyHook(ctx context.Context, hook types.InstallCommand) (bool, error) {
 	if err := ctx.Err(); err != nil {
@@ -128,11 +123,6 @@ func ApplyHook(ctx context.Context, hook types.InstallCommand) (bool, error) {
 		return applyActionsAsUser(ctx, hook)
 	}
 	return applyActionsInProcess(ctx, hook)
-}
-
-// PreviewActions is PreviewHook for shell_init lines and PATH directories.
-func PreviewActions(ctx context.Context, init map[string]string, dirs []string) (Preview, error) {
-	return PreviewHook(ctx, types.InstallCommand{ShellInit: init, Path: dirs})
 }
 
 // PreviewHook reports what ApplyHook would do for the same user, shell and

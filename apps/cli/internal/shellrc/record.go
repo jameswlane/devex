@@ -48,7 +48,7 @@ func loadRecord(app string) (record, bool, func(record) error, error) {
 	}, nil
 }
 
-// userHome returns the home whose startup files ApplyActions changes.
+// userHome returns the home whose startup files ApplyHook changes.
 func userHome() (string, error) {
 	user, err := homeowner.InvokingUser()
 	if err != nil {
