@@ -2,7 +2,9 @@ package powershell
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -46,6 +48,10 @@ func ask(ctx context.Context, e Edition) (Edition, error) {
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exit.Stderr)))
+	}
 	if err != nil {
 		return Edition{}, fmt.Errorf("query %s: %w", e.Name, err)
 	}
@@ -62,9 +68,11 @@ func parse(program, output string) (Edition, error) {
 		return Edition{}, fmt.Errorf("invalid PowerShell query response")
 	}
 	e := Edition{Program: program, Version: fields[0], Policy: fields[2]}
+	major, _, _ := strings.Cut(e.Version, ".")
+	number, _ := strconv.Atoi(major)
 	switch {
-	case strings.HasPrefix(e.Version, "7."):
-		e.Name, e.Core = coreName, true
+	case number >= 7:
+		e.Name, e.Core = "PowerShell "+major, true
 	case strings.HasPrefix(e.Version, "5.1."):
 		e.Name = desktopName
 	default:

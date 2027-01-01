@@ -45,7 +45,9 @@ var _ = Describe("PowerShell queries", func() {
 			Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
 		}
 		GinkgoT().Chdir(cwd)
-		GinkgoT().Setenv("PATH", "."+string(os.PathListSeparator)+cwd)
+		// A file and a name no directory can have stand for PATH entries that can't be read.
+		unreadable := filepath.Join(root, "bad\"<>name")
+		GinkgoT().Setenv("PATH", strings.Join([]string{".", cwd, core, unreadable}, string(os.PathListSeparator)))
 		GinkgoT().Setenv("ProgramFiles", root)
 		GinkgoT().Setenv("SystemRoot", root)
 		Expect(installed()).To(HaveExactElements(HaveField("Program", core), HaveField("Program", desktop)))
@@ -62,6 +64,13 @@ var _ = Describe("PowerShell queries", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(other.Name).To(Equal(desktopName))
 		Expect(other.Blocked).To(ContainSubstring("unreadable"))
+	})
+	It("names a later PowerShell after its own version", func() {
+		e, err := parse("pwsh.exe", "8.0.1|"+codes(filepath.Join(GinkgoT().TempDir(), "p.ps1"))+"|RemoteSigned|no|ok")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e).To(And(HaveField("Name", "PowerShell 8"), HaveField("Core", true)))
+		_, err = parse("powershell.exe", "4.0|"+codes(filepath.Join(GinkgoT().TempDir(), "p.ps1"))+"|RemoteSigned|no|ok")
+		Expect(err).To(MatchError(ContainSubstring("unsupported PowerShell version")))
 	})
 	It("rejects malformed answers and relative or non-profile paths", func() {
 		for _, s := range []string{"", "7.0", "7.0|70000||no|ok", "7.0|" + codes("relative.ps1") + "||no|ok", "7.0|" + codes(GinkgoT().TempDir()) + "||no|ok"} {

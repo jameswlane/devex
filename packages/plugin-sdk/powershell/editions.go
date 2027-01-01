@@ -146,11 +146,8 @@ func installed() ([]Edition, error) {
 			continue
 		}
 		path := filepath.Join(dir, "pwsh.exe")
-		ok, err := executable(path)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", coreName, err)
-		}
-		if ok {
+		// As a shell does, skip a PATH directory that can't be read, such as an empty drive.
+		if ok, err := executable(path); err == nil && ok {
 			editions = append(editions, Edition{Name: coreName, Program: path, Core: true})
 			break
 		}
