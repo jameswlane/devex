@@ -339,7 +339,7 @@ const restartNote = "Restart Windows to finish. DevEx does not restart it for yo
 
 func noteRestart(restart bool) {
 	if restart {
-		fmt.Fprintln(os.Stderr, restartNote)
+		fmt.Fprintln(os.Stderr, "Notice: "+restartNote) // DevEx repeats this line after its full-screen view
 	}
 }
 
