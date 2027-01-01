@@ -142,6 +142,8 @@ plugins:
   (all of them, or the named ones) in reverse installation order. Modules not
   installed by DevEx are left alone. If the same version is also installed outside
   the `CurrentUser` module folder, DevEx uninstalls neither copy.
+  A module folder with `[`, `]` or a backtick in its path is refused, because
+  PowerShellGet reads those as a pattern.
 
 Refusal rules (things you must do by hand):
 

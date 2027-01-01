@@ -269,7 +269,9 @@ uninstalls the old version in reverse installation order, but only if DevEx
 installed it. `remove` uninstalls DevEx-managed modules in reverse installation
 order and leaves modules you installed yourself alone. If the same version is also
 installed outside your `CurrentUser` module folder, DevEx uninstalls neither copy
-and asks you to remove it by hand.
+and asks you to remove it by hand. DevEx also manages no modules in a folder with
+`[`, `]` or a backtick in its path, because PowerShellGet reads those as a
+pattern.
 
 You can also drive module reconciliation from `devex install` with an optional
 `provider: plugin` application entry:
