@@ -319,6 +319,9 @@ func describeVerification(download sdk.PlannedDownload) string {
 	if verification.SHA256 != "" {
 		checks = append(checks, "sha256 "+verification.SHA256)
 	}
+	if verification.ChecksumURL != "" {
+		checks = append(checks, "checksum file "+verification.ChecksumURL)
+	}
 	if len(checks) == 0 && download.Detail != "" {
 		return download.Detail
 	}

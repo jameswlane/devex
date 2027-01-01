@@ -2,22 +2,24 @@ package sdk
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
 
-// ArtifactVerification describes independently pinned download integrity metadata.
-// Optional metadata is checked whenever supplied; required policy needs a digest
-// or a signature and a local trusted public key. Consent is a separate policy.
+// ArtifactVerification describes download integrity metadata. Optional metadata
+// is checked whenever supplied; required policy needs a digest, a checksum file,
+// or a signature and a local trusted public key. A checksum file from the
+// artifact's own server shows that the download is complete, not who made it.
+// Consent is a separate policy.
 type ArtifactVerification struct {
 	Policy        string `json:"policy,omitempty" yaml:"policy,omitempty" mapstructure:"policy" devex:"enum=optional|required,description=required refuses an artifact without a checksum or signature"`
 	SHA256        string `json:"sha256,omitempty" yaml:"sha256,omitempty" mapstructure:"sha256" devex:"description=Expected SHA256 digest of the artifact"`
+	ChecksumURL   string `json:"checksum_url,omitempty" yaml:"checksum_url,omitempty" mapstructure:"checksum_url" devex:"source=url,description=HTTPS URL of a checksum file the vendor publishes for the artifact"`
 	SignatureURL  string `json:"signature_url,omitempty" yaml:"signature_url,omitempty" mapstructure:"signature_url" devex:"source=url,description=URL of the artifact's detached signature"`
 	PublicKeyPath string `json:"public_key,omitempty" yaml:"public_key,omitempty" mapstructure:"public_key" devex:"source=key,description=Local public key the signature is verified with"`
 	Fingerprint   string `json:"fingerprint,omitempty" yaml:"fingerprint,omitempty" mapstructure:"fingerprint" devex:"description=Expected fingerprint of the signing key"`
@@ -29,8 +31,19 @@ type VerificationResult struct {
 	SignatureVerified bool
 }
 
-// VerifyArtifact checks the exact file that will be installed or executed.
+// VerifyArtifact checks the exact file that will be installed or executed. A
+// checksum file must list it under its own file name.
 func VerifyArtifact(ctx context.Context, path string, metadata ArtifactVerification) (VerificationResult, error) {
+	published, err := resolveChecksum(ctx, filepath.Base(path), metadata)
+	if err != nil {
+		return VerificationResult{}, err
+	}
+	return verifyArtifact(ctx, path, metadata, published)
+}
+
+// verifyArtifact is VerifyArtifact with the checksum already fetched from
+// metadata.ChecksumURL, or nil when there is none.
+func verifyArtifact(ctx context.Context, path string, metadata ArtifactVerification, published *artifactChecksum) (VerificationResult, error) {
 	result := VerificationResult{}
 	if err := ctx.Err(); err != nil {
 		return result, err
@@ -38,26 +51,22 @@ func VerifyArtifact(ctx context.Context, path string, metadata ArtifactVerificat
 	if metadata.Policy != "" && metadata.Policy != "optional" && metadata.Policy != "required" {
 		return result, fmt.Errorf("unknown verification policy %q", metadata.Policy)
 	}
-	if metadata.Policy == "required" && metadata.SHA256 == "" && metadata.SignatureURL == "" {
+	if metadata.Policy == "required" && metadata.SHA256 == "" && metadata.ChecksumURL == "" && metadata.SignatureURL == "" {
 		return result, fmt.Errorf("required verification metadata is missing")
 	}
 	if metadata.SHA256 != "" {
-		expected := strings.ToLower(strings.TrimPrefix(metadata.SHA256, "sha256:"))
-		decoded, err := hex.DecodeString(expected)
-		if err != nil || len(decoded) != sha256.Size {
-			return result, fmt.Errorf("invalid SHA256 digest")
-		}
-		file, err := os.Open(path)
+		pinned, err := sha256Checksum(strings.ToLower(strings.TrimPrefix(metadata.SHA256, "sha256:")))
 		if err != nil {
 			return result, err
 		}
-		defer func() { _ = file.Close() }()
-		hash := sha256.New()
-		if _, err := io.Copy(hash, file); err != nil {
+		if err := pinned.matches(path); err != nil {
 			return result, err
 		}
-		if hex.EncodeToString(hash.Sum(nil)) != expected {
-			return result, fmt.Errorf("artifact checksum mismatch")
+		result.ChecksumVerified = true
+	}
+	if published != nil {
+		if err := published.matches(path); err != nil {
+			return result, err
 		}
 		result.ChecksumVerified = true
 	}
@@ -125,6 +134,8 @@ func VerificationFromOptions(base ArtifactVerification, options map[string]any) 
 			metadata.Policy = text
 		case "sha256":
 			metadata.SHA256 = text
+		case "checksum_url":
+			metadata.ChecksumURL = text
 		case "signature_url":
 			metadata.SignatureURL = text
 		case "public_key":
@@ -136,13 +147,18 @@ func VerificationFromOptions(base ArtifactVerification, options map[string]any) 
 	if metadata.Policy != "" && metadata.Policy != "required" && metadata.Policy != "optional" {
 		return metadata, fmt.Errorf("unknown verification policy %q", metadata.Policy)
 	}
+	if metadata.ChecksumURL != "" {
+		if _, err := parseChecksumURL(metadata.ChecksumURL); err != nil {
+			return metadata, err
+		}
+	}
 	return metadata, nil
 }
 
 // Arguments encodes metadata as inline --key=value flags for a plugin request.
 func (m ArtifactVerification) Arguments() []string {
 	var args []string
-	for _, entry := range [][2]string{{"--verification-policy", m.Policy}, {"--sha256", m.SHA256}, {"--signature-url", m.SignatureURL}, {"--public-key", m.PublicKeyPath}, {"--signer-fingerprint", m.Fingerprint}} {
+	for _, entry := range [][2]string{{"--verification-policy", m.Policy}, {"--sha256", m.SHA256}, {"--checksum-url", m.ChecksumURL}, {"--signature-url", m.SignatureURL}, {"--public-key", m.PublicKeyPath}, {"--signer-fingerprint", m.Fingerprint}} {
 		if entry[1] != "" {
 			args = append(args, entry[0]+"="+entry[1])
 		}

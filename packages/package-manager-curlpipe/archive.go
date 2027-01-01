@@ -145,9 +145,9 @@ func validateReleaseArchive(r resolvedCurlpipe) error {
 			return fmt.Errorf("extract_path for %s must stay inside the archive, got %q", r.id, r.extractPath)
 		}
 	}
-	// The archive is unpacked with elevated privileges, so it must be pinned.
-	if r.verification.SHA256 == "" && r.verification.SignatureURL == "" {
-		return fmt.Errorf("release archive for %s needs verification.sha256 or verification.signature_url", r.id)
+	// The archive is unpacked with elevated privileges, so it must be verified.
+	if r.verification.SHA256 == "" && r.verification.ChecksumURL == "" && r.verification.SignatureURL == "" {
+		return fmt.Errorf("release archive for %s needs verification.sha256, verification.checksum_url or verification.signature_url", r.id)
 	}
 	parsed, err := url.Parse(r.url)
 	if err != nil || parsed.Scheme != "https" {

@@ -41,7 +41,7 @@ devex plugin run package-manager-curlpipe validate-url https://mise.run/powershe
 Catalog `curlpipe` entries put these fields directly under `curlpipe:`, not under `options:`:
 
 - `url`: vendor install script, or a GitHub release archive
-- `verification`: `policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`
+- `verification`: `policy`, `sha256`, `checksum_url` (see [Checksum files](../plugin-sdk/DOWNLOAD_VERIFICATION.md#checksum-files)), `signature_url`, `public_key`, `fingerprint`
 - `installed_binary`: the executable the install provides; `is-installed` and `upgrade` look for it
 - `destination`: for a script, where to look for `installed_binary`; for an archive, where to install
 - `extract_path`: for an archive, the directory inside it that holds what is installed
@@ -60,7 +60,7 @@ install:
       installed_binary: lazygit
 ```
 
-A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256` or `signature_url`, in both user and system scope. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
+A release archive needs an HTTPS `github.com` URL, an absolute `destination`, and a `sha256`, `checksum_url` or `signature_url`, in both user and system scope. When `installed_binary` is a file name at the archive's top level (or under `extract_path`), only that executable is installed into `destination`. Otherwise the archive, or the contents of its `extract_path` directory, is extracted into `destination`; `installed_binary` can then be an absolute path inside `destination`. `extract_path` must stay inside the archive.
 
 `install_env` takes string values, so quote booleans and numbers in YAML (for example `CONFIGURE: 'false'`). Only the vendor install script sees these variables, not DevEx, `curl`, or other items; do not put secrets in `install_env` because values appear in the install plan, and do not use it on release archives.
 
@@ -84,6 +84,9 @@ resolves the host and may itself be on a private address. `HTTPS_PROXY`,
 `ALL_PROXY` and `NO_PROXY` are honoured. The `curlrc` file is not read, so
 credentials in it never reach a host that a redirect names.
 
+Checksum and signature files are fetched by DevEx itself, not by `curl`. For
+those, only `HTTPS_PROXY` and `NO_PROXY` are honoured.
+
 ## 🔧 Configuration
 
 This plugin owns its configuration schema. Read it with:
@@ -106,7 +109,7 @@ plugins:
 that scope selects, and the plugin has no `user` setting or item field. Other installs run as root: on Linux, `devex install` in a terminal asks for your
 `sudo` password once before it starts, and macOS shows its own administrator prompt. Under `sudo` on Linux or macOS, `is-installed` checks the invoking user's (`SUDO_USER`) home for `scope: user` items, root's environment for `scope: system` items, and both when no scope is set.
 
-`url`, `signature_url`, and the `packages` and `id` an item without a `url` is
+`url`, `checksum_url`, `signature_url`, and the `packages` and `id` an item without a `url` is
 downloaded from are annotated `x-devex-source: url` and
 `public_key` `x-devex-source: key`, so a configuration's trusted scripts and
 signing keys are listed and checked against organization `sources` policy

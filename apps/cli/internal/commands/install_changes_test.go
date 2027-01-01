@@ -52,6 +52,11 @@ const installChangesConfig = `applications:
     category: Development
     install:
       - {provider: mise, platforms: [linux], mise: {tools: [{tool: credentials}]}}
+  - name: checked
+    description: Its download has a checksum file
+    category: Development
+    install:
+      - {provider: mise, platforms: [linux], mise: {tools: [{tool: checksummed}]}}
   - name: odd
     description: Its plugin has no description of it
     category: Development
@@ -87,11 +92,15 @@ actions='{"kind":"package","target":"tool","scope":"user","detail":"mise use --g
 case "$request" in *credentials*)
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append https://me:hunter22@private.example/x?token=hunter33\"}";;
 esac
+downloads=
+case "$request" in *checksummed*)
+ downloads=',"downloads":[{"url":"https://vendor.test/tool.deb","verification":{"checksum_url":"https://me:hunter44@vendor.test/SHA256SUMS?sig=hunter55"}}]';;
+esac
 if [ ! -e "$HOME/.ready" ]; then
  actions="$actions,{\"kind\":\"file\",\"target\":\"$HOME/.bashrc\",\"scope\":\"user\",\"detail\":\"append mise activation\"}"
  case "$request" in *python*) actions="$actions,{\"kind\":\"package\",\"target\":\"libsqlite3-0\",\"scope\":\"system\",\"detail\":\"install native runtime dependency libsqlite3.so.0 with apt-get\"}";; esac
 fi
-echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]}}" > "$4"
+echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-mise\",\"command\":\"$command\",\"already_satisfied\":false,\"actions\":[$actions]$downloads}}" > "$4"
 `
 
 var _ = Describe("What a dry run says an install changes beside the app (#1570)", func() {
@@ -197,6 +206,17 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		// A later preview reuses the cached plugin, even offline.
 		Expect(run("py", "js", "--offline")).To(Equal(text))
 		Expect(downloads.Load()).To(Equal(int32(1)))
+	})
+
+	It("names the checksum file of a download, without its password", func() {
+		const sums = "https://vendor.test/SHA256SUMS"
+		Expect(run("checked")).To(And(
+			ContainSubstring("Would check https://vendor.test/tool.deb against checksum file "+sums+"\n"),
+			Not(ContainSubstring("hunter"))))
+		_, apps := runJSON("checked", "js")
+		Expect(apps["checked"].ChecksumFiles).To(Equal([]string{sums}))
+		Expect(apps["js"].ChecksumFiles).To(BeEmpty())
+		Expect(out.String()).NotTo(ContainSubstring("hunter"))
 	})
 
 	It("leaves out what is already there", func() {

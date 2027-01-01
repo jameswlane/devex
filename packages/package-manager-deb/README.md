@@ -33,7 +33,7 @@ devex plugin run package-manager-deb list-files package.deb
 
 ## Catalog items
 
-Catalog `deb` entries put `packages`, `url` and `verification` (`policy`, `sha256`, `signature_url`, `public_key`, `fingerprint`) directly under `deb:`, not under `options:`. `uninstall` removes the `packages` names with `dpkg`.
+Catalog `deb` entries put `packages`, `url` and `verification` (`policy`, `sha256`, `checksum_url`, `signature_url`, `public_key`, `fingerprint`) directly under `deb:`, not under `options:`. `uninstall` removes the `packages` names with `dpkg`. `checksum_url` is the address of the vendor's checksum file; see [Checksum files](../plugin-sdk/DOWNLOAD_VERIFICATION.md#checksum-files).
 
 ```yaml
 install:
@@ -86,9 +86,9 @@ address.
 
 ## Organization policy
 
-`url`, and the `packages` and `id` an item without a `url` installs, are
-annotated `x-devex-source: url`, so DevEx checks every `.deb` URL against
-organization `sources` policy. Package names and local `.deb` paths have no
+`url`, `checksum_url`, `signature_url`, and the `packages` and `id` an item
+without a `url` installs, are annotated `x-devex-source: url`, so DevEx checks
+every one of those URLs against organization `sources` policy. Package names and local `.deb` paths have no
 scheme and are not checked.
 
 ## 🚀 Platform Support

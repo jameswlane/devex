@@ -52,6 +52,13 @@ var _ = Describe("URLs a plugin downloads only for some requests (#1540)", func(
 			ContainSubstring("sources.allow"), ContainSubstring(installer))))
 	})
 
+	It("checks the URL of a download's checksum file too", func() {
+		plugins.downloads = []sdk.PlannedDownload{{
+			URL: "https://ok.example/tool", Verification: sdk.ArtifactVerification{ChecksumURL: "https://sums.example/SHA256SUMS"},
+		}}
+		Expect(allow.CheckRequestDownloads(ctx, plugins, "described", install, sdk.PluginRunOptions{})).To(MatchError(ContainSubstring("https://sums.example/SHA256SUMS")))
+	})
+
 	It("checks the URL of a download's signature too", func() {
 		plugins.downloads = []sdk.PlannedDownload{{
 			URL: "https://ok.example/tool", Verification: sdk.ArtifactVerification{SignatureURL: "https://keys.example/tool.sig"},

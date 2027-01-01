@@ -218,13 +218,13 @@ func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, re
 }
 
 // CheckDescription checks the URLs that a plugin's description says it would
-// download, and those of their signatures, against the source rules.
+// download, and those of their checksum files and signatures, against the source rules.
 func (p *OrgPolicy) CheckDescription(description sdk.Description) error {
 	if p == nil {
 		return nil
 	}
 	for _, download := range description.Downloads {
-		for _, url := range []string{download.URL, download.Verification.SignatureURL} {
+		for _, url := range []string{download.URL, download.Verification.ChecksumURL, download.Verification.SignatureURL} {
 			if url == "" {
 				continue
 			}
