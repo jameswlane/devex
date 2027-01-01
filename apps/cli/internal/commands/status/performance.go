@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // CollectPerformanceMetrics gathers CPU, memory, and process information for
@@ -36,12 +37,11 @@ func CollectPerformanceMetrics(ctx context.Context, app *types.AppConfig) (*Perf
 
 	// Get CPU and memory usage using ps, which prints nothing and exits with 1
 	// when the process has ended in the meantime
-	output, err := exec.CommandContext(ctx, "ps", "-p", pidStr, "-o", "pcpu=", "-o", "rss=", "-o", "etime=").Output()
+	usage, reason, err := sdk.RunQuery(ctx, "ps", "-p", pidStr, "-o", "pcpu=", "-o", "rss=", "-o", "etime=")
 	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(output) == 0 && len(exit.Stderr) == 0 {
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && usage == "" && reason == "" {
 		return nil, nil
 	}
-	usage, err := commandOutput(output, err)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func processIDs(ctx context.Context, name string) (string, error) {
 		searches = append(searches, []string{"-f", name})
 	}
 	for _, search := range searches {
-		output, err := exec.CommandContext(ctx, "pgrep", search...).Output() //nolint:gosec // the name of an application
+		pids, _, err := sdk.RunQuery(ctx, "pgrep", search...)
 		if errors.Is(err, exec.ErrNotFound) {
 			return "", nil
 		}
@@ -121,7 +121,7 @@ func processIDs(ctx context.Context, name string) (string, error) {
 		if errors.As(err, &exit) && exit.ExitCode() == 1 { // no process matches
 			continue
 		}
-		return commandOutput(output, err)
+		return pids, err
 	}
 	return "", nil
 }
