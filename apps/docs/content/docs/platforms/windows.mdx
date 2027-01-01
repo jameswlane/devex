@@ -211,7 +211,8 @@ for the YAML schema and ID rules).
   workload's recommended components are not installed unless you list them.
 - **Install and modify:** For a new installation, DevEx passes the required IDs
   to winget with `--override`. When a matching instance already exists, it runs
-  `setup.exe modify` on the newest one to add only the missing IDs. After
+  `setup.exe modify` on the newest one to add only the missing IDs. This can
+  take several minutes, and its log goes to `%TEMP%\dd_*.log`. After
   either command, DevEx checks again with `vswhere.exe` and fails if any listed
   ID is still missing.
 - **Upgrade and uninstall:** `devex upgrade` upgrades the package through

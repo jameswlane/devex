@@ -234,7 +234,8 @@ restart also counts when every ID is present.
 For a new installation, the plugin builds winget's `--override` argument
 from the checked list. For an existing installation it runs
 `setup.exe modify` on the newest matching instance and adds only missing
-IDs. DevEx checks again after either command and reports anything still
+IDs. `setup.exe` writes its log to `%TEMP%\dd_*.log`, not to the terminal.
+DevEx checks again after either command and reports anything still
 missing. Upgrade uses winget. Uninstall uses the Visual Studio Installer
 in quiet mode and removes the **whole product**, including workloads and
 components outside this list. DevEx verifies that removal finished. If

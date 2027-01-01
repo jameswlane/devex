@@ -690,6 +690,26 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(resp.Results).To(HaveLen(2))
 			Expect(calls()).To(Equal([][]string{query, query}))
 		})
+		DescribeTable("keeps the debug log of setup.exe off the terminal", func(code uint32) {
+			before(inventory(shell), 0)
+			GinkgoT().Setenv("DEVEX_FAKE_AFTER", inventory(complete))
+			script(all, code, "[1f08:0001] debug line", "at System.Threading.Tasks.Task.Execute()")
+			captured, err := os.Create(filepath.Join(GinkgoT().TempDir(), "stderr"))
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(captured.Close)
+			original := os.Stderr
+			os.Stderr = captured
+			DeferCleanup(func() { os.Stderr = original })
+			output := sdktest.CaptureStdout(GinkgoT(), func() {
+				_, err = run(sdk.CommandInstall)
+			})
+			os.Stderr = original
+			Expect(err != nil).To(Equal(code != 0))
+			diagnostics, err := os.ReadFile(captured.Name())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(output).To(ContainSubstring(`%TEMP%\dd_*.log`))
+			Expect(output + string(diagnostics)).NotTo(Or(ContainSubstring("debug line"), ContainSubstring("System.Threading")))
+		}, Entry("after a change", uint32(0)), Entry("after a failure", uint32(9191)))
 		It("reports a cancelled uninstall without pretending the instance is gone", func() {
 			before(inventory(complete), 0)
 			script(remove, 1602, "", "")

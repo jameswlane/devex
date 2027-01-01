@@ -161,7 +161,10 @@ func (p *WingetPlugin) runStudio(ctx context.Context, plan studioPlan, id string
 		}
 		return false, explain(sdk.CommandInstall, id, "machine", err)
 	}
-	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: plan.name, Args: plan.args}, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
+	// Even a quiet setup.exe prints its debug log, with stack traces for
+	// harmless retries. It saves the same log in %TEMP%.
+	fmt.Printf("Running Visual Studio Installer for %s. This can take several minutes. Logs: %%TEMP%%\\dd_*.log\n", id)
+	err := sdk.RunOperation(ctx, sdk.ExecutionRequest{Privilege: sdk.OperationPrivilege{Scope: sdk.ScopeSystem}, Name: plan.name, Args: plan.args}, sdk.OperationIO{Stdin: os.Stdin})
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
