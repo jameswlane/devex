@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -18,6 +17,7 @@ import (
 	managed "github.com/jameswlane/devex/packages/plugin-sdk/shellrc"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"golang.org/x/sys/windows"
 )
 
 func installedWindowsPowerShellHosts() []powershell.Edition {
@@ -300,13 +300,14 @@ var _ = Describe("PowerShell profile backup", func() {
 		}
 		Expect(os.WriteFile(core, []byte("# core"), 0o600)).To(Succeed())
 		Expect(os.WriteFile(desktop, []byte("# desktop"), 0o600)).To(Succeed())
-		name, err := syscall.UTF16PtrFromString(desktop)
+		lock, err := os.Open(desktop)
 		Expect(err).NotTo(HaveOccurred())
-		lock, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, 0, 0)
-		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _ = lock.Close() })
+		// An elevated Git Bash, as in CI, can read a file that is opened without sharing, but not locked bytes.
+		Expect(windows.LockFileEx(windows.Handle(lock.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, new(windows.Overlapped))).To(Succeed())
 
 		resp, err := backup()
-		Expect(syscall.CloseHandle(lock)).To(Succeed())
+		Expect(lock.Close()).To(Succeed())
 		Expect(err).To(MatchError(And(ContainSubstring("is incomplete"), ContainSubstring(desktop))))
 		Expect(resp.Results).NotTo(BeEmpty())
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusFailed))
