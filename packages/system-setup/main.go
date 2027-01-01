@@ -64,6 +64,8 @@ type SystemConfig struct {
 	Description string
 	Check       func() bool
 	Apply       func() error
+	// Downloads marks a step that an offline run has to leave out.
+	Downloads bool
 }
 
 // NewSystemSetupPlugin creates a new SystemSetup plugin wired for protocol v2.
@@ -291,7 +293,7 @@ func (p *SystemSetupPlugin) runConfigure(ctx context.Context, cc *sdk.CommandCon
 	case "darwin":
 		return p.configureMacOS(ctx, items, settings, forceApply, cc != nil && cc.Options.DryRun)
 	case "windows":
-		return p.configureWindows(ctx, apply)
+		return p.configureWindows(ctx, apply, cc != nil && cc.Options.Offline)
 	default:
 		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
@@ -482,36 +484,37 @@ func selectMacOSOperations(items []SystemItem, settings SystemSettings, forceApp
 	return selected, apply, nil
 }
 
-func (p *SystemSetupPlugin) windowsConfigs() []SystemConfig {
+func (p *SystemSetupPlugin) windowsConfigs(ctx context.Context) []SystemConfig {
 	return []SystemConfig{
 		{
 			ID:          "windows-developer-mode",
 			Name:        "Enable developer mode",
 			Description: "Enable Windows developer mode",
 			Check:       p.checkWindowsDeveloperMode,
-			Apply:       p.applyWindowsDeveloperMode,
+			Apply:       func() error { return p.applyWindowsDeveloperMode(ctx) },
 		},
 		{
 			ID:          "windows-terminal",
 			Name:        "Configure Windows Terminal",
 			Description: "Set up Windows Terminal for development",
 			Check:       p.checkWindowsTerminal,
-			Apply:       p.applyWindowsTerminal,
+			Apply:       func() error { return p.applyWindowsTerminal(ctx) },
 		},
 		{
 			ID:          "wsl",
-			Name:        "Enable WSL",
-			Description: "Enable Windows Subsystem for Linux",
-			Check:       p.checkWSL,
-			Apply:       p.applyWSL,
+			Name:        "Install WSL",
+			Description: "Install Windows Subsystem for Linux, without Ubuntu or another Linux distribution. It works after a restart",
+			Check:       func() bool { return p.checkWSL(ctx) },
+			Apply:       func() error { return p.applyWSL(ctx) },
+			Downloads:   true,
 		},
 	}
 }
 
-func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]sdk.Result, error) {
+func (p *SystemSetupPlugin) configureWindows(ctx context.Context, apply, offline bool) ([]sdk.Result, error) {
 	fmt.Println("\nConfiguring Windows system settings...")
 
-	configs := p.windowsConfigs()
+	configs := p.windowsConfigs(ctx)
 
 	results := make([]sdk.Result, 0, len(configs))
 	for _, config := range configs {
@@ -523,20 +526,25 @@ func (p *SystemSetupPlugin) configureWindows(_ context.Context, apply bool) ([]s
 			results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusAlreadyInstalled})
 		} else {
 			fmt.Println("  ✗ Not configured")
-			if apply {
+			switch {
+			case !apply:
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
+			case offline && config.Downloads:
+				reason := config.Name + " needs a download from Microsoft; run this again without --offline"
+				fmt.Println("  Skipped: " + reason)
+				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusSkipped, Error: reason})
+			default:
 				if err := config.Apply(); err != nil {
 					fmt.Printf("  ❌ Failed to apply: %v\n", err)
 					results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusFailed, Error: err.Error()})
-				} else {
-					fmt.Println("  ✓ Applied successfully")
-					results = append(results, sdk.Result{
-						Item:    config.ID,
-						Status:  sdk.StatusInstalled,
-						Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
-					})
+					continue
 				}
-			} else {
-				results = append(results, sdk.Result{Item: config.ID, Status: sdk.StatusPlanned})
+				fmt.Println("  ✓ Applied successfully")
+				results = append(results, sdk.Result{
+					Item:    config.ID,
+					Status:  sdk.StatusInstalled,
+					Changes: []sdk.Change{{Kind: "system", Action: "apply", Name: config.ID}},
+				})
 			}
 		}
 	}
@@ -565,7 +573,7 @@ func (p *SystemSetupPlugin) handleValidate(ctx context.Context, cc *sdk.CommandC
 	case "darwin":
 		configs = p.macOSConfigs(ctx)
 	case "windows":
-		configs = p.windowsConfigs()
+		configs = p.windowsConfigs(ctx)
 	default:
 		return nil, fmt.Errorf("unsupported operating system: %s", targetOS)
 	}
@@ -988,33 +996,55 @@ func (p *SystemSetupPlugin) checkWindowsDeveloperMode() bool {
 	return strings.Contains(output, "0x1")
 }
 
-func (p *SystemSetupPlugin) applyWindowsDeveloperMode() error {
-	return sdk.ExecCommandWithContext(context.Background(), true, "reg", "add", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock", "/v", "AllowDevelopmentWithoutDevLicense", "/t", "REG_DWORD", "/d", "1", "/f")
+func (p *SystemSetupPlugin) applyWindowsDeveloperMode(ctx context.Context) error {
+	return sdk.ExecCommandWithContext(ctx, true, "reg", "add", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock", "/v", "AllowDevelopmentWithoutDevLicense", "/t", "REG_DWORD", "/d", "1", "/f")
 }
 
 func (p *SystemSetupPlugin) checkWindowsTerminal() bool {
 	return sdk.CommandExists("wt")
 }
 
-func (p *SystemSetupPlugin) applyWindowsTerminal() error {
+func (p *SystemSetupPlugin) applyWindowsTerminal(ctx context.Context) error {
 	if sdk.CommandExists("winget") {
-		return sdk.ExecCommandWithContext(context.Background(), false, "winget", "install", "Microsoft.WindowsTerminal")
+		return sdk.ExecCommandWithContext(ctx, false, "winget", "install", "Microsoft.WindowsTerminal")
 	}
 	return fmt.Errorf("winget not available to install Windows Terminal")
 }
 
-func (p *SystemSetupPlugin) checkWSL() bool {
-	output, err := sdk.RunCommand("wsl", "--status")
-	return err == nil && reportsWSL(output)
+func (p *SystemSetupPlugin) checkWSL(ctx context.Context) bool {
+	output, err := sdk.NewCommandContext(ctx, "wsl", "--version").CombinedOutput()
+	installed, builtIn := hasWSL(string(output), err)
+	if !builtIn {
+		return installed
+	}
+	state, err := sdk.ExecCommandOutputWithContext(ctx, windowsPowerShell(), "-NoProfile", "-NonInteractive", "-Command",
+		"(Get-CimInstance -ClassName Win32_OptionalFeature -Filter \"Name='Microsoft-Windows-Subsystem-Linux'\").InstallState")
+	return err != nil || strings.TrimSpace(state) == "1" // Leave it alone when nobody knows.
 }
 
-// reportsWSL reads the output of wsl.exe, which is UTF-16 when it is not a console.
-func reportsWSL(output string) bool {
-	return strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Default Version:")
+// hasWSL tells WSL from the wsl.exe that Windows has for installing it. That one
+// exits with 1. An installed WSL exits with 0, or names its error, such as
+// Wsl/Service/0x8007274c, and the one built into older Windows versions, which
+// is only there while its feature is on, exits with another code. All other text is in the language of Windows. The output is
+// UTF-16 when it is not a console.
+func hasWSL(output string, err error) (installed, builtIn bool) {
+	var exit interface{ ExitCode() int }
+	switch {
+	case err == nil:
+		return true, false
+	case !errors.As(err, &exit):
+		return false, false
+	}
+	installed = strings.Contains(strings.ReplaceAll(output, "\x00", ""), "Wsl/")
+	return installed, !installed && exit.ExitCode() != 1
 }
 
-func (p *SystemSetupPlugin) applyWSL() error {
-	return sdk.ExecCommandWithContext(context.Background(), true, "wsl", "--install")
+// wslInstall leaves the choice of a distribution to the user, like the WSL
+// entry in the catalog. Plain --install also installs Ubuntu.
+var wslInstall = []string{"--install", "--no-distribution"}
+
+func (p *SystemSetupPlugin) applyWSL(ctx context.Context) error {
+	return sdk.ExecCommandWithContext(ctx, true, "wsl", wslInstall...)
 }
 
 var defaultLinuxBackupSources = []string{

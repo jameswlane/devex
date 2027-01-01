@@ -33,7 +33,7 @@ DevEx helps developers quickly set up, manage, and maintain their development en
 ### Applications
 Applications are defined in YAML with ordered install options per platform and provider:
 - **Stable**: `apt` (Debian/Ubuntu)
-- **Experimental / available plugins**: `dnf`, `yum`, `pacman`, `yay`, `zypper`, `apk`, `emerge`, `eopkg`, `xbps`, `deb`, `rpm`, `flatpak`, `snap`, `appimage`, `brew`, `mas`, `macports`, `winget`, `chocolatey`, `scoop`, `vendor`, `nixpkgs`, `nixflake`, `mise`, `npm`, `pnpm`, `pip`, `docker`, `curlpipe`
+- **Experimental / available plugins**: `dnf`, `yum`, `pacman`, `yay`, `zypper`, `apk`, `emerge`, `eopkg`, `xbps`, `deb`, `rpm`, `flatpak`, `snap`, `appimage`, `brew`, `mas`, `macports`, `winget`, `chocolatey`, `scoop`, `vendor`, `windows-feature`, `nixpkgs`, `nixflake`, `mise`, `npm`, `pnpm`, `pip`, `docker`, `curlpipe`
 
 ### Templates
 Built-in templates cover common stacks, including `full-stack`, `backend`, `web-development`, `mobile`, `data-science`, `devops`, `databases`, `ai-assisted`, `game-development`, `server-stack`, and `factorio-server`. Run `devex template list` to view all templates.

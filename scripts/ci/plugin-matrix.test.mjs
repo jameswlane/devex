@@ -214,6 +214,7 @@ describe("command line", () => {
 			"package-manager-scoop",
 			"package-manager-snap",
 			"package-manager-vendor",
+			"package-manager-windows-feature",
 			"package-manager-winget",
 			"package-manager-yay",
 			"package-manager-yum",

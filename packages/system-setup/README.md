@@ -60,6 +60,11 @@ On Linux, `configure --apply` uses `sudo` when needed to raise
 `10`, saving both in `/etc/sysctl.d/99-devex.conf` while keeping other lines in
 the file.
 
+On Windows, the `wsl` step of `configure --apply` runs
+`wsl --install --no-distribution`. It installs Windows Subsystem for Linux
+without Ubuntu or another distribution, and WSL works after a restart. To add a
+distribution, run `wsl --list --online`, then `wsl --install <name>`.
+
 Only `configure` and `apply` on macOS take names of settings. Elsewhere, and for
 `validate` and `backup`, names are refused, also when DevEx asks for the plan.
 

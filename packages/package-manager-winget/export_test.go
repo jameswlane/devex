@@ -25,6 +25,9 @@ func UseFakeExitCodes(codes map[int]uint32) (restore func()) {
 	return func() { fakeExitCodes = nil }
 }
 
+// CheckBackend exposes the check for the computer's processor.
+var CheckBackend = checkBackend
+
 // HResult exposes the exit-status conversion for specs.
 func HResult(err error) (uint32, bool) { return hresult(err) }
 
@@ -33,4 +36,11 @@ func UseInstallerDirectory(dir string) func() {
 	original := locateInstaller
 	locateInstaller = func() (string, error) { return dir, nil }
 	return func() { locateInstaller = original }
+}
+
+// SetArchitectureForTesting replaces the processor of this PC.
+func SetArchitectureForTesting(arch string) (restore func()) {
+	old := architecture
+	architecture = arch
+	return func() { architecture = old }
 }
