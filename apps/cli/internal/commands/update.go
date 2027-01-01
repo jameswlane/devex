@@ -495,8 +495,8 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			grouped[maintenanceGroupKey{manager: opt.Provider}] = nil
 			continue
 		}
-		// Older winget metadata predates upgrade_item. Still require the installed
-		// plugin to understand the catalog's leave_terms safeguard.
+		// winget upgrades plain packages. Docker Desktop goes as a whole item, so an
+		// installed plugin that does not know leave_terms refuses it.
 		if (policy.UpgradeItem || opt.SystemRequirements.DockerDesktop) && types.HasStructuredProviderFields(opt.Config) {
 			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
 			if err != nil {
