@@ -30,7 +30,7 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 			{Provider: "snap", Config: types.ProviderConfig([]string{"other-bin"}, nil)},
 		}}}
 	})
-	save := func() error { return channels.SaveChannels(home, path, selected) }
+	save := func() error { return channels.SaveChoices(home, path, nil, selected) }
 	read := func() string {
 		b, err := fs.ReadFile(os.DirFS(home), filename)
 		Expect(err).NotTo(HaveOccurred())
@@ -53,6 +53,48 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 		Expect(os.WriteFile(path, []byte(data), 0o600)).To(Succeed())
 		Expect(save()).To(Succeed())
 		Expect(read()).To(Equal(data + "channels:\n  Text Search: snap\n"))
+	})
+	It("updates every spelling, so none overrides the choice", func() {
+		Expect(os.WriteFile(path, []byte("channels:\n  search-bin: apt\n  Text Search: apt\n"), 0o600)).To(Succeed())
+		Expect(save()).To(Succeed())
+		Expect(read()).To(Equal("channels:\n  search-bin: snap\n  Text Search: snap\n"))
+	})
+	DescribeTable("keeps entries that come from an anchor and leaves the anchor alone", func(data string) {
+		Expect(os.WriteFile(path, []byte(data), 0o600)).To(Succeed())
+		Expect(save()).To(Succeed())
+		var doc struct {
+			Base struct {
+				Channels map[string]string
+			}
+			Channels map[string]string
+		}
+		Expect(yaml.Unmarshal([]byte(read()), &doc)).To(Succeed())
+		Expect(doc.Channels).To(Equal(map[string]string{"other": "apt", appName: "snap"}))
+		Expect(doc.Base.Channels).To(Equal(map[string]string{"other": "apt", appName: "apt"}))
+	},
+		Entry("alias", "base: {channels: &ch {other: apt, Text Search: apt}}\nchannels: *ch\n"),
+		Entry("merge key", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: *b\n"),
+		Entry("list of merged mappings", "base: &b {channels: {other: apt, Text Search: apt}}\n<<: [{verbose: true}, *b]\n"))
+	It("keeps a JSON file JSON", func() {
+		path = filepath.Join(home, "settings.json")
+		Expect(os.WriteFile(path, []byte(`{"verbose": true, "applications": ["one", "2"], "timeout": 1.5, "none": null}`), 0o600)).To(Succeed())
+		Expect(save()).To(Succeed())
+		saved, err := fs.ReadFile(os.DirFS(home), "settings.json")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(saved).To(MatchJSON(`{"verbose": true, "applications": ["one", "2"], "timeout": 1.5, "none": null, "channels": {"Text Search": "snap"}}`))
+	})
+	It("refuses a format it can't write", func() {
+		path = filepath.Join(home, "settings.toml")
+		Expect(save()).To(MatchError(ContainSubstring("YAML or JSON")))
+		Expect(path).NotTo(BeAnExistingFile())
+	})
+	It("writes the stack and the channels in one step or not at all", func() {
+		stack := channels.Stack{Default: []string{"snap"}}
+		Expect(channels.SaveChoices(home, path, &stack, selected)).To(Succeed())
+		Expect(read()).To(MatchYAML("stack: {default: [snap]}\nchannels: {Text Search: snap}"))
+		Expect(os.WriteFile(path, []byte("channels: broken\n"), 0o600)).To(Succeed())
+		Expect(channels.SaveChoices(home, path, &stack, selected)).NotTo(Succeed())
+		Expect(read()).To(Equal("channels: broken\n"))
 	})
 	DescribeTable("refuses invalid input without replacing it", func(input string) {
 		Expect(os.WriteFile(path, []byte(input), 0o600)).To(Succeed())

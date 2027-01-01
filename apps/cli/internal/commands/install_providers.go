@@ -21,6 +21,10 @@ import (
 
 var installHasTerminal = hasInteractiveTerminal
 var startInteractiveInstall = tui.StartInstallationWithPreparation
+var checkRollbackTerminals = tui.CheckRollbackTerminals
+
+// confirmPreviewKey marks a preview that the user confirms before the install.
+type confirmPreviewKey struct{}
 
 func printProviderChoices(out io.Writer, choices []agentapi.ProviderChoice) {
 	for _, choice := range choices {
@@ -112,9 +116,9 @@ func providerCancellation(cmd *cobra.Command, err error) error {
 
 func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agentapi.SelectionResult, request agentapi.PlanRequest, provider pluginBootstrapProvider) (agentapi.SelectionResult, bool, error) {
 	out := cmd.OutOrStdout()
-	preview := ctx
+	preview := context.WithValue(ctx, confirmPreviewKey{}, true)
 	if request.RefuseChannelSwitch {
-		preview = context.WithValue(ctx, rollbackPreviewKey{}, true)
+		preview = context.WithValue(preview, rollbackPreviewKey{}, true)
 	}
 	// Apps left for another terminal or for Docker are part of the plan: the
 	// install itself does the rest and reports them again.
@@ -137,7 +141,7 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 	if err != nil || !yes {
 		return selection, false, providerCancellation(cmd, err)
 	}
-	if err := channels.SaveChannels(selection.Settings.HomeDir, path, save); err != nil {
+	if err := channels.SaveChoices(selection.Settings.HomeDir, path, nil, save); err != nil {
 		return selection, false, fmt.Errorf("save dependency channels to %s: %w", path, err)
 	}
 	return selection, true, nil

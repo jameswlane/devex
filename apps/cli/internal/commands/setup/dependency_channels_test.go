@@ -165,19 +165,43 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		Expect(started).NotTo(BeEmpty())
 		Expect(path).NotTo(BeAnExistingFile())
 	})
-	It("skips installed, deferred and single-channel rows", func() {
+	It("skips installed and single-channel rows", func() {
 		model.selections.alreadyInstalled = map[string]bool{dep: true}
 		key(tea.KeyDown)
 		Expect(model.cursor).To(BeZero())
 		model.selections.alreadyInstalled = nil
-		model.installation.deferredApps = map[string]bool{dep: true}
-		key(tea.KeyDown)
-		Expect(model.cursor).To(BeZero())
-		model.installation.deferredApps = nil
 		a := &model.settings.ApplicationOverrides[2]
 		a.Install = a.Install[:1]
 		key(tea.KeyDown)
 		Expect(model.cursor).To(BeZero())
+	})
+	It("switches a dependency whose channel needs another terminal", func() {
+		model.installation.deferredApps = map[string]bool{dep: true}
+		key(tea.KeyDown)
+		key('c')
+		Expect(model.selections.selectedChannels).To(HaveKeyWithValue(dep, "snap"))
+	})
+	It("can switch back from a channel that is already installed", func() {
+		key(tea.KeyDown)
+		key('c')
+		model.Update(ConfirmationPlanMsg{generation: model.selections.planGeneration, alreadyInstalled: map[string]bool{dep: true}})
+		Expect(stripTestANSI(model.View().Content)).To(ContainSubstring(">  • " + dep))
+		key('c')
+		Expect(model.selections.selectedChannels).To(HaveKeyWithValue(dep, "apt"))
+	})
+	It("leaves the channel of a skipped default alone", func() {
+		key(tea.KeySpace)
+		key('c')
+		Expect(model.selections.selectedChannels).To(BeEmpty())
+	})
+	It("saves the stack and a dependency's channel to the config file in use", func() {
+		model.selections.stack = channels.Stack{Default: []string{"apt"}}
+		model.selections.stackChanged = true
+		key(tea.KeyDown)
+		key('c')
+		model.installSelectedApps()
+		Expect(savedAtStart).To(MatchYAML("stack: {default: [apt]}\nchannels: {search-tool: snap}"))
+		Expect(channels.UserConfigPath(home)).NotTo(BeAnExistingFile())
 	})
 	DescribeTable("leaves the file alone when leaving confirmation", func(msg tea.KeyPressMsg) {
 		key('d')
@@ -200,7 +224,7 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		key(tea.KeyDown)
 		key('c')
 		model.installSelectedApps()
-		Expect(model.installation.getErrors()).To(ContainElement(ContainSubstring("save dependency channels")))
+		Expect(model.installation.getErrors()).To(ContainElement(ContainSubstring("save choices to " + path)))
 		Expect(started).To(BeEmpty())
 	})
 })

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -210,6 +211,19 @@ var _ = Describe("Install provider questions (#178)", func() {
 		Expect(out.String()).To(SatisfyAll(ContainSubstring("Applications still to install"), ContainSubstring(confirm)))
 		Expect(installed).To(HaveLen(2))
 		Expect(read()).To(ContainSubstring(dep + ": snap"))
+		viper.Set("dry-run", true)
+		Expect(run("")).To(MatchError(tui.ErrPendingInstalls))
+		Expect(out.String()).To(ContainSubstring(hint))
+	})
+	It("stops before asking to confirm a rollback batch that can't run", func() {
+		original := checkRollbackTerminals
+		DeferCleanup(func() { checkRollbackTerminals = original })
+		checkRollbackTerminals = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) error {
+			return errors.New("needs another terminal")
+		}
+		Expect(run("2\ny\n", rollback)).To(MatchError(ContainSubstring("needs another terminal")))
+		Expect(out.String()).NotTo(ContainSubstring(confirm))
+		beforeInstall()
 	})
 	It("returns the cancelled context instead of treating it as consent", func() {
 		ctx, cancel := context.WithCancel(context.Background())

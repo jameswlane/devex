@@ -352,7 +352,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 		defer reportDroppedApps(out, repo, selection)
 	}
 	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
-	if err == nil && dryRun && interaction.IsInteractiveMode() {
+	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && interaction.IsInteractiveMode() {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
 	}
 	return err
@@ -987,6 +987,7 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	}
 	describer := newInstallDescriber(provider != nil, settings.Plugins)
 	rollback := ctx.Value(rollbackPreviewKey{}) != nil
+	confirming := ctx.Value(confirmPreviewKey{}) != nil
 	plan := tui.RollbackPlan(ctx, apps, true)
 	if !rollback {
 		plan = planTerminalInstalls(ctx, apps, repo, manager, true)
@@ -998,7 +999,10 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 	}
 	if rollback {
-		if err := tui.CheckRollbackTerminals(ctx, apps, repo, manager, true); err != nil {
+		if err := checkRollbackTerminals(ctx, apps, repo, manager, true); err != nil {
+			if confirming {
+				return err
+			}
 			fmt.Fprintf(out, "Rollback batch would fail: %v\n", err)
 			return ctx.Err()
 		}
@@ -1036,7 +1040,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	for _, name := range plan.Present {
 		installed[name] = true
 	}
-	log.Info("Dry run - showing what would be installed:")
+	if !confirming {
+		log.Info("Dry run - showing what would be installed:")
+	}
 
 	var hooks tui.HookPreview
 	var willInstall []types.CrossPlatformApp

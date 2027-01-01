@@ -112,16 +112,28 @@ func stackConfigValue(stack channels.Stack) map[string]any {
 	return value
 }
 
-// saveStackChoice writes a stack the user changed on the Stack step to
-// config.yaml, so later installs follow it too. Dry runs write nothing.
-func (m *SetupModel) saveStackChoice() error {
-	if !m.selections.stackChanged || viper.GetBool("dry-run") {
+// saveChoices writes a stack the user changed on the Stack step and the
+// channels they switched for dependencies to the config file in use, in one
+// step, so later runs follow them too. Dry runs write nothing.
+func (m *SetupModel) saveChoices(plan []planItem) error {
+	if viper.GetBool("dry-run") {
 		return nil
 	}
-	if err := channels.SaveStack(m.settings.HomeDir, m.selections.stack); err != nil {
-		return fmt.Errorf("save stack: %w", err)
+	var stack *channels.Stack
+	if m.selections.stackChanged {
+		stack = &m.selections.stack
 	}
-	m.installation.addChange("Stack saved to " + channels.UserConfigPath(m.settings.HomeDir))
+	dependencies := m.dependencyChoices(plan)
+	path := channels.ActiveConfigPath(m.settings.HomeDir)
+	if err := channels.SaveChoices(m.settings.HomeDir, path, stack, dependencies); err != nil {
+		return fmt.Errorf("save choices to %s: %w", path, err)
+	}
+	if stack != nil {
+		m.installation.addChange("Stack saved to " + path)
+	}
+	if len(dependencies) > 0 {
+		m.installation.addChange("Dependency channels saved to " + path)
+	}
 	return nil
 }
 

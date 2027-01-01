@@ -28,9 +28,12 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 	return rows
 }
 
+// switchableDependency leaves out installed dependencies, but not one that only
+// counts as installed through the channel the user switched to: they can switch
+// back. Another channel can also help a dependency that can't install here.
 func (m *SetupModel) switchableDependency(item planItem) bool {
 	name := item.app.Name
-	if item.group != planDependency || m.selections.alreadyInstalled[name] || m.installation.failedRequirements[name] || m.installation.deferredApps[name] || m.installation.refusal(name) != nil {
+	if item.group != planDependency || m.selections.alreadyInstalled[name] && !m.selections.dependencyChannels[name] {
 		return false
 	}
 	count := 0
@@ -81,7 +84,7 @@ func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 		return nil
 	}
 	if row.group == planDefault {
-		if !m.cycleAppChannel(row.app) {
+		if m.selections.excludedDefaults[row.app.Name] || !m.cycleAppChannel(row.app) {
 			return nil
 		}
 	} else {
@@ -114,20 +117,4 @@ func (m *SetupModel) renderDependencyChoices(b *strings.Builder, plan []planItem
 	for _, app := range m.dependencyChoices(plan) {
 		fmt.Fprintf(b, "  • Save %s = %s to %s\n", displayText(app.Name), displayText(app.SelectedChannel()), displayText(channels.ActiveConfigPath(m.settings.HomeDir)))
 	}
-}
-
-func (m *SetupModel) saveDependencyChoices(plan []planItem) error {
-	if viper.GetBool("dry-run") {
-		return nil
-	}
-	choices := m.dependencyChoices(plan)
-	if len(choices) == 0 {
-		return nil
-	}
-	path := channels.ActiveConfigPath(m.settings.HomeDir)
-	if err := channels.SaveChannels(m.settings.HomeDir, path, choices); err != nil {
-		return fmt.Errorf("save dependency channels to %s: %w", path, err)
-	}
-	m.installation.addChange("Dependency channels saved to " + path)
-	return nil
 }
