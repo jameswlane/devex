@@ -298,19 +298,25 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		}
 	}
 	defer func() { result = terminal.Report(os.Stdout, result) }()
+	// The apps that this terminal or another one installs, in the order they are
+	// planned, as one for another terminal can need one of this terminal.
+	asked := slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+		return !slices.Contains(terminal.Other, app.Name) && !slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name })
+	})
 	apps = terminal.Ready
 	var refused []string
 	if viper.GetBool("dry-run") {
-		refusals := previewRefusals(ctx, pendingApps(apps, model.selections.alreadyInstalled), settings.Plugins)
+		refusals := previewRefusals(ctx, pendingApps(asked, model.selections.alreadyInstalled), settings.Plugins)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		for _, refusal := range refusals {
 			refused = append(refused, refusal.Name)
 		}
+		terminal.Other = slices.DeleteFunc(terminal.Other, func(name string) bool { return slices.Contains(refused, name) })
 		// The plan marks them, and the lines below it say why.
 		model.installation.refused = slices.Concat(terminal.Refused, refusals)
-		if slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool {
+		if slices.ContainsFunc(asked, func(app types.CrossPlatformApp) bool {
 			return app.SelectedOption().SystemRequirements.DockerDesktop && slices.Contains(refused, app.Name)
 		}) {
 			terminal.RefuseDesktop()

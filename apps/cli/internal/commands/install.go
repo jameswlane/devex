@@ -837,10 +837,15 @@ type plannedInstall struct {
 	Refused string `json:"refused,omitempty"`
 }
 
-// refuse marks an application whose install would fail, so it has no effects.
-func (p *plannedInstall) refuse(reason string) {
+// refuse marks an application whose install would fail. hooks are the
+// pre-install steps that still run, the only effect it has.
+func (p *plannedInstall) refuse(reason string, hooks []tui.HookStep) {
 	p.Refused = reason
+	p.Hooks = hooks
 	p.Effects = []string{}
+	if len(hooks) > 0 {
+		p.Effects = []string{"pre_install_hooks"}
+	}
 	p.UnknownEffects = false
 }
 
@@ -896,7 +901,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		}
 		if dependency := installpreview.FailedDependency(app.Name, dependencies, refused); dependency != "" {
 			refused = append(refused, app.Name)
-			planned[i].refuse(dependencyRefusal(dependency))
+			planned[i].refuse(dependencyRefusal(dependency), nil)
 			continue
 		}
 		changes, err := describer.describe(ctx, app)
@@ -905,11 +910,12 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 		}
 		if reason := refusedReason(err); reason != "" {
 			refused = append(refused, app.Name)
-			planned[i].refuse(reason)
 			// Only its pre-install hooks run, before the plugin refuses it.
-			if planned[i].Hooks, _, err = new(tui.HookPreview).Steps(ctx, app, snapshot.Settings.Plugins); err != nil {
+			pre, _, err := new(tui.HookPreview).Steps(ctx, app, snapshot.Settings.Plugins)
+			if err != nil {
 				return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 			}
+			planned[i].refuse(reason, pre)
 			continue
 		}
 		steps := &hooks
@@ -1057,27 +1063,6 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 		return installed[app.Name] || slices.Contains(plan.Present, app.Name)
 	}))
-	for _, app := range apps {
-		privilege := plan.DeferredPrivilege(app.Name, privilegeOf(app))
-		if privilege == nil || !slices.Contains(plan.Other, app.Name) {
-			continue
-		}
-		terminal := "a regular terminal"
-		if privilege.Scope == sdk.ScopeSystem {
-			terminal = "an elevated terminal"
-		}
-		changes, err := describer.describe(ctx, app)
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if reason := refusedReason(err); reason != "" {
-			refuse(app, reason)
-			plan.Other = slices.DeleteFunc(plan.Other, func(name string) bool { return name == app.Name })
-			continue
-		}
-		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
-		printLines(out, changes.sideLines)
-	}
 	allApps := apps
 	apps = plan.Ready
 	if installed == nil {
@@ -1186,6 +1171,35 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		}
 		printLines(out, changes.sideLines)
 		willInstall = append(willInstall, app)
+	}
+	// The apps for another terminal come last, as they can need the ones above.
+	for _, app := range allApps {
+		if !slices.Contains(plan.Other, app.Name) {
+			continue
+		}
+		changes, err := describer.describe(ctx, app)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		reason := refusedReason(err)
+		if dependency := installpreview.FailedDependency(app.Name, dependencies, refused); dependency != "" {
+			reason = dependencyRefusal(dependency)
+		}
+		if reason != "" {
+			refuse(app, reason)
+			plan.Other = slices.DeleteFunc(plan.Other, func(name string) bool { return name == app.Name })
+			continue
+		}
+		privilege := plan.DeferredPrivilege(app.Name, privilegeOf(app))
+		if privilege == nil {
+			continue
+		}
+		terminal := "a regular terminal"
+		if privilege.Scope == sdk.ScopeSystem {
+			terminal = "an elevated terminal"
+		}
+		fmt.Fprintf(out, "Would install %s%s (scope: %s, needs %s%s)\n", app.Name, formatDryRunChannelDetail(app), previewScope(app, privilege), terminal, undescribedNote(err))
+		printLines(out, changes.sideLines)
 	}
 	var changes map[string][]string
 	if !rollback {

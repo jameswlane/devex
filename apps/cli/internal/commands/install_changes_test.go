@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -398,6 +399,23 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(output).NotTo(Or(ContainSubstring("hunter"), MatchRegexp("Would install (refused|dependent|noted|replaced)")))
 	})
 
+	It("refuses an app for another terminal that needs a refused one (#1694)", func() {
+		installPlugin()
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			ready := slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return app.Name != "refused" })
+			return tui.TerminalPlan{Ready: ready, Other: []string{"js", "dependent"}}
+		}
+		output, err := execute(context.Background(), "js", "dependent")
+		Expect(err).To(MatchError("these applications would fail: refused, dependent"))
+		Expect(output).To(And(
+			ContainSubstring("dependent would fail: dependency refused cannot be installed\n"),
+			MatchRegexp("(?m)^.*devex install .*js"),
+			Not(MatchRegexp("(?m)^.*devex install .*dependent")),
+		))
+	})
+
 	It("names the refusals in the JSON plan, and fails (#1694)", func() {
 		output, err := execute(context.Background(), "js", "dependent", "--format", "json")
 		Expect(err).To(MatchError("these applications would fail: refused, dependent"))
@@ -409,7 +427,8 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		}
 		Expect(apps["js"].Refused).To(BeEmpty())
 		Expect(apps["refused"].Refused).To(Equal("tool URL [REDACTED_URL] must be pinned"))
-		Expect(apps["refused"].Effects).To(BeEmpty())
+		Expect(apps["refused"].Effects).To(HaveExactElements("pre_install_hooks"))
+		Expect(apps["dependent"].Effects).To(BeEmpty())
 		Expect(apps["refused"].UnknownEffects).To(BeFalse())
 		Expect(apps["refused"].Hooks).To(HaveExactElements(HaveField("Command", "echo before-refused")))
 		Expect(apps["dependent"].Refused).To(Equal("dependency refused cannot be installed"))

@@ -220,9 +220,10 @@ none), `signatures` (the addresses of the signatures the downloads are checked
 against, shown the same way), `hooks` (the ordered `pre_install` and `post_install` hook steps,
 omitted when there are none) and `refused` (why the install of the application
 would fail: its plugin's reason, redacted as in `hooks`, or the dependency that
-cannot be installed). A refused application has `effects` `[]`,
+cannot be installed). A refused application has
 `unknown_effects` `false`, no `changes`, and only the `pre_install` steps that
-run before the plugin refuses it. The plan is printed in full, and the command
+run before the plugin refuses it. Its `effects` are `["pre_install_hooks"]` when
+it has such steps, otherwise `[]`. The plan is printed in full, and the command
 then exits `1`.
 When installing an application again would remove old startup lines from the
 DevEx block, `hooks` lists them as `post_install` steps with
