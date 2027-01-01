@@ -210,10 +210,15 @@ ID fails with `leave_terms: no installer override for <id>`. An older winget
 plugin that does not know `leave_terms` rejects the unknown field instead of
 accepting Docker's terms.
 
-## Visual Studio workloads and components
+## Visual Studio workloads, SDKs, and extensions
 
-Build Essential uses Visual Studio 2022 Build Tools for compatibility with
-versions of node-gyp that cannot detect Visual Studio 2026.
+The shipped `Visual Studio` catalog entry (`default: false`) installs Visual
+Studio with the .NET desktop workload (`Microsoft.VisualStudio.Workload.ManagedDesktop`)
+and Windows SDK `10.0.26100`. Its channels are `winget` (Community 2026, the
+default), `professional`, `enterprise`, `community-2022`, `professional-2022`,
+and `enterprise-2022`; pick one with `--channel`. Build Essential keeps using
+Visual Studio 2022 Build Tools for compatibility with versions of `node-gyp`
+that cannot detect Visual Studio 2026.
 
 ```yaml
 install:
@@ -222,50 +227,115 @@ install:
     official: true
     scope: system
     system_requirements:
-      min_disk_space_mb: 10240
+      min_disk_space_mb: 20480
     winget:
-      packages: [Microsoft.VisualStudio.2022.BuildTools]
+      packages: [Microsoft.VisualStudio.Community]
       visual_studio:
-        workloads: [Microsoft.VisualStudio.Workload.VCTools]
-        components:
-          - Microsoft.VisualStudio.Component.VC.Tools.x86.x64
-          - Microsoft.VisualStudio.Component.Windows11SDK.26100
-          - Microsoft.VisualStudio.Component.VC.CMake.Project
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+        extensions:
+          - name: publisher.extension
+            vsix_id: Publisher.Extension.VSIXID
 ```
 
 Choose one package. Use `Microsoft.VisualStudio.2022.<Edition>` for version
 17 or `Microsoft.VisualStudio.<Edition>` for version 18 or later. The editions
-are `BuildTools`, `Community`, `Professional` and `Enterprise`.
+are `BuildTools`, `Community`, `Professional`, and `Enterprise`.
+
+### Licenses
+
+- **Community** is free for individuals, open source, education and research,
+  and up to 5 users in an organization with no more than 250 PCs or users and
+  US$1 million annual revenue.
+- **Professional** and **Enterprise** are paid per user. Without a subscription
+  or product key they run as a 30-day trial.
+- **Build Tools** require a license for a Visual Studio edition, except to
+  build open source C++ dependencies.
+
+The dry run shows the license summary and its terms page before a new product
+is installed. DevEx accepts nothing beyond what winget's own flags accept, and
+never signs in or enters a product key.
+
+### Workloads, components, and Windows SDK
 
 Set `scope: system` on the install option. With `visual_studio`, omit
 `winget.options.flags` and `winget.options.uninstall_command`. DevEx chooses
 the installer switches and removes the product through Visual Studio Installer.
 
-Supply at least one ID and omit unused lists. Workload IDs start with
-`Microsoft.VisualStudio.Workload.`. Component IDs can be a single word, such
-as `android`. Use up to 128 ASCII letters, digits and dots per ID, with no
-empty segments or duplicates. Case does not affect comparisons. List each
-recommended component you need so DevEx can check it after installation.
-The plugin accepts neither `include_recommended` nor raw installer switches.
+Supply at least one workload, component, or `windows_sdk`, and omit empty
+lists:
 
-Run `devex install "Build Essential" --dry-run` from any terminal to
-see the command and required IDs. For changes, open the terminal with
-**Run as administrator**. DevEx checks the selected product with `vswhere.exe`.
-One complete instance must contain every ID. An instance waiting for a
-restart also counts when every ID is present.
+- **Workloads and components:** Workload IDs start with
+  `Microsoft.VisualStudio.Workload.`. Component IDs can be a single word, such
+  as `android`. Use up to 128 ASCII letters, digits, and dots per ID, with no
+  empty segments or duplicates (compared case-insensitively). List each
+  recommended component you need so DevEx can check it after installation.
+  The plugin accepts neither `include_recommended` nor raw installer switches.
+- **`windows_sdk`:** Accepts `10.0.<5-digit build>` with an optional `.0`
+  (such as `10.0.26100` or `10.0.26100.0`), which maps to the matching
+  `Microsoft.VisualStudio.Component.Windows11SDK.<build>` (or
+  `Windows10SDK.<build>` below build `22000`) component. Before changing
+  anything, if that SDK would be added, DevEx reads Microsoft's release catalog
+  (about 18 MB) to check availability:
+  - If Microsoft no longer offers that version for the selected Visual Studio
+    year, DevEx stops before making changes and lists the offered versions.
+  - An out-of-support version still installs, with a note.
+  - Offline, or when Microsoft's catalog cannot be read, DevEx prints a note
+    that availability was not checked and continues; if the component is still
+    missing afterwards, the install fails.
 
-For a new installation, the plugin builds winget's `--override` argument
-from the checked list. For an existing installation it runs
-`setup.exe modify` on the newest matching instance and adds only missing
-IDs. `setup.exe` writes its log to `%TEMP%\dd_*.log`, not to the terminal.
-DevEx checks again after either command and reports anything still
-missing. Upgrade uses winget. Uninstall uses the Visual Studio Installer
-in quiet mode and removes the **whole product**, including workloads and
-components outside this list. DevEx verifies that removal finished. If
-several installations match, it lists their paths and leaves them alone.
+### Extensions
 
-When `setup.exe` is there but `vswhere.exe` is missing, DevEx cannot tell what
-is installed. It then stops instead of installing or uninstalling.
+`extensions` is a list of Visual Studio Marketplace extensions to install for
+all users as a second step after workloads and components. Each entry needs:
+
+- `name`: the `itemName` from the Marketplace address (`publisher.extension`).
+- `vsix_id`: the extension's own ID (`"VsixId"` in the source of its
+  Marketplace page, or `Identity Id` in `extension.vsixmanifest` inside the
+  `.vsix`).
+
+Only Marketplace extensions are supported. Visual Studio Installer refuses
+unsigned extensions, and `extensions` is not available for `BuildTools`.
+Because Visual Studio Installer can report success without installing an
+extension, DevEx checks the instance with `vswhere.exe` afterwards and fails if
+any listed extension is missing.
+
+### Install, modify, upgrade, and uninstall
+
+Run `devex install "Visual Studio" --dry-run` (or `"Build Essential"`) from any
+terminal to see the commands, license notice, and required IDs. For changes,
+open the terminal with **Run as administrator**. DevEx checks the selected
+product with `vswhere.exe`. One complete instance must contain every workload,
+component, SDK, and extension. An instance waiting for a restart also counts
+when every required ID is present.
+
+For a new installation, the plugin builds winget's `--override` argument from
+the checked list. For an existing installation, it runs `setup.exe modify` on
+the newest matching instance and adds only what is missing; DevEx never removes
+components you added. `setup.exe` writes its log to `%TEMP%\dd_*.log`, not to
+the terminal. DevEx checks again after each step and fails if anything is still
+missing.
+
+Upgrade uses winget. Uninstall runs `setup.exe uninstall` in quiet mode and
+removes the **whole product**, including workloads and components DevEx did not
+add. DevEx verifies that removal finished. If several installations match, it
+lists their paths and leaves them alone.
+
+When `setup.exe` is present but `vswhere.exe` is missing, DevEx cannot tell
+what is installed and stops instead of installing or uninstalling.
+
+For Visual Studio operations, the plugin reports distinct structured outcomes
+alongside `setup.exe` exit codes:
+
+- `3010` or `1641` (and winget `0x8A150109` / `0x8A15010B`): succeeds with
+  `restart_required: true`.
+- `740`, `0x800704C7` (declined UAC), or `0x8A150019`: fails with reason
+  `administrator_rights`.
+- `1602`, `5004`, `0xC000013A`, or `0x8A15010C`: fails with reason `cancelled`.
+- Other `setup.exe` codes (such as `1001`/`1618` another install running,
+  `1003`/`8006` Visual Studio in use, `5003`/`0xC0005291` download failed, or
+  `8003` component out of support) fail with the code, reason, and log path
+  `%TEMP%\dd_*.log`.
 
 ## Tests
 

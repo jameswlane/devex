@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -171,7 +172,14 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 		return err
 	}
 	resp, err := uninstallApplication(cmd, app, settings, repo)
+	restart := false
+	if app.SelectedOption().IsVisualStudio() {
+		restart, err = installers.StudioChange(resp, app.Name, err)
+	}
 	if err != nil {
+		if outcome := tui.ChangeFailure(err); outcome != tui.OutcomeFailed {
+			fmt.Fprintln(cmd.OutOrStdout(), outcome.FailureMessage(app.Name, err))
+		}
 		return fmt.Errorf("failed to remove %s: %w", app.Name, joinRestart(cmd.Context(), app.Name, units, err))
 	}
 	if err := undoUserFiles(cmd.Context(), repo, settings, app.ToLegacyAppConfig(), cmd.OutOrStdout()); err != nil {
@@ -187,6 +195,10 @@ func removeInlineApplication(cmd *cobra.Command, app types.CrossPlatformApp, set
 		fmt.Fprintf(cmd.OutOrStdout(), "%s was not installed (cleared installation records)\n", app.Name)
 		return nil
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", app.Name)
+	if restart {
+		fmt.Fprintln(cmd.OutOrStdout(), tui.RestartMessage(app.Name))
+	} else {
+		fmt.Fprintf(cmd.OutOrStdout(), "removed %s\n", app.Name)
+	}
 	return nil
 }

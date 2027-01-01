@@ -3,6 +3,7 @@ package agentapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -20,14 +22,15 @@ type Diagnostic = config.Diagnostic
 type ValidationResult = config.ValidationResult
 
 const (
-	SeverityError             = config.SeverityError
-	SeverityWarning           = config.SeverityWarning
-	SeverityInfo              = config.SeverityInfo
-	CategorySchema            = config.CategorySchema
-	CategoryProviderUnchecked = config.CategoryProviderUnchecked
-	CategoryDependencyNative  = config.CategoryDependencyNative
-	CategoryPluginSchema      = config.CategoryPluginSchema
-	CategoryPluginUnvalidated = config.CategoryPluginUnvalidated
+	SeverityError               = config.SeverityError
+	SeverityWarning             = config.SeverityWarning
+	SeverityInfo                = config.SeverityInfo
+	CategorySchema              = config.CategorySchema
+	CategoryProviderUnchecked   = config.CategoryProviderUnchecked
+	CategoryApplicationConflict = config.CategoryApplicationConflict
+	CategoryDependencyNative    = config.CategoryDependencyNative
+	CategoryPluginSchema        = config.CategoryPluginSchema
+	CategoryPluginUnvalidated   = config.CategoryPluginUnvalidated
 )
 
 // ValidateConfig validates loaded settings: the configuration directories, with
@@ -50,9 +53,6 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 	if err != nil {
 		return result, err
 	}
-	if !viper.IsSet("applications") {
-		return result, nil
-	}
 	resolvedSettings := fresh
 	resolvedSettings.Catalog = settings.Catalog
 	if loaded, loadErr := config.LoadCrossPlatformSettingsContext(ctx, fresh.HomeDir); loadErr == nil {
@@ -66,7 +66,7 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 	} else if ctx.Err() != nil {
 		return result, ctx.Err()
 	}
-	_, _, _, listErr := ConfiguredApplications(ctx, resolvedSettings)
+	listErr := CheckConfiguredSelection(ctx, resolvedSettings)
 	err = AddApplicationsError(ctx, &result, listErr)
 	return result, err
 }
@@ -75,7 +75,7 @@ func ValidateConfig(ctx context.Context, settings config.CrossPlatformSettings, 
 // names in the applications list are not looked up. catalogApps answer the
 // other names a configuration refers to.
 func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSettings, catalogApps []types.CrossPlatformApp, strict bool) (ValidationResult, error) {
-	entries, _, listErrs := listedEntries(settings)
+	entries, present, listErrs := listedEntries(settings)
 	malformed := len(listErrs) > 0
 	if !malformed {
 		listErrs = []error{rejectMissingApplications()}
@@ -90,6 +90,9 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 	if err != nil {
 		return result, err
 	}
+	if _, choiceErr := channels.ConflictChoices(viper.GetViper()); choiceErr != nil {
+		result.Add(Diagnostic{Severity: SeverityError, Category: CategorySchema, File: configFileName(), Field: channels.ConflictKey, Message: choiceErr.Error()})
+	}
 	for _, warning := range IgnoredSections(settings) {
 		result.Add(warning)
 	}
@@ -97,6 +100,9 @@ func ValidateConfigFiles(ctx context.Context, settings config.CrossPlatformSetti
 		if err := AddApplicationsError(ctx, &result, listErr); err != nil {
 			return result, err
 		}
+	}
+	for _, warning := range sharedDestinationDiagnostics(settings, catalogApps, entries, present) {
+		result.Add(warning)
 	}
 	return result, nil
 }
@@ -179,4 +185,18 @@ func IgnoredSections(settings config.CrossPlatformSettings) []Diagnostic {
 		})
 	}
 	return warnings
+}
+
+// CheckConfiguredSelection reports an invalid `applications:` list, and the
+// conflicts that would stop an install of that list or of the default apps.
+// An install reports every other problem itself.
+func CheckConfiguredSelection(ctx context.Context, s config.CrossPlatformSettings) error {
+	if _, _, _, err := ConfiguredApplications(ctx, s); err != nil {
+		return err
+	}
+	_, err := SelectApplicationsWithWarnings(ctx, s, PlanRequest{})
+	if errors.Is(err, ErrConflict) {
+		return err
+	}
+	return ctx.Err()
 }

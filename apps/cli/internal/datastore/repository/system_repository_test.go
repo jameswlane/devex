@@ -36,6 +36,23 @@ var _ = Describe("Repository Get", func() {
 		Expect(buffer.String()).NotTo(ContainSubstring("ERRO"))
 	})
 
+	It("keeps stored values out of the log", func() {
+		const secret = "token=hunter2"
+		db := datastore.NewInMemorySQLite()
+		var buffer bytes.Buffer
+		log.InitDefaultLogger(&buffer)
+		log.SetLevel(log.DebugLevel)
+		DeferCleanup(log.InitTestLogger)
+
+		repo := repository.NewRepository(db)
+		Expect(repo.Set("installed-app-definition:demo", secret)).To(Succeed())
+		Expect(repo.Get("installed-app-definition:demo")).To(Equal(secret))
+		Expect(db.Close()).To(Succeed())
+		Expect(repo.Set("installed-app-definition:demo", secret)).NotTo(Succeed())
+		Expect(buffer.String()).To(ContainSubstring("installed-app-definition:demo"))
+		Expect(buffer.String()).NotTo(ContainSubstring("hunter2"))
+	})
+
 	It("logs an error on a real database failure", func() {
 		db := datastore.NewInMemorySQLite()
 		Expect(db.Close()).To(Succeed())

@@ -199,6 +199,8 @@ devex config inheritance
 
 To replace the whole team layer later, run the sync again with `--force`. DevEx clones the repository first and keeps the previous directory as a backup, whose path it prints. Add `--dry-run` to see what it would do.
 
+`--from-user` leaves out your `machines/` folder, because it describes your own machines. Everyone can keep [settings for one machine](/configuration#settings-for-one-machine) in their user configuration.
+
 The same team directory can hold an organization `policy.yaml` that allows or denies applications, install methods and sources. See [Organization Installation Policies](/docs/guides/security#organization-installation-policies).
 
 ## Onboarding Automation

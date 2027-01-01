@@ -38,8 +38,8 @@ The shipped catalog uses seven starter roles:
 
 | Role | Purpose | Typical selectors |
 | --- | --- | --- |
-| `system-packages` | OS-level CLI packages and libraries | `native`, `apt`, `dnf`, `pacman`, `brew`, `winget`, `official` |
-| `desktop-apps` | Graphical desktop applications | `official`, `native`, `flatpak`, `snap`, `brew`, `appimage`, `winget` |
+| `system-packages` | OS-level CLI packages and libraries | `native`, `apt`, `dnf`, `pacman`, `brew`, `winget`, `chocolatey`, `official` |
+| `desktop-apps` | Graphical desktop applications | `official`, `native`, `flatpak`, `snap`, `brew`, `appimage`, `winget`, `chocolatey` |
 | `runtimes` | Language runtimes (Node.js, Python, Go, Ruby, etc.) | `mise`, `native`, `official` |
 | `js-packages` | Global JavaScript CLIs (TypeScript, AI coding agents, etc.) | `npm`, `pnpm`, `official` |
 | `python-packages` | Global Python CLIs | `pip`, `official` |
@@ -77,7 +77,7 @@ For maintenance commands (`devex update`, `devex upgrade`, `devex uninstall`, an
 - **Fallback notes**: If an application has no option for its role's configured provider on your platform, DevEx records a plan warning starting with `<App> has no <provider> option for the <role> role here;`. When a `stack.default` entry matches the application, the warning ends with `falling back to stack.default`; otherwise it ends with `no stack.default entry applies, so it keeps its installed channel or uses the catalog default`.
 - **Status drift**: If you change `stack:` or `channels:` after installing an application, `devex status` reports the difference and prints the exact uninstall/install commands to switch channels. Running `devex install` switches an installed application after checking that the new channel can be installed here, or keeps the old channel if the check fails (see [Install Channels](/cli-reference/install#install-channels)).
 - **Init profiles**: `devex init --profile <name>` and the Stack screen in `devex setup` write the `stack:` section to `config.yaml` while preserving `channels:` and other keys.
-- **Saved dependency channels**: Interactive `devex install` (after you choose channels for missing dependencies and confirm the plan) and the Confirmation screen in `devex setup` (when you switch a dependency's channel with `c` and start installation) save those entries under `channels:` in the active config file (`--config`, or `$DEVEX_CONFIG_DIR/config.yaml`), preserving `stack:`, comments, and other keys. See [`devex install`](/cli-reference/install#missing-dependency-channels) and [`devex setup`](/cli-reference/setup#interactive-setup-flow).
+- **Saved dependency channels and conflict choices**: Interactive `devex install` (after you answer questions and confirm the plan), the Confirmation screen in `devex setup` (when you switch a dependency's channel or change a conflict choice and start installation), and `devex add` (when a new definition conflicts with a configured one) validate the updated YAML, back up the active config file (`devex undo` for `config.yaml`, or `<file>.bak-...` beside `--config`), and save `channels:`, `stack:`, and `conflict_choices:` together in one step, preserving comments and other keys. Choosing a compatible channel to resolve an application conflict saves it under `channels:`. See [`devex install`](/cli-reference/install#application-and-file-conflicts) and [`devex setup`](/cli-reference/setup#interactive-setup-flow).
 
 ## Related documentation
 

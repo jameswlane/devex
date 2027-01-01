@@ -140,20 +140,24 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 				return nil, err
 			}
 		}
-		files, err := config.ConfigurationFiles(dst)
+		files, err := config.UserConfigurationFiles(dst)
 		if err != nil && !os.IsNotExist(err) {
 			return nil, err
 		}
 		sort.Strings(files)
 		result := map[string]interface{}{}
 		for _, file := range files {
-			path := filepath.Join(dirs[tier], file)
-			if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("import target is a symlink: %s", path)
-			}
 			content, err := os.ReadFile(filepath.Join(dst, file))
 			if err != nil {
 				return nil, err
+			}
+			file, err = existingMachinePath(dirs[tier], file)
+			if err != nil {
+				return nil, err
+			}
+			path := filepath.Join(dirs[tier], file)
+			if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("import target is a symlink: %s", path)
 			}
 			var incoming interface{}
 			if err := yaml.Unmarshal(content, &incoming); err != nil {
@@ -210,6 +214,32 @@ func planConfigurationImport(ctx context.Context, settings config.CrossPlatformS
 	return p, nil
 }
 
+// existingMachinePath puts a file for a machine into the folder that the user
+// has for it, which can be written in other letter case than the imported one.
+// A folder that is a link is an error: the import would write outside userDir.
+func existingMachinePath(userDir, file string) (string, error) {
+	folder, rest, ok := config.SplitMachinePath(filepath.ToSlash(file))
+	if !ok {
+		return file, nil
+	}
+	existing, err := config.MachineFolders(userDir)
+	if err != nil {
+		return "", err
+	}
+	if !slices.Contains(existing, folder) {
+		if i := slices.IndexFunc(existing, func(name string) bool { return strings.EqualFold(name, folder) }); i >= 0 {
+			folder = existing[i]
+		}
+	}
+	for _, path := range []string{config.MachinesDirectory, filepath.Join(config.MachinesDirectory, folder)} {
+		path = filepath.Join(userDir, path)
+		if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("import target is a symlink: %s", path)
+		}
+	}
+	return filepath.Join(config.MachinesDirectory, folder, filepath.FromSlash(rest)), nil
+}
+
 // claimStagedFile fails when the file for key, below the staging directory dir,
 // already holds an entry that value would replace.
 func claimStagedFile(dir, key string, value interface{}) error {
@@ -252,6 +282,9 @@ func claimImportPath(path, file string, first, second interface{}) error {
 // value defines in file, a path relative to its tier, or "". Other files hold
 // settings, where "name" can be anything.
 func configurationName(file string, value interface{}) string {
+	if _, rest, ok := config.SplitMachinePath(filepath.ToSlash(file)); ok {
+		file = rest
+	}
 	directories := strings.Split(filepath.ToSlash(filepath.Dir(file)), "/")
 	if !slices.ContainsFunc(directories, func(directory string) bool {
 		return directory == "applications" || directory == "programming-languages" || directory == "fonts"

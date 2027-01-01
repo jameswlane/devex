@@ -35,7 +35,8 @@ The undo system tracks all configuration operations and allows you to safely
 rollback changes. You can undo the last operation or specify a particular
 operation by its ID.
 
-Undoing add, remove or init puts back the files that the command changed. If you
+Undoing add, remove, init or saved installation choices puts back the files
+that the command changed in your DevEx configuration. If you
 have edited one of them since, nothing is undone and your edit is kept. A change
 made with --no-backup, or by a version of DevEx that kept no copy of these
 files, can't be undone.
@@ -235,7 +236,7 @@ func undoLastOperation(ctx context.Context, undoManager *undo.UndoManager, force
 // agreed, or right away with force. A dry run only says what that would change.
 func confirmUndo(ctx context.Context, undoManager *undo.UndoManager, operation *undo.UndoOperation, force bool) error {
 	if dryRunRequested() {
-		summary, err := undoManager.Preview(operation.ID)
+		summary, err := undoManager.Preview(operation.ID) //nolint:contextcheck // as for the undo itself
 		if err != nil {
 			return fmt.Errorf("failed to undo operation: %w", err)
 		}

@@ -190,7 +190,7 @@ type Installer interface {
 - **Linux**: apt, dnf, pacman, zypper, flatpak, snap
 - **Cross-platform**: mise, curlpipe, docker, pip
 - **macOS**: brew, mas (Mac App Store)
-- **Windows**: winget, chocolatey, scoop (planned)
+- **Windows**: winget, chocolatey (experimental), scoop (planned)
 
 **Installer Priority System**:
 1. Platform-specific package managers (highest priority)
@@ -561,7 +561,7 @@ devex completion bash > /etc/bash_completion.d/devex
 3. 📋 **Arch Linux** (Pacman) - Planned
 4. 📋 **SUSE** (Zypper) - Planned
 5. 📋 **macOS** (Homebrew) - Planned
-6. 📋 **Windows** (winget/chocolatey) - Future
+6. 🚧 **Windows** (winget/chocolatey) - Experimental
 
 ## Adding New Features & Installers
 

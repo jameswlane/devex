@@ -10,6 +10,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -59,6 +60,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	for _, plugin := range installers.UnansweredPlugins() {
 		b.WriteString(errorStyle.Render(fmt.Sprintf("Plugin %s did not answer the installed check, so its apps are listed as not installed.", plugin)) + "\n\n")
 	}
+	b.WriteString(m.renderSharedConfigWarnings(plan))
 
 	toInstall := 0
 	deferred, refused := 0, 0
@@ -76,7 +78,14 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				// Keep the plugin step the plan was built with, so the item
 				// shows its previewed, redacted command rather than the raw
 				// install command.
-				items = append(items, m.withPluginStep(m.resolvePlanItem(app, planDefault)))
+				item := planItem{app: app, group: planDefault, reason: "left out"}
+				for _, actual := range plan {
+					if actual.app.Name == app.Name {
+						item = actual
+						break
+					}
+				}
+				items = append(items, item)
 			}
 		}
 
@@ -87,7 +96,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				continue
 			}
 			count++
-			excluded := group == planDefault && m.selections.excludedDefaults[item.app.Name]
+			excluded := group == planDefault && (m.selections.excludedDefaults[item.app.Name] || item.reason == "left out")
 			line := "  • " + item.app.Name
 			if group == planDefault {
 				line = "  [x] " + item.app.Name
@@ -179,6 +188,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("📦 Default tools", planDefault)
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
+	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
 		b.WriteString(noteStyle.Render("[ ] Default tools skipped. Press 'd' to include them.") + "\n\n")
@@ -204,6 +214,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
+	if m.selections.conflicts.err != nil {
+		summary.WriteString("Resolve application conflicts before starting. ")
+	}
 	if m.selections.planChecking {
 		summary.WriteString(noteStyle.Render("Checking installed applications and terminal requirements..."))
 		return b.String(), summary.String()
@@ -230,6 +243,19 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 		summary.WriteString("\n" + noteStyle.Render(note))
 	}
 	return b.String(), summary.String()
+}
+
+func (m *SetupModel) renderSharedConfigWarnings(plan []planItem) string {
+	warnings := agentapi.SharedDestinationWarnings(planApps(plan), m.repo)
+	if len(warnings) == 0 {
+		return ""
+	}
+	warningStyle := lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B"))
+	var b strings.Builder
+	for _, warning := range warnings {
+		b.WriteString(warningStyle.Render(warning) + "\n\n")
+	}
+	return b.String()
 }
 
 func allUnavailableNote(total, toInstall, skipped, blocked, deferred, refused int) string {

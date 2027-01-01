@@ -31,13 +31,24 @@ type FileChange struct {
 // changesFiles reports whether undoing operation means putting back the files
 // it changed. Their backups hold all parts, and undo touches no other file.
 func changesFiles(operation string) bool {
-	return operation == "add" || operation == "remove" || operation == "init"
+	return operation == "choices" || operation == "add-choices" || operation == "add" || operation == "remove" || operation == "init"
 }
 
 // canChange reports whether operation can have changed file. A file that the
 // user edited while it ran isn't its change.
 func canChange(operation string, file backup.File) bool {
-	return operation == "init" || file.Part != backup.PartSettings && strings.HasPrefix(file.Path, "applications")
+	settings := file.Part == backup.PartSettings
+	application := !settings && strings.HasPrefix(file.Path, "applications")
+	switch operation {
+	case "init":
+		return true
+	case "choices":
+		return settings
+	case "add-choices":
+		return settings || application
+	default:
+		return application
+	}
 }
 
 // LockConfiguration keeps other devex commands from changing the configuration
@@ -69,6 +80,20 @@ func (um *UndoManager) changesSince(operation, backupID string) ([]FileChange, e
 		return cmp.Or(cmp.Compare(a.Part, b.Part), cmp.Compare(a.Path, b.Path))
 	})
 	return changes, nil
+}
+
+// RollbackFiles restores a failed change before releasing the configuration
+// lock, including when updating the operation's history failed.
+func (um *UndoManager) RollbackFiles(op UndoOperation) error {
+	changes, err := um.changesSince(op.Operation, op.BackupID)
+	if err != nil {
+		return err
+	}
+	op.Changes = changes
+	if err := um.undoChanges(&op, &UndoResult{}); err != nil {
+		return err
+	}
+	return um.markOperationUndone(op.ID)
 }
 
 // undoChanges puts back the files that op changed. The caller holds the
@@ -151,6 +176,14 @@ func (um *UndoManager) Preview(operationID string) (string, error) {
 		}
 		for _, change := range changes {
 			summary += "\n  Restore " + cmp.Or(change.Description, change.Path, change.Kind)
+		}
+	case op.Operation == configApply:
+		changes, err := um.previewConfigApply(op)
+		if err != nil {
+			return "", err
+		}
+		for _, change := range changes {
+			summary += "\n  " + change
 		}
 	case customundo.Handles(op.Operation):
 		change, err := customundo.Decode(op.Metadata[customundo.MetadataKey])

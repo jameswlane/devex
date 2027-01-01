@@ -21,6 +21,7 @@ devex config <subcommand> [flags]
 ## Subcommands Overview
 
 <Cards>
+  <Card title="apply" description="Update configuration for installed applications without reinstalling" />
   <Card title="show" description="Display configuration status and summary" />
   <Card title="edit" description="Edit configuration files with your preferred editor" />
   <Card title="validate" description="Validate configuration syntax and content" />
@@ -67,13 +68,47 @@ devex init --export > my-config.yaml
 devex init --import my-config.yaml
 ```
 
-`devex init --export` merges every configuration layer into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export`. Copy your own `$DEVEX_CONFIG_DIR/security.yaml` (`~/.config/devex/security.yaml` by default on Linux) separately; neither export includes it.
+`devex init --export` merges every configuration layer, except the [folder for this machine](/configuration#settings-for-one-machine), into one YAML file with `applications`, `environment` (languages, fonts, and shell), `system`, and `desktop` sections. Pass `--force` to `devex init --import` when a configuration already exists. Imported applications, languages, fonts, shell entries, desktop environments, and system settings each replace their shipped files; anything the file leaves out keeps the shipped defaults. Import writes the default configuration layer, so team and personal overrides on the other machine still take precedence. Files exported by older versions are not accepted, so export again with a current version. For plugin and other settings, use `devex config export`. Copy your own `$DEVEX_CONFIG_DIR/security.yaml` (`~/.config/devex/security.yaml` by default on Linux) separately; neither export includes it.
 
 ## Core Subcommands
 
+### devex config apply
+
+Update the configuration of applications DevEx installed: `config_files`, `shell_init`, `path`, `alias`, and `systemd_user`. It installs no package, runs no hook command (`shell`, `copy`, or `sleep`), and calls no plugin.
+
+```bash
+devex config apply [app...] [flags]
+```
+
+#### Options
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--dry-run` | `bool` | `false` | Show changes without applying them |
+
+#### Behavior
+
+- **Without application names:** Checks every installed application that your configuration still defines and prints `Skipped <app>: <reason>` for any application it cannot update (for example, an unfinished install, a missing saved definition, an unavailable recorded channel, or an application removed from the active `applications:` list).
+- **With application names:** Checks every named application first and refuses the whole request without changing anything if any of them cannot be updated.
+- **Installed channel:** Always uses the channel DevEx installed the application with, so a changed `channels:` or `stack:` preference never switches channels.
+- **Edited or deleted files:** Keeps configuration copies you edited or deleted, and systemd user unit files you edited. It installs a deleted unit file again. DevEx copies files and does not link them.
+- **Copy failures:** Fails the command if a configuration file cannot be copied (unlike `devex install`, which only warns for package-backed applications).
+- **Saved file choices:** Follows `conflict_choices:` like an install: it leaves out an application's copy of a shared file when a saved choice keeps another application's copy, and says so. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
+- **Undo:** `devex undo` (or `devex config undo last`) reverses the last apply if nothing it touched changed since. See [Configuration apply undo](/docs/cli-reference/recovery#configuration-apply-config-apply).
+
+#### Examples
+
+```bash
+# Preview configuration updates for all installed applications
+devex config apply --dry-run
+
+# Apply configuration updates for one application
+devex config apply neovim
+```
+
 ### devex config show
 
-Display comprehensive configuration information and status, including the count and IDs of backups created by `devex config backup create`.
+Display comprehensive configuration information and status, including the count and IDs of backups created by `devex config backup create`. It also shows the machine name that DevEx looks for in [`machines/`](/configuration#settings-for-one-machine), and the tier that each application comes from. For the default tier it shows only the number of applications, unless you pass `--detailed`.
 
 ```bash
 devex config show [flags]
@@ -109,6 +144,15 @@ devex config show [flags]
     security.yaml   ✓ Valid  2.6 KB     Dec 26 21:55
     init metadata   ✓ Valid  437 B      Dec 26 21:55
 
+    💻 Machine:
+      Machine name: tower, uses /home/user/.config/devex/config/machines/tower
+      Not used, for another machine: /home/user/.config/devex/config/machines/laptop (displaylink)
+
+    📦 Applications by Tier:
+      default: 214 application(s)
+      user: git (overrides default)
+      machine tower: nvidia-driver
+
     📊 Statistics:
     Total Size: 225.6 KB
     Last Modified: 2026-12-26 21:55:24
@@ -139,6 +183,29 @@ devex config show [flags]
         "exists": true,
         "valid": true
       },
+      "machine": {
+        "name": "tower",
+        "folder": "/home/user/.config/devex/config/machines/tower",
+        "used": true,
+        "unused": [
+          {
+            "folder": "/home/user/.config/devex/config/machines/laptop",
+            "applications": ["displaylink"]
+          }
+        ]
+      },
+      "application_tiers": [
+        {
+          "tier": "user",
+          "name": "user",
+          "applications": [{ "name": "git", "overrides": ["default"] }]
+        },
+        {
+          "tier": "machine",
+          "name": "machine tower",
+          "applications": [{ "name": "nvidia-driver" }]
+        }
+      ],
       "total_size": 231041,
       "last_modified": "2026-12-26T21:55:24Z"
     }
@@ -185,9 +252,11 @@ It also checks the effective application set, which is the same layered set the 
 
 - **Unknown install providers** are errors across every option in `install`. Alongside the built-in `plugin`, `script` and `config` methods, a provider is known only if a plugin manifest declares it under `provides` — read from the cached registry index and from locally installed plugins. If no index is cached (or the cached index is older than an hour or declares no providers), the CLI fetches the registry index once in memory unless `--offline` or `--skip-plugin-download` (or `DEVEX_OFFLINE` / `DEVEX_SKIP_PLUGIN_DOWNLOAD`) is set. If no provider list is available (for example, offline with no cached registry index and no installed provider plugins), provider names cannot be checked. Without `--strict`, applications get a missing catalog metadata warning, each `stack.<role>` provider gets a `provider_unchecked` warning (file `config.yaml`, field `stack.<role>`), and the command succeeds. With `--strict`, validation fails with a `provider_unchecked` error for each distinct provider used by an application and each `stack.<role>` provider (`provider "<name>" could not be checked: no provider list is available; run this again while online`). `official` and `native` in the stack (except for `vcs-host`, which always names a provider) and the built-in `plugin`, `script` and `config` methods are never reported. `stack.vcs-host` gets the same `provider_unchecked` warning, or error with `--strict`, when a provider list is available but no manifest in it declares the `vcs-host` role. When a provider list is available, any provider no manifest declares is an error naming it (`unknown provider "<name>": no plugin manifest declares it; known providers: ...`).
 - **Dependency cycles** between applications are errors, reported with the full path (for example `dependency cycle: A -> B -> A`). A dependency in `depends_on` that matches another application — by application name, install command, package, npm/pnpm `package`, or mise `tool` (without a version; tools with `keep_on_uninstall: true` do not match) — is a reference. Shared identifiers are resolved per representative host — every OS and architecture the options name, the published releases of the distributions DevEx knows (including `ID_LIKE` and libc), releases at and next to the versions that `platforms` constraints on a distribution name, and the current host — in the same order install planning uses: an application name wins, then an install command, then an option installing only that package or tool, then an option bundling it with others. Each step tries every application's default option on that host before other matching options. Those releases follow the distribution's own numbering: `ubuntu@>=27.04` is tried on Ubuntu 27.04 even before DevEx lists it, and `ubuntu@>22.04` is never tried on an Ubuntu 22.05. Alpine point releases and openSUSE Tumbleweed snapshot dates are approximate. Any other distribution release is only checked on a machine running it. The first application in catalog order breaks a tie. Validation loads the cached or bundled catalog offline so shipped entries resolve even before `devex init`. Shipped entries only answer these names: they aren't validated themselves, and don't conflict with your applications unless your configuration includes them. Anything that matches no application, package, or tool in the catalog is not installed by DevEx; validation prints a `Note:` line in table output and emits a `dependency_native` `info` diagnostic in JSON without failing.
-- **CLI config `applications` list**: `devex config validate` also checks the `applications` list in `$DEVEX_CONFIG_DIR/config.yaml` (or the file named by `--config` / `DEVEX_CONFIG`). It reports the same error `devex install` reports for that file and exits non-zero, including a malformed definition, an unknown application name, `applications:` with no value, or a file given with `--config` that has no `applications` list. The diagnostic has severity `error`, category `schema` (or the underlying finding's category, such as `install_method_unknown`), `file` set to the config file path, and `field` set to `applications` (or the key at fault, such as `install[0].provider`). Unknown keys in a definition in the list are warnings, or errors with `--strict`, like in the configuration directories. The MCP tool `validate_config` checks this list too.
+- **CLI config `applications` list and `conflict_choices`**: `devex config validate` also checks `conflict_choices:` and the `applications` list in `$DEVEX_CONFIG_DIR/config.yaml` (or the file named by `--config` / `DEVEX_CONFIG`), or your default applications when `applications` is unset. It reports the same error `devex install` reports for that file and exits non-zero, including a malformed definition, an unknown application name, `applications:` with no value, a file given with `--config` that has no `applications` list, malformed `conflict_choices:` entries, or unresolved application conflicts among the selected applications. The diagnostic has severity `error`, category `schema` (or the underlying finding's category, such as `install_method_unknown`), `file` set to the config file path, and `field` set to `applications`, `conflict_choices`, or the key at fault (such as `install[0].provider`). Unknown keys in a definition in the list are warnings, or errors with `--strict`, like in the configuration directories. The MCP tool `validate_config` checks this too.
 - **Unvalidated plugin sections (`plugin_unvalidated`)**: an install option's provider section (or the flags of a `provider: plugin` command) whose plugin is not installed, cannot be asked, or is older than the `@minVersion` the command names is reported as `plugin_unvalidated` when you defined the section (it differs from DevEx's shipped or registry catalog for that application), the option matches this platform, and the provider supports this platform. It is a warning normally and an error with `--strict`. The shipped catalog alone passes `--strict` with no plugins installed. Installing the plugin (`devex plugin install <plugin>`) and validating again clears it. `plugins.<name>` blocks that cannot be checked are warnings normally and errors with `--strict`, except blocks that only set `enabled` or package managers that do not run on this platform stay warnings. `install`, `update`, and `upgrade` are not stopped by an unchecked section. The MCP tool `validate_config` never runs plugins and reports user-written plugin sections as `plugin_unvalidated` and index-absent providers as `provider_unchecked`; see [devex mcp serve](/cli-reference/mcp).
-- **Application conflicts** are errors when both applications are in the effective set and one of the hosts checked for dependency cycles could install both of them. Each entry in `conflicts` matches another application by name or by a single-package install command.
+- **Folders for other machines** in [`machines/`](/configuration#settings-for-one-machine) are checked too, each with the tiers that its machine shares with this one. A problem that comes from another tier starts with `On the machine <name>:`. A folder named after a full host name, such as `tower.home.example`, is a warning, because no machine uses it.
+- **Application conflicts**: Two conflicting application definitions may both exist in your configuration. When both are in the effective set and a checked host could install both, `devex config validate` reports an `application_conflict` **warning** (matching `conflicts` entries by application name or single-package install command). Validation fails with an **error** when your `applications:` list or default applications would actually install both conflicting applications on this host (matching `conflicts` against the other application's name or a package, install command, or tool of its chosen install option) without a `conflict_choices:` or `channels:` entry resolving it (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)).
+- **Shared `config_files` destinations** are warnings (`application_conflict`) when two or more applications write the same destination file (dependencies count too), naming the applications and the destination. They stay warnings even with `--strict`. A `conflict_choices:` entry that keeps one application's copy settles the warning.
 
 `devex config validate` exits non-zero when any error is found, so it can gate CI or scripts before an install runs.
 
@@ -316,6 +385,8 @@ devex config team <subcommand> [flags]
     # Overwrite existing team configuration
     devex config team init --force
     ```
+
+    `--from-user` leaves out the folders for single machines, `machines/`.
   </Tab>
   
   <Tab value="sync">
@@ -386,7 +457,7 @@ devex config backup <subcommand> [flags]
 
 #### Backup Subcommands
 
-Backups created with `devex config backup create` hold only your user configuration files in `$DEVEX_CONFIG_DIR/config` (`~/.config/devex/config/` on Linux). When there are no configuration files there, `devex config backup create` prints that there is nothing to back up and exits 0. Automatic backups taken before `devex add`, `devex remove`, and `devex init` hold all three configuration locations: `$DEVEX_CONFIG_DIR/config`, `$DEVEX_DATA_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`.
+Backups created with `devex config backup create` hold only your user configuration files in `$DEVEX_CONFIG_DIR/config` (`~/.config/devex/config/` on Linux), including the folders for all machines in `machines/`. When there are no configuration files there, `devex config backup create` prints that there is nothing to back up and exits 0. Automatic backups taken before `devex add`, `devex remove`, and `devex init` hold all three configuration locations: `$DEVEX_CONFIG_DIR/config`, `$DEVEX_DATA_DIR/config`, and `$DEVEX_CONFIG_DIR/config.yaml`.
 
 A user configuration folder that is itself a symbolic link (for example, to a dotfiles repository) can be backed up; a symbolic link to a folder inside it cannot, and backup creation fails with an error naming it.
 
@@ -545,8 +616,8 @@ devex config export [flags]
 | `--bundle` | | `bool` | `false` | Create a bundled archive |
 | `--compress` | | `bool` | `false` | Compress the output (with `--bundle`) |
 | `--exclude` | | `strings` | | Config types to exclude |
-| `--format` | `-f` | `string` | `yaml` | Export format (`yaml`, `json`; use `--bundle` for an archive) |
-| `--include` | | `strings` | | Config types to include (`applications`, `environment`, `system`, `desktop`) |
+| `--format` | `-f` | `string` | `yaml` | Export format (`yaml`, `json`, `bundle`, or `archive` for a compressed bundle) |
+| `--include` | | `strings` | | Config types to include (`applications`, `environment`, `system`, `desktop`, or `machines` for the folders of all machines) |
 | `--no-tui` | | `bool` | `false` | Accepted with no effect; this command always prints plain output |
 | `--output` | `-o` | `string` | | Output file; without it, a dated file in the current directory |
 
@@ -564,7 +635,12 @@ devex config export --bundle --compress --output devex-config.tar.gz
 
 # Export only specific config types
 devex config export --include applications,environment
+
+# Leave out the folders for single machines
+devex config export --exclude machines
 ```
+
+The folders for all machines are part of the export, under their own names. After an import, each one still counts only on its own machine. To move a folder to a machine with another name, rename it. If a file can't be read, the export fails and names it.
 
 ### Import Configurations
 
@@ -572,7 +648,7 @@ devex config export --include applications,environment
 devex config import <file> [flags]
 ```
 
-Importing (`devex init --import`, `devex config import`) and creating a configuration from a template stop before writing anything when two names would be saved in the same file, such as `C++` and `C#` (both `c.yaml`). `devex config import` also stops, even with `--force`, when the existing file at that path belongs to the other name. DevEx reports `"<first>" and "<second>" would both be saved as <path>; rename one of them, then retry`.
+Importing (`devex init --import`, `devex config import`) and creating a configuration from a template stop before writing anything when two names would be saved in the same file, such as `C++` and `C#` (both `c.yaml`). `devex config import` also stops, even with `--force`, when the existing file at that path belongs to the other name, or when the imported configuration's `applications:` list or default applications have an unresolved application conflict. DevEx reports `"<first>" and "<second>" would both be saved as <path>; rename one of them, then retry`.
 
 #### Import Options
 
@@ -605,7 +681,7 @@ devex config import configs.json --merge=false --force
 
 ### Configuration Undo
 
-Track and undo configuration changes, custom template changes, and recorded `devex setup` runs (equivalent to [`devex undo`](/docs/cli-reference/recovery#devex-undo)). For `devex add`, `devex remove`, and `devex init`, undo restores or removes only the files that the command changed and stops if any of them was edited since; see [`devex undo`](/docs/cli-reference/recovery#configuration-changes-add-remove-and-init) for details.
+Track and undo configuration changes, `devex config apply` updates, saved installation choices, custom template changes, and recorded `devex setup` runs (equivalent to [`devex undo`](/docs/cli-reference/recovery#devex-undo)). For `devex add`, `devex remove`, `devex init`, and saved choices in `config.yaml`, undo restores or removes only the files that the command changed and stops if any of them was edited since. For `devex config apply`, undo refuses if any file, DevEx startup block, unit, record, or saved definition changed since. See [`devex undo`](/cli-reference/recovery#configuration-changes-add-remove-init-and-saved-choices) for details.
 
 When undoing a `devex setup` run, DevEx restores global Git `user.name`/`user.email` and removes aliases and settings setup created from `system/git.yaml` through the installed `tool-git` plugin (`0.6.0` or newer, or `0.6.5` under `sudo`, without downloading plugins). An alias or setting that now has a single different value is kept and reported; one that now has several values stops undo until you review it with `git config --global --get-all <key>`. See [setup undo](/docs/cli-reference/setup#what-changed-and-undo) for the full list of restored items.
 
@@ -688,6 +764,23 @@ devex config effective --format json
 4. Team environment configs: `$DEVEX_CONFIG_DIR/team/environments/<env>/`
 5. User configs: `$DEVEX_CONFIG_DIR/config/`
 6. User environment configs: `$DEVEX_CONFIG_DIR/config/environments/<env>/`
+7. Machine configs: `$DEVEX_CONFIG_DIR/config/machines/<hostname>/`, see [Settings for one machine](/configuration#settings-for-one-machine)
+
+After the tiers, the output lists the applications by the tier they come from, with the tiers that each one overrides, and the default applications that a later tier made optional:
+
+```text
+7. Machine Configs (tower - highest priority):
+   💻 Machine name: tower, uses /home/user/.config/devex/config/machines/tower
+   💻 Not used, for another machine: /home/user/.config/devex/config/machines/laptop (displaylink)
+   💻 applications/drivers/nvidia-driver.yaml (197 B)
+
+📦 Applications by Tier:
+   default: 214 application(s)
+   user: git (overrides default)
+   machine tower: nvidia-driver
+```
+
+If DevEx doesn't use a machine folder, compare its name with the one after `Machine name:`.
 
 ## Best Practices
 
@@ -726,6 +819,10 @@ devex config effective --format json
   <Step>
     ### Test with Dry Run
     ```bash
+    # For already-installed applications' configuration
+    devex config apply --dry-run
+
+    # Or to install new applications as well
     devex install --dry-run
     ```
   </Step>
@@ -733,6 +830,10 @@ devex config effective --format json
   <Step>
     ### Apply if Successful
     ```bash
+    # Update configuration for installed applications
+    devex config apply
+
+    # Or install new applications
     devex install
     ```
   </Step>

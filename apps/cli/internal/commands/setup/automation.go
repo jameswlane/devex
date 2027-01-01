@@ -222,6 +222,12 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Convert default selections to CrossPlatformApp objects and validate
 	// channel selection / refuse channel switches before installed-state skip checks.
 	plan := model.installPlan()
+	if err := model.selections.conflicts.err; err != nil {
+		return err
+	}
+	for _, note := range model.selections.conflicts.warnings {
+		fmt.Println(note)
+	}
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
@@ -275,6 +281,9 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		model.installation.failedRequirements = desktopWarnings(ctx, apps, model.selections.alreadyInstalled, model.selections.checkWarnings)
 		if len(model.installation.failedRequirements) > 0 {
 			terminal.RefuseDesktop()
+		}
+		for _, name := range terminal.Administrator {
+			model.installation.outcomeRecorder().Record(name, tui.OutcomeAdministratorRequired, installers.ErrAdministratorRights)
 		}
 		model.installation.deferredApps = terminal.DeferredApps()
 		model.installation.deferredReasons = deferredReasons(terminal)
@@ -332,7 +341,15 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
 	if viper.GetBool("dry-run") {
-		return errors.Join(installpreview.Result(refused), model.ohMyZshRefusal())
+		names := make([]string, 0, len(plan))
+		for _, app := range planApps(plan) {
+			names = append(names, app.Name)
+		}
+		lines, err := config.OriginLines(settings, names)
+		for _, line := range lines {
+			fmt.Println(line)
+		}
+		return errors.Join(err, installpreview.Result(refused), model.ohMyZshRefusal())
 	}
 
 	ctx = shellrc.WithShell(ctx, model.getSelectedShell())
@@ -506,8 +523,13 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 	failed := make(map[string]bool)
 	fail := func(name string, err error, format string) {
 		failed[name] = true
-		outcomes.Record(name, tui.OutcomeFailed, err)
-		failures = append(failures, fmt.Sprintf(format, name, err))
+		outcome := tui.ChangeFailure(err)
+		outcomes.Record(name, outcome, err)
+		message := fmt.Sprintf(format, name, err)
+		if outcome != tui.OutcomeFailed {
+			message = outcome.FailureMessage(name, err)
+		}
+		failures = append(failures, message)
 	}
 	var skipped []types.CrossPlatformApp
 	for _, app := range apps {
@@ -554,7 +576,11 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			log.Warn("Could not record install state", "app", app.Name, "error", err)
 		}
 		registered = append(registered, app)
-		outcomes.Record(app.Name, tui.OutcomeInstalled, nil)
+		outcome := tui.InstalledOutcome(app)
+		outcomes.Record(app.Name, outcome, nil)
+		if outcome == tui.OutcomeRestartNeeded {
+			fmt.Println(tui.RestartMessage(app.Name))
+		}
 	}
 	for _, u := range tui.UpdateInstalled(ctx, repo, settings, skipped, nil) {
 		for _, line := range u.Lines {
@@ -568,7 +594,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			fail(u.Name, u.Err, "failed to update %s: %v")
 			continue
 		}
-		if u.Updated {
+		if u.Updated || u.Restart {
 			fmt.Println(u.Status())
 		}
 		outcomes.Record(u.Name, u.Outcome(), nil)

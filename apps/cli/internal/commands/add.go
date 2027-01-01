@@ -374,7 +374,9 @@ Methods must have a DevEx package-manager plugin; packages are single
 identifiers, never shell text. Missing fields are prompted for when a terminal
 is attached. --force replaces an existing definition after a backup.
 
-Confirm the preview interactively, or use --yes for unattended changes.
+If configured applications conflict, choose which to keep when both are
+selected. The definition and choice are backed up and saved together.
+Confirm the preview interactively. --yes cannot decide an app conflict.
 Use --dry-run to validate and preview without saving. Unknown dependencies
 remain native packages; they are not added as DevEx application definitions.
 
@@ -501,6 +503,10 @@ func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettin
 			}
 		}
 	}
+	addition := addition{settings: settings, definitions: plan}
+	if ok, err := addition.resolve(cmd, customAddOptions{DryRun: dryRun, Yes: yes, Format: format}); !ok {
+		return err
+	}
 	if !dryRun && !yes {
 		if !interaction.IsInteractiveMode() || format == "json" {
 			return fmt.Errorf("confirmation required; review with --dry-run, then use --yes to add applications and dependencies")
@@ -508,14 +514,14 @@ func runAdd(cmd *cobra.Command, name string, settings config.CrossPlatformSettin
 		fmt.Fprint(cmd.ErrOrStderr(), "Add these applications and dependencies? [y/N]: ")
 		answer, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
 		if err != nil || !strings.EqualFold(strings.TrimSpace(answer), "y") {
-			return fmt.Errorf("addition cancelled; configuration unchanged")
+			return errAdditionCancelled
 		}
 	}
 	if err := cmd.Context().Err(); err != nil {
 		return err
 	}
 	if !dryRun {
-		if err := saveAddition(settings, plan); err != nil {
+		if err := addition.save(cmd); err != nil {
 			return err
 		}
 	}

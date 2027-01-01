@@ -39,7 +39,7 @@ func (r *systemRepository) Get(key string) (string, error) {
 }
 
 func (r *systemRepository) Set(key, value string) error {
-	log.Info("Setting system configuration", "key", key, "value", value)
+	log.Info("Setting system configuration", "key", key)
 
 	query := `INSERT INTO system_data (key, value, updated_at) VALUES (?, ?, ?)
           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
@@ -49,7 +49,7 @@ func (r *systemRepository) Set(key, value string) error {
 		return fmt.Errorf("failed to set system configuration for key '%s': %w", key, err)
 	}
 
-	log.Info("System configuration set successfully", "key", key, "value", value)
+	log.Info("System configuration set successfully", "key", key)
 	return nil
 }
 

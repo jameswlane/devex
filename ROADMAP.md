@@ -55,7 +55,7 @@ Based on implementation complexity and market share, platforms are prioritized a
 
 **🔴 Priority 6: Windows - PARTIAL SUPPORT**
 - [x] **Windows Package Manager (winget)** - 🧪 Experimental plugin ([#111](https://github.com/jameswlane/devex/issues/111))
-- [ ] **Chocolatey** - ❌ Missing ([#112](https://github.com/jameswlane/devex/issues/112))
+- [x] **Chocolatey** - 🧪 Experimental plugin ([#112](https://github.com/jameswlane/devex/issues/112))
 - [ ] **Scoop** - ❌ Missing ([#113](https://github.com/jameswlane/devex/issues/113))
 
 #### Core Installation Features
@@ -137,29 +137,29 @@ install:
 
 ## 🪟 Phase 3: Windows Support (Priority 6)
 
-**Current Status:** 🔴 Experimental winget plugin; Chocolatey, Scoop and Windows integration still missing
+**Current Status:** 🔴 Experimental winget and Chocolatey plugins; Scoop and Windows integration still missing
 
 ### Package Managers Status
 - [x] **Windows Package Manager (winget)** - 🧪 Experimental plugin ([#111](https://github.com/jameswlane/devex/issues/111))
-- [ ] **Chocolatey** - ❌ **MISSING** **HIGH PRIORITY** ([#112](https://github.com/jameswlane/devex/issues/112))
+- [x] **Chocolatey** - 🧪 Experimental plugin, an alternative to winget ([#112](https://github.com/jameswlane/devex/issues/112))
 - [ ] **Scoop** - ❌ **MISSING** **MEDIUM PRIORITY** ([#113](https://github.com/jameswlane/devex/issues/113))
 
 ### Windows Implementation Milestones
 
 **Milestone 3.1: Core Windows Package Management**
 - [x] **Implement winget installer** - Microsoft's official package manager (Windows 10 v1809+/Windows 11) ([#111](https://github.com/jameswlane/devex/issues/111))
-- [ ] **Implement Chocolatey installer** - Community package manager (broader Windows support) ([#112](https://github.com/jameswlane/devex/issues/112))
+- [x] **Implement Chocolatey installer** - Community package manager (broader Windows support) ([#112](https://github.com/jameswlane/devex/issues/112))
 - [ ] **Implement Scoop installer** - User-scope package manager ([#113](https://github.com/jameswlane/devex/issues/113))
 - [ ] **Handle Windows UAC** - Admin elevation and user-scope installations ([#133](https://github.com/jameswlane/devex/issues/133))
 
 ### Windows-Specific Features
 - [x] **Windows Features** - Turn optional features and capabilities on or off and start listed services via `devex plugin run system-setup features`, with preview, restart reporting, and `--restore` ([#134](https://github.com/jameswlane/devex/issues/134))
 - [ ] **PowerShell Configuration** - Profile and modules ([#135](https://github.com/jameswlane/devex/issues/135))
-- [ ] **Windows Terminal** - Configuration and themes ([#136](https://github.com/jameswlane/devex/issues/136))
+- [x] **Windows Terminal** - Merge `defaults`, `profiles`, and `schemes` into Windows Terminal's `settings.json` via `devex plugin run system-setup terminal`, with preview, backups, and `--restore` ([#136](https://github.com/jameswlane/devex/issues/136))
 
 ### Development Environment
-- [ ] **Visual Studio Integration** - Extensions and settings ([#137](https://github.com/jameswlane/devex/issues/137))
-- [ ] **Windows SDK** - Development tools ([#137](https://github.com/jameswlane/devex/issues/137))
+- [x] **Visual Studio Integration** - Editions, workloads, components, and signed Marketplace extensions ([#137](https://github.com/jameswlane/devex/issues/137))
+- [x] **Windows SDK** - Versioned Windows SDK selection and availability checks ([#137](https://github.com/jameswlane/devex/issues/137))
 - [x] **Docker Desktop** - Containerization ([#138](https://github.com/jameswlane/devex/issues/138))
 - [ ] **Git for Windows** - Version control ([#139](https://github.com/jameswlane/devex/issues/139))
 - [ ] **Windows Defender Exclusions** - Development folders ([#140](https://github.com/jameswlane/devex/issues/140))
@@ -167,7 +167,7 @@ install:
 ### Implementation Requirements
 ```yaml
 # Example Windows app configuration (applications/development/vscode.yaml)
-# Planned providers such as Chocolatey and Scoop will be added as additional entries in install:.
+# Planned providers such as Scoop will be added as additional entries in install:.
 # Registry changes, such as showing file extensions in Explorer, are planned too.
 name: Visual Studio Code
 description: Source-code editor developed by Microsoft
@@ -356,7 +356,7 @@ These are high-impact, low-effort improvements that can be implemented quickly:
 
 **🔴 Priority 6: Enable Windows (Estimated: 3-4 weeks)**
 1. **winget installer** (12-20 hours) - Primary package manager ([#111](https://github.com/jameswlane/devex/issues/111))
-2. **Chocolatey installer** (8-16 hours) - Community favorite ([#112](https://github.com/jameswlane/devex/issues/112))
+2. **Chocolatey installer** - Done: experimental plugin ([#112](https://github.com/jameswlane/devex/issues/112))
 3. **Scoop installer** (6-12 hours) - User-scope ([#113](https://github.com/jameswlane/devex/issues/113))
 
 ### ⚡ **Critical Bug Fixes (All Platforms)**

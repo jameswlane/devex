@@ -19,3 +19,40 @@ taskbar: null
 #   services:
 #     - sshd
 features: null
+# Windows Terminal settings, merged into its settings.json with
+# `devex plugin run system-setup terminal --apply` (preview without --apply). Nothing
+# changes unless you set this section in the same file. defaults applies to every profile.
+# A profile is found by its guid or name and a color scheme by its name; one that doesn't
+# exist yet is added, and a new color scheme needs all 16 colors. The keys are Windows
+# Terminal's own, and everything else in settings.json stays as it is, comments included.
+# Put colors in quotes.
+#
+# terminal:
+#   defaults:
+#     colorScheme: One Half Dark
+#     font:
+#       face: Cascadia Code
+#       size: 11
+#   profiles:
+#     - name: PowerShell
+#       startingDirectory: "%USERPROFILE%"
+#   schemes:
+#     - name: My Colors
+#       background: "#101010"
+#       black: "#0C0C0C"
+#       red: "#C50F1F"
+#       green: "#13A10E"
+#       yellow: "#C19C00"
+#       blue: "#0037DA"
+#       purple: "#881798"
+#       cyan: "#3A96DD"
+#       white: "#CCCCCC"
+#       brightBlack: "#767676"
+#       brightRed: "#E74856"
+#       brightGreen: "#16C60C"
+#       brightYellow: "#F9F1A5"
+#       brightBlue: "#3B78FF"
+#       brightPurple: "#B4009E"
+#       brightCyan: "#61D6D6"
+#       brightWhite: "#F2F2F2"
+terminal: null

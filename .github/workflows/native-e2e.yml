@@ -41,7 +41,7 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
@@ -58,12 +58,12 @@ jobs:
             echo "GO_VERSION=$version"
           } >> "$GITHUB_ENV"
       - name: Cache Go builds and modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
+          key: ${{ runner.os }}-go-native-${{ env.GO_VERSION }}-${{ hashFiles('apps/cli/go.sum', 'packages/package-manager-brew/go.sum', 'packages/package-manager-chocolatey/go.sum', 'packages/package-manager-winget/go.sum', 'packages/tool-*/go.sum') }}
       - name: Build the CLI and plugins
         env:
           PACKAGE_MANAGER: ${{ matrix.package-manager }}
@@ -71,7 +71,9 @@ jobs:
           ext=$(go env GOEXE)
           mkdir -p "$RUNNER_TEMP/devex/plugins"
           (cd apps/cli && go build -o "$RUNNER_TEMP/devex/devex$ext" ./cmd/main.go)
-          for plugin in "package-manager-$PACKAGE_MANAGER" tool-shell tool-git; do
+          plugins=("package-manager-$PACKAGE_MANAGER" tool-shell tool-git)
+          if [[ "$RUNNER_OS" == Windows ]]; then plugins+=(package-manager-chocolatey); fi
+          for plugin in "${plugins[@]}"; do
             (cd "packages/$plugin" && go build -o "$RUNNER_TEMP/devex/plugins/$plugin$ext" .)
           done
           echo "DEVEX_E2E_BINARY=$RUNNER_TEMP/devex/devex$ext" >> "$GITHUB_ENV"

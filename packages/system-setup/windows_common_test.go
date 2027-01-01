@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -43,6 +44,20 @@ var _ = Describe("Windows records", func() {
 	It("reports a record it can't write", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "missing", "record.json")
 		Expect(saveWindowsRecord(path, featuresCommand, windowsRecordHead{})).To(MatchError(ContainSubstring("write the features record")))
-		Expect(finishWindowsRecord(path, featuresCommand, windowsRecordHead{}, false, true)).NotTo(Succeed())
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(finishWindowsRecord(path, featuresCommand, windowsRecordHead{Command: featuresCommand}, false, true)).NotTo(Succeed())
+		})
+		Expect(output).To(ContainSubstring(`{"version":0,"command":"features"}`))
+	})
+
+	It("does not print a terminal record it can't write, because it can hold passwords", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "missing", "record.json")
+		record := terminalRecord{Files: []terminalFileRecord{{Changes: []terminalChange{
+			{Section: "defaults", Key: []string{"environment"}, New: `{"TOKEN":"secret"}`},
+		}}}}
+		output := sdktest.CaptureStdout(GinkgoT(), func() {
+			Expect(finishWindowsRecord(path, terminalCommand, record, false, false)).To(MatchError(Not(ContainSubstring("secret"))))
+		})
+		Expect(output).To(And(ContainSubstring("--restore='"+path+"'"), Not(ContainSubstring("secret"))))
 	})
 })

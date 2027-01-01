@@ -45,6 +45,9 @@ const (
 
 // UISelections groups all user selection states for the setup interface
 type UISelections struct {
+	conflicts           conflictPlan
+	omitted             map[string]bool
+	preferences         *channels.Preferences
 	selectedShell       int
 	selectedLangs       map[int]bool
 	selectedDBs         map[int]bool

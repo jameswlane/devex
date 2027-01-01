@@ -58,7 +58,7 @@ Inside a provider section, `packages` is a list of strings. Quote values that YA
 
 DevEx refuses to load anything else in `packages` or `options`, and `devex config validate` reports it.
 
-A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID. A `winget` section can also declare `visual_studio` workloads and components; see [Visual Studio workloads and components](#visual-studio-workloads-and-components).
+A `winget` section can also set `installed_ids`, a list of strings beside `packages` (not under `options`), naming other winget IDs under which the app counts as installed. It is valid only for `provider: winget` with exactly one entry in `packages`; otherwise DevEx refuses the entry. DevEx uses `installed_ids` only for installed checks (`devex install`, `devex install --dry-run`, `devex setup`, and `devex status`). Install, upgrade, and uninstall always use the ID in `packages`, so DevEx never installs, upgrades, or removes a copy under another ID. A `winget` section can also declare `visual_studio` workloads, components, Windows SDK versions, and extensions; see [Visual Studio workloads and components](#visual-studio-workloads-and-components).
 
 For tools installed the same way on every platform, omit `platforms` on the install option:
 
@@ -78,7 +78,7 @@ install:
 
 A `mise` section lists `tools`, each with a `tool`, an optional `version` and an optional `backend` (`aqua`, `cargo`, `github`, `go`, `npm`, `pipx` or `ubi`). Quote versions that look like numbers, such as `"3.12"`. `runtime_deps` names shared libraries the tools need and the system package that provides each one, and the `devex setup` plan shows them. The `package-manager-mise` plugin installs mise itself when it is missing, then installs every mise tool in the run with one `mise use`. See the [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-mise) for every field.
 
-An application can declare shared top-level fields — `depends_on`, `conflicts`, `hooks` (`pre_install` / `post_install`), `verify` (`binary`), `system_requirements`, `config_files`, `themes`, and `sandbox_prerequisites` — and individual install options can declare `id`, `official`, `scope`, `self_updating`, or option-level overrides of those shared fields (where `depends_on` unions with the top-level list, and other overrides replace the top-level value for that option). `conflicts` entries name other applications or their single package, and `devex config validate` reports a conflict only when some host could install both applications. Follow a shipped application with the same provider when adding these fields.
+An application can declare shared top-level fields (`depends_on`, `conflicts`, `hooks` (`pre_install` / `post_install`), `verify` (`binary`), `system_requirements`, `config_files`, `themes`, and `sandbox_prerequisites`), and individual install options can declare `id`, `official`, `scope`, `self_updating`, or option-level overrides of those shared fields (where `depends_on` unions with the top-level list, and other overrides replace the top-level value for that option). `conflicts` entries match another application's name or a package, install command, or tool of its chosen install option (the same identifiers `depends_on` uses). Two conflicting definitions may both exist in your configuration: `devex config validate` only warns about coexisting definitions, and fails only when your `applications:` list or default applications would install both without a choice in `conflict_choices:` or a compatible channel in `channels:` (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Follow a shipped application with the same provider when adding these fields.
 
 `devex install` and `devex setup` count an application as already installed when its `verify.binary` is found or when its provider lists it. For `winget`, DevEx checks the `packages` ID at the option's resolved scope first; only if that is not listed does it check each `installed_ids` entry at any scope, because another installer chose that copy's scope. Homebrew and other providers whose plugin accepts whole catalog entries use the plugin's own check. On Windows, a `mise` installed by winget is also found in winget's own folders even if the terminal opened before that install. `devex install --dry-run` uses the same check (asking only plugins already on the machine without downloading any) and prints `Already installed: <name>` for installed applications, followed by any pending file or startup-line updates (see [Updating already-installed applications](#updating-already-installed-applications)); an application whose earlier install did not finish stays in the plan.
 
@@ -126,7 +126,7 @@ If a vendor publishes no address for its key, give the key itself instead of `ke
           key_fingerprint: 31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 ```
 
-`key_file` is relative to the configuration folder that defines the application: shipped, team or user (`~/.config/devex/config`). It must not lead outside that folder, not through a link either. A private key is refused, and the error does not show it. When a key in the configuration changes, `devex upgrade` replaces the keyring, unless someone else wrote or edited it.
+`key_file` is relative to the configuration folder that defines the application: shipped, team or user (`~/.config/devex/config`). For an application in a [machine folder](/configuration#settings-for-one-machine), that is the user folder. It must not lead outside that folder, not through a link either. A private key is refused, and the error does not show it. When a key in the configuration changes, `devex upgrade` replaces the keyring, unless someone else wrote or edited it.
 
 The plugin downloads `key_url` over HTTPS or reads the key from the configuration, keeps only the key whose primary OpenPGP fingerprint matches `key_fingerprint`, writes a binary keyring to `/etc/apt/keyrings/<name>.gpg` (`0644`), writes a deb822 source file to `/etc/apt/sources.list.d/<name>.sources`, and writes any optional `pin` to `/etc/apt/preferences.d/<name>.pref`. Entries in `suites` may include `{codename}`, which the plugin resolves from `/etc/os-release` (`UBUNTU_CODENAME` first, falling back to `VERSION_CODENAME`) before validation, deduplication, conflict checks, rendering, index checks, and `describe` output. Non-flat repositories must specify `components`; flat repositories whose suites end in `/` (such as `./`) must leave `components` empty. Catalog entries whose packages would otherwise add or remove their own repository in maintainer scripts (such as Cursor and Visual Studio Code, which preseed `cursor/add-cursor-repo=false` and `code/add-microsoft-repo=false`) disable that behavior via `apt.debconf` so DevEx remains the sole owner of the source and keyring. If an unmanaged source entry for the same `uri` already exists under `/etc/apt/sources.list` or `/etc/apt/sources.list.d/`, the plugin leaves it untouched and skips writing a conflicting file.
 
@@ -323,7 +323,7 @@ Removing a pattern removes only the pattern itself, as `zypper remove -t pattern
 
 ### Visual Studio workloads and components
 
-On Windows, a `provider: winget` option can add `winget.visual_studio` to install and verify specific Visual Studio workloads and components:
+On Windows, a `provider: winget` option can add `winget.visual_studio` to install and verify Visual Studio workloads, components, a Windows SDK version, and signed Marketplace extensions:
 
 ```yaml
 install:
@@ -332,24 +332,26 @@ install:
     official: true
     scope: system
     system_requirements:
-      min_disk_space_mb: 10240
+      min_disk_space_mb: 20480
     winget:
-      packages: [Microsoft.VisualStudio.2022.BuildTools]
+      packages: [Microsoft.VisualStudio.Community]
       visual_studio:
-        workloads: [Microsoft.VisualStudio.Workload.VCTools]
-        components:
-          - Microsoft.VisualStudio.Component.VC.Tools.x86.x64
-          - Microsoft.VisualStudio.Component.Windows11SDK.26100
-          - Microsoft.VisualStudio.Component.VC.CMake.Project
+        workloads: [Microsoft.VisualStudio.Workload.ManagedDesktop]
+        windows_sdk: 10.0.26100
+        extensions:
+          - name: publisher.extension
+            vsix_id: Publisher.Extension.VSIXID
 ```
 
 - `winget.packages` must contain exactly one supported Visual Studio package: `Microsoft.VisualStudio.2022.<Edition>` (version 17) or `Microsoft.VisualStudio.<Edition>` (version 18 or later), where `<Edition>` is `BuildTools`, `Community`, `Professional`, or `Enterprise`.
 - Set `scope: system` on the install option.
-- Supply at least one ID under `workloads` or `components`, and omit any empty list.
-- Workload IDs must start with `Microsoft.VisualStudio.Workload.`. Component IDs can be a single segment (such as `android`). Each ID may use up to 128 ASCII letters, digits, and dots, with no empty segments or duplicates (compared case-insensitively).
+- Supply at least one workload, component, or `windows_sdk`, and omit any empty list (`workloads`, `components`, `extensions`).
+- `workloads` IDs must start with `Microsoft.VisualStudio.Workload.`. `components` IDs can be a single segment (such as `android`). Each ID may use up to 128 ASCII letters, digits, and dots, with no empty segments or duplicates (compared case-insensitively).
+- `windows_sdk` takes `10.0.<5-digit build>` with an optional `.0` (such as `10.0.26100` or `10.0.26100.0`) and resolves to the matching `Windows11SDK` or `Windows10SDK` component ID. When that SDK would be added, DevEx checks Microsoft's release catalog (about 18 MB) before making changes and stops with the offered versions if it is retired.
+- `extensions` lists Visual Studio Marketplace extensions to install for all users as a second step. Each item requires `name` (the `itemName` in the Marketplace address, `publisher.extension`) and `vsix_id` (`"VsixId"` in the Marketplace page source, or `Identity Id` in `extension.vsixmanifest` inside the `.vsix`). Only signed Marketplace extensions are supported, and `extensions` is not accepted for `BuildTools`.
 - List every recommended component you need; `include_recommended` and raw installer switches are not accepted.
 
-See [Windows Support](/platforms/windows#visual-studio-workloads-and-components) for how DevEx checks, modifies, upgrades, and uninstalls Visual Studio packages.
+See [Windows Support](/platforms/windows#visual-studio-workloads-and-components) for license details, SDK availability checks, extension verification, and how DevEx modifies, upgrades, and uninstalls Visual Studio packages.
 
 ### Global JavaScript packages (`npm` and `pnpm`)
 
@@ -506,7 +508,7 @@ install:
 - **Definition:** The option needs `config_files` or `hooks`, of its own or from the application's root. `themes` alone are not enough, because only the interactive installer applies them. It takes no `config:` section, because there is no package or command to name.
 - **Installed or not:** DevEx counts it as installed once it has applied it. A program of the same name on `PATH`, or the one in `verify.binary`, doesn't count. `devex status` checks that the copied files and the systemd units are still there, and warns when the last install did not finish.
 - **Failures:** A file that can't be copied, or a hook that fails, fails the install, and the next `devex install` tries again. The same goes for a changed configuration.
-- **Changes:** Run `devex install` again to apply a changed configuration, as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
+- **Changes:** Run `devex config apply` (or `devex config apply <name>`) to apply a changed configuration without running hooks or plugins; `devex install` also applies it as for any [already-installed application](#updating-already-installed-applications). `devex update` and `devex upgrade` skip it, because there is no package to upgrade.
 - **Uninstall:** Restores the backups and removes the copies, startup lines and systemd units that DevEx placed, and nothing else: no package, service or data that has the same name. What a `shell` or `copy` hook did stays, as with every application. After `devex uninstall --backup`, `devex rollback` brings the configuration back, also without `--restore-config`.
 - **Templates:** An `app` step supports only the `install` command.
 - **Organization policy:** `applications`, `install_methods` (as `config`) and the hook rules apply. `plugins` rules don't, because no plugin runs.
@@ -666,7 +668,7 @@ The editor opens every nested application YAML file in the default configuration
 
 ## Application configuration files
 
-Add `config_files` at the application root (or on an individual `install` option to override it for that option). Each entry copies one regular file. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
+Add `config_files` at the application root (or on an individual `install` option to override it for that option). Each entry copies one regular file; DevEx copies files and does not create symbolic links. An optional `requires_any` list limits the copy to systems where at least one listed marker file already exists; marker paths use the same expansion rules as sources and destinations:
 
 ```yaml
 config_files:
@@ -702,19 +704,21 @@ For an existing plain Neovim configuration (`init.lua` or `init.vim`), DevEx may
 
 ## Updating already-installed applications
 
-`devex install` and `devex setup` apply changed `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` entries of an already-installed application without reinstalling it. No package step, `shell` hook, `copy` hook, `sleep` hook, or provider plugin call runs.
+Run `devex config apply [app...]` to update `config_files`, `shell_init`, `alias`, `path`, and `systemd_user` entries of installed applications without installing packages, running hook commands (`shell`, `copy`, or `sleep`), or calling plugins. `devex install` and `devex setup` apply the same updates when they encounter an already-installed application on the same channel.
 
-This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. Other already-installed applications are skipped.
+This applies when DevEx installed the application, the install is complete, a saved definition exists, and the install channel is the same. `devex config apply` always uses the installed channel, so a changed channel preference causes no switch. Without names, `devex config apply` covers every installed application that your configuration still defines and prints `Skipped <app>: <reason>` for any it cannot update. With names, it refuses the whole request if any named application cannot be updated. Use `--dry-run` to preview changes, and `devex undo` to reverse the last apply (see [`devex config apply`](/docs/cli-reference/config#devex-config-apply) and [`devex undo`](/docs/cli-reference/recovery#configuration-apply-config-apply)).
+
+A file that cannot be copied makes `devex config apply` fail, whereas `devex install` only warns for package-backed applications.
 
 ### Configuration files on update
 
 - **Unchanged DevEx copy:** DevEx replaces its own copy (`Update <path> (replacing DevEx's earlier copy)`) and keeps the `.devex-bak` backup of the original file from the first install.
-- **Edited or deleted copy:** When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it` on every run until the destination matches the new source (or the source matches what DevEx originally copied). When the configured source did not change, DevEx leaves the destination alone without printing a message.
+- **Edited or deleted copy:** DevEx keeps files you edited or deleted. When the configured source changed and the destination was edited or deleted since DevEx copied it, DevEx leaves the destination as it is and prints `Keep <path>: changed since DevEx copied it` or `Keep <path>: deleted since DevEx copied it`. When the configured source did not change, DevEx leaves the destination alone without printing a message.
 - **File DevEx did not copy:** When a destination was already in the application's previous configuration and DevEx never copied it, DevEx leaves an existing file alone and prints `Keep <path>: not copied by DevEx`. When no file is there, DevEx copies it, for example after a file from `requires_any` appears.
 - **New destination:** A destination added to `config_files` is copied as during an install, backing up any existing file with different content first.
 - **Removed mapping:** When a mapping leaves `config_files`, its copied file stays on disk until uninstall.
 - **Same destination twice in one application:** The mappings apply in order, so the last one wins. The backup of the original file stays the first one.
-- **Same destination in two applications:** Avoid this. DevEx treats the other application's copy like any other file: it backs it up or leaves it as it is, and uninstall can put that copy back instead of your original. The original stays in its `.devex-bak` file.
+- **Same destination in two applications:** When two planned applications write different source files to the same destination (through `config_files`, `copy` hooks, or `themes`), interactive `devex install` and `devex setup` let you pick which application's copy to keep and save the choice under `conflict_choices:` (see [Application and file conflicts](/cli-reference/install#application-and-file-conflicts)). Without a saved choice, unattended runs warn and keep the last copy, treating the other application's copy like any other file: DevEx backs it up or leaves it as it is, and uninstall can put that copy back instead of your original (the original stays in its `.devex-bak` file). `devex config validate` (also with `--strict`) and `devex install` and `devex setup` plans name both applications, also when one of them is already installed. `devex config apply`, `devex status`, and `devex inventory` follow a saved choice: they leave out the copies that it doesn't keep.
 - **Interrupted run:** If DevEx is stopped while it replaces a copy, the next run completes the record, so uninstall can still restore the original.
 
 ### Shell startup lines on update
@@ -776,7 +780,8 @@ disabled by default; press `s` to opt in. It passes the accepted plan's SHA-256
 to `configure --expected-plan=HASH`; a different plugin plan fails before any
 setting is written. Plugins without a compatible preview are skipped. Automated
 setup leaves desktop settings disabled. Setup saves the selected theme
-preference without implicitly running a desktop plugin's `apply-theme` command.
+preference before it installs the applications, so their theme files apply in
+the same run, without implicitly running a desktop plugin's `apply-theme` command.
 
 Keep previews free of writes, package installation, session requirements, and
 native-tool execution. When changing a desktop configure operation, update the
@@ -818,7 +823,8 @@ Local application definitions override registry, cached, or bundled defaults by
 case-insensitive application name. A matching local definition replaces the whole
 application, including platform methods; it is not a field-by-field merge. Local
 tiers retain their existing precedence: default data config, its environment,
-team config, its environment, user config, then its environment. Custom names are
+team config, its environment, user config, its environment, then the
+[folder for this machine](/configuration#settings-for-one-machine). Custom names are
 added. Inline `applications` definitions from the selected configuration have the
 highest precedence for installation.
 

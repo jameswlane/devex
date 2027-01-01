@@ -19,7 +19,7 @@ DevEx helps developers quickly set up, manage, and maintain their development en
 - Dry-run previews, status checks, inventory drift detection, and uninstall/rollback
 
 ### Configuration Management
-- Canonical YAML configuration directories with default, team, user, and environment tiers
+- Canonical YAML configuration directories with default, team, user, environment, and machine tiers
 - Validation, diffing, backups, undo, and version tracking
 - Export and import for sharing configurations
 
@@ -33,7 +33,7 @@ DevEx helps developers quickly set up, manage, and maintain their development en
 ### Applications
 Applications are defined in YAML with ordered install options per platform and provider:
 - **Stable**: `apt` (Debian/Ubuntu)
-- **Experimental / available plugins**: `dnf`, `yum`, `pacman`, `yay`, `zypper`, `apk`, `emerge`, `eopkg`, `xbps`, `deb`, `rpm`, `flatpak`, `snap`, `appimage`, `brew`, `mas`, `macports`, `winget`, `nixpkgs`, `nixflake`, `mise`, `npm`, `pnpm`, `pip`, `docker`, `curlpipe`
+- **Experimental / available plugins**: `dnf`, `yum`, `pacman`, `yay`, `zypper`, `apk`, `emerge`, `eopkg`, `xbps`, `deb`, `rpm`, `flatpak`, `snap`, `appimage`, `brew`, `mas`, `macports`, `winget`, `chocolatey`, `nixpkgs`, `nixflake`, `mise`, `npm`, `pnpm`, `pip`, `docker`, `curlpipe`
 
 ### Templates
 Built-in templates cover common stacks, including `full-stack`, `backend`, `web-development`, `mobile`, `data-science`, `devops`, `databases`, `ai-assisted`, `game-development`, `server-stack`, and `factorio-server`. Run `devex template list` to view all templates.

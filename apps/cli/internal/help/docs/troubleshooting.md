@@ -181,7 +181,8 @@ chmod 644 ~/.config/devex/config.yaml
 
 **Solutions**:
 ```bash
-# Check configuration inheritance across default, team, user, and environment tiers
+# Check configuration inheritance across default, team, user, environment, and machine tiers,
+# and the machine name that DevEx looks for in machines/
 devex config inheritance
 
 # Preview an import before applying

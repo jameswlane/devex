@@ -234,6 +234,7 @@ var _ = Describe("Configuration round trip", func() {
 					gitTokens := []string{"Round Trip", "roundtrip@example.com"}
 					apps, copies, backups, hooks, other := parseDryRun(dryRunStdout)
 					Expect(apps).To(Equal([]string{"roundtrip-tree via " + nativeMethod(), "roundtrip-dos2unix via " + nativeMethod()}))
+					Expect(dryRunStdout).To(ContainSubstring("Applications by configuration tier:\n  applications list in the CLI config file: roundtrip-tree, roundtrip-dos2unix\nMachine name: "))
 
 					Expect(copies).To(Equal([]string{
 						"roundtrip/app.conf -> " + home + "/.config/roundtrip/new/app.conf",
@@ -884,6 +885,7 @@ var (
 	dryRunBackupRe  = regexp.MustCompile(`^Back up (\S+) -> (\S+)\.\d{8}T[\d.]+\.devex-bak$`)
 	dryRunGitRe     = regexp.MustCompile(`^• Git identity: Round Trip <roundtrip@example\.com>(?: \(unless already set; the current identity could not be read\))?$`)
 	dryRunScopeRe   = regexp.MustCompile(`^Hooks and configuration copies: scope=user, intended user=tester$`)
+	dryRunOriginRe  = regexp.MustCompile(`^(?:Applications by configuration tier:|(?:default|catalog|applications list in the CLI config file): \S.*|Machine name: [a-z0-9-]+, no folder /\S+/config/machines/[a-z0-9-]+)$`)
 	dryRunHookRe    = regexp.MustCompile(`^(?:(?:Pre|Post)-install (?:hook|shell_init|PATH|copy|wait)\b.*:.*|\| .*)$`)
 )
 
@@ -899,7 +901,7 @@ func parseDryRun(stdout string) (apps, copies, backups, hooks, other []string) {
 			backups = append(backups, m[1])
 		} else if dryRunHookRe.MatchString(line) {
 			hooks = append(hooks, line)
-		} else if !dryRunScopeRe.MatchString(line) && !dryRunGitRe.MatchString(line) {
+		} else if !dryRunScopeRe.MatchString(line) && !dryRunGitRe.MatchString(line) && !dryRunOriginRe.MatchString(line) {
 			other = append(other, line)
 		}
 	}

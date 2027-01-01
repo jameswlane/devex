@@ -3,8 +3,10 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -12,13 +14,68 @@ import (
 type AppOutcome string
 
 const (
-	OutcomeInstalled AppOutcome = "installed"
-	OutcomeUpdated   AppOutcome = "updated"
-	OutcomeSkipped   AppOutcome = "already installed"
-	OutcomeFailed    AppOutcome = "failed"
-	OutcomeCanceled  AppOutcome = "canceled"
-	OutcomeNotRun    AppOutcome = "not run"
+	OutcomeRestartNeeded         AppOutcome = "restart needed"
+	OutcomeAdministratorRequired AppOutcome = "administrator rights needed"
+	OutcomeInstalled             AppOutcome = "installed"
+	OutcomeUpdated               AppOutcome = "updated"
+	OutcomeSkipped               AppOutcome = "already installed"
+	OutcomeFailed                AppOutcome = "failed"
+	OutcomeCanceled              AppOutcome = "canceled"
+	OutcomeNotRun                AppOutcome = "not run"
 )
+
+func (o AppOutcome) Installed() bool {
+	return o == OutcomeInstalled || o == OutcomeRestartNeeded
+}
+
+// Status is the per-application value reported to machine-readable callers.
+func (o AppOutcome) Status() string {
+	switch o {
+	case OutcomeRestartNeeded:
+		return "restart_needed"
+	case OutcomeAdministratorRequired:
+		return "administrator_required"
+	case OutcomeCanceled:
+		return "cancelled"
+	case OutcomeNotRun:
+		return "not_run"
+	case OutcomeSkipped:
+		return "skipped"
+	default:
+		return string(o)
+	}
+}
+
+func RestartMessage(name string) string {
+	return fmt.Sprintf("restart needed %s: restart Windows to finish", name)
+}
+
+// ChangeFailure recognizes installer outcomes without cancelling the operation.
+func ChangeFailure(err error) AppOutcome {
+	switch {
+	case errors.Is(err, installers.ErrInstallCancelled):
+		return OutcomeCanceled
+	case errors.Is(err, installers.ErrAdministratorRights):
+		return OutcomeAdministratorRequired
+	default:
+		return OutcomeFailed
+	}
+}
+
+func (o AppOutcome) FailureMessage(name string, err error) string {
+	label := string(o)
+	if o == OutcomeCanceled {
+		label = o.Status()
+	}
+	return fmt.Sprintf("%s %s: %v", label, name, err)
+}
+
+func InstalledOutcome(app types.CrossPlatformApp) AppOutcome {
+	if app.SelectedOption().IsVisualStudio() && installers.TakeRestartRequired(app.Name) {
+		return OutcomeRestartNeeded
+	}
+	return OutcomeInstalled
+}
 
 // AppResult records one app's outcome and, for failures, the cause.
 type AppResult struct {
@@ -86,16 +143,21 @@ func installOutcome(ctx context.Context, err error) AppOutcome {
 	switch {
 	case err == nil:
 		return OutcomeInstalled
-	case ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+	case runCanceled(ctx, err):
 		return OutcomeCanceled
 	default:
-		return OutcomeFailed
+		return ChangeFailure(err)
 	}
 }
 
-// unstartedOutcome classifies an app that never reached its install step.
+func runCanceled(ctx context.Context, err error) bool {
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// unstartedOutcome classifies an app that never reached its install step. Another
+// app's cancelled installer does not cancel this one.
 func unstartedOutcome(ctx context.Context, err error) AppOutcome {
-	if installOutcome(ctx, err) == OutcomeCanceled {
+	if err != nil && runCanceled(ctx, err) {
 		return OutcomeCanceled
 	}
 	return OutcomeNotRun

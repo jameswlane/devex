@@ -135,6 +135,19 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		if err != nil {
 			return err
 		}
+		// An application that a saved choice left out isn't there to maintain,
+		// unless it was installed before.
+		choices, err := channels.ConflictChoices(viper.GetViper())
+		if err != nil {
+			return err
+		}
+		absent := slices.DeleteFunc(slices.Clone(choices), func(c channels.ConflictChoice) bool {
+			return channels.InstalledChannelForApp(repo, types.CrossPlatformApp{Name: c.LeaveOut}) != ""
+		})
+		apps, notes, err := agentapi.ResolveApps(apps, absent, agentapi.WithoutOmitted(apps))
+		if err != nil {
+			return err
+		}
 		prefs := channels.PreferencesFromViper()
 		// Upgrade can move an app to a new download URL, so it answers to the
 		// same organization policy as install.
@@ -166,6 +179,10 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 				continue
 			}
 			resolvedApps = append(resolvedApps, resolved)
+		}
+		resolvedApps, skippedFiles := agentapi.FilterFiles(resolvedApps, choices, settings.GetAllApps(), repo)
+		for _, note := range slices.Concat(notes, skippedFiles) {
+			cmd.Println(note)
 		}
 		apps = slices.DeleteFunc(resolvedApps, func(app types.CrossPlatformApp) bool {
 			if app.SelectedOption().Provider != types.InstallMethodConfig {

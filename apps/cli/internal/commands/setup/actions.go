@@ -228,6 +228,12 @@ func (ae *ActionExecutor) planningModel(ctx context.Context) *SetupModel {
 // selections. The shared installer skips what is already installed.
 func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel, state *types.SetupState) error {
 	plan := model.installPlan()
+	if err := model.selections.conflicts.err; err != nil {
+		return err
+	}
+	for _, note := range model.selections.conflicts.warnings {
+		log.Warn(note)
+	}
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}

@@ -101,17 +101,17 @@ func (r *repository) Get(key string) (string, error) {
 		log.Error("Failed to retrieve system configuration", err, "key", key)
 		return "", err
 	}
-	log.Debug("System configuration retrieved successfully", "key", key, "value", value)
+	log.Debug("System configuration retrieved successfully", "key", key)
 	return value, nil
 }
 
 func (r *repository) Set(key, value string) error {
-	log.Info("Setting system configuration", "key", key, "value", value)
+	log.Info("Setting system configuration", "key", key)
 	if err := r.systemRepo.Set(key, value); err != nil {
-		log.Error("Failed to set system configuration", err, "key", key, "value", value)
+		log.Error("Failed to set system configuration", err, "key", key)
 		return err
 	}
-	log.Info("System configuration set successfully", "key", key, "value", value)
+	log.Info("System configuration set successfully", "key", key)
 	return nil
 }
 

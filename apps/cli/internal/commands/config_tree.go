@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -77,6 +78,18 @@ func copyConfigurationTree(src, dst string) error {
 
 // configurationFilePath validates paths carried in exported data before writing them.
 func configurationFilePath(dir, key string) (string, error) {
+	folder, rest, ok := config.SplitMachinePath(key)
+	if !ok {
+		return tierFilePath(dir, key)
+	}
+	if strings.HasPrefix(folder, ".") || !filepath.IsLocal(folder) || strings.Contains(key, "\\") {
+		return "", fmt.Errorf("invalid configuration path %q: %q can't be the folder of a machine", key, folder)
+	}
+	return tierFilePath(filepath.Join(dir, config.MachinesDirectory, folder), rest)
+}
+
+// tierFilePath is configurationFilePath for a file outside machines/.
+func tierFilePath(dir, key string) (string, error) {
 	relative := filepath.FromSlash(key + ".yaml")
 	if !filepath.IsLocal(relative) || strings.Contains(key, "\\") {
 		return "", fmt.Errorf("invalid configuration path %q: use a relative configuration file path", key)
@@ -107,6 +120,9 @@ func configurationFilePath(dir, key string) (string, error) {
 }
 
 func configurationSection(relative string) string {
+	if _, rest, ok := config.SplitMachinePath(filepath.ToSlash(relative)); ok {
+		relative = rest
+	}
 	root := strings.Split(filepath.ToSlash(relative), "/")[0]
 	root = strings.TrimSuffix(strings.TrimSuffix(root, ".yaml"), ".yml")
 	if root == "environments" {
@@ -116,21 +132,15 @@ func configurationSection(relative string) string {
 }
 
 func includeConfiguration(relative string, include, exclude []string) bool {
-	section := configurationSection(relative)
-	for _, name := range exclude {
-		if name == section {
-			return false
-		}
+	sections := []string{configurationSection(relative)}
+	if _, _, ok := config.SplitMachinePath(filepath.ToSlash(relative)); ok {
+		sections = append(sections, config.MachinesDirectory)
 	}
-	if len(include) == 0 {
-		return true
+	named := func(name string) bool { return slices.Contains(sections, name) }
+	if slices.ContainsFunc(exclude, named) {
+		return false
 	}
-	for _, name := range include {
-		if name == section {
-			return true
-		}
-	}
-	return false
+	return len(include) == 0 || slices.ContainsFunc(include, named)
 }
 
 // writeImportedConfiguration accepts legacy sections and relative tree-file keys.
@@ -138,6 +148,9 @@ func writeImportedConfiguration(dir, key string, data interface{}) error {
 	path, err := configurationFilePath(dir, key)
 	if err != nil {
 		return err
+	}
+	if folder, rest, ok := config.SplitMachinePath(key); ok {
+		dir, key = filepath.Join(dir, config.MachinesDirectory, folder), rest
 	}
 	switch key {
 	case "applications":

@@ -179,7 +179,7 @@ func (m *SetupModel) aiAgentEntries() []types.CrossPlatformApp {
 func (m *SetupModel) getSelectedAIAgentApps() []types.CrossPlatformApp {
 	var selected []types.CrossPlatformApp
 	for _, app := range m.system.aiAgentApps {
-		if m.selections.selectedAIAgents[app.Name] {
+		if m.selections.selectedAIAgents[app.Name] && !m.selections.omitted[dependencyKey(app.Name)] {
 			selected = append(selected, app)
 		}
 	}
@@ -345,7 +345,7 @@ func (m *SetupModel) succeededHarnessIDs() []string {
 			continue
 		}
 		// Only an agent this run installed or found installed gets configured.
-		if outcome := recorded[app.Name]; outcome != tui.OutcomeInstalled && outcome != tui.OutcomeSkipped {
+		if outcome := recorded[app.Name]; !outcome.Installed() && outcome != tui.OutcomeSkipped {
 			continue
 		}
 		ids = append(ids, id)

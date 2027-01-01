@@ -10,16 +10,7 @@ import (
 )
 
 func (r PlanRequest) dependencyPreferences() channels.Preferences {
-	prefs := planChannelPreferences(r).WithoutExplicitChannel()
-	if len(r.AppChannels) > 0 && prefs.AppChannels == nil {
-		prefs.AppChannels = make(map[string]string, len(r.AppChannels))
-	}
-	for name, channel := range r.AppChannels {
-		if ch := strings.TrimSpace(channel); ch != "" {
-			prefs.AppChannels[normalizeInstallLookup(name)] = ch
-		}
-	}
-	return prefs
+	return planChannelPreferences(r).WithoutExplicitChannel()
 }
 
 // ProviderChoice describes a missing prerequisite whose channel is still open.

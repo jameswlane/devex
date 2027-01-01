@@ -450,10 +450,23 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		}
 
 		installErr := si.InstallApp(state.WithAuditApplication(ctx, app.Name), app, settings)
-		outcomes.Record(app.Name, installOutcome(ctx, installErr), installErr)
+		outcome := installOutcome(ctx, installErr)
+		if installErr == nil {
+			outcome = InstalledOutcome(app)
+			if outcome == OutcomeRestartNeeded {
+				si.sendLog("INFO", RestartMessage(app.Name))
+			} else if app.SelectedOption().IsVisualStudio() {
+				si.sendLog("INFO", installedMessage(app.Name))
+			}
+		}
+		outcomes.Record(app.Name, outcome, installErr)
 		complete(app.Name, installErr)
 		if err := installErr; err != nil {
-			si.sendLog("ERROR", fmt.Sprintf("Failed to install %s: %v", app.Name, err))
+			message := fmt.Sprintf("Failed to install %s: %v", app.Name, err)
+			if special := ChangeFailure(err); special != OutcomeFailed {
+				message = special.FailureMessage(app.Name, err)
+			}
+			si.sendLog("ERROR", message)
 			if si.program != nil {
 				si.program.Send(AppCompleteMsg{
 					AppName: app.Name,
@@ -466,7 +479,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 		if si.program != nil {
 			si.program.Send(AppCompleteMsg{
 				AppName: app.Name,
-				Error:   nil,
+				Restart: outcome == OutcomeRestartNeeded,
 			})
 		}
 		return nil
@@ -492,7 +505,7 @@ func (si *StreamingInstaller) reportUpdates(ctx context.Context, updates []Insta
 			si.sendLog("INFO", u.Status())
 		}
 		if si.program != nil {
-			si.program.Send(AppCompleteMsg{AppName: u.Name, Skipped: !u.Updated, Updated: u.Updated, Error: u.Err})
+			si.program.Send(AppCompleteMsg{AppName: u.Name, Restart: u.Restart, Skipped: !u.Updated, Updated: u.Updated, Error: u.Err})
 		}
 	}
 	return errors.Join(failures...)
@@ -771,7 +784,9 @@ func (si *StreamingInstaller) InstallApp(ctx context.Context, app types.CrossPla
 		}
 	}
 
-	si.sendLog("INFO", fmt.Sprintf("Successfully installed %s", app.Name))
+	if !app.SelectedOption().IsVisualStudio() {
+		si.sendLog("INFO", installedMessage(app.Name))
+	}
 	return nil
 }
 
@@ -814,6 +829,9 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	structuredProvider := installers.UsesStructuredProviderItem(ctx, opt.Provider, opt.Config)
 	if structuredProvider || opt.Provider == "winget" {
 		timeout := si.config.InstallationTimeout
+		if opt.IsVisualStudio() {
+			timeout = max(timeout, 2*time.Hour)
+		}
 		if timeout <= 0 {
 			timeout = DefaultInstallerConfig().InstallationTimeout
 		}
@@ -1255,7 +1273,7 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 				}
 				fmt.Fprintln(report, u.Status())
 			}
-			outcomeRecorder(ctx).Record(u.Name, OutcomeSkipped, nil)
+			outcomeRecorder(ctx).Record(u.Name, u.Outcome(), nil)
 		}
 		var plan TerminalPlan
 		plan.TrackDocker(ctx, apps)
@@ -1289,6 +1307,9 @@ func StartInstallationWithPreparation(ctx context.Context, apps []types.CrossPla
 			plan.Ready = failures.Ready(plan.Ready)
 			plan.Refused = append(plan.Refused, failures...)
 		}
+	}
+	for _, name := range plan.Administrator {
+		outcomeRecorder(ctx).Record(name, OutcomeAdministratorRequired, installers.ErrAdministratorRights)
 	}
 	for _, failure := range plan.Refused {
 		outcomeRecorder(ctx).Record(failure.Name, failure.Outcome, failure.Err)
