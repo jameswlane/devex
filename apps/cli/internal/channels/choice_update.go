@@ -119,6 +119,10 @@ func (u ChoiceUpdate) commit(home, path string) func(string, []byte) error {
 // isUserConfig reports whether path is the user config.yaml, whose changes undo
 // tracks. --config can name it in another way.
 func isUserConfig(home, path string) bool {
+	named, err := os.Stat(path)
+	if user, userErr := os.Stat(UserConfigPath(home)); err == nil && userErr == nil {
+		return os.SameFile(named, user)
+	}
 	absolute, err := filepath.Abs(path)
 	if err != nil {
 		return false
