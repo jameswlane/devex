@@ -123,6 +123,21 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		Expect(out.String()).NotTo(ContainSubstring(question))
 		Expect(installed).To(ContainElement("Docker=docker-vmm"))
 	})
+	It("repeats in the plan what Docker's installer changes for all users", func() {
+		viper.Set("dry-run", true)
+		const users, hyperV = "adds your account to the docker-users group", "turns on Hyper-V"
+		configure("backends: {Docker: docker-vmm}\n")
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).NotTo(Or(ContainSubstring(users), ContainSubstring(hyperV)))
+		configure("backends: {Docker: hyper-v}\n")
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(users), ContainSubstring(hyperV), ContainSubstring("Windows then needs a restart.")))
+		settings.ApplicationOverrides[0].Install[0].Provider = "winget"
+		settings.ApplicationOverrides[0].Install[0].Config = map[string]any{"packages": []any{"Docker.DockerDesktop"}}
+		configure("backends: {Docker: docker-vmm}\n")
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring(users), ContainSubstring("also turns on Hyper-V where Windows has it")))
+	})
 	It("installs WSL as its own item, only when it is chosen", func() {
 		Expect(run("2\ny\n", "Docker")).To(Succeed())
 		Expect(installed).To(Equal([]string{"WSL=", "Docker=wsl-2"}))

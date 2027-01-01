@@ -826,7 +826,9 @@ set `docker: <its channel>` under `channels:`. To switch, uninstall it first.
 DevEx never restarts Windows; it tells you when a restart is needed. DevEx never
 accepts Docker's terms and never opens Docker Desktop. Docker's installer makes
 Docker Desktop open each time you sign in to Windows, and the plan says so; you
-can turn that off in Docker Desktop's settings. After installation, open
+can turn that off in Docker Desktop's settings. When it installs for all users,
+the plan also says that it turns on Hyper-V and adds your account to the
+`docker-users` group. After installation, open
 Docker Desktop once and accept its terms if asked
 (`Open Docker Desktop and accept its terms if asked.`). If you install container
 applications while Docker Desktop is starting, DevEx prints
