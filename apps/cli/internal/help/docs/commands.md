@@ -576,6 +576,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 - `DEVEX_INSTALL_CONCURRENCY` - Maximum concurrent installations (at least 1)
 - `DEVEX_SKIP_PLUGIN_DOWNLOAD` - Skip automatic plugin downloads
 - `DEVEX_NO_UPDATE_CHECK` - Set to `1` to disable background release update checks
+- `DEVEX_KEEP_AWAKE` - Set to `false` to let a Mac go to sleep during installs (config key: `keep_awake`)
 - `DEVEX_CHANNEL` - Preferred install channel
 - `DEVEX_ENV` - Active DevEx environment/profile name
 - `DEVEX_PLUGIN_REGISTRY_URL` - Override plugin registry URL

@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
@@ -1447,6 +1448,7 @@ func InstallApp(ctx context.Context, app types.AppConfig, settings config.CrossP
 	if orgPolicy != nil {
 		fmt.Fprintf(os.Stderr, "Applying organization policy %s %s (%s)\n", orgPolicy.DisplayName(), orgPolicy.Version, orgPolicy.Source)
 	}
+	keepawake.Start(ctx)
 
 	var policy utils.InstallHookPolicy
 	if err := RunAppLifecycle(ctx, app, AppLifecycleOptions{

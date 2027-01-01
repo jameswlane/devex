@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -192,6 +193,8 @@ func IsInteractiveMode() bool {
 
 // RunAutomatedSetup runs a non-interactive setup with sensible defaults
 func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings) (result error) {
+	ctx, release := keepawake.NewRun(ctx)
+	defer release()
 	log.Info("Running automated setup with default selections")
 
 	// Create a minimal setup model with default selections for automation
@@ -511,6 +514,8 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 // defaults (tool-shell setup) are left out: a list gets the startup lines its
 // own apps declare, and nothing else.
 func RunAutomatedApplicationList(ctx context.Context, repo types.Repository, settings config.CrossPlatformSettings, apps []types.CrossPlatformApp, install func(ctx context.Context, hostApps []types.CrossPlatformApp) error) error {
+	ctx, release := keepawake.NewRun(ctx)
+	defer release()
 	model, err := createAutomatedSetupModel(repo, settings)
 	if err != nil {
 		return err
