@@ -234,6 +234,10 @@ On Windows, DevEx never runs `sudo` and never drops administrator rights. Open a
     # Preview and apply system settings via the system-setup plugin
     devex plugin run system-setup configure
     devex plugin run system-setup configure --apply
+
+    # Preview and apply Windows optional features (--apply needs a terminal opened with Run as administrator)
+    devex plugin run system-setup features
+    devex plugin run system-setup features --apply
     ```
   </Tab>
 </Tabs>

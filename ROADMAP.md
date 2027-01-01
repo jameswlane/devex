@@ -153,7 +153,7 @@ install:
 - [ ] **Handle Windows UAC** - Admin elevation and user-scope installations ([#133](https://github.com/jameswlane/devex/issues/133))
 
 ### Windows-Specific Features
-- [ ] **Windows Features** - Enable/disable optional features ([#134](https://github.com/jameswlane/devex/issues/134))
+- [x] **Windows Features** - Turn optional features and capabilities on or off and start listed services via `devex plugin run system-setup features`, with preview, restart reporting, and `--restore` ([#134](https://github.com/jameswlane/devex/issues/134))
 - [ ] **PowerShell Configuration** - Profile and modules ([#135](https://github.com/jameswlane/devex/issues/135))
 - [ ] **Windows Terminal** - Configuration and themes ([#136](https://github.com/jameswlane/devex/issues/136))
 

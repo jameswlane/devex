@@ -336,10 +336,70 @@ What DevEx doesn't do, because Apple has no supported way for it:
   [configuration profile](https://developer.apple.com/documentation/devicemanagement/screensaveruser)
   for it, which a person or a device management service has to install.
 
+## 🪟 Windows features
+
+`devex plugin run system-setup features` turns Windows optional features and
+capabilities on or off and starts listed services, using the `features:`
+section of `system/windows/config.yaml`. DevEx reads
+`%APPDATA%\DevEx\config\system\windows\config.yaml` first, then the shipped
+defaults; `--config=FILE` reads another file. The shipped default is
+`features: null`, so nothing changes until you set it.
+
+```yaml
+features:
+  optional:               # feature name: true (on) or false (off)
+    VirtualMachinePlatform: true
+  capabilities:           # capability name (or prefix before ~): true or false
+    OpenSSH.Server: true
+  services:               # started now and set to start with Windows
+    - sshd
+```
+
+- `optional` and `capabilities` turn each named item on (`true`) or off
+  (`false`). `services` sets each listed service to start with Windows and
+  starts it now. Anything not listed is left alone.
+- A capability name may leave out everything from the first `~` when only one
+  capability matches (for example `OpenSSH.Server` instead of
+  `OpenSSH.Server~~~~0.0.1.0`). If several capabilities share the prefix, DevEx
+  asks for the full name.
+- Unknown keys under `features:`, missing `true`/`false` values, wildcards, and
+  duplicate entries (including a short and full name for the same capability)
+  are refused before Windows is changed.
+- Without `--apply`, the command only prints the plan. `--dry-run`,
+  `DEVEX_DRY_RUN=true`, or `dry-run: true` in the CLI config preview even with
+  `--apply`. Passing `--dry-run=false` overrides `DEVEX_DRY_RUN` and the config
+  file, while a global `devex --dry-run plugin run ...` always previews.
+- A normal terminal can preview optional features and services, but Windows
+  does not report capability states without administrator rights. Open a
+  terminal with **Run as administrator** to see the exact plan.
+- `--apply` and `--restore` require a terminal opened with **Run as
+  administrator**. Without administrator rights, nothing changes; DevEx does
+  not open a UAC prompt.
+- Only items that differ from the current state are changed.
+- When a change needs a restart, DevEx reports it as its own `restart` result
+  and never restarts Windows. Restart Windows yourself, then run the command
+  again to check that the changes are active (and to start any listed service
+  that waited for the restart).
+- Windows can switch related optional features along with a listed one; DevEx
+  reports and records those too. Enabling `OpenSSH.Server` causes Windows to
+  add a firewall rule for TCP port 22. Enabling capabilities downloads them
+  from Windows Update, which can take several minutes.
+- Each `--apply` that changes something writes
+  `%LOCALAPPDATA%\DevEx\backups\system\features-<time>.json`. Undo those
+  changes with `devex plugin run system-setup features --restore=<file>` in an
+  administrator terminal. Restore runs in reverse order and skips any service
+  whose startup type was changed since DevEx set it.
+- For manual follow-up or recovery, open **Settings > System > Optional
+  features** or run `optionalfeatures.exe`.
+- Supports Windows 10 1809 or later and Windows 11. Available feature and
+  capability names depend on the Windows edition; a name the edition does not
+  have is reported as failed while the remaining items are still applied.
+
 ## 🚀 Platform Support
 
 - **Linux**: Ubuntu, Debian, Fedora, Arch, openSUSE, CentOS
 - **macOS**: System preferences and Homebrew integration
+- **Windows**: Optional features, capabilities, and services (Windows 10 1809+ and Windows 11)
 - **Container**: Docker and Podman environment setup
 
 ## 📄 License
