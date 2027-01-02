@@ -181,6 +181,22 @@ func VerificationFromOptions(base ArtifactVerification, options map[string]any) 
 	return metadata, nil
 }
 
+// Checks names the configured checks alongside a mandatory platform check
+// without printing potentially sensitive URLs or key paths.
+func (m ArtifactVerification) Checks(platform string) string {
+	checks := []string{platform}
+	if m.SHA256 != "" {
+		checks = append(checks, "SHA256")
+	}
+	if m.ChecksumURL != "" {
+		checks = append(checks, "published checksum")
+	}
+	if m.SignatureURL != "" {
+		checks = append(checks, "OpenPGP signature")
+	}
+	return strings.Join(checks, " and ")
+}
+
 // Arguments encodes metadata as inline --key=value flags for a plugin request.
 func (m ArtifactVerification) Arguments() []string {
 	var args []string

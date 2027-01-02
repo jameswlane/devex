@@ -141,12 +141,12 @@ func (c *CommandContext) ItemResults(fallback string, result Result) []Result {
 	if c != nil {
 		for _, raw := range c.Request.Items {
 			if id := requestItemID(raw); id != "" {
-				ids = append(ids, id)
+				ids = append(ids, ShownOperand(id))
 			}
 		}
 	}
 	if len(ids) == 0 {
-		ids = []string{fallback}
+		ids = []string{ShownOperand(fallback)}
 	}
 	results := make([]Result, 0, len(ids))
 	for _, id := range ids {
@@ -734,9 +734,10 @@ func emitMissingFailures(emitter *EventEmitter, req Request, errMsg string) {
 	}
 	for _, raw := range req.Items {
 		id := requestItemID(raw)
-		if !emitter.hasResult(id) {
+		shown := ShownOperand(id)
+		if !emitter.hasResult(shown) && !emitter.hasResult(id) {
 			_ = emitter.Result(Result{
-				Item:   id,
+				Item:   shown,
 				Status: StatusFailed,
 				Error:  errMsg,
 			})

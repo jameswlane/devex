@@ -5,6 +5,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -13,7 +14,9 @@ var _ = Describe("Requests that name an RPM file", func() {
 	const treeURL = "https://example.com/t/tree-2.2.1-4.fc44.x86_64.rpm"
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), "dnf", "rpm")
+		recorder = sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "rpmkeys")
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
+		sdktest.Artifacts{treeURL: "\xed\xab\xee\xdbfixture"}.Serve(GinkgoT())
 	})
 	run := func(command, file string) (sdk.Response, error) {
 		return sdktest.RunProvider(context.Background(), NewDnfPlugin(), sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "app", Packages: []string{file}}).Build())
@@ -44,6 +47,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 	})
 
 	It("installs a missing file and skips one that is installed", func() {
+		checkedPath := rpmtest.TrackCheckedPath()
 		resp, err := run(sdk.CommandEnsureInstalled, treeURL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusAlreadyInstalled)))
@@ -51,7 +55,11 @@ var _ = Describe("Requests that name an RPM file", func() {
 		recorder.Script("rpm", []string{"-q", "--", "tree-2.2.1-4.fc44.x86_64"}, sdktest.Response{ExitCode: 1})
 		_, err = run(sdk.CommandEnsureInstalled, treeURL)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"install", "--assumeyes", treeURL}, ElevationRequested: true}))
+		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
+		file := checkedPath()
+		Expect(file).NotTo(Equal(treeURL))
+		Expect(file).NotTo(BeAnExistingFile())
+		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"install", "--assumeyes", file}, ElevationRequested: true}))
 	})
 
 	It("removes the package that the file name gives", func() {
@@ -61,3 +69,5 @@ var _ = Describe("Requests that name an RPM file", func() {
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"remove", "--assumeyes", "tree-2.2.1-4.fc44.x86_64"}, ElevationRequested: true}))
 	})
 })
+
+var _ = Describe("Direct RPMs", func() { rpmtest.Specs("dnf", func() sdk.RequestHandler { return NewDnfPlugin() }) })

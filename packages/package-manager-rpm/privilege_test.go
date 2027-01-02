@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,6 +17,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-rpm"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 )
 
 func executableFor(contract operationContract) string {
@@ -42,8 +45,9 @@ func elevatedResolver(home string) func() sdk.PrivilegeResolver {
 
 var _ = Describe("RPM execution boundary", func() {
 	var (
-		plugin   *main.RpmPlugin
-		recorder *sdktest.Recorder
+		checkedPath func() string
+		plugin      *main.RpmPlugin
+		recorder    *sdktest.Recorder
 	)
 
 	expectAuthorization := func(err error, kind sdk.AuthorizationKind) {
@@ -75,7 +79,8 @@ var _ = Describe("RPM execution boundary", func() {
 
 	Context("with the default sudo adapter", func() {
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
+			checkedPath = rpmtest.TrackCheckedPath()
 			plugin = main.NewRpmPlugin()
 		})
 
@@ -87,8 +92,14 @@ var _ = Describe("RPM execution boundary", func() {
 			executable := executableFor(contract)
 
 			It(fmt.Sprintf("reports a sudo denial for %s as an authorization error without running %s", contract.command, executable), func() {
-				sudoArgv := append([]string{"-n", "--", executable}, contract.nativeArgv...)
-				recorder.Script("sudo", sudoArgv, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+				original := sdk.NewCommandContext
+				sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+					if strings.TrimSuffix(filepath.Base(name), ".exe") == "sudo" {
+						recorder.Script("sudo", args, sdktest.Response{ExitCode: 1, Stderr: "sudo: a password is required\n"})
+					}
+					return original(ctx, name, args...)
+				}
+				DeferCleanup(func() { sdk.NewCommandContext = original })
 				_, err := plugin.ExecuteRequest(context.Background(), rpmReq(contract.command, contract.args...), nil)
 				expectAuthorization(err, sdk.AuthorizationDenied)
 				Expect(sdk.ExitStatus(err)).To(Equal(1))
@@ -96,13 +107,13 @@ var _ = Describe("RPM execution boundary", func() {
 			})
 
 			It(fmt.Sprintf("keeps a native exit 42 from %s distinct from authorization", contract.command), func() {
-				recorder.Script(executable, contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
+				recorder.Fallback(executable, sdktest.Response{ExitCode: 42, Stderr: "native failure\n"})
 				var stdout, stderr bytes.Buffer
 				_, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, rpmReq(contract.command, contract.args...), &stdout, &stderr)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(exitCode).To(Equal(42))
 				Expect(stderr.String()).NotTo(ContainSubstring("DEVEX_AUTHORIZATION_ERROR="))
-				Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{Args: contract.nativeArgv, ElevationRequested: true}}))
+				Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{Args: contract.expected(checkedPath), ElevationRequested: true}}))
 			})
 
 			It(fmt.Sprintf("requires authorization for %s when sudo is unavailable", contract.command), func() {
@@ -119,11 +130,24 @@ var _ = Describe("RPM execution boundary", func() {
 		var home string
 
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
+			checkedPath = rpmtest.TrackCheckedPath()
 			plugin = main.NewRpmPlugin()
 			home = GinkgoT().TempDir()
 			GinkgoT().Setenv("SUDO_USER", "builder")
 			sdk.NewPrivilegeResolver = elevatedResolver(home)
+		})
+
+		It("reads the private verified copy as its owner before querying the installed package as the user", func() {
+			recorder.Fallback("rpm", sdktest.Response{Stdout: "git"})
+			installed := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", "LC_ALL=C", "rpm", "--query", "git"}
+			recorder.Script("sudo", installed, sdktest.Response{})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandEnsureInstalled, "testdata/git.rpm"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			query := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", checkedPath()}
+			Expect(recorder.Calls("rpm")).To(HaveExactElements(sdktest.Call{Args: query}))
+			Expect(recorder.Calls("sudo")).To(HaveExactElements(sdktest.Call{Args: installed}))
 		})
 
 		for _, contract := range contracts {
@@ -133,7 +157,7 @@ var _ = Describe("RPM execution boundary", func() {
 				It(fmt.Sprintf("runs %s directly without requesting another elevation", contract.command), func() {
 					_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(contract.command, contract.args...))
 					Expect(err).NotTo(HaveOccurred())
-					Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{Args: contract.nativeArgv}}))
+					Expect(recorder.Calls(executable)).To(Equal([]sdktest.Call{{Args: contract.expected(checkedPath)}}))
 					Expect(recorder.Calls("sudo")).To(BeEmpty())
 				})
 				continue
