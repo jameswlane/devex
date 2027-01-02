@@ -158,25 +158,75 @@ func (s signature) problem(publisher string) string {
 func msiexec() string { return systemDirectory() + `\msiexec.exe` }
 
 func (w windowsOS) install(ctx context.Context, item VendorItem, file *artifact, scope sdk.OperationScope) (restart bool, err error) {
-	arguments := item.InstallArgs
-	if file.replaces != nil && item.UpgradeArgs != nil {
-		arguments = item.UpgradeArgs
-	}
 	if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
 		// Said now, because nothing can be said once DevEx was stopped.
 		fmt.Fprintf(os.Stderr, "The installer for %s runs from %s. DevEx deletes it afterwards.\n", item.name(), filepath.Dir(file.path))
 	}
+	args := item.installerArgs(file.replaces != nil)
 	if item.kind() == ".msi" {
-		args := []string{"/i", file.path, "/qn", "/norestart"}
-		// A package can default to either one.
-		if scope == sdk.ScopeSystem {
-			args = append(args, "ALLUSERS=1")
-		} else {
-			args = append(args, "ALLUSERS=2", "MSIINSTALLPERUSER=1")
-		}
-		return w.run(ctx, item, scope, msiexec(), append(args, arguments...), nil)
+		return w.run(ctx, item, scope, msiexec(), append(msiInstall(file.path, scope), args...), nil)
 	}
-	return w.run(ctx, item, scope, file.path, arguments, nil)
+	return w.run(ctx, item, scope, file.path, args, nil)
+}
+
+func (i VendorItem) installerArgs(upgrade bool) []string {
+	if upgrade && i.UpgradeArgs != nil {
+		return i.UpgradeArgs
+	}
+	return i.InstallArgs
+}
+
+func msiInstall(file string, scope sdk.OperationScope) []string {
+	args := []string{"/i", file, "/qn", "/norestart"}
+	if scope == sdk.ScopeSystem {
+		return append(args, "ALLUSERS=1")
+	}
+	return append(args, "ALLUSERS=2", "MSIINSTALLPERUSER=1")
+}
+
+func msiRemove(key string) []string {
+	return []string{"/x", key, "/qn", "/norestart"}
+}
+
+// Show switches and the two verbs, never a value such as a custom MSI property
+// or a path.
+var (
+	publicSwitch   = regexp.MustCompile("^((/|--?)[a-zA-Z][a-zA-Z0-9-]*|install|uninstall)$")
+	switchWithText = regexp.MustCompile("^((/|--?)[a-zA-Z][a-zA-Z0-9-]*=).")
+)
+
+func shownArgument(arg string) string {
+	if publicSwitch.MatchString(arg) {
+		return arg
+	}
+	if match := switchWithText.FindStringSubmatch(arg); match != nil {
+		return match[1] + "<hidden>"
+	}
+	return "<hidden>"
+}
+
+func windowsPreview(item VendorItem, command string, found *installation, scope sdk.OperationScope) string {
+	program, args := "installer", item.installerArgs(command == sdk.CommandUpgrade)
+	var msi []string
+	if command == sdk.CommandUninstall {
+		program, args = "uninstaller", item.UninstallArgs
+		if found.product.msi && productCode.MatchString(found.product.key) {
+			msi = msiRemove(found.product.key)
+		}
+	} else if item.kind() == ".msi" {
+		msi = msiInstall("<download>", scope)
+	}
+	shown := slices.Clone(args)
+	for n, arg := range shown {
+		shown[n] = shownArgument(arg)
+	}
+	if msi != nil {
+		return "Would run msiexec " + commandLine(append(msi, shown...))
+	}
+	if len(shown) == 0 {
+		return "Would run the vendor's " + program + " for " + item.id()
+	}
+	return "Would run the vendor's " + program + " for " + item.id() + " with " + commandLine(shown)
 }
 
 func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *installation, scope sdk.OperationScope) (restart bool, err error) {
@@ -188,7 +238,7 @@ func (w windowsOS) uninstall(ctx context.Context, item VendorItem, found *instal
 		if err := item.checkMSI(item.UninstallArgs); err != nil { // an .exe can install a package too
 			return false, err
 		}
-		return w.run(ctx, item, scope, msiexec(), append([]string{"/x", entry.key, "/qn", "/norestart"}, item.UninstallArgs...), nil)
+		return w.run(ctx, item, scope, msiexec(), append(msiRemove(entry.key), item.UninstallArgs...), nil)
 	}
 	command, quiet := entry.quietUninstall, true
 	if command == "" {
@@ -330,6 +380,16 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 			return false, err
 		}
 		code = exit.ExitCode()
+	}
+	// Only a signed EXE uninstaller supplies a certificate. Chromium's setup.exe
+	// returns its InstallStatus on removal (chrome/installer/util/util_constants.h).
+	if certificate != nil && item.ChromiumUninstaller {
+		switch code {
+		case 19: // UNINSTALL_SUCCESSFUL
+			return false, nil
+		case 29: // UNINSTALL_REQUIRES_REBOOT
+			return true, nil
+		}
 	}
 	switch code {
 	case 0:

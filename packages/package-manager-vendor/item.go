@@ -16,6 +16,7 @@ import (
 type VendorItem struct {
 	sdk.ItemBase
 	URL          string                   `json:"url" devex:"required,source=url,description=HTTPS address of the vendor's .dmg, .pkg, .exe or .msi file"`
+	Format       string                   `json:"format,omitempty" devex:"enum=exe|msi,description=Installer type (exe or msi) for a Windows download URL without a file extension"`
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checksum or OpenPGP signature alongside the required publisher signature"`
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
@@ -26,7 +27,8 @@ type VendorItem struct {
 	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
 	// UpgradeArgs leave out what only the first install decides, such as the
 	// backend of Docker Desktop, which the user can have changed since.
-	UpgradeArgs []string `json:"upgrade_args,omitzero" devex:"description=Arguments for the vendor's installer when it replaces an older version, instead of install_args (Windows)"`
+	UpgradeArgs         []string `json:"upgrade_args,omitzero" devex:"description=Arguments for the vendor's installer when it replaces an older version, instead of install_args (Windows)"`
+	ChromiumUninstaller bool     `json:"chromium_uninstaller,omitempty" devex:"description=Recognize Chromium setup.exe uninstall results 19 (removed) and 29 (restart required) on Windows"`
 	// UninstallArgs replace the arguments Windows has on record, which open a
 	// window unless the vendor also registered a quiet uninstall command.
 	UninstallArgs []string `json:"uninstall_args,omitempty" devex:"description=Arguments that make the vendor's uninstaller run without a window (Windows)"`
@@ -50,10 +52,13 @@ func (i VendorItem) record() string {
 	return i.id() + "_" + cmp.Or(i.Product, i.App, i.PkgID)
 }
 
+// An installer can register under a generated key, which tells a user nothing.
+var generatedKey = regexp.MustCompile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
 // name is what messages call the application.
 func (i VendorItem) name() string {
 	switch {
-	case i.Product != "":
+	case i.Product != "" && !generatedKey.MatchString(i.Product):
 		return i.Product
 	case i.App != "":
 		return strings.TrimSuffix(i.App, ".app")
@@ -66,6 +71,9 @@ func (i VendorItem) kind() string {
 	parsed, err := url.Parse(i.URL)
 	if err != nil {
 		return ""
+	}
+	if i.Format != "" {
+		return "." + i.Format
 	}
 	return strings.ToLower(path.Ext(parsed.Path))
 }
@@ -95,7 +103,7 @@ func (i VendorItem) validate(goos string) error {
 	if i.id() == "" {
 		return fmt.Errorf("no application specified")
 	}
-	if err := checkURL(i.URL); err != nil {
+	if err := i.checkURL(); err != nil {
 		return fmt.Errorf("%s: %w", i.id(), err)
 	}
 	if strings.TrimSpace(i.Publisher) == "" {

@@ -436,10 +436,12 @@ directory; other destinations fail with
 `shell` hooks run directly through `bash` without an `env` utility and receive
 `DEVEX_INVOKING_USER`.
 
-For example, running from a regular terminal:
+For example, running from a regular terminal with `--channel winget` (because
+Google Chrome's `winget` channel is machine-scoped, while its default `vendor`
+channel installs per user):
 
 ```powershell
-devex install "Visual Studio Code" "Google Chrome"
+devex install "Visual Studio Code" "Google Chrome" --channel winget
 ```
 
 DevEx installs Visual Studio Code, then prints:
@@ -447,7 +449,7 @@ DevEx installs Visual Studio Code, then prints:
 ```text
 Applications still to install, in order:
 Run as administrator: Google Chrome
-devex install -- 'Google Chrome'
+devex install --channel winget -- 'Google Chrome'
 ```
 
 If another app depended on Google Chrome, DevEx would also print a
@@ -670,7 +672,25 @@ plugins:
 
 The `package-manager-vendor` plugin installs, checks, upgrades and removes
 Windows `.exe` and `.msi` applications from the vendor's own HTTPS download.
-Applications use it when their entry names `provider: vendor`:
+In the shipped catalog, six Windows applications default to `vendor` on x64 and
+Arm64:
+
+- **Per user (`scope: user`), self-updating:** **Google Chrome**, **LM Studio**,
+  **Ollama**, and **Orca**. They install from a regular terminal with no
+  administrator prompt and refuse an elevated terminal. Because they manage
+  their own updates (`self_updating: true`), `devex upgrade` skips them.
+- **All users (`scope: system`):** **Tailscale** (`.msi`). Auto-updates depend
+  on device and tailnet settings, so `devex upgrade` can upgrade copies that
+  DevEx installed.
+- **Docker Desktop:** per user with Docker VMM or WSL 2, or all users with
+  Hyper-V (see [Docker Desktop](#docker-desktop)).
+
+To install any of these through winget instead, pass `--channel winget` or set
+the app under `channels:` in `config.yaml`. An application that DevEx already
+installed with winget keeps the `winget` channel for `devex status`,
+`devex upgrade`, and `devex uninstall`.
+
+Applications use the plugin when their entry names `provider: vendor`:
 
 ```yaml
 # applications/utilities/example-app.yaml
@@ -684,6 +704,7 @@ install:
     scope: system
     vendor:
       url: https://downloads.example.com/win/ExampleSetup.exe
+      # format: exe # set exe or msi only when url has no file extension
       publisher: Example Inc
       product: Example App
       install_args: [install, --quiet]
@@ -693,32 +714,44 @@ install:
         checksum_url: https://downloads.example.com/win/SHA256SUMS
 ```
 
-- **Checksum and signature checks.** DevEx checks any configured `verification`
-  checksum or OpenPGP signature, and always checks that the download has a valid
+- **Checksum and signature checks.** Before running anything, DevEx checks any
+  configured `verification` checksum or OpenPGP signature (Docker Desktop,
+  Ollama, and Orca require a checksum), and always checks that the download has a valid
   Authenticode signature whose certificate organization (`O=`) matches
-  `publisher` before caching or installing. Cache hits are checked again. It
-  locks the downloaded file until the installer exits. A mismatch installs
-  nothing and leaves nothing in the cache.
-- **Administrator rights.** The default `scope: user` installs for your account
-  without a prompt and refuses an administrator terminal. With `scope: system`,
-  an administrator terminal runs without a prompt, an interactive regular
-  terminal opens one Windows UAC prompt for that installer only, and an
-  unattended regular terminal stops before downloading and asks for a terminal
-  opened with **Run as administrator**.
+  `publisher` exactly. Cache hits are checked again. DevEx locks the downloaded
+  file until the installer exits. A mismatch installs nothing and leaves nothing
+  in the cache.
+- **Extensionless URLs (`format`).** When a vendor's download address has no
+  file extension (such as LM Studio's `latest` link), set `format: exe` or
+  `format: msi` under `vendor:`. DevEx refuses `format` when the URL already
+  names a `.dmg`, `.pkg`, `.exe`, or `.msi` file.
+- **Administrator rights and previews.** The default `scope: user` installs for
+  your account without a prompt and refuses an administrator terminal. With
+  `scope: system`, an administrator terminal runs without a prompt, an
+  interactive regular terminal opens one Windows UAC prompt for that installer
+  only, and an unattended regular terminal stops before downloading and asks for
+  a terminal opened with **Run as administrator**. Both `devex install --dry-run`
+  and `devex upgrade --dry-run` preview the download URL, signature and checksum
+  checks, installer switches, and whether Windows will prompt for administrator
+  rights.
 - **License terms.** DevEx never passes arguments that accept a vendor's license
   terms. Arguments such as `--accept-license`, `/AcceptEula` or `ACCEPT_EULA=1`
   are refused. DevEx can't see what an installer treats as acceptance, so check
   the vendor's documentation of its quiet mode before you add an entry.
-- **Upgrade and uninstall.** `devex upgrade` only upgrades applications this
-  plugin installed (never apps from winget or installed by hand) and never goes
-  to an older version. `devex uninstall` runs `msiexec /x` for `.msi` packages.
-  For `.exe` apps, it needs a quiet uninstall command in the registry or
-  `uninstall_args`, and an uninstaller signed by `publisher`; otherwise it asks
-  you to remove the app in **Settings > Apps > Installed apps**.
+- **Upgrade and uninstall.** `devex upgrade` skips `self_updating` entries,
+  upgrades only applications this plugin installed (never apps from winget or
+  installed by hand), and never goes to an older version. `devex uninstall` runs
+  `msiexec /x` for `.msi` packages. For `.exe` apps, it needs a quiet uninstall
+  command in the registry or `uninstall_args`, and an uninstaller signed by
+  `publisher`; otherwise it asks you to remove the app in **Settings > Apps >
+  Installed apps**.
 - **Restart and exit codes.** Exit codes `3010` and `1641` count as done, print
-  a restart notice, and report `restart_required`. DevEx never restarts Windows.
-  With `1641`, the vendor's installer has started a restart itself.
-  Exit code `1602` (canceled) and a declined UAC prompt (`1223`) fail.
+  a restart notice, and report `restart_required`. With
+  `chromium_uninstaller: true` (used by Google Chrome), signed uninstaller exit
+  codes `19` (removed) and `29` (restart required) also count as done. DevEx
+  never restarts Windows. With `1641`, the vendor's installer has started a
+  restart itself. Exit code `1602` (canceled) and a declined UAC prompt (`1223`)
+  fail.
 
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
@@ -1121,8 +1154,11 @@ Common workstation apps with native Windows options:
 | Visual Studio | `winget` (`Microsoft.VisualStudio.Community`) | Machine | Opt-in (`default: false`). Installs Visual Studio Community 2026 by default with the .NET desktop workload (`Microsoft.VisualStudio.Workload.ManagedDesktop`) and Windows SDK `10.0.26100`. Other channels (`--channel`): `professional`, `enterprise`, `community-2022`, `professional-2022`, `enterprise-2022`. Requires an elevated terminal (**Run as administrator**) and at least 20 GB of disk space (`min_disk_space_mb: 20480`). See [Visual Studio workloads and components](#visual-studio-workloads-and-components) for license terms. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |
 | Visual Studio Code | `winget` (`Microsoft.VisualStudioCode`) | User | Runs from a regular terminal. |
-| Google Chrome | `winget` (`Google.Chrome`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command (see [Installs that need two terminals](#installs-that-need-two-terminals)). Also sets `installed_ids: [Google.Chrome.EXE]` so a copy installed by Google's own installer counts as installed without being upgraded or removed by DevEx. |
-| Tailscale | `winget` (`Tailscale.Tailscale`) | Machine | Machine-only installer. Installs from an elevated terminal (**Run as administrator**); from a regular terminal, DevEx lists it for a follow-up command. Sign in from the Tailscale app after install. |
+| Google Chrome | `vendor` (Google LLC offline `.exe`, x64 and Arm64) | User | Installs for your account from a regular terminal after checking Google's Authenticode signature. Self-updating (`devex upgrade` skips it). Use `--channel winget` for the machine-scope `Google.Chrome` package (which also sets `installed_ids: [Google.Chrome.EXE]` so a copy from Google's own installer counts as installed). Existing winget installs keep the `winget` channel. |
+| Tailscale | `vendor` (Tailscale Inc. `.msi`, x64 and Arm64) | System | Installs for all users after checking Tailscale's Authenticode signature. In an interactive regular terminal, Windows shows a UAC prompt; unattended runs need an elevated terminal. `devex upgrade` upgrades copies installed by DevEx. Use `--channel winget` for `Tailscale.Tailscale`. Existing winget installs keep the `winget` channel. Sign in from the Tailscale app after install. |
+| LM Studio | `vendor` (Element Labs Inc. `.exe`, x64 and Arm64) | User | Uses an extensionless `latest` link with `format: exe`, checks the Authenticode signature, installs for your account from a regular terminal, and manages its own updates (`devex upgrade` skips it). Use `--channel winget` for `ElementLabs.LMStudio`. Existing winget installs keep the `winget` channel. |
+| Ollama | `vendor` (Ollama Inc. `OllamaSetup.exe`, x64 and Arm64) | User | Checks the Authenticode signature and `sha256sum.txt` before running. Installs for your account from a regular terminal and manages its own updates (`devex upgrade` skips it). Use `--channel winget` for `Ollama.Ollama`. Existing winget installs keep the `winget` channel. |
+| Orca | `vendor` (SignPath Foundation `.exe`, x64 and Arm64) | User | Checks the Authenticode signature and `latest.yml` / `latest-arm64.yml` checksums before running. Installs for your account from a regular terminal and manages its own updates (`devex upgrade` skips it). Use `--channel winget` for `StablyAI.Orca`. Existing winget installs keep the `winget` channel. |
 
 ## Deferred integration
 

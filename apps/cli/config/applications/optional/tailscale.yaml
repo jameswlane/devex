@@ -49,7 +49,25 @@ install:
     brew:
       packages: [tailscale-app]
       cask: true
-  # Machine-only installer. DevEx fails without an elevated terminal.
+  # Tailscale's MSI installs its service for all users. Auto-updates depend
+  # on the device and tailnet settings, so keep vendor upgrades available.
+  # https://tailscale.com/docs/install/windows/msi
+  - provider: vendor
+    platforms: [windows/amd64]
+    official: true
+    scope: system
+    vendor:
+      url: https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi
+      publisher: Tailscale Inc.
+      product: Tailscale
+  - provider: vendor
+    platforms: [windows/arm64]
+    official: true
+    scope: system
+    vendor:
+      url: https://pkgs.tailscale.com/stable/tailscale-setup-latest-arm64.msi
+      publisher: Tailscale Inc.
+      product: Tailscale
   # Not official: Tailscale offers only its own download, https://tailscale.com/docs/install/windows
   - provider: winget
     platforms: [windows]

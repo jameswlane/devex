@@ -164,6 +164,24 @@ install:
     brew:
       packages: [ollama-app]
       cask: true
+  # OllamaSetup includes both architectures. Inno Setup registers the AppId
+  # with the _is1 suffix. Ollama can update itself on Windows.
+  # https://docs.ollama.com/windows
+  # https://github.com/ollama/ollama/blob/main/app/ollama.iss
+  - provider: vendor
+    platforms: [windows]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://ollama.com/download/OllamaSetup.exe
+      publisher: Ollama Inc.
+      product: '{44E83376-CE68-45EB-8FC1-393500EB558C}_is1'
+      install_args: [/VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART]
+      uninstall_args: [/VERYSILENT, /SUPPRESSMSGBOXES, /NORESTART]
+      verification:
+        policy: required
+        checksum_url: https://github.com/ollama/ollama/releases/latest/download/sha256sum.txt
   # Not official: Ollama offers only its own download, https://docs.ollama.com/windows
   - provider: winget
     platforms: [windows]

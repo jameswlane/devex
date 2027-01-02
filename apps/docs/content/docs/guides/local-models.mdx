@@ -11,7 +11,7 @@ DevEx exposes Ollama in two places—choose the one that fits your workflow:
 
 | Option | Command | What You Get | When to Pick It |
 | --- | --- | --- | --- |
-| **System application** (`apps/cli/config/applications/ai-agents/ollama.yaml`) | `devex install ollama` | Official Linux release tarball extracted to `/usr/local`, dedicated `ollama` user/group, AMD ROCm add-on when an AMD display GPU is present, localhost-only systemd service (`127.0.0.1:11434`), and full uninstall cleanup. On macOS uses Homebrew cask `ollama-app`; on Windows uses winget `Ollama.Ollama`. | Recommended for Linux workstations and offline coding-agent workflows where Ollama should run as a background service on boot. |
+| **System application** (`apps/cli/config/applications/ai-agents/ollama.yaml`) | `devex install ollama` | Official Linux release tarball extracted to `/usr/local`, dedicated `ollama` user/group, AMD ROCm add-on when an AMD display GPU is present, localhost-only systemd service (`127.0.0.1:11434`), and full uninstall cleanup. On macOS uses Homebrew cask `ollama-app`; on Windows installs Ollama's signed `OllamaSetup.exe` (`vendor`, user scope, checksum-verified, self-updating; `--channel winget` uses `Ollama.Ollama`, and existing winget installs keep that channel). | Recommended for Linux workstations and offline coding-agent workflows where Ollama should run as a background service on boot. |
 | **`mise` tool** (`apps/cli/config/mise.yaml`) | `mise use -g ollama` | Standalone user-level `ollama` CLI binary with no systemd service, no `ollama` system user, and no ROCm add-on automation. | Useful for quick experiments, CI/containers without systemd, or pinning a specific Ollama CLI version alongside other `mise` tools. |
 
 On Linux, `devex install ollama` installs directly from Ollama's official `.tar.zst` release archives (`curl` + `zstd`) rather than piping `https://ollama.com/install.sh` to a shell. This guarantees that DevEx **never installs GPU drivers silently** and binds the systemd service strictly to `OLLAMA_HOST=127.0.0.1:11434`.
@@ -95,7 +95,7 @@ devex install "LM Studio"
 - **Debian / Ubuntu (`amd64`)**: Downloads and installs the official `.deb` package (`https://lmstudio.ai/download/latest/linux/x64?format=deb`).
 - **Other Linux (`amd64`)**: Uses the official AppImage (`https://lmstudio.ai/download/latest/linux/x64`).
 - **macOS**: Installs Homebrew cask `lm-studio`.
-- **Windows**: Installs winget package `ElementLabs.LMStudio`.
+- **Windows**: Downloads and runs Element Labs' signed per-user installer through `vendor` (x64 and Arm64, self-updating). Use `--channel winget` for `ElementLabs.LMStudio`; existing winget installs keep that channel.
 
 ## Pointing Coding Agents at `http://127.0.0.1:11434`
 

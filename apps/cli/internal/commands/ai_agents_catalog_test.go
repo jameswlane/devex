@@ -814,10 +814,6 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.InstallCommand()).To(Equal("ollama-app"))
 		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
-		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-		Expect(hasWin).To(BeTrue())
-		Expect(winOpt.Provider).To(Equal("winget"))
-		Expect(winOpt.InstallCommand()).To(Equal("Ollama.Ollama"))
 
 		// On a host without curl and zstd, both install before Ollama (#721).
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
@@ -863,9 +859,5 @@ var _ = Describe("AI Coding Agents catalog", func() {
 		Expect(macOpt.Provider).To(Equal("brew"))
 		Expect(macOpt.InstallCommand()).To(Equal("lm-studio"))
 		Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
-		winOpt, hasWin := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
-		Expect(hasWin).To(BeTrue())
-		Expect(winOpt.Provider).To(Equal("winget"))
-		Expect(winOpt.InstallCommand()).To(Equal("ElementLabs.LMStudio"))
 	})
 })

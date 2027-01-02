@@ -122,12 +122,19 @@ var _ = Describe("Full-stack catalog applications", func() {
 			DeferCleanup(types.PinCatalogOSForTesting(goos))
 			DeferCleanup(types.PinCatalogArchForTesting("amd64"))
 			DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: goos, Architecture: "amd64"}))
-			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}})
+			app := byName[strings.ToLower(name)]
+			channel := ""
+			if goos == "windows" && (name == "Google Chrome" || name == "Tailscale") {
+				channel = "winget"
+			}
+			plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{name}, Channel: channel})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(plan.DependencyOrder).To(Equal([]string{name}))
 			Expect(plan.Apps[0].Method).To(Equal(provider))
 			Expect(slices.DeleteFunc(plan.Apps[0].Dependencies, func(name string) bool { return name == types.HomebrewApp })).To(BeEmpty())
-			opt := byName[strings.ToLower(name)].SelectedOption()
+			selected, err := app.WithChannel(channel)
+			Expect(err).NotTo(HaveOccurred())
+			opt := selected.SelectedOption()
 			Expect(opt.Official).To(Equal(pkg == "Microsoft.VisualStudioCode"), "the only one of these its vendor names (#1742)")
 			Expect(opt.Hooks.IsEmpty()).To(BeTrue())
 			request, err := opt.ResolvePackages()

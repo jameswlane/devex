@@ -12,13 +12,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // checkURL accepts an HTTPS address of a file this plugin can install.
-func checkURL(raw string) error {
+func (i VendorItem) checkURL() error {
+	raw := i.URL
 	if raw == "" {
 		return errors.New("url is missing")
 	}
@@ -29,11 +31,25 @@ func checkURL(raw string) error {
 	if err := checkOrigin(parsed); err != nil {
 		return err
 	}
-	switch (VendorItem{URL: raw}).kind() {
-	case ".dmg", ".pkg", ".exe", ".msi":
+	if i.Format != "" && i.Format != "exe" && i.Format != "msi" {
+		return errors.New("format must be exe or msi")
+	}
+	// A version such as latest-1.2 also looks like it has an extension.
+	if i.Format != "" && installerFile(path.Ext(parsed.Path)) {
+		return errors.New("format is only for addresses that do not name a .dmg, .pkg, .exe or .msi file")
+	}
+	if installerFile(i.kind()) {
 		return nil
 	}
 	return fmt.Errorf("%s must name a .dmg, .pkg, .exe or .msi file", sdk.ShownURL(raw))
+}
+
+func installerFile(extension string) bool {
+	switch strings.ToLower(extension) {
+	case ".dmg", ".pkg", ".exe", ".msi":
+		return true
+	}
+	return false
 }
 
 // checkOrigin applies to the configured address and to every redirect.

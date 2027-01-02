@@ -107,39 +107,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			changes.sideLines = append(changes.sideLines, note)
 		}
 	}
-	showCheck := func(line string) {
-		if !d.checked[line] {
-			d.checked[line] = true
-			changes.sideLines = append(changes.sideLines, line)
-		}
-	}
-	for _, download := range description.Downloads {
-		if app.SelectedOption().Provider == types.InstallMethodVendor {
-			line := shownURL(download.URL, redact)
-			if download.Detail != "" {
-				line += ", which " + terminalText(redact(download.Detail))
-			}
-			changes.downloads = append(changes.downloads, line)
-			changes.sideLines = append(changes.sideLines, "Would download "+line)
-		}
-		if download.Verification.SHA256 != "" && app.SelectedOption().Provider == types.InstallMethodVendor {
-			showCheck("Would check the SHA256 of " + shownURL(download.URL, redact))
-		}
-		if checksums := download.Verification.ChecksumURL; checksums != "" {
-			checksums = shownURL(checksums, redact)
-			changes.checksumFiles = append(changes.checksumFiles, checksums)
-			showCheck("Would check " + shownURL(download.URL, redact) + " against checksum file " + checksums)
-		}
-		if signature := download.Verification.SignatureURL; signature != "" {
-			signature = shownURL(signature, redact)
-			changes.signatures = append(changes.signatures, signature)
-			line := "Would check " + shownURL(download.URL, redact) + " against signature " + signature
-			if key := download.Verification.Fingerprint; key != "" {
-				line += " from key " + terminalText(key)
-			}
-			showCheck(line)
-		}
-	}
+	changes.addDownloads(description.Downloads, app.SelectedOption().Provider == types.InstallMethodVendor, d.checked, redact)
 	actions, refusal := moduleRefusal(description, redact)
 	for _, action := range actions {
 		if app.SelectedOption().StatesItsChanges() && (changes.scope == "" || action.Scope == sdk.ScopeSystem) {
@@ -166,6 +134,42 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 	}
 	return changes, refusal
+}
+
+func (changes *installChanges) addDownloads(downloads []sdk.PlannedDownload, vendor bool, checked map[string]bool, redact func(string) string) {
+	showCheck := func(line string) {
+		if !checked[line] {
+			checked[line] = true
+			changes.sideLines = append(changes.sideLines, line)
+		}
+	}
+	for _, download := range downloads {
+		if vendor {
+			line := shownURL(download.URL, redact)
+			if download.Detail != "" {
+				line += ", which " + terminalText(redact(download.Detail))
+			}
+			changes.downloads = append(changes.downloads, line)
+			changes.sideLines = append(changes.sideLines, "Would download "+line)
+		}
+		if download.Verification.SHA256 != "" && vendor {
+			showCheck("Would check the SHA256 of " + shownURL(download.URL, redact))
+		}
+		if checksums := download.Verification.ChecksumURL; checksums != "" {
+			checksums = shownURL(checksums, redact)
+			changes.checksumFiles = append(changes.checksumFiles, checksums)
+			showCheck("Would check " + shownURL(download.URL, redact) + " against checksum file " + checksums)
+		}
+		if signature := download.Verification.SignatureURL; signature != "" {
+			signature = shownURL(signature, redact)
+			changes.signatures = append(changes.signatures, signature)
+			line := "Would check " + shownURL(download.URL, redact) + " against signature " + signature
+			if key := download.Verification.Fingerprint; key != "" {
+				line += " from key " + terminalText(key)
+			}
+			showCheck(line)
+		}
+	}
 }
 
 // moduleRefusal returns the changes a description makes, and the error of the

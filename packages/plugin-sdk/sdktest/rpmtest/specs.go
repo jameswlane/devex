@@ -91,6 +91,19 @@ func Specs(backend string, plugin func() sdk.RequestHandler) {
 		})
 	})
 
+	ginkgo.It("needs a deleted local file only to install its package", func() {
+		recorder := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm")
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "tool-1-1.x86_64.rpm")
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(sdk.PackagesItem{ID: path}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resp.Results[0].Status).To(gomega.Equal(sdk.StatusAlreadyInstalled))
+		recorder.Fallback("rpm", sdktest.Response{ExitCode: 1})
+		_, err = sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("does not exist")))
+		gomega.Expect(recorder.Calls(backend)).To(gomega.BeEmpty())
+	})
+
 	ginkgo.Describe("RPM download names", func() {
 		const source = "https://vendor.test/latest"
 		ginkgo.It("checks the named package offline without downloading again", func() {

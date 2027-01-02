@@ -529,6 +529,12 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 		if scope == sdk.ScopeSystem {
 			changes.Note(fmt.Sprintf("%s needs administrator rights: %s.", item.name(), reason))
 		}
+		if p.goos == "windows" {
+			changes.Note(windowsPreview(item, command, found, scope))
+			if scope == sdk.ScopeSystem && !sdk.NewPrivilegeResolver().Elevated {
+				changes.Note("In an interactive terminal Windows will prompt for administrator rights. An unattended run needs an administrator terminal.")
+			}
+		}
 		_ = changes.Do(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: item.name(), Scope: scope, Detail: detail}, nil)
 	}
 	return changes.Description(pluginName, command, nil), nil

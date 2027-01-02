@@ -39,7 +39,33 @@ install:
     brew:
       packages: [google-chrome]
       cask: true
-  # Machine-only installer. DevEx fails without an elevated terminal.
+  # Google's offline installers carry the Stable app ID and needsadmin=false
+  # for a per-user install. Google Update keeps Chrome current.
+  # https://support.google.com/chrome/answer/95346
+  - provider: vendor
+    platforms: [windows/amd64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://dl.google.com/tag/s/appguid%3D%7B8A69D345-D564-463C-AFF1-A69D9E530F96%7D%26appname%3DGoogle%2520Chrome%26needsadmin%3Dfalse/chrome/install/ChromeStandaloneSetup64.exe
+      publisher: Google LLC
+      product: Google Chrome
+      install_args: [/silent, /install]
+      uninstall_args: [--uninstall, --force-uninstall]
+      chromium_uninstaller: true
+  - provider: vendor
+    platforms: [windows/arm64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://dl.google.com/tag/s/appguid%3D%7B8A69D345-D564-463C-AFF1-A69D9E530F96%7D%26appname%3DGoogle%2520Chrome%26needsadmin%3Dfalse/chrome/install/ChromeStandaloneSetupARM64.exe
+      publisher: Google LLC
+      product: Google Chrome
+      install_args: [/silent, /install]
+      uninstall_args: [--uninstall, --force-uninstall]
+      chromium_uninstaller: true
   # Not official: Google offers only its own download, https://support.google.com/chrome/answer/95346
   - provider: winget
     platforms: [windows]

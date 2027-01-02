@@ -62,7 +62,8 @@ func (pc *fakePC) clear() {
 }
 
 func (pc *fakePC) change(name, arguments string) {
-	if pc.code != 0 && pc.code != exitRestartRequired {
+	chromiumRemoved := pc.code == 19 && strings.Contains(arguments, "uninstall")
+	if pc.code != 0 && pc.code != exitRestartRequired && !chromiumRemoved {
 		return
 	}
 	if strings.Contains(arguments, "uninstall") || strings.HasPrefix(arguments, "/x ") {
@@ -167,6 +168,23 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		pc.onInstall = func() {
 			pc.products = []product{{key: "Tool Desktop", name: "Tool", version: "2.0", uninstall: `"C:\Apps\Tool\Tool Setup.exe" "uninstall"`, scope: sdk.ScopeUser}}
 		}
+	})
+
+	It("uses the declared format for a latest link and still checks its signer", func() {
+		tool.URL = "https://vendor.test/latest/win32/x64-1.2"
+		tool.Format = "exe"
+		tool.Verification = sdk.ArtifactVerification{}
+		site.redirects[tool.URL] = exe
+		pc.signature.Status = "NotSigned"
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("NotSigned")))
+		Expect(pc.runs).To(BeEmpty())
+
+		pc.signature.Status = "Valid"
+		_, err = send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pc.runs).To(ConsistOf(ContainSubstring("download.exe install --quiet")))
+		Expect(site.requested).To(Equal([]string{tool.URL, exe, tool.URL, exe}))
 	})
 
 	It("runs the installer for this account without a prompt", func() {
@@ -334,6 +352,35 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Expect(pc.runs).To(Equal([]string{`C:\Apps\Tool\Tool Setup.exe uninstall --quiet`}))
 		})
 
+		It("recognizes Chromium removal codes only for its signed uninstaller (#1760)", func() {
+			pc.code = 20
+			tool.ChromiumUninstaller = true
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 20")))
+
+			pc.code = 19
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[0].Data).To(BeEmpty())
+
+			_, err = send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 19")))
+			pc.onInstall()
+			tool.ChromiumUninstaller = false
+			_, err = send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 19")))
+		})
+
+		It("reports a pending restart when Chromium returns 29 (#1760)", func() {
+			pc.code = 29
+			tool.ChromiumUninstaller = true
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(string(resp.Results[0].Data)).To(MatchJSON(`{"restart_required":true}`))
+		})
+
 		It("waits for an uninstaller that goes on in a copy of itself", func() {
 			pc.late, plugin.settle = true, time.Second
 			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
@@ -466,7 +513,38 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
 		Expect(plan.Downloads[0].Detail).To(ContainSubstring("a valid signature by Tool Inc"))
-		Expect(plan.Notes).To(ConsistOf(ContainSubstring("administrator rights: it installs for every user")))
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("administrator rights: it installs for every user")))
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("Windows will prompt")))
+	})
+
+	It("previews the MSI switches for all users and removal without running either", func() {
+		tool.URL = msi
+		tool.InstallArgs, tool.UninstallArgs = nil, nil
+		plan, err := describe(plugin, sdk.CommandInstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("msiexec /i <download> /qn /norestart ALLUSERS=1")))
+		pc.products = []product{{key: guid, name: tool.Product, scope: sdk.ScopeSystem, msi: true}}
+		plan, err = describe(plugin, sdk.CommandUninstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("msiexec /x " + guid + " /qn /norestart")))
+		Expect(site.requested).To(BeEmpty())
+		Expect(pc.prompts).To(BeEmpty())
+		Expect(pc.runs).To(BeEmpty())
+	})
+
+	It("previews the per-user installer and uninstaller without exposing custom values", func() {
+		tool.Product = "c6dbe996-22a9-5998-b542-7abe33da3b83"
+		tool.InstallArgs = []string{"install", "/S", "/currentuser", "--key=private", "KEY=private"}
+		tool.UninstallArgs = []string{"/S"}
+		plan, err := describe(plugin, sdk.CommandInstall, "user", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("tool with install /S /currentuser --key=<hidden> <hidden>")))
+		Expect(plan.Actions[0].Target).To(Equal("tool")) // not the generated key
+		Expect(plan.Notes).NotTo(ContainElement(Or(ContainSubstring("private"), ContainSubstring("prompt"))))
+		pc.products = []product{{key: tool.Product, name: "Tool", scope: sdk.ScopeUser}}
+		plan, err = describe(plugin, sdk.CommandUninstall, "user", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("uninstaller for tool with /S")))
 	})
 
 	DescribeTable("reads an uninstall command", func(command, name string, args []string, ok bool) {
