@@ -41,6 +41,9 @@ func (h Hooks) Validate() error {
 
 // Verify describes how DevEx checks whether an application is installed.
 type Verify struct {
+	// RecheckConfig reruns a config prerequisite whose external state may
+	// have changed since its last successful check.
+	RecheckConfig bool `mapstructure:"recheck_config" yaml:"recheck_config,omitempty" json:"recheck_config,omitempty"`
 	// Binary names the executable the app installs. Setup skips the app
 	// when it is already present.
 	Binary string `mapstructure:"binary" yaml:"binary,omitempty" json:"binary,omitempty"`
@@ -52,7 +55,7 @@ type Verify struct {
 
 // IsEmpty reports whether no verification check is configured.
 func (v Verify) IsEmpty() bool {
-	return strings.TrimSpace(v.Binary) == "" && len(v.StatusCommands) == 0
+	return !v.RecheckConfig && strings.TrimSpace(v.Binary) == "" && len(v.StatusCommands) == 0
 }
 
 // InstallOption defines one way to install an application through a provider.

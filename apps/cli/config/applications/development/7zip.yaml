@@ -36,7 +36,7 @@ install:
   # Enterprise Linux has the package in EPEL.
   - id: dnf-el
     provider: dnf
-    platforms: [centos@>=9, rocky@>=9, almalinux@>=9]
+    platforms: [centos@>=9, rhel@>=9, rocky@>=9, almalinux@>=9]
     depends_on: [EPEL]
     dnf:
       repo_id: epel

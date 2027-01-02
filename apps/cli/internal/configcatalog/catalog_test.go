@@ -100,10 +100,11 @@ var _ = Describe("Shipped configuration validation", func() {
 		Expect(request.Packages).To(Equal([]string{"JesseDuffield.Lazydocker"}))
 		Expect(request.Options).To(Equal([]string{"--scope=user"}))
 	})
-	It("runs every shipped DNF and YUM hook unattended with system privileges", func() {
+	It("runs DNF and YUM transactions unattended and repository queries without elevation", func() {
 		// Unattended installs close stdin, so a dnf/yum transaction without
 		// --assumeyes aborts, and a user-scope hook cannot write system state.
 		uses := regexp.MustCompile(`\b(dnf|yum|yum-config-manager)\b`)
+		repolist := regexp.MustCompile(`\b(dnf|yum)\s+(?:-q\s+)?repolist\s+--enabled\b`)
 		transaction := regexp.MustCompile(`\b(dnf|yum)\s+(?:-\S+\s+)*(install|remove|erase|upgrade|update|groupinstall|copr\s+enable|module\s+(?:install|enable))\b`)
 		assumeYes := regexp.MustCompile(`(^|\s)(-y|--assumeyes)(\s|$)`)
 		segment := regexp.MustCompile(`[;&|\n]+`)
@@ -115,8 +116,13 @@ var _ = Describe("Shipped configuration validation", func() {
 					continue
 				}
 				hooks++
-				if hook.Scope != "system" || strings.Contains(hook.Shell, "sudo") {
-					problems = append(problems, file+": needs scope: system without sudo: "+hook.Shell)
+				scope := "system"
+				// A hook that also changes packages still needs system scope.
+				if !uses.MatchString(repolist.ReplaceAllString(hook.Shell, "")) {
+					scope = "user"
+				}
+				if hook.Scope != scope || strings.Contains(hook.Shell, "sudo") {
+					problems = append(problems, file+": needs scope: "+scope+" without sudo: "+hook.Shell)
 				}
 				for _, part := range segment.Split(hook.Shell, -1) {
 					if transaction.MatchString(part) && !assumeYes.MatchString(part) {

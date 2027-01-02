@@ -46,7 +46,7 @@ install:
   # Enterprise Linux 10 has the package in EPEL; 9 has none.
   - id: dnf-el
     provider: dnf
-    platforms: [centos@>=10, rocky@>=10, almalinux@>=10]
+    platforms: [centos@>=10, rhel@>=10, rocky@>=10, almalinux@>=10]
     depends_on: [EPEL]
     hooks:
       post_install:
