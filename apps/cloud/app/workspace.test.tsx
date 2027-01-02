@@ -11,7 +11,14 @@ import { load } from "js-yaml";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GET } from "./api/health/route";
 import Page from "./page";
-import { examples, restore, snapshot, storageKey, toYaml } from "./setups";
+import {
+	catalog,
+	examples,
+	restore,
+	snapshot,
+	storageKey,
+	toYaml,
+} from "./setups";
 
 // jsdom does not implement native dialog methods.
 HTMLDialogElement.prototype.showModal = function () {
@@ -46,37 +53,61 @@ const button = (name: string) => screen.getByRole("button", { name });
 it("reports local storage without an account or external service", async () => {
 	expect(await GET().json()).toEqual({ status: "ok", storage: "browser" });
 });
-it("exports only the selected installs with the correct target platform", () => {
+it("exports catalog application names for config.yaml without redefining entries", () => {
 	const setup = {
 		...examples[0],
 		name: "Private name",
 		tags: ["private"],
-		apps: ["Go", "git"] as const,
+		apps: ["Go", "git", "ripgrep"] as const,
 	};
 	const yaml = toYaml({ ...setup, apps: [...setup.apps], platform: "debian" });
+	expect(yaml).toBe("applications:\n  - Go\n  - git\n  - ripgrep\n");
 	expect(load(yaml)).toEqual({
-		applications: [
-			{
-				name: "Go",
-				install: [
-					{
-						provider: "mise",
-						mise: { tools: [{ tool: "go", version: "latest" }] },
-					},
-				],
-			},
-			{
-				name: "git",
-				install: [
-					{
-						provider: "apt",
-						platforms: ["debian"],
-						apt: { packages: ["git"] },
-					},
-				],
-			},
-		],
+		applications: ["Go", "git", "ripgrep"],
 	});
+	expect(toYaml({ ...setup, apps: [] })).toBe("applications: []\n");
+});
+
+it("keeps every editor app name and provider in step with the CLI catalog", () => {
+	type CatalogInstall = { provider?: string; platforms?: string[] };
+	type CatalogEntry = { name?: string; install?: CatalogInstall[] };
+	const files = import.meta.glob<string>(
+		[
+			"../../cli/config/applications/**/*.yaml",
+			"../../cli/config/environments/programming-languages/**/*.yaml",
+		],
+		{ eager: true, import: "default", query: "?raw" },
+	);
+	const cliApps = new Map<string | undefined, CatalogEntry>();
+	for (const file of Object.values(files)) {
+		const parsed = load(file) as CatalogEntry;
+		cliApps.set(parsed.name, parsed);
+	}
+
+	const matchesPlatform = (
+		platforms: string[] | undefined,
+		target: "ubuntu" | "debian",
+	) =>
+		!platforms?.length ||
+		platforms.includes(target) ||
+		platforms.includes("linux");
+
+	for (const app of catalog) {
+		const cliEntry = cliApps.get(app.name);
+		expect(
+			cliEntry,
+			`CLI catalog entry missing for exact name "${app.name}"`,
+		).toBeDefined();
+		const installs = cliEntry?.install ?? [];
+		const ubuntuOption = installs.find((opt) =>
+			matchesPlatform(opt.platforms, "ubuntu"),
+		);
+		const debianOption = installs.find((opt) =>
+			matchesPlatform(opt.platforms, "debian"),
+		);
+		expect(ubuntuOption?.provider, `${app.name} on ubuntu`).toBe(app.provider);
+		expect(debianOption?.provider, `${app.name} on debian`).toBe(app.provider);
+	}
 });
 it.each([
 	"{",
@@ -105,11 +136,39 @@ it("saves edits, reloads the browser and copies the selected YAML", async () => 
 	unmount();
 	render(<Page />);
 	expect(screen.queryByRole("button", { name: "Remove git" })).toBeNull();
+	expect(
+		screen.getByRole("option", { name: "Debian", selected: true }),
+	).toBeTruthy();
 	await user.click(button("Copy YAML"));
 	const text = await navigator.clipboard.readText();
-	expect(text).toContain("platforms: [debian]");
-	expect(text).not.toContain("name: git");
+	expect(text).toContain("  - Go");
+	expect(text).not.toContain("  - git");
 	expect(text).toBe(toYaml(restore(localStorage.getItem(storageKey) ?? "")[0]));
+});
+
+it("downloads config.yaml and explains how to install it without changing the default install", () => {
+	const createObjectURL = vi
+		.spyOn(URL, "createObjectURL")
+		.mockReturnValue("blob:config");
+	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+	render(<Page />);
+	const link = document.createElement("a");
+	const click = vi.spyOn(link, "click").mockImplementation(() => undefined);
+	expect(screen.getByRole("heading", { name: "config.yaml" })).toBeTruthy();
+	const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
+	expect(steps).toContain(
+		"Preview with devex install --config ./config.yaml --dry-run.",
+	);
+	expect(steps).toContain("Install with devex install --config ./config.yaml.");
+	expect(steps.join()).not.toContain("~/.config/devex");
+	expect(screen.getByText(/the default install stay as they are/)).toBeTruthy();
+	expect(screen.getByText("~/.config/devex")).toBeTruthy();
+	const download = button("Download config.yaml");
+	vi.spyOn(document, "createElement").mockReturnValueOnce(link);
+	fireEvent.click(download);
+	expect(createObjectURL).toHaveBeenCalledTimes(1);
+	expect(click).toHaveBeenCalledTimes(1);
+	expect(link.download).toBe("config.yaml");
 });
 
 it("creates a tagged setup, selects apps, finds it and deletes it with confirmation", async () => {
@@ -124,13 +183,13 @@ it("creates a tagged setup, selects apps, finds it and deletes it with confirmat
 	await user.type(name, "Laptop");
 	await user.type(screen.getByLabelText(/Tags,/), "travel, ops");
 	await user.click(button("Create setup"));
-	expect(button("Download YAML").hasAttribute("disabled")).toBe(true);
+	expect(button("Download config.yaml").hasAttribute("disabled")).toBe(true);
 	await user.click(button("Add app"));
 	await user.click(
 		within(screen.getByRole("dialog")).getByRole("button", { name: /Rust/ }),
 	);
 	await user.click(button("Done"));
-	expect(button("Download YAML").hasAttribute("disabled")).toBe(false);
+	expect(button("Download config.yaml").hasAttribute("disabled")).toBe(false);
 	await user.type(screen.getByRole("searchbox"), "travel");
 	expect(screen.getByRole("button", { name: /Laptop/ })).toBeTruthy();
 	expect(screen.queryByRole("button", { name: /Go workstation/ })).toBeNull();
