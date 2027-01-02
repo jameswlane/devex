@@ -191,8 +191,13 @@ func IgnoredSections(settings config.CrossPlatformSettings) []Diagnostic {
 // conflicts that would stop an install of that list or of the default apps.
 // An install reports every other problem itself.
 func CheckConfiguredSelection(ctx context.Context, s config.CrossPlatformSettings) error {
-	if _, _, _, err := ConfiguredApplications(ctx, s); err != nil {
+	if _, merged, present, err := ConfiguredApplications(ctx, s); err != nil {
 		return err
+	} else if present {
+		// Explicit validation still checks the entire merged catalog.
+		if err := config.RequireValidConfig(ctx, merged); err != nil {
+			return ConfigError(err)
+		}
 	}
 	_, err := SelectApplicationsWithWarnings(ctx, s, PlanRequest{})
 	if errors.Is(err, ErrConflict) {

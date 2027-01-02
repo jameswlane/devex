@@ -155,6 +155,11 @@ Run 'devex setup' to begin the guided installation process.`,
 				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with an applications list; add the agents to applications and run 'devex agent apply --init --agents <ids>'")
 			}
 
+			if interactive && setupConfig == nil {
+				if err := agentapi.CheckChoiceSave(ctx, settings); err != nil {
+					return err
+				}
+			}
 			prerequisites, err := winprereq.ParseSelection(viper.GetStringSlice("setup.windows.prerequisites"))
 			if err != nil {
 				return err

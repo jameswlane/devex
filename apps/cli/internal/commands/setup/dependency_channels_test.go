@@ -13,10 +13,12 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -206,6 +208,43 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		key('c')
 		Expect(stripTestANSI(model.View().Content)).To(ContainSubstring(">  • " + dep + " [snap"))
 	})
+	It("does not offer a dependency channel whose own provider is missing (#1752)", func() {
+		apt, _ := providers.Lookup("apt")
+		DeferCleanup(providers.PinForTesting(apt))
+		model.settings.Catalog = &catalog.Result{Source: "registry", Apps: model.settings.ApplicationOverrides}
+		model.settings.ApplicationOverrides = []types.CrossPlatformApp{}
+		Expect(planApps(model.confirmationRows(model.installPlan()))).NotTo(ContainElement(HaveField("Name", dep)))
+		Expect(model.cycleFrom(app(dep), "apt")).To(BeFalse())
+	})
+
+	It("saves and reloads a channel without an unrelated catalog provider (#1752)", func(ctx SpecContext) {
+		apt, _ := providers.Lookup("apt")
+		snap, _ := providers.Lookup("snap")
+		DeferCleanup(providers.PinForTesting(apt, snap))
+		viper.Set("skip-plugin-download", true)
+		missing := app("amp-acp")
+		missing.Install[0].Provider = "mise"
+		model.settings.Catalog = &catalog.Result{Source: "registry", Apps: []types.CrossPlatformApp{missing}}
+		key(tea.KeyDown)
+		key('c')
+		Expect(model.saveChoices(model.installPlan())).To(Succeed())
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(channels.PreferencesFromViper().AppChannels).To(HaveKeyWithValue(dep, "snap"))
+		Expect(config.RequireValidConfig(ctx, model.settings)).To(MatchError(ContainSubstring(`unknown provider "mise"`)))
+	})
+
+	It("does not overwrite a user's invalid inline application to save a channel", func() {
+		const invalid = "applications: [42]\n"
+		Expect(os.WriteFile(path, []byte(invalid), 0o600)).To(Succeed())
+		Expect(viper.ReadInConfig()).To(Succeed())
+		key(tea.KeyDown)
+		key('c')
+		Expect(model.saveChoices(model.installPlan())).To(MatchError(ContainSubstring("applications entries")))
+		saved, err := fs.ReadFile(os.DirFS(home), filename)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(saved)).To(Equal(invalid))
+	})
+
 	It("saves only switches of final dependencies before starting installation", func() {
 		key('c')
 		key(tea.KeyDown)

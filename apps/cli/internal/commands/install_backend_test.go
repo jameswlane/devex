@@ -14,10 +14,13 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/catalog"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -104,6 +107,35 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		}
 	})
 
+	It("saves and reuses the Windows backend with a partial provider index (#1752)", func(ctx SpecContext) {
+		configure("applications: [Docker]\n")
+		available, err := testhelper.FirstPartyProviders()
+		Expect(err).NotTo(HaveOccurred())
+		var partial []providers.Provider
+		for _, provider := range available {
+			if provider.Name != "mise" {
+				partial = append(partial, provider)
+			}
+		}
+		DeferCleanup(providers.PinForTesting(partial...))
+		viper.Set("skip-plugin-download", true)
+		settings.Catalog = &catalog.Result{Source: "registry", Apps: []types.CrossPlatformApp{
+			{Name: "amp-acp", Category: "Utilities", Install: []types.InstallOption{{Provider: "mise", Platforms: []string{"windows"}, Config: map[string]any{"tools": []string{"amp-acp"}}}}},
+		}}
+		Expect(run("2\ny\n", "Docker")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring(question))
+		Expect(viper.ReadInConfig()).To(Succeed())
+		Expect(run("", "Docker")).To(Succeed())
+		Expect(out.String()).NotTo(ContainSubstring(question))
+		Expect(installed).To(ContainElement("Docker=wsl-2"))
+		Expect(agentapi.CheckConfiguredSelection(ctx, settings)).To(MatchError(ContainSubstring(`unknown provider "mise"`)))
+	})
+	It("reports malformed choice sections before the backend question", func() {
+		configure("channels: {other: [apt]}\n")
+		Expect(run("2\ny\n", "Docker")).To(MatchError(And(ContainSubstring(filepath.Join(home, filename)), ContainSubstring("channels.other must be a non-empty string"))))
+		Expect(out.String()).NotTo(ContainSubstring(question))
+		Expect(installed).To(BeEmpty())
+	})
 	It("asks, lists what the choice changes, and saves it", func() {
 		Expect(run("7\n1\ny\n", "Docker", "Editor")).To(Succeed())
 		Expect(out.String()).To(And(

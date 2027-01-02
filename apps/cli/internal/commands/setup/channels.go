@@ -148,7 +148,7 @@ func (m *SetupModel) cycleFrom(app types.CrossPlatformApp, current string) bool 
 	all := app.Channels()
 	available := make([]types.ChannelInfo, 0, len(all))
 	for _, ch := range all {
-		if ch.Available {
+		if ch.Available && channels.CanSaveChannel(ch.InstallMethod) {
 			available = append(available, ch)
 		}
 	}
@@ -181,7 +181,7 @@ func formatSetupChannelTag(app types.CrossPlatformApp) string {
 	var available []types.ChannelInfo
 	selectedOfficial := false
 	for _, ch := range all {
-		if !ch.Available {
+		if !ch.Available || (!strings.EqualFold(ch.Name, selected) && !channels.CanSaveChannel(ch.InstallMethod)) {
 			continue
 		}
 		available = append(available, ch)

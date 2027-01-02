@@ -30,7 +30,7 @@ func OpenProviderChoices(ctx context.Context, selection SelectionResult, r PlanR
 		if selection.requested[normalizeInstallLookup(app.Name)] {
 			continue
 		}
-		available := availablePlanChannels(app)
+		available := planChannels(app, true)
 		if len(available) < 2 || !r.openProvider(ctx, app, prefs) {
 			continue
 		}

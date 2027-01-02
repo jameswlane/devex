@@ -331,7 +331,22 @@ func uncheckedProviders(apps []types.CrossPlatformApp, sources map[string]string
 
 // RequireValidConfig stops a mutation before it creates backups, state or files.
 func RequireValidConfig(ctx context.Context, settings CrossPlatformSettings) error {
-	result, err := ValidateConfig(ctx, settings, false)
+	return firstValidationError(ValidateConfig(ctx, settings, false))
+}
+
+// RequireValidUserConfig validates the definitions in the configuration tiers
+// and the user's overrides. Catalog entries only resolve references. A partial
+// plugin index cannot verify every provider in the catalog.
+func RequireValidUserConfig(ctx context.Context, settings CrossPlatformSettings) error {
+	var catalogApps []types.CrossPlatformApp
+	if settings.Catalog != nil {
+		catalogApps = settings.Catalog.Apps
+		settings.Catalog = nil
+	}
+	return firstValidationError(validateConfigDirs(ctx, settings, EffectiveConfigDirs(settings), ListedApplications{}, catalogApps, false))
+}
+
+func firstValidationError(result ValidationResult, err error) error {
 	if err != nil {
 		return err
 	}
