@@ -2,6 +2,8 @@ package sdk
 
 import (
 	"context"
+	"crypto"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,9 +110,9 @@ func ArtifactAvailableOffline(ctx context.Context, verification ArtifactVerifica
 }
 
 // FetchArtifact puts the artifact at source into destination (an existing
-// file the caller owns) and verifies that exact file. An artifact pinned by
-// SHA256 is served from the artifact cache when present and stored there after
-// a verified download. Offline installs need a cached, SHA256-pinned artifact.
+// file the caller owns) and verifies that exact file. A configured or published
+// SHA256 identifies a cache entry to check before downloading and to populate
+// after verification. Offline installs need a configured SHA256 and a cache hit.
 // A checksum file is fetched before the artifact, and lists it under the file
 // name in source.
 func FetchArtifact(ctx context.Context, source, destination string, verification ArtifactVerification, options ArtifactFetchOptions, download ArtifactDownloader) (VerificationResult, error) {
@@ -132,6 +134,9 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 		return VerificationResult{}, fmt.Errorf("download integrity verification failed: %w", err)
 	}
 	digest := pinnedDigest(verification)
+	if published != nil && published.hash == crypto.SHA256 {
+		digest = hex.EncodeToString(published.sum)
+	}
 	var cached string
 	if digest != "" && !options.NoCache {
 		if dir, err := artifactCacheDir(); err == nil {

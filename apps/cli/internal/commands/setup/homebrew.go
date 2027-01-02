@@ -33,7 +33,13 @@ func (c homebrewChoice) asked() bool { return len(c.need.Apps) > 0 && c.need.Pla
 // needsHomebrew reports whether requester can only be installed once Homebrew
 // is, and Homebrew can be.
 func (d *planDependencies) needsHomebrew(requester string) bool {
-	if homebrew.Present() || homebrew.Problem() != "" {
+	if homebrew.Problem() != "" {
+		return false
+	}
+	if d.m.freshSystem {
+		return true // what this computer has doesn't count
+	}
+	if homebrew.Present() {
 		return false
 	}
 	app, ok := d.catalog[dependencyKey(requester)]

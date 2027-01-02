@@ -89,6 +89,10 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		apps, _, err = agentapi.SelectApplications(ctx, settings, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(appNames(apps)).To(Equal([]string{"Brewed"}))
+
+		request.Names = []string{homebrew.App}
+		_, _, err = agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).To(MatchError(ContainSubstring("can't install Homebrew here: not here")))
 	})
 	selectNames := func(repo types.Repository, names ...string) []string {
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})

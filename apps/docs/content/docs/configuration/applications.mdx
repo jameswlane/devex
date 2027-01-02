@@ -20,20 +20,22 @@ Personal overrides use the same tree under `$DEVEX_CONFIG_DIR/config/application
 
 ## Browser setup editor
 
-The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a single `applications.yaml` in the browser. It supports Ubuntu and Debian with a catalog of ten applications. Pick your distribution (Ubuntu or Debian) before exporting, because APT entries are limited to the chosen one.
+The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a `config.yaml` file in the browser from ten catalog applications for Ubuntu and Debian. The exported file lists only the catalog names of your chosen applications under `applications:`. DevEx looks up each name as usual: your own [override](#overrides) if you have one, otherwise the built-in catalog with its default install channel and hooks.
 
 Signing in is optional; the editor works the same without an account. Sign-in and sign-up are at `/sign-in` and `/sign-up`, handled by Clerk, using an email address on [cloud.devex.sh](https://cloud.devex.sh). Signing in does not sync, upload, or share setups. Setups stay in the current browser's `localStorage`, and clearing site data removes them, so keep a JSON backup. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
 
-Create the folder if needed (`mkdir -p "${DEVEX_CONFIG_DIR:-$HOME/.config/devex}/config"`), then save the exported file to `$DEVEX_CONFIG_DIR/config/applications.yaml` (normally `~/.config/devex/config/applications.yaml`). Saving there replaces any existing `applications.yaml` at that path.
-
-Exported entries do not set `default: true`, so a plain `devex install` skips them unless `config.yaml` names them in its `applications:` list. Pass every app `name` from your file to `devex install`. For example, for the editor's Go workstation setup, preview first and then install:
+Save the exported file anywhere, open a terminal in that folder, and pass it with `--config`. Preview first, then install:
 
 ```bash
-devex install Go git tmux ripgrep curl --dry-run
-devex install Go git tmux ripgrep curl
+devex install --config ./config.yaml --dry-run
+devex install --config ./config.yaml
 ```
 
-An exported entry replaces the catalog entry with the same name, so a default app such as `ripgrep` drops out of a plain `devex install` unless `config.yaml` lists it. `devex config validate` reports `applications.yaml` as deprecated (see [Legacy files](/configuration#legacy-files)).
+DevEx installs the listed apps plus any dependencies they need, such as `mise` for Go, Python, or Rust. That run reads the exported file instead of your own `config.yaml`, and neither your `config.yaml` nor the default install changes.
+
+To make the list your default, save the file as `config.yaml` in your DevEx config folder: `$DEVEX_CONFIG_DIR`, else `$XDG_CONFIG_HOME/devex`, else `~/.config/devex`. A plain `devex install` then installs only the apps in that list and their dependencies, instead of DevEx's default applications. If you already have a `config.yaml`, copy the `applications:` list into it, because saving over the file removes your other settings. Remove the `applications:` key to return to the catalog defaults.
+
+To check the exported file, run `devex config validate --config ./config.yaml`.
 
 ## Application definition
 
@@ -439,7 +441,7 @@ Before DevEx runs the plugin, organization `sources` policy checks the option's 
 
 When several `deb` items are upgraded in one run, each one is downloaded, checked and installed on its own: one that fails is reported, and the others are still upgraded.
 
-If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. SHA256-pinned artifacts are cached locally: `--offline` needs a cached SHA256-pinned artifact (signature checks and checksum files cannot be used offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache. `devex cache clear` (and `devex cache cleanup` for files past age or size limits) removes cached artifacts and keeps the recorded pins; once a `.deb` download is removed, a failed upgrade can't go back to that version.
+If an upgrade of a `deb`, `appimage` or release archive fails, the installed version keeps working: DevEx puts new files in place only when they are complete, and installs the previous `.deb` again when `dpkg` fails partway. It can't do that for a `.deb` it has no copy of, such as one installed with `--no-cache`, and it can't undo what a vendor's install script did. Verified downloads with a configured `sha256` or a SHA256 from `checksum_url` are cached locally and reused once verified again. With `checksum_url`, DevEx still fetches the vendor's checksum file each time before reusing a cached file (a SHA-512 checksum file such as `latest-linux.yml` does not use the cache on its own). `--offline` needs a cached artifact pinned by `sha256` (signature checks and checksum files cannot be used offline, and `--offline` with `--no-cache` is an error), and `--no-cache` skips the cache and downloads again. `devex cache clear` (and `devex cache cleanup` for files past age or size limits) removes cached artifacts and keeps the recorded pins; once a `.deb` download is removed, a failed upgrade can't go back to that version.
 
 ### Docker containers
 
