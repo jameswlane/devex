@@ -177,9 +177,9 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(result.Message).To(And(ContainSubstring("docker-vmm: "), ContainSubstring("wsl-2: "), ContainSubstring("hyper-v: "),
 			ContainSubstring("backends: {Docker: docker-vmm}"), ContainSubstring("devex install docker")))
 	})
-	DescribeTable("offers only backends that work here, the recommended one first", func(arch string, hyperV bool, names ...string) {
+	DescribeTable("offers only backends that work here, the recommended one first", func(arch string, hyperV int, names ...string) {
 		p.arch = arch
-		if !hyperV {
+		if facts.Features[hyperVFeature] = hyperV; hyperV == 0 {
 			delete(facts.Features, hyperVFeature)
 		}
 		options := p.backends(facts, "vendor")
@@ -197,9 +197,10 @@ var _ = Describe("Desktop prerequisites", func() {
 			Expect(checkOne("backend").Outcome).To(Equal(outcome), name)
 		}
 	},
-		Entry("Pro", "amd64", true, types.BackendDockerVMM, types.BackendWSL2, types.BackendHyperV),
-		Entry("Home, without Hyper-V", "amd64", false, types.BackendDockerVMM, types.BackendWSL2),
-		Entry("Arm", "arm64", true, types.BackendWSL2))
+		Entry("Pro", "amd64", 2, types.BackendDockerVMM, types.BackendWSL2, types.BackendHyperV),
+		Entry("Home, without Hyper-V", "amd64", 0, types.BackendDockerVMM, types.BackendWSL2),
+		Entry("Pro, with the files of Hyper-V removed", "amd64", featureAbsent, types.BackendDockerVMM, types.BackendWSL2),
+		Entry("Arm", "arm64", 2, types.BackendWSL2))
 	It("leaves out WSL where an organization policy denies it", func() {
 		facts.WSLDenied = true
 		Expect(p.backends(facts, "vendor")).NotTo(ContainElement(HaveField("Name", types.BackendWSL2)))

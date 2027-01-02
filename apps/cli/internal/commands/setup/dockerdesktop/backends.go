@@ -79,7 +79,8 @@ func (p probes) backends(facts windowsFacts, provider string) []Backend {
 	vmm := Backend{types.BackendDockerVMM, "Docker VMM", "Docker's own virtual machine. No WSL. Turns on two Windows features, Virtual Machine Platform and Windows Hypervisor Platform. May need a restart."}
 	wsl := Backend{types.BackendWSL2, "WSL 2", wslEffect}
 	hyperV := Backend{types.BackendHyperV, "Hyper-V", "Windows' own virtual machines. Turns on Hyper-V, installs Docker Desktop for all users and adds the account that approves the installation to the docker-users group. Needs a restart."}
-	_, hasHyperV := facts.Features[hyperVFeature]
+	state, hasHyperV := facts.Features[hyperVFeature]
+	hasHyperV = hasHyperV && state != featureAbsent // its files were removed from this Windows
 	if provider != types.InstallMethodVendor && hasHyperV {
 		const also = " Docker's installer also turns on Hyper-V, because winget installs it for all users."
 		vmm.Effect += also

@@ -226,15 +226,26 @@ echo '{"type":"result","item":"widget","status":"skipped","error":"DevEx did not
 		testApp.InstallMethod = types.InstallMethodPlugin
 		testApp.InstallCommand = "tool-fixture ensure-installed"
 		testApp.UninstallCommand = "tool-fixture remove-widget"
-		Expect(mockRepo.SaveApp(testApp)).To(Succeed())
-		var out bytes.Buffer
-		cmd := commands.NewUninstallCmd(mockRepo, settings)
-		cmd.SetOut(&out)
-		cmd.SetArgs([]string{"--app", testApp.Name, "--force", "--keep-config", "--keep-data", "--stop-services=false", "--backup=false"})
-		Expect(cmd.Execute()).To(Succeed())
-		Expect(out.String()).To(ContainSubstring("Left in place: DevEx did not turn it on"))
-		_, err = mockRepo.GetApp(testApp.Name)
-		Expect(err).To(HaveOccurred())
+		data := filepath.Join(tempDir, "widget-data")
+		testApp.CleanupFiles = []string{data}
+		for _, keep := range []bool{true, false} {
+			Expect(os.WriteFile(data, nil, 0o600)).To(Succeed())
+			Expect(mockRepo.SaveApp(testApp)).To(Succeed())
+			var out bytes.Buffer
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--app", testApp.Name, "--force", fmt.Sprintf("--keep-config=%t", keep), fmt.Sprintf("--keep-data=%t", keep), "--stop-services=false", "--backup=false"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Left in place: DevEx did not turn it on"))
+			Expect(out.String()).NotTo(Or(ContainSubstring("Not installed"), ContainSubstring("already absent")))
+			if keep {
+				Expect(data).To(BeAnExistingFile())
+			} else {
+				Expect(data).NotTo(BeAnExistingFile(), "the files of the application")
+			}
+			_, err = mockRepo.GetApp(testApp.Name)
+			Expect(err).To(HaveOccurred())
+		}
 	})
 
 	Describe("NewUninstallCmd", func() {

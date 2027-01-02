@@ -109,6 +109,7 @@ type windowsFacts struct {
 
 const (
 	featureOn       = 1
+	featureAbsent   = 3
 	featureUnknown  = 4
 	machinePlatform = "VirtualMachinePlatform"
 	hyperVFeature   = "Microsoft-Hyper-V-All"

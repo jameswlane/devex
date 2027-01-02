@@ -254,6 +254,9 @@ var _ = Describe("Docker application catalog", func() {
 			Expect(slices.Contains(upgrade, any("--user"))).To(Equal(scope == "user"))
 			app.Backend = ""
 			Expect(app.SelectedOption().Config["install_args"]).To(ContainElement("--backend=wsl-2"), "the catalog entry stays as it is")
+			own := types.CrossPlatformApp{Name: "Docker", Backend: backend, Install: []types.InstallOption{{Provider: "vendor", Config: map[string]any{"install_args": []any{"install"}, "upgrade_args": []any{"install"}}}}}
+			own.Install[0].SystemRequirements.DockerDesktop = true
+			Expect(own.SelectedOption().Config).To(Equal(map[string]any{"install_args": []any{"install", "--backend=" + backend}, "upgrade_args": []any{"install"}}), "an entry of the user's own")
 		},
 		Entry("Docker VMM", "vendor", types.BackendDockerVMM, "user", []any{"install", "--quiet", "--user", "--backend=docker-vmm"}, []string{"Windows Hypervisor Platform"}),
 		Entry("WSL 2", "vendor", types.BackendWSL2, "user", []any{"install", "--quiet", "--user", "--backend=wsl-2"}, []string{"WSL"}),

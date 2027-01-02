@@ -59,8 +59,9 @@ func withDockerBackend(opt InstallOption, backend string) InstallOption {
 		return opt
 	}
 	for _, key := range []string{vendorInstallArguments, vendorUpgradeArguments} {
-		if args, ok := opt.Config[key]; ok {
-			opt.Config[key] = backendArguments(args, backend)
+		if args, ok := opt.Config[key].([]any); ok {
+			// An upgrade without the argument keeps the one Docker Desktop uses.
+			opt.Config[key] = backendArguments(args, backend, key == vendorInstallArguments)
 		}
 	}
 	if backend == BackendHyperV {
@@ -81,16 +82,16 @@ func (opt InstallOption) KeepingScope(scope string) InstallOption {
 	return opt
 }
 
-func backendArguments(raw any, backend string) any {
-	list, ok := raw.([]any)
-	if !ok {
-		return raw
-	}
+func backendArguments(list []any, backend string, required bool) []any {
 	args := slices.Clone(list)
 	for i, arg := range args {
 		if text, ok := arg.(string); ok && strings.HasPrefix(text, dockerBackendFlag) {
 			args[i] = dockerBackendFlag + backend
+			required = false
 		}
+	}
+	if required {
+		args = append(args, dockerBackendFlag+backend)
 	}
 	return slices.DeleteFunc(args, func(arg any) bool { return backend == BackendHyperV && arg == dockerForThisUserFlag })
 }
