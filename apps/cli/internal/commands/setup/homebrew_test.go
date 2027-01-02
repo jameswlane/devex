@@ -85,6 +85,13 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		Expect(model.validatePlanChannels()).To(Succeed())
 		Expect(names()).To(Equal([]string{"Store"}))
 	})
+	It("plans Homebrew for a fresh system although this computer has it", func() {
+		DeferCleanup(homebrew.SetForTesting("/opt/homebrew/bin", ""))
+		model.git.automated = true
+		Expect(names()).NotTo(ContainElement(homebrew.App))
+		model.freshSystem = true
+		Expect(names()).To(Equal([]string{"Homebrew", "Fd", "Finder", "Store"}))
+	})
 	It("shows the whole question on Enter, and after a choice", func() {
 		model.width, model.height = 100, 30
 		_ = model.View()
