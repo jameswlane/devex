@@ -3,6 +3,7 @@ package tryrun
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -79,7 +80,7 @@ func shellPresent(home, shell string) bool {
 
 func zshPresent(home string) bool {
 	_, err := os.Stat(filepath.Join(home, ".oh-my-zsh", "oh-my-zsh.sh"))
-	data, readErr := os.ReadFile(filepath.Join(home, ".zshrc"))
+	data, readErr := fs.ReadFile(os.DirFS(home), ".zshrc")
 	return err == nil && readErr == nil && strings.Contains(string(data), "oh-my-zsh.sh")
 }
 

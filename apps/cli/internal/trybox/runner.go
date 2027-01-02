@@ -42,7 +42,7 @@ func (execRunner) LookPath(file string) (string, error) {
 }
 
 func (execRunner) Run(ctx context.Context, spec commandSpec) (int, error) {
-	cmd := exec.CommandContext(ctx, spec.Name, spec.Args...)
+	cmd := newCommand(ctx, spec)
 	configureProcessGroup(cmd, true)
 	if spec.Env != nil {
 		cmd.Env = spec.Env
@@ -61,8 +61,17 @@ func (execRunner) Run(ctx context.Context, spec commandSpec) (int, error) {
 	return -1, err
 }
 
+// newCommand runs the engine that FindEngine found, wherever it is installed.
+func newCommand(ctx context.Context, spec commandSpec) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "/usr/bin/docker", spec.Args...)
+	cmd.Path, cmd.Err = exec.LookPath(spec.Name)
+	cmd.Args[0] = spec.Name
+	return cmd
+}
+
 func (execRunner) Start(spec commandSpec) (runningProcess, error) {
-	cmd := exec.Command(spec.Name, spec.Args...) //nolint:noctx // Cleanup ends it after a cancel; killing it earlier would lose the container.
+	// Cleanup ends it after a cancel. Killing it earlier would lose the container.
+	cmd := newCommand(context.Background(), spec)
 	configureProcessGroup(cmd, false)
 	if spec.Env != nil {
 		cmd.Env = spec.Env

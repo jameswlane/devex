@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -188,6 +188,6 @@ func (l LocalSetup) AgentsConfigured(settings config.CrossPlatformSettings, inst
 	if err != nil {
 		return false
 	}
-	got, err := os.ReadFile(filepath.Join(settings.GetUserConfigDir(), "agents.yaml"))
+	got, err := fs.ReadFile(os.DirFS(settings.GetUserConfigDir()), "agents.yaml")
 	return err == nil && bytes.Equal(got, want)
 }

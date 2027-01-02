@@ -70,10 +70,6 @@ func makeEngineConfig(kind engineKind) (*engineConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create temporary engine config directory: %w", err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		_ = os.RemoveAll(dir)
-		return nil, fmt.Errorf("restrict temporary engine config directory: %w", err)
-	}
 	cfg := &engineConfig{dir: dir}
 	if kind == enginePodman {
 		cfg.containersConf = filepath.Join(dir, "containers.conf")

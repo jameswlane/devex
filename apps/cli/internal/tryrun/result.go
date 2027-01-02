@@ -20,7 +20,7 @@ const (
 	Worked   = "worked"
 	Failed   = "failed"
 	NotTried = "not tried"
-	clear    = "checked"
+	checked  = "checked"
 	ran      = "ran"
 )
 
@@ -108,7 +108,7 @@ func (s Step) accepts(r Result) bool {
 	}
 	switch s.Kind {
 	case Services, Script:
-		return r.Status == clear
+		return r.Status == checked
 	case Pre, Post:
 		if s.Unchecked {
 			return r.Status == ran
@@ -161,7 +161,7 @@ func (p Plan) Merge(data []byte) []Group {
 			groups[i].Detail = why
 		}
 	}
-	return slices.DeleteFunc(groups, func(g Group) bool { return g.Status == clear })
+	return slices.DeleteFunc(groups, func(g Group) bool { return g.Status == checked })
 }
 
 // excuse withdraws the failure of an install script that needs something a
@@ -180,7 +180,7 @@ func (g *Group) excuse() {
 }
 
 func (g *Group) summarize() {
-	g.Status = clear
+	g.Status = checked
 	var details []string
 	for _, status := range []string{Failed, NotTried, Worked, ran} {
 		for _, r := range g.Steps {
@@ -287,9 +287,6 @@ func Save(dir string, groups []Group, log []byte) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() {
 		return fmt.Errorf("invalid result folder %s", dir)
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		return err
 	}
 	data, err := json.MarshalIndent(groups, "", "  ")
 	if err != nil {

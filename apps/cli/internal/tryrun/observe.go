@@ -63,7 +63,7 @@ func (j *Journal) Begin(ctx context.Context, apps []types.CrossPlatformApp, omit
 					if why := inspectScript(ctx, scriptURL(a.SelectedOption())); why != "" {
 						j.record(s, NotTried, why)
 					} else {
-						j.record(s, clear, "script searched")
+						j.record(s, checked, "script searched")
 					}
 				}
 			}
@@ -95,7 +95,7 @@ func (j *Journal) Finish(ctx context.Context, apps []types.CrossPlatformApp) err
 		case len(grouped[key]) > 0:
 			j.record(s, NotTried, unitSummary(grouped[key]))
 		default:
-			j.record(s, clear, "service files checked")
+			j.record(s, checked, "service files checked")
 		}
 	}
 	return j.err

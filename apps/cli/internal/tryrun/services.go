@@ -134,16 +134,16 @@ func packageOf(ctx context.Context, path string) string {
 	if rest, ok := strings.CutPrefix(path, "/usr/lib/"); ok {
 		other = "/lib/" + rest
 	}
-	for _, query := range [][]string{{"dpkg-query", "-S"}, {"rpm", "-qf", "--qf", "%{NAME}\n"}, {"pacman", "-Qoq"}} {
-		if _, err := exec.LookPath(query[0]); err != nil {
-			continue
-		}
-		for _, name := range []string{path, other} {
-			out, err := exec.CommandContext(ctx, query[0], append(slices.Clone(query[1:]), name)...).Output()
-			if err == nil {
+	for _, name := range []string{path, other} {
+		for _, query := range []*exec.Cmd{
+			exec.CommandContext(ctx, "/usr/bin/dpkg-query", "-S", name),
+			exec.CommandContext(ctx, "/usr/bin/rpm", "-qf", "--qf", "%{NAME}\n", name),
+			exec.CommandContext(ctx, "/usr/bin/pacman", "-Qoq", name),
+		} {
+			if out, err := query.Output(); err == nil {
 				line, _, _ := strings.Cut(string(out), "\n")
-				name, _, _ := strings.Cut(line, ":")
-				return strings.TrimSpace(name)
+				pkg, _, _ := strings.Cut(line, ":")
+				return strings.TrimSpace(pkg)
 			}
 		}
 	}

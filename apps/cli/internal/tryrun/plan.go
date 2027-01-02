@@ -173,7 +173,7 @@ func safeProxy(value string) bool {
 		return false
 	}
 	if !strings.Contains(value, "://") {
-		value = "http://" + value
+		value = "//" + value
 	}
 	u, err := url.Parse(value)
 	if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" {
