@@ -24,10 +24,12 @@ func ReceiptKey(name string) string {
 // Receipt records what DevEx installed, as the native package manager
 // reported it right after the install.
 type Receipt struct {
-	Manager  string   `json:"manager"`
-	Channel  string   `json:"channel,omitempty"`
-	Packages []string `json:"packages"`
-	Version  string   `json:"version,omitempty"`
+	// RepositoryAdded is true only if the release package was absent before installation.
+	RepositoryAdded bool     `json:"repository_added,omitempty"`
+	Manager         string   `json:"manager"`
+	Channel         string   `json:"channel,omitempty"`
+	Packages        []string `json:"packages"`
+	Version         string   `json:"version,omitempty"`
 	// Checksum is the one the download was checked against, as "sha256:<hex>"
 	// or "sha512:<hex>".
 	Checksum    string    `json:"checksum,omitempty"`
@@ -46,10 +48,11 @@ type Writer interface {
 // RecordOptions configures Record; zero values use the native query, the
 // current time and /etc/machine-id.
 type RecordOptions struct {
-	Query         Query
-	Now           func() time.Time
-	MachineIDPath string
-	Checksum      string
+	RepositoryAdded bool
+	Query           Query
+	Now             func() time.Time
+	MachineIDPath   string
+	Checksum        string
 }
 
 // Record writes the install receipt for an application DevEx just installed.
@@ -71,7 +74,8 @@ func Record(ctx context.Context, repo Writer, app types.CrossPlatformApp, option
 		return err
 	}
 	receipt := Receipt{
-		Manager: item.Manager, Channel: opt.OptionID(), Packages: item.Packages, InstalledAt: options.Now().UTC(),
+		RepositoryAdded: options.RepositoryAdded,
+		Manager:         item.Manager, Channel: opt.OptionID(), Packages: item.Packages, InstalledAt: options.Now().UTC(),
 		MachineID: machineID(options.MachineIDPath), ManagedBy: "devex", Checksum: options.Checksum,
 	}
 	if item.State == StateInstalled {
@@ -85,6 +89,47 @@ func Record(ctx context.Context, repo Writer, app types.CrossPlatformApp, option
 		return fmt.Errorf("record install receipt for %s: %w", app.Name, err)
 	}
 	return nil
+}
+
+type missingRepositoriesKey struct{}
+
+// BeforeInstall checks release packages before a shared package transaction
+// can install them. A failed query never grants ownership.
+func BeforeInstall(ctx context.Context, apps []types.CrossPlatformApp) context.Context {
+	var missing map[string]bool
+	for _, app := range apps {
+		if app.ThirdPartyRepository == nil {
+			continue
+		}
+		opt := app.SelectedOption()
+		packages := opt.Packages()
+		if len(packages) != 1 {
+			continue
+		}
+		present, _, err := NativeQuery(ctx, opt.Provider, packages[0])
+		if err == nil && !present {
+			if missing == nil {
+				missing = make(map[string]bool)
+			}
+			missing[app.Name] = true
+		}
+	}
+	if missing == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, missingRepositoriesKey{}, missing)
+}
+
+func repositoryAdded(ctx context.Context, repo ReceiptGetter, app types.CrossPlatformApp) bool {
+	if app.ThirdPartyRepository == nil {
+		return false
+	}
+	missing, _ := ctx.Value(missingRepositoriesKey{}).(map[string]bool)
+	if missing[app.Name] {
+		return true
+	}
+	receipt, ok := ReadReceipt(repo, app.Name)
+	return ok && receipt.RepositoryAdded && slices.Equal(receipt.Packages, app.SelectedOption().Packages())
 }
 
 // RegisterInstalled writes the tracking row, saved CrossPlatformApp definition,
@@ -120,7 +165,7 @@ func RegisterInstalled(ctx context.Context, repo types.Repository, app types.Cro
 			checksum = receipt.Checksum
 		}
 	}
-	if err := Record(ctx, repo, app, RecordOptions{Checksum: checksum}); err != nil && onReceiptError != nil {
+	if err := Record(ctx, repo, app, RecordOptions{Checksum: checksum, RepositoryAdded: repositoryAdded(ctx, repo, app)}); err != nil && onReceiptError != nil {
 		onReceiptError(err)
 	}
 	return definitionErr
@@ -133,10 +178,11 @@ func RecordUpgrade(ctx context.Context, repo types.Repository, app types.CrossPl
 	if repo == nil {
 		return nil
 	}
-	if _, ok := ReadReceipt(repo, app.Name); !ok {
+	receipt, ok := ReadReceipt(repo, app.Name)
+	if !ok {
 		return nil
 	}
-	return Record(ctx, repo, app, RecordOptions{Checksum: checksum})
+	return Record(ctx, repo, app, RecordOptions{Checksum: checksum, RepositoryAdded: receipt.RepositoryAdded})
 }
 
 // declaredShellLines returns the startup lines of the definition saved at key.

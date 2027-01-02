@@ -23,13 +23,11 @@ install:
         uninstall_command: btop
   - id: dnf-rhel
     provider: dnf
-    platforms: [rhel, rocky, almalinux]
+    platforms: [centos@>=8 <11, rhel@>=8 <11, rocky@>=8 <11, almalinux@>=8 <11]
     official: true
-    hooks:
-      pre_install:
-        - scope: system
-          shell: dnf install -y epel-release
+    depends_on: [EPEL]
     dnf:
+      repo_id: epel
       packages: [btop]
       options:
         uninstall_command: btop

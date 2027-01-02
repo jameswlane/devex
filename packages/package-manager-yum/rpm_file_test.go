@@ -60,4 +60,14 @@ var _ = Describe("RPM files as package requests", func() {
 	})
 })
 
-var _ = Describe("Direct RPMs", func() { rpmtest.Specs("yum", func() sdk.RequestHandler { return NewYumPlugin() }) })
+var _ = Describe("Direct RPMs", func() {
+	rpmtest.Specs("yum", func() sdk.RequestHandler { return NewYumPlugin() })
+
+	It("refuses to check the source of a web address, which RPM would download", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "yum", "rpm")
+		_, err := NewYumPlugin().repositoryStatus(context.Background(), nil, "https://user:pass@example.com/tool.rpm", YumItem{}, YumSettings{})
+		Expect(err).To(MatchError(And(ContainSubstring("use the package name"), Not(ContainSubstring("pass")))))
+		Expect(recorder.Calls("yum")).To(BeEmpty())
+		Expect(recorder.Calls("rpm")).To(BeEmpty())
+	})
+})

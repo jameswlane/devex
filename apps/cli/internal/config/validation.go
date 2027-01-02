@@ -47,6 +47,9 @@ func NewConfigValidator(homeDir string, strict bool) *ConfigValidator {
 
 // validateCrossPlatformApp validates a cross-platform application structure
 func (v *ConfigValidator) validateCrossPlatformApp(app types.CrossPlatformApp, filename string) {
+	if err := app.Verify.ValidateStatusCommands(app.Install); err != nil {
+		v.addError(filename, "verify.status_commands", err.Error(), nil)
+	}
 	if err := app.Hooks.Validate(); err != nil {
 		v.addError(filename, "hooks", err.Error(), nil)
 	}
@@ -105,6 +108,9 @@ func (v *ConfigValidator) checkPluginCommands(opt types.InstallOption, filename,
 
 // validateInstallOption validates one install option.
 func (v *ConfigValidator) validateInstallOption(app types.CrossPlatformApp, opt types.InstallOption, field, filename string) {
+	if err := opt.Verify.ValidateStatusCommands([]types.InstallOption{opt}); err != nil {
+		v.addError(filename, field+".verify.status_commands", err.Error(), nil)
+	}
 	if err := opt.ValidateShellActions(); err != nil {
 		v.addError(filename, field+".hooks", err.Error(), nil)
 	}

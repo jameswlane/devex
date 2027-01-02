@@ -57,7 +57,7 @@ var nativeApplicationInstalled = func(ctx context.Context, app types.CrossPlatfo
 		return known && satisfied, nil
 	}
 	if opt.Provider == types.InstallMethodConfig {
-		return true, nil // nothing but DevEx's record shows that it's applied
+		return !opt.Verify.RecheckConfig, nil
 	}
 	if !providers.Policy(opt.Provider).ProbeTracked {
 		return false, nil
@@ -175,6 +175,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			skipped[name] = true
 		}
 	}
+	ctx = inventory.BeforeInstall(ctx, apps)
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings

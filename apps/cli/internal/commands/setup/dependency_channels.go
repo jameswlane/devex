@@ -31,8 +31,10 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 	if m.selections.backend.asked {
 		rows = append(rows, planItem{group: planBackend, app: types.CrossPlatformApp{Name: dockerdesktop.BackendQuestion}})
 	}
-	if m.selections.homebrew.asked() {
-		rows = append(rows, planItem{group: planHomebrew, app: types.CrossPlatformApp{Name: homebrewQuestion}})
+	for _, choice := range m.selections.prerequisites {
+		if choice.need.Planned {
+			rows = append(rows, planItem{group: planPrerequisite, app: types.CrossPlatformApp{Name: choice.need.Name}})
+		}
 	}
 	return rows
 }
@@ -82,15 +84,16 @@ func (m *SetupModel) restoreConfirmationCursor(plan []planItem, previous planIte
 
 // showQuestion highlights the question that still needs an answer.
 func (m *SetupModel) showQuestion() {
-	group := planHomebrew
+	name := m.unansweredPrerequisite()
+	group := planPrerequisite
 	switch {
 	case m.backendUnanswered():
 		group = planBackend
-	case !m.homebrewUnanswered():
+	case name == "":
 		return
 	}
 	for i, row := range m.confirmationRows(m.installPlan()) {
-		if row.group == group {
+		if row.group == group && (group != planPrerequisite || row.app.Name == name) {
 			m.cursor = i
 			m.scroll.showCursor()
 			return
@@ -113,8 +116,8 @@ func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 	if row.group == planBackend {
 		return m.cycleBackend(row)
 	}
-	if row.group == planHomebrew {
-		return m.cycleHomebrew(row)
+	if row.group == planPrerequisite {
+		return m.cyclePrerequisite(row)
 	}
 	if row.app.Name == "" {
 		return nil

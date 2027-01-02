@@ -362,6 +362,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 			ctx = sdk.WithUnattended(ctx)
 		}
 	}
+	ctx = inventory.BeforeInstall(ctx, apps)
 	ctx = state.WithInstallationAudit(ctx, "tui", struct {
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings

@@ -143,7 +143,7 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 	}
 
 	if action != templates.LifecycleRemove && action != templates.LifecycleStatus {
-		if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
+		if err := requireTemplatePrerequisites(os.Stderr, plan.Steps, opts.DryRun); err != nil {
 			return err
 		}
 	}

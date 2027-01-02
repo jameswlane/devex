@@ -60,28 +60,11 @@ func listUpgradable(ctx context.Context, pkg string) (found, security bool, err 
 	return found, security, nil
 }
 
-// handleRepositoryStatus reports problems with where one package comes from.
-// It is not an sdk package query, because those do not receive the item's
-// declared sources.
-func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(items) != 1 {
-		return nil, fmt.Errorf("%s requires one package", sdk.CommandRepositoryStatus)
-	}
-	name := items[0].ID
-	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
-		return nil, fmt.Errorf("invalid package name %q", name)
-	}
-	declared := make([]APTSource, 0, len(items[0].Sources)+len(settings.Sources))
-	declared = append(declared, items[0].Sources...)
+func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, name string, item APTItem, settings APTSettings) ([]string, error) {
+	declared := make([]APTSource, 0, len(item.Sources)+len(settings.Sources))
+	declared = append(declared, item.Sources...)
 	declared = append(declared, settings.Sources...)
-	issues, err := repositoryStatus(ctx, bareName(name), declared...)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	return sdk.QueryResult(name, issues, err)
+	return repositoryStatus(ctx, bareName(name), declared...)
 }
 
 // installedSources returns the sources of the installed version, which "***"

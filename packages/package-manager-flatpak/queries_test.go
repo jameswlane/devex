@@ -34,7 +34,7 @@ var _ = Describe("Provider package queries", func() {
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
 		Expect(recorder.Calls("flatpak")).To(ContainElement(sdktest.Call{Args: args}))
 	})
-	DescribeTable("finds another remote in any language", func(remote string, official bool) {
+	DescribeTable("finds another remote in any language", func(remote string, official bool, declared ...string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "flatpak")
 		name, _, _ := strings.Cut(remote, "\t")
 		recorder.Script("flatpak", []string{"list", "--all", "--user", "--columns=application,version"}, sdktest.Response{Stdout: "org.example.App\t1.0\n"})
@@ -43,7 +43,11 @@ var _ = Describe("Provider package queries", func() {
 		recorder.Script("flatpak", []string{"info", "--user", "org.example.App"}, sdktest.Response{Stdout: "     Kennung: org.example.App\n    Ursprung: " + name + "\nInstallation: user\n"})
 		recorder.Script("flatpak", []string{"info", "--show-origin", "--user", "org.example.App"}, sdktest.Response{Stdout: name + "\n"})
 
-		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "org.example.App"}).Build()
+		item := FlatpakItem{PackagesItem: sdk.PackagesItem{ID: "org.example.App"}}
+		if len(declared) > 0 {
+			item.Remote = declared[0]
+		}
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(item).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewFlatpakPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		found := ContainSubstring("org.example.App not from official Flathub")
@@ -52,6 +56,9 @@ var _ = Describe("Provider package queries", func() {
 		}
 		Expect(string(resp.Results[0].Data)).To(found)
 	},
+		Entry("a declared remote (#1778)", "company\thttps://company.example/repo/", true, "company"),
+		Entry("a look-alike remote (#1778)", "company-test\thttps://company.example/repo/", false, "company"),
+		Entry("a look-alike host (#1778)", "flathub\thttps://dl.flathub.org.example/repo/", false, "flathub"),
 		Entry("another repository", "company\thttps://company.example/repo/", false),
 		Entry("another repository with Flathub in its name", "my-flathub\thttps://company.example/repo/", false),
 		Entry("another repository with Flathub's address in its path", "flathub\thttps://company.example/https://dl.flathub.org/repo/", false),

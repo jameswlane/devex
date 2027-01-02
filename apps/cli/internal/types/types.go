@@ -27,8 +27,10 @@ type BaseConfig struct {
 
 // AppConfig defines the configuration for an application, including its installation method, dependencies, and optional post-install steps.
 type AppConfig struct {
-	Packages             []string `mapstructure:"packages" yaml:"packages,omitempty"`
-	Options              []string `mapstructure:"options" yaml:"options,omitempty"`
+	ThirdPartyRepository *ThirdPartyRepository `mapstructure:"third_party_repository" yaml:"third_party_repository,omitempty" json:"third_party_repository,omitempty"`
+	StatusCommand        string                `mapstructure:"-" yaml:"-" json:"-"`
+	Packages             []string              `mapstructure:"packages" yaml:"packages,omitempty"`
+	Options              []string              `mapstructure:"options" yaml:"options,omitempty"`
 	BaseConfig           `yaml:",inline" mapstructure:",squash"`
 	Default              bool               `mapstructure:"default" yaml:"default"`
 	Channel              string             `mapstructure:"channel" yaml:"channel,omitempty"`
@@ -347,9 +349,10 @@ func AppSlug(name string) string {
 // CrossPlatformApp defines an application with shared base fields and an
 // ordered list of installation options.
 type CrossPlatformApp struct {
-	Name        string `mapstructure:"name" yaml:"name"`
-	Description string `mapstructure:"description" yaml:"description"`
-	Category    string `mapstructure:"category" yaml:"category"`
+	ThirdPartyRepository *ThirdPartyRepository `mapstructure:"third_party_repository" yaml:"third_party_repository,omitempty" json:"third_party_repository,omitempty"`
+	Name                 string                `mapstructure:"name" yaml:"name"`
+	Description          string                `mapstructure:"description" yaml:"description"`
+	Category             string                `mapstructure:"category" yaml:"category"`
 	// Role names the kind of app (runtimes, js-packages, desktop-apps, ...),
 	// so a user's `stack:` entry for that role picks its install provider.
 	Role                 string             `mapstructure:"role" yaml:"role,omitempty"`
@@ -437,7 +440,8 @@ const DesktopEnvironmentGraphical = "graphical"
 // precedence:
 //   - depends_on is the tools opt's provider requires (ProviderRequirements),
 //     then app.DependsOn and opt.DependsOn (preserving order)
-//   - hooks, verify, system_requirements, config_files, themes, and
+//   - verify.binary and verify.status_commands inherit independently
+//   - hooks, system_requirements, config_files, themes, and
 //     sandbox_prerequisites use the option-level value when set, replacing the
 //     app-level value without merging.
 func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
@@ -446,9 +450,13 @@ func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
 	if opt.Hooks.IsEmpty() {
 		opt.Hooks = app.Hooks
 	}
-	if opt.Verify.IsEmpty() {
-		opt.Verify = app.Verify
+	if opt.Verify.Binary == "" {
+		opt.Verify.Binary = app.Verify.Binary
 	}
+	if len(opt.Verify.StatusCommands) == 0 {
+		opt.Verify.StatusCommands = app.Verify.StatusCommands
+	}
+	opt.Verify.RecheckConfig = opt.Verify.RecheckConfig || app.Verify.RecheckConfig
 	if reflect.DeepEqual(opt.SystemRequirements, SystemRequirements{}) {
 		opt.SystemRequirements = app.SystemRequirements
 	}
@@ -624,10 +632,16 @@ func (app *CrossPlatformApp) Validate() error {
 
 // ValidateDefinition checks the application independently of the running host.
 func (app *CrossPlatformApp) ValidateDefinition() error {
+	if err := app.Verify.ValidateStatusCommands(app.Install); err != nil {
+		return err
+	}
 	if err := app.Hooks.Validate(); err != nil {
 		return err
 	}
 	for i, opt := range app.Install {
+		if err := opt.Verify.ValidateStatusCommands(app.Install[i : i+1]); err != nil {
+			return fmt.Errorf("install[%d]: %w", i, err)
+		}
 		if err := opt.ValidateShellActions(); err != nil {
 			return err
 		}
@@ -665,6 +679,7 @@ func (app *CrossPlatformApp) ValidateDefinition() error {
 // configuration maps on the original cannot affect snapshots.
 func (app CrossPlatformApp) Clone() CrossPlatformApp {
 	cloned := app
+	cloned.Verify.StatusCommands = maps.Clone(app.Verify.StatusCommands)
 	cloned.DesktopEnvironments = append([]string(nil), app.DesktopEnvironments...)
 	cloned.DependsOn = append([]string(nil), app.DependsOn...)
 	cloned.Conflicts = append([]string(nil), app.Conflicts...)
@@ -707,6 +722,8 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 			Description: app.Description,
 			Category:    app.Category,
 		},
+		ThirdPartyRepository: app.ThirdPartyRepository,
+		StatusCommand:        opt.StatusCommand(),
 		Default:              app.Default,
 		Channel:              opt.OptionID(),
 		InstallMethod:        opt.Provider,
@@ -819,4 +836,10 @@ func isValidVersionString(version string) bool {
 	return len(version) > 0 && (version == "latest" ||
 		(len(version) >= 3 && (version[0] >= '0' && version[0] <= '9') ||
 			version[0] == '>' || version[0] == '<' || version[0] == '^' || version[0] == '~'))
+}
+
+// ThirdPartyRepository describes the repository an application enables.
+type ThirdPartyRepository struct {
+	ID          string `mapstructure:"id" yaml:"id" json:"id"`
+	Explanation string `mapstructure:"explanation" yaml:"explanation" json:"explanation"`
 }

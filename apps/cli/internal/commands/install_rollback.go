@@ -104,6 +104,7 @@ func runObservedRollback(ctx context.Context, out io.Writer, apps []types.CrossP
 		return err
 	}
 	defer store.Close()
+	ctx = inventory.BeforeInstall(ctx, apps)
 	plan := templates.ExecutionPlan{ID: fmt.Sprintf("app-batch-%d", time.Now().UnixNano()), TemplateID: "app-batch", Action: templates.LifecycleInstall}
 	executor := batchStepExecutor{outcomes: outcomes, apps: make(map[string]types.CrossPlatformApp), repo: repo, settings: settings}
 	for i, app := range apps {

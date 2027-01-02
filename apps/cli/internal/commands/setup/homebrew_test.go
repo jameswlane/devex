@@ -20,6 +20,8 @@ import (
 )
 
 var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
+	const homebrewQuestion = "Install Homebrew?"
+	const chooseHomebrew = "choose whether to install Homebrew"
 	var model *SetupModel
 	app := func(name, provider string, section map[string]any) types.CrossPlatformApp {
 		return types.CrossPlatformApp{Name: name, Category: "Utilities", Description: name, Default: !homebrew.IsApp(name), Install: []types.InstallOption{{
@@ -36,7 +38,7 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 	press := func() {
 		rows := model.confirmationRows(model.installPlan())
 		model.cursor = len(rows) - 1
-		Expect(rows[model.cursor].group).To(Equal(planHomebrew))
+		Expect(rows[model.cursor].group).To(Equal(planPrerequisite))
 		model.cycleConfirmationChannel()
 	}
 	BeforeEach(func() {
@@ -68,12 +70,27 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		}
 	})
 
+	It("lets Space accept and decline EPEL on Confirmation (#1793)", func() {
+		model.settings.ApplicationOverrides = testhelper.EPELApps(GinkgoT())
+		model.system.detectedPlatform = platform.DetectionResult{OS: "linux", Distribution: "centos", Version: "9", Architecture: "amd64"}
+		Expect(model.renderInstallPlan()).To(And(ContainSubstring("Install EPEL? These need it: bat, fzf"), ContainSubstring("third-party repository")))
+		Expect(model.validatePlanChannels()).To(HaveOccurred())
+		model.handleEnter()
+		model.handleSpace()
+		Expect(names()).To(Equal([]string{"EPEL", "bat", "fzf", "Other"}))
+		Expect(model.validatePlanChannels()).To(Succeed())
+		model.handleSpace()
+		Expect(model.renderInstallPlan()).To(ContainSubstring("[x] No. Leave out bat, fzf."))
+		Expect(names()).To(Equal([]string{"Other"}))
+		Expect(model.validatePlanChannels()).To(Succeed())
+	})
+
 	It("asks before setup can start", func() {
 		Expect(names()).To(Equal([]string{"Homebrew", "Fd", "Finder", "Store"}))
 		view := model.renderInstallPlan()
 		Expect(view).To(And(ContainSubstring(homebrewQuestion+" These need it: Fd"), ContainSubstring("Adds /opt/homebrew"),
-			ContainSubstring("[ ] Yes."), ContainSubstring("[ ] No."), ContainSubstring("Cannot start: "+errChooseHomebrew.Error())))
-		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+			ContainSubstring("[ ] Yes."), ContainSubstring("[ ] No."), ContainSubstring("Cannot start: "+chooseHomebrew)))
+		Expect(model.validatePlanChannels()).To(MatchError(chooseHomebrew))
 
 		press()
 		Expect(model.renderInstallPlan()).To(ContainSubstring("[x] Yes."))
@@ -98,7 +115,7 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		Expect(model.cursor).To(BeZero())
 		model.handleEnter()
 		Expect(model.step).To(Equal(StepConfirmation))
-		Expect(model.confirmationRow(model.installPlan()).group).To(Equal(planHomebrew))
+		Expect(model.confirmationRow(model.installPlan()).group).To(Equal(planPrerequisite))
 		Expect(model.View().Content).To(And(ContainSubstring("> "+homebrewQuestion), ContainSubstring("[ ] Yes."), ContainSubstring("[ ] No.")))
 		model.handleSpace()
 		Expect(model.View().Content).To(And(ContainSubstring("[x] Yes."), ContainSubstring("[ ] No."), Not(ContainSubstring(cursorEnd))))
@@ -108,20 +125,20 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		press()
 		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, app("Rg", "brew", map[string]any{"packages": []any{"rg"}}))
 		Expect(model.renderInstallPlan()).To(And(ContainSubstring("These need it: Fd, Rg"), Not(ContainSubstring("[x] Yes."))))
-		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+		Expect(model.validatePlanChannels()).To(MatchError(chooseHomebrew))
 		press()
 		model.selections.excludedDefaults = map[string]bool{"Fd": true, "Finder": true, "Rg": true}
 		Expect(names()).To(Equal([]string{"Store"}))
 		model.selections.excludedDefaults = nil
 		names()
-		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+		Expect(model.validatePlanChannels()).To(MatchError(chooseHomebrew))
 	})
 	It("asks for an application from elsewhere that names Homebrew as its dependency", func() {
 		model.settings.ApplicationOverrides[3].Install[0].DependsOn = []string{"homebrew"}
 		model.selections.excludedDefaults = map[string]bool{"Fd": true, "Finder": true}
 		Expect(names()).To(Equal([]string{"Homebrew", "Store"}))
 		Expect(model.renderInstallPlan()).To(ContainSubstring(homebrewQuestion + " These need it: Store"))
-		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+		Expect(model.validatePlanChannels()).To(MatchError(chooseHomebrew))
 		press()
 		Expect(names()).To(Equal([]string{"Homebrew", "Store"}))
 		press()
@@ -144,7 +161,8 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		model.settings.ApplicationOverrides[4].Default = false
 		model.selections.stack.Roles = map[string]string{"vcs-host": "github"}
 		Expect(names()).To(ContainElement("GitHub CLI"))
-		Expect(model.hostAppsLeftOut()).To(BeEmpty())
+		_, missing := model.missingHostPrerequisite()
+		Expect(missing).To(BeEmpty())
 		press()
 		press()
 		Expect(names()).To(Equal([]string{"Store"}))

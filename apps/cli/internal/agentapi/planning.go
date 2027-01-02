@@ -97,14 +97,13 @@ type PlanRequest struct {
 	AppChannels map[string]string
 	// Backends overrides backends: in the same way. types.BackendNone leaves
 	// Docker Desktop out.
-	Backends map[string]string
-	// WithoutHomebrew leaves out what needs a Homebrew that isn't there.
-	WithoutHomebrew     bool
-	Choices             []channels.ConflictChoice
-	Candidate           *channels.Candidate
-	RecordedChannel     func(types.CrossPlatformApp) string
-	Repo                types.Repository
-	RefuseChannelSwitch bool
+	Backends              map[string]string
+	DeclinedPrerequisites []string
+	Choices               []channels.ConflictChoice
+	Candidate             *channels.Candidate
+	RecordedChannel       func(types.CrossPlatformApp) string
+	Repo                  types.Repository
+	RefuseChannelSwitch   bool
 	// SkipChannels returns the selected applications with their default
 	// channels, for callers such as maintenance that resolve each app's
 	// channel themselves.
@@ -197,19 +196,24 @@ type PlannedApp struct {
 // SelectionResult holds the applications selected for installation together
 // with the merged settings and any skip notices emitted during filtering.
 type SelectionResult struct {
-	Apps     []types.CrossPlatformApp
-	Settings config.CrossPlatformSettings
-	Warnings []string
-	// Homebrew is set when the plan needs a Homebrew that isn't there and that
-	// nobody asked for by name.
-	Homebrew  HomebrewNeed
-	requested map[string]bool
+	Apps          []types.CrossPlatformApp
+	Settings      config.CrossPlatformSettings
+	Warnings      []string
+	Prerequisites []Prerequisite
+	requested     map[string]bool
 }
 
-// WithoutHomebrew returns the applications that are left without Homebrew, and
-// the names of those that go with it.
-func (r SelectionResult) WithoutHomebrew() (kept []types.CrossPlatformApp, dropped []string) {
-	return r.Homebrew.WithoutHomebrew(r.Apps, func(name string) bool { return r.requested[normalizeInstallLookup(name)] })
+func (r SelectionResult) Requested(name string) bool {
+	return r.requested[normalizeInstallLookup(name)]
+}
+
+func (r SelectionResult) Refusal() error {
+	for _, need := range r.Prerequisites {
+		if err := need.Refusal(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // HeadlessSkipMessage formats the user-facing skip notice emitted when an
@@ -295,21 +299,19 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 	if !r.SkipChannels && r.RecordedChannel == nil {
 		warnings = append(warnings, stackNotes(expanded, requested, planChannelPreferences(r), prereqPrefs)...)
 	}
-	var need HomebrewNeed
-	if !r.SkipChannels && !requested[normalizeInstallLookup(homebrew.App)] {
-		need = HomebrewNeedOf(expanded, r.Repo)
-		if r.WithoutHomebrew && len(need.Apps) > 0 {
-			expanded, _ = need.WithoutHomebrew(expanded, func(name string) bool { return requested[normalizeInstallLookup(name)] })
-			need = HomebrewNeed{}
+	result := SelectionResult{Apps: expanded, Settings: s, Warnings: warnings, requested: requested}
+	if !r.SkipChannels {
+		for _, name := range r.DeclinedPrerequisites {
+			for _, need := range Prerequisites(result.Apps, r.Repo, result.Requested) {
+				if need.Name == name {
+					result.Apps, _ = need.Without(result.Apps, result.Requested)
+					break
+				}
+			}
 		}
+		result.Prerequisites = Prerequisites(result.Apps, r.Repo, result.Requested)
 	}
-	return SelectionResult{
-		Apps:      expanded,
-		Settings:  s,
-		Warnings:  warnings,
-		Homebrew:  need,
-		requested: requested,
-	}, nil
+	return result, nil
 }
 
 func uniqueWarnings(groups ...[]string) []string {
@@ -403,12 +405,15 @@ func selectRequestedApplications(ctx context.Context, s config.CrossPlatformSett
 		apps, warnings, err = resolveAppsByName(s, r.Names, mode)
 	case len(r.Categories) > 0:
 		apps, err = resolveAppsByCategory(s, r.Categories, mode)
-		if listed := len(apps); mode == skipUnsupported && !r.SkipChannels && !homebrew.Present() {
-			// A category names no application. Homebrew comes back for what needs it, after a question.
-			apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool { return homebrew.IsApp(app.Name) })
-			if len(apps) < listed {
-				warnings = append(warnings, "Homebrew isn't installed with a category. To install it, run 'devex install homebrew'.")
-			}
+		if mode == skipUnsupported && !r.SkipChannels {
+			// A category is not an explicit request for a prerequisite.
+			apps = slices.DeleteFunc(slices.Clone(apps), func(app types.CrossPlatformApp) bool {
+				if app.ThirdPartyRepository == nil && (!homebrew.IsApp(app.Name) || homebrew.Present()) {
+					return false
+				}
+				warnings = append(warnings, fmt.Sprintf("%s isn't installed with a category. To install it, run 'devex install %s'.", app.Name, strings.ToLower(app.Name)))
+				return true
+			})
 		}
 	case present:
 		apps = configured

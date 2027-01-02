@@ -194,7 +194,7 @@ func (p *BrewPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.Handle(sdk.CommandRepositoryStatus, p.handleRepositoryStatus)
+	prov.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", p.handleRepositoryStatus)
 
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)

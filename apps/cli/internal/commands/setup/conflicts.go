@@ -108,10 +108,10 @@ func (m *SetupModel) options(plan []planItem, c agentapi.Conflict, choices []cha
 	})
 }
 
-// installable leaves out what the answers about Docker and Homebrew drop, so
+// installable leaves out what the answers about Docker and prerequisites drop, so
 // that nothing conflicts with an application that isn't installed.
 func (m *SetupModel) installable(plan []planItem) []planItem {
-	return m.planningCopy().settleHomebrew(withoutDeclined(plan))
+	return m.planningCopy().settlePrerequisites(withoutDeclined(plan))
 }
 
 // Replay only answers that still apply. A switch can change the prerequisites,
@@ -152,9 +152,9 @@ func (m *SetupModel) installPlan() []planItem {
 	if m.backendUnanswered() {
 		state.err = errors.Join(state.err, errChooseBackend)
 	}
-	plan = m.settleHomebrew(plan)
-	if m.homebrewUnanswered() {
-		state.err = errors.Join(state.err, errChooseHomebrew)
+	plan = m.settlePrerequisites(plan)
+	if name := m.unansweredPrerequisite(); name != "" {
+		state.err = errors.Join(state.err, fmt.Errorf("choose whether to install %s", name))
 	}
 	m.selections.conflicts = state
 	return plan
@@ -260,7 +260,7 @@ func (m *SetupModel) validateChoices(plan []planItem, save []types.CrossPlatform
 	if err != nil {
 		return err
 	}
-	check = next.withoutHomebrew(withoutDeclined(check))
+	check = next.settlePrerequisites(withoutDeclined(check))
 	if err := joinPlanChannelErrors(check); err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/xml"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,26 +12,12 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
-// handleRepositoryStatus reports problems with where one package or pattern
-// comes from. It is not an sdk package query, because those do not receive the
-// item, whose type decides whether zypper looks for a package or a pattern.
-func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []ZypperItem, settings ZypperSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if len(items) != 1 {
-		return nil, fmt.Errorf("%s requires one package", sdk.CommandRepositoryStatus)
-	}
-	name := items[0].ID
-	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
-		return nil, fmt.Errorf("invalid package name %q", name)
-	}
-	sel, err := parseSelection(items, settings)
+func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, name string, item ZypperItem, settings ZypperSettings) ([]string, error) {
+	sel, err := parseSelection([]ZypperItem{item}, settings)
 	if err != nil {
 		return nil, err
 	}
-	issues, err := repositoryStatus(ctx, sel.kind, bareName(name))
-	return sdk.QueryResult(name, issues, err)
+	return repositoryStatus(ctx, sel.kind, bareName(name), item.RepoID)
 }
 
 // byName runs query for the requested package without its version relation.
@@ -40,50 +27,79 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 	}
 }
 
-// repositoryStatus says when the package or pattern does not come from SUSE.
-// Zypper skips a repository that it can't read, and then still describes what
-// it found elsewhere, so a finding can come with an error.
-func repositoryStatus(ctx context.Context, kind, packageName string) ([]string, error) {
-	args := []string{"info"}
-	if kind == kindPattern { // zypper looks for packages unless told otherwise
-		args = append(args, "--type", kind)
+// Query the installed RPM, since zypper info can show an upgrade candidate.
+// Patterns have no RPM of the same name.
+func installedVendor(ctx context.Context, kind, name string) (string, error) {
+	var vendor string
+	var err error
+	if kind == kindPattern {
+		var output string
+		output, _, err = sdk.RunQuery(ctx, "zypper", "--non-interactive", "--no-refresh", "info", "--type", kind, name)
+		vendor = sdk.InfoField(output, "Vendor")
+	} else {
+		vendor, _, err = sdk.RunQuery(ctx, "rpm", "-q", "--qf", `%{VENDOR}\n`, "--", name)
 	}
-	output, _, err := sdk.RunQuery(ctx, "zypper", append(args, packageName)...)
-	switch sdk.ExitStatus(err) {
-	case 0, exitReposSkipped:
-	case exitNotFound:
-		return []string{fmt.Sprintf("Package %s is not installed and not in an enabled repository", packageName)}, nil
-	default:
-		return nil, err
+	if err != nil {
+		return "", err
 	}
-	if officialSource(output, err != nil) {
-		return nil, err
+	if strings.TrimSpace(vendor) == "" {
+		return "", fmt.Errorf("no installed vendor reported for %s", name)
 	}
-	return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, err
+	return strings.ToLower(strings.TrimSpace(vendor)), nil
 }
 
-// officialSource reads the vendor in "zypper info" output, or the repository
-// when it names no vendor. Output without either, and a package whose own
-// repository may be among the skipped ones, give no reason for a warning.
-func officialSource(info string, skipped bool) bool {
-	if vendor := strings.ToLower(infoField(info, "Vendor")); vendor != "" {
-		return strings.HasPrefix(vendor, "opensuse") || strings.HasPrefix(vendor, "suse")
+func repositoryStatus(ctx context.Context, kind, packageName, declared string) ([]string, error) {
+	vendor, err := installedVendor(ctx, kind, packageName)
+	if err != nil {
+		return nil, err
 	}
-	repository := strings.ToLower(infoField(info, "Repository"))
-	return repository == "" || (skipped && repository == "@system") ||
-		slices.ContainsFunc([]string{"opensuse", "repo-oss", "repo-non-oss", "repo-update"}, func(name string) bool {
-			return strings.Contains(repository, name)
-		})
-}
-
-// infoField returns a field of "zypper info" output printed in English.
-func infoField(info, field string) string {
-	for line := range strings.Lines(info) {
-		if label, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(label) == field {
-			return strings.TrimSpace(value)
+	switch vendor {
+	case "opensuse", "suse", "suse llc", "suse llc <https://www.suse.com/>":
+		return nil, nil
+	}
+	if exactName.MatchString(declared) && strings.Trim(declared, "0123456789") != "" {
+		found, err := inRepository(ctx, kind, packageName, declared)
+		if err != nil || found {
+			return nil, err
 		}
 	}
-	return ""
+	return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, nil
+}
+
+// --repo accepts a display name too. Require the enabled alias first, and
+// --details so a different version of the package cannot satisfy the query.
+func inRepository(ctx context.Context, kind, name, alias string) (bool, error) {
+	output, _, err := sdk.RunQuery(ctx, "zypper", "--non-interactive", "--no-refresh", "--xmlout", "repos")
+	if err != nil {
+		return false, err
+	}
+	var list struct {
+		Repos []struct {
+			Alias   string `xml:"alias,attr"`
+			Enabled bool   `xml:"enabled,attr"`
+		} `xml:"repo-list>repo"`
+	}
+	if err := xml.Unmarshal([]byte(output), &list); err != nil {
+		return false, fmt.Errorf("read zypper repositories: %w", err)
+	}
+	for _, repo := range list.Repos {
+		if !repo.Enabled || repo.Alias != alias {
+			continue
+		}
+		result, _, err := sdk.RunQuery(ctx, "zypper", "--non-interactive", "--no-refresh", "search", "--installed-only", "--details", "--match-exact", "--type", kind, "--repo", alias, "--", name)
+		switch sdk.ExitStatus(err) {
+		case 3, exitNotFound:
+			return false, nil
+		case 0:
+			if !slices.Contains(tableNames(result), name) {
+				return false, fmt.Errorf("zypper did not report an installed version of %s", name)
+			}
+			return true, nil
+		default:
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {

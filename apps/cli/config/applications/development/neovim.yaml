@@ -5,6 +5,8 @@ role: system-packages
 default: false
 desktop_environments:
   - all
+verify:
+  status_commands: {default: nvim}
 install:
   # arm64 hosts use the arm64 archive alternative that follows; it lists
   # Debian and Ubuntu so their apt alternative does not take precedence.
@@ -119,7 +121,7 @@ install:
       options:
         uninstall_command: neovim
   - provider: dnf
-    platforms: [fedora@>=25, centos@>=8, rhel@>=8]
+    platforms: [fedora@>=25]
     official: true
     dnf:
       packages: [neovim, python3-neovim]
@@ -133,20 +135,24 @@ install:
         - scope: system
           shell: dnf copr enable -y agriffis/neovim-nightly
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:agriffis:neovim-nightly
+      packages: [neovim, python3-neovim]
+      options:
+        uninstall_command: neovim python3-neovim
+  - provider: dnf
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8, rhel@>=8]
+    official: true
+    depends_on: [EPEL]
+    dnf: &epel-packages
+      repo_id: epel
       packages: [neovim, python3-neovim]
       options:
         uninstall_command: neovim python3-neovim
   - provider: yum
-    platforms: [centos@>=8, rhel@>=8]
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8, rhel@>=8]
     official: true
-    hooks:
-      pre_install:
-        - scope: system
-          shell: yum install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
-    yum:
-      packages: [neovim]
-      options:
-        uninstall_command: neovim
+    depends_on: [EPEL]
+    yum: *epel-packages
   - provider: pacman
     platforms: [arch, manjaro]
     official: true
@@ -226,6 +232,7 @@ install:
         - scope: system
           shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
+      remote: flathub
       packages: [io.neovim.nvim]
       options:
         uninstall_command: io.neovim.nvim

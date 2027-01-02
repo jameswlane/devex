@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
+	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -24,6 +25,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Homebrew question (#1731)", func() {
@@ -79,6 +82,104 @@ var _ = Describe("Homebrew question (#1731)", func() {
 			}
 			return nil
 		}
+	})
+
+	Context("repository consent (#1793)", func() {
+		BeforeEach(func() { settings.ApplicationOverrides = testhelper.EPELApps(GinkgoT()) })
+		It("asks for a repository by its catalog declaration even under a different name", func() {
+			apps := settings.ApplicationOverrides
+			apps[0].Name = "Extras"
+			apps[0].ThirdPartyRepository.Explanation = "Adds the community archive."
+			apps[1].Install[0].DependsOn = []string{"Extras"}
+			settings.ApplicationOverrides = append(apps[:2:2], apps[3])
+			Expect(run("n\n", "--categories", "Utilities")).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("Install Extras?"), ContainSubstring("Adds the community archive."), ContainSubstring("Not installed without Extras: bat.")))
+			Expect(installed).To(Equal([]string{"Other"}))
+		})
+		It("does not save a channel for a declined repository", func() {
+			repository := &settings.ApplicationOverrides[0]
+			other := repository.Install[0]
+			other.Provider = "yum"
+			repository.Install = append(repository.Install, other)
+			Expect(run("\nn\n", "bat", "Other")).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("Choose a channel for EPEL"), ContainSubstring("Not installed without EPEL: bat."), Not(ContainSubstring("Install this plan?"))))
+			Expect(installed).To(Equal([]string{"Other"}))
+		})
+		It("rejects an implicit repository in a template", func() {
+			epel, bat := settings.ApplicationOverrides[0].ToLegacyAppConfig(), settings.ApplicationOverrides[1].ToLegacyAppConfig()
+			steps := []templates.PlannedStep{{ID: "repo", Implicit: true, App: &epel}, {ID: "tool", App: &bat, DependsOn: []string{"repo"}}}
+			Expect(requireTemplatePrerequisites(&out, steps, false)).To(MatchError(ContainSubstring("needs it for bat")))
+			Expect(requireTemplatePrerequisites(&out, steps, true)).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("This template would stop here: EPEL"))
+		})
+		DescribeTable("records ownership only on confirmed absence before installation", func(status sdk.ResultStatus, owned bool) {
+			probed := false
+			oldPrepare, oldInstall, oldBatch := prepareApplicationInstallers, installApplication, preparePackageBatch
+			DeferCleanup(func() {
+				prepareApplicationInstallers, installApplication, preparePackageBatch = oldPrepare, oldInstall, oldBatch
+			})
+			prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+			preparePackageBatch = func(context.Context, []types.CrossPlatformApp, types.Repository, config.CrossPlatformSettings) (tui.PackageBatch, error) {
+				return tui.PackageBatch{}, nil
+			}
+			installApplication = func(context.Context, types.CrossPlatformApp, config.CrossPlatformSettings, types.Repository) error {
+				if !probed {
+					return io.ErrUnexpectedEOF
+				}
+				status = sdk.StatusInstalled
+				return nil
+			}
+			DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+				probed = req.Command == sdk.CommandIsInstalled
+				if status == "" {
+					return sdk.Response{}, io.ErrUnexpectedEOF
+				}
+				return sdk.Response{Results: []sdk.Result{{Item: "epel-release", Status: status}}}, nil
+			}))
+			sdktest.NewRecorder(GinkgoT())
+			ctx := context.Background()
+			Expect(runPlainInstall(ctx, &out, settings.ApplicationOverrides[:1], repo, settings, nil)).To(Succeed())
+			receipt, ok := inventory.ReadReceipt(repo, "EPEL")
+			Expect(ok).To(BeTrue())
+			Expect(receipt.RepositoryAdded).To(Equal(owned))
+			Expect(inventory.RecordUpgrade(ctx, repo, settings.ApplicationOverrides[0], "")).To(Succeed())
+			updated, _ := inventory.ReadReceipt(repo, "EPEL")
+			Expect(updated.RepositoryAdded).To(Equal(owned))
+		}, Entry("absent", sdk.StatusNotInstalled, true), Entry("already present", sdk.StatusInstalled, false), Entry("unknown", sdk.ResultStatus(""), false))
+		It("leaves out only the tools needing the refused repository", func() {
+			Expect(run("n\n", "bat", "fzf", "Other")).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("third-party repository"), ContainSubstring("These need it: bat, fzf"), ContainSubstring("Not installed without EPEL: bat, fzf.")))
+			Expect(installed).To(Equal([]string{"Other"}))
+		})
+		It("asks once and installs the accepted repository first", func() {
+			Expect(run("y\n", "bat", "fzf")).To(Succeed())
+			Expect(strings.Count(out.String(), "Install EPEL?")).To(Equal(1))
+			Expect(installed).To(Equal([]string{"EPEL", "bat", "fzf"}))
+		})
+		It("omits an already enabled repository even without a record", func() {
+			recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+			recorder.Fallback("dnf", sdktest.Response{Stdout: "epel-next Next\nepel Extra Packages\n"})
+			Expect(run("", "bat")).To(Succeed())
+			Expect(out.String()).NotTo(ContainSubstring("Install EPEL?"))
+			Expect(installed).To(Equal([]string{"bat"}))
+		})
+		It("stops automated setup with an application list before making changes", func() {
+			selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"bat"}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(requireSetupPrerequisites(&selection, nil, repo, false)).To(MatchError(ContainSubstring("devex install epel")))
+			Expect(requireSetupPrerequisites(&selection, nil, repo, true)).To(Succeed())
+			Expect(selection.Warnings).To(HaveExactElements(ContainSubstring("third-party repository")))
+		})
+		It("stops unattended before changing anything", func() {
+			Expect(run("", "--non-interactive", "bat", "Other")).To(MatchError(And(ContainSubstring("needs it for bat, so nothing was changed"), ContainSubstring("devex install epel"))))
+			Expect(installed).To(BeEmpty())
+		})
+		It("explains the dry run without asking or installing", func() {
+			viper.Set("dry-run", true)
+			Expect(run("", "bat", "--format", "json")).To(Succeed())
+			Expect(out.String()).To(And(ContainSubstring("third-party repository"), ContainSubstring("needs it for bat"), Not(ContainSubstring("Install EPEL?"))))
+			Expect(installed).To(BeEmpty())
+		})
 	})
 
 	It("says what Homebrew changes and installs it first after a yes", func() {
@@ -224,12 +325,12 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Editor"}})
 		Expect(err).NotTo(HaveOccurred())
 		host := []types.CrossPlatformApp{settings.ApplicationOverrides[0], settings.ApplicationOverrides[1]}
-		Expect(requireSetupHomebrew(&selection, host, repo, false)).To(MatchError(ContainSubstring("needs it for Fd")))
-		Expect(requireSetupHomebrew(&selection, host, repo, true)).To(Succeed())
+		Expect(requireSetupPrerequisites(&selection, host, repo, false)).To(MatchError(ContainSubstring("needs it for Fd")))
+		Expect(requireSetupPrerequisites(&selection, host, repo, true)).To(Succeed())
 		Expect(selection.Warnings).To(ContainElement(ContainSubstring("this plan needs it for Fd")))
 		named, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Homebrew"}})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(requireSetupHomebrew(&named, host, repo, false)).To(Succeed())
+		Expect(requireSetupPrerequisites(&named, host, repo, false)).To(Succeed())
 	})
 	It("says why and installs the rest where Homebrew can't be installed", func() {
 		DeferCleanup(homebrew.SetForTesting("", "no Intel"))
@@ -274,14 +375,14 @@ var _ = Describe("Homebrew question (#1731)", func() {
 			planned.Request.Plugin, planned.Request.Command = "package-manager-"+provider, command
 			return planned
 		}
-		check := func(steps ...templates.PlannedStep) error { return requireTemplateHomebrew(&out, steps, false) }
+		check := func(steps ...templates.PlannedStep) error { return requireTemplatePrerequisites(&out, steps, false) }
 		own, added := step("homebrew", "Homebrew", "vendor", "install"), step("homebrew", "Homebrew", "vendor", "install")
 		added.Implicit = true
 		fd := step("fd", "Fd", "brew", "install")
 		fd.DependsOn = []string{"homebrew"} // as the planner orders them
 		Expect(check(added, fd)).To(MatchError(ContainSubstring("needs it for Fd")))
 		out.Reset()
-		Expect(requireTemplateHomebrew(&out, []templates.PlannedStep{added, fd}, true)).To(Succeed())
+		Expect(requireTemplatePrerequisites(&out, []templates.PlannedStep{added, fd}, true)).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("This template would stop here: Homebrew isn't installed"))
 		Expect(check(own, fd)).To(Succeed())
 		Expect(check(own)).To(Succeed())
@@ -310,7 +411,7 @@ var _ = Describe("Homebrew question (#1731)", func() {
 	})
 
 	It("drops what depends on a dropped application", func() {
-		selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Finder", "Editor"}, WithoutHomebrew: true})
+		selection, err := agentapi.SelectApplicationsWithWarnings(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Finder", "Editor"}, DeclinedPrerequisites: []string{homebrew.App}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(selection.Apps).To(HaveExactElements(HaveField("Name", "Editor")))
 	})

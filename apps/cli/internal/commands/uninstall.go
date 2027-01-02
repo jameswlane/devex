@@ -81,7 +81,10 @@ The uninstall process includes:
 
 Safety features:
   • Confirmation prompts for destructive operations
-  • Options to preserve configuration and data`,
+  • Options to preserve configuration and data
+  • Keep third-party repositories DevEx did not install. For one DevEx added,
+    remove its applications first or together, or use --force to keep the apps
+    without their repository.`,
 		Example: `  # Uninstall a specific application
   devex uninstall --app curl
 
@@ -608,6 +611,17 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		return nil
 	}
 
+	appsToUninstall = slices.DeleteFunc(slices.Clone(appsToUninstall), func(app types.AppConfig) bool {
+		if app.ThirdPartyRepository == nil {
+			return false
+		}
+		receipt, ok := inventory.ReadReceipt(repo, app.Name)
+		if ok && receipt.RepositoryAdded {
+			return false
+		}
+		fmt.Fprintf(out, "Keeping %s because DevEx did not install it.\n", terminalText(app.Name))
+		return true
+	})
 	var held []error
 	var providerTools map[string]bool
 	appsToUninstall, providerTools, held = holdProviderTools(repo, opts.settings, appsToUninstall, force)
@@ -1768,6 +1782,9 @@ func providerToolUsers(repo types.Repository, settings config.CrossPlatformSetti
 // requires it (Node.js through mise needs mise), or both install through the
 // same provider and app shares a runtime that tool owns (Aider needs uv).
 func usesTool(app, tool types.AppConfig) bool {
+	if tool.ThirdPartyRepository != nil && containsFoldString(app.Dependencies, tool.Name) {
+		return true
+	}
 	if containsFoldString(providerToolRequirements(app.InstallMethod), tool.Name) {
 		return true
 	}

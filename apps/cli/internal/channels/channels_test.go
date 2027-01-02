@@ -422,6 +422,27 @@ var _ = Describe("Channel resolution", func() {
 			Expect(channels.InstalledChannelForApp(repo, newMultiDnf())).To(Equal("dnf-a"))
 		})
 
+		It("uses a new command name for status only when the recorded packages still match (#1785)", func() {
+			repo := mocks.NewMockRepository()
+			saved := newGit()
+			data, err := json.Marshal(saved)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(repo.Set("installed-app-definition:git", string(data))).To(Succeed())
+			current := newGit()
+			current.Verify.Binary = "git-cli"
+			resolve := func() types.InstallOption {
+				GinkgoHelper()
+				definition, found, err := channels.StatusDefinition(repo, current, true, "git")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(found).To(BeTrue())
+				return definition.SelectedOption()
+			}
+			Expect(resolve().StatusCommand()).To(Equal("git-cli"))
+			Expect(resolve().InstalledBinary()).To(BeEmpty())
+			current.Install[0].Config = map[string]any{"packages": []string{"new-git"}}
+			Expect(resolve().StatusCommand()).To(BeEmpty())
+		})
+
 		It("inspects the saved definition when it agrees with the recorded channel, even after a package rename (Q2)", func() {
 			repo := mocks.NewMockRepository()
 			saved := newGit()

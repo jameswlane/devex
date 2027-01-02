@@ -46,15 +46,14 @@ install:
   # Enterprise Linux 10 has the package in EPEL; 9 has none.
   - id: dnf-el
     provider: dnf
-    platforms: [centos@>=10, rocky@>=10, almalinux@>=10]
+    platforms: [centos@>=10, rhel@>=10, rocky@>=10, almalinux@>=10]
+    depends_on: [EPEL]
     hooks:
-      pre_install:
-        - scope: system
-          shell: dnf install -y epel-release
       post_install:
         - systemd_user:
             unit: syncthing.service
     dnf:
+      repo_id: epel
       packages: [syncthing]
       options:
         uninstall_command: syncthing

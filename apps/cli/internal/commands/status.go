@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -81,6 +82,15 @@ Examples:
 
 Without --app, --all, or --category, status checks every application DevEx
 has recorded as installed.
+
+Status checks PATH for the declared executable and asks it for a version
+when the provider returns none. Set verify.status_commands by channel or
+use its default key to name the executable for all channels.
+
+Status checks the package source against distribution repositories and
+sources declared by the application. Use repo_id for DNF, YUM and Zypper,
+tap for Homebrew, remote for Flatpak, and repo/package for Pacman. Pacman
+reports which repository carries the package now.
 
 Exit codes:
   0  every checked application is healthy, has warnings, or cannot be checked (unknown)
@@ -410,14 +420,9 @@ type packageVersionQuerier interface {
 	IsInstalledWithVersion(command string) (bool, string, error)
 }
 
-// statusProbe asks an application's provider plugin whether it is installed,
+// statusProbeWithVersion asks an application's provider plugin whether it is installed,
 // then looks where its installer recorded putting it, which the plugin does
 // not know about.
-func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
-	installed, _, err := statusProbeWithVersion(ctx, app)
-	return installed, err
-}
-
 func statusProbeWithVersion(ctx context.Context, app types.AppConfig) (bool, string, error) {
 	if homebrew.IsApp(app.Name) {
 		if homebrew.Present() {
@@ -648,7 +653,7 @@ func diagnoseDockerDesktop(ctx context.Context, app *types.AppConfig, appStatus 
 	if strings.TrimSpace(appStatus.Version) == "" {
 		appStatus.Version = getAppVersion(ctx, app)
 	}
-	appStatus.PathStatus = checkInPath(app.Name)
+	appStatus.PathStatus = checkInPath(statusCommand(app))
 	appStatus.HealthCheckResult = "healthy"
 	appStatus.ConfigStatus = true
 	if state != dockerdesktop.Ready {
@@ -707,7 +712,7 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 	}
 
 	// Check if app is in PATH
-	appStatus.PathStatus = checkInPath(app.Name)
+	appStatus.PathStatus = checkInPath(statusCommand(app))
 	if !appStatus.PathStatus && shouldBeInPath(app) && !status.InContainer(app) {
 		appStatus.Issues = append(appStatus.Issues, "Application not found in PATH")
 	}
@@ -1030,10 +1035,16 @@ func outputTable(results []status.AppStatus, verbose bool) {
 	}
 }
 
-// Helper functions that remain in this file for now
+func statusCommand(app *types.AppConfig) string {
+	if app.StatusCommand != "" {
+		return app.StatusCommand
+	}
+	return app.Name
+}
+
 func getAppVersion(ctx context.Context, app *types.AppConfig) string {
 	// Version detection using direct command execution for security
-	return getVersionDirect(ctx, app.Name)
+	return getVersionDirect(ctx, statusCommand(app))
 }
 
 // getVersionDirect safely executes version commands without shell injection risk
@@ -1316,7 +1327,8 @@ func GetAppVersionForTesting(ctx context.Context, app *types.AppConfig) string {
 // extractGenericVersion attempts to extract a version number from generic output
 func extractGenericVersion(output string) string {
 	// wsl.exe writes UTF-16, which is ASCII with a zero byte after each character.
-	output = strings.TrimSpace(strings.ReplaceAll(output, "\x00", ""))
+	// btop prints its version in bold.
+	output = strings.TrimSpace(ansi.Strip(strings.ReplaceAll(output, "\x00", "")))
 	if output == "" {
 		return ""
 	}
@@ -1382,8 +1394,10 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 
 		// The result only holds the category of a failed probe.
 		var probeErr error
+		var probed types.AppConfig
 		probe := func(ctx context.Context, app types.AppConfig) (installed bool, err error) {
-			installed, probeErr = statusProbe(ctx, app)
+			probed = app
+			installed, depStatus.Version, probeErr = statusProbeWithVersion(ctx, app)
 			return installed, probeErr
 		}
 		results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: []string{dep}}, probe)
@@ -1401,7 +1415,9 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 			depStatus.Status = "unknown"
 		case results[0].Installed:
 			depStatus.Installed = true
-			depStatus.Version = getVersionDirect(ctx, results[0].Name)
+			if depStatus.Version == "" {
+				depStatus.Version = getAppVersion(ctx, &probed)
+			}
 		}
 		if depStatus.Installed {
 			depStatus.Status = "installed"

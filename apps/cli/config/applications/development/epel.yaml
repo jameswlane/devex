@@ -1,0 +1,35 @@
+name: EPEL
+description: Add the Extra Packages for Enterprise Linux repository
+category: Utilities
+role: system-packages
+default: false
+third_party_repository:
+  id: epel
+  explanation: >-
+    EPEL is a third-party repository maintained by the Fedora Project. It supplies packages and updates outside the standard Enterprise Linux repositories. Installing epel-release enables it system-wide.
+verify:
+  recheck_config: true
+desktop_environments:
+  - all
+install:
+  - provider: dnf
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
+    dnf:
+      packages: [epel-release]
+  - provider: yum
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
+    yum:
+      packages: [epel-release]
+  # RHEL repositories belong to the administrator. A config hook checks
+  # the enabled repository without installing or owning a release package.
+  - provider: config
+    platforms: [rhel@>=8]
+    hooks:
+      pre_install:
+        - scope: user
+          shell: |-
+            if ! dnf -q repolist --enabled | grep -q '^epel[[:space:]]'; then
+              echo 'Enable CodeReady Builder and EPEL for this RHEL release, then retry.' >&2
+              echo 'See https://docs.fedoraproject.org/en-US/epel/getting-started/' >&2
+              exit 1
+            fi

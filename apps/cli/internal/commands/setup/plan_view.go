@@ -193,7 +193,9 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
 	m.renderBackend(&b, highlighted)
-	m.renderHomebrew(&b, highlighted)
+	for _, choice := range m.selections.prerequisites {
+		choice.render(&b, highlighted)
+	}
 	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
@@ -227,8 +229,8 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	switch {
 	case m.backendUnanswered():
 		summary.WriteString("Choose how Docker runs containers, or not to install it, before starting. Enter shows the question. ")
-	case m.homebrewUnanswered():
-		summary.WriteString("Choose whether to install Homebrew before starting. Enter shows the question. ")
+	case m.unansweredPrerequisite() != "":
+		fmt.Fprintf(&summary, "Choose whether to install %s before starting. Enter shows the question. ", displayText(m.unansweredPrerequisite()))
 	case m.selections.conflicts.err != nil:
 		summary.WriteString("Resolve application conflicts before starting. ")
 	}

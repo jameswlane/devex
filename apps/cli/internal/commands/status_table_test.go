@@ -23,6 +23,11 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
+func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
+	installed, _, err := statusProbeWithVersion(ctx, app)
+	return installed, err
+}
+
 func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
 	installed, _, err := probeAppInstalledWithVersion(ctx, app)
 	return installed, err
@@ -383,4 +388,43 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 			Expect(jsonOut).To(ContainSubstring(`"version": "1.7.1-3ubuntu0.24.04.1"`))
 		})
 	})
+})
+
+var _ = Describe("Declared status command (#1785)", func() {
+	DescribeTable("uses provider versions before the declared executable", func(dependency bool, pluginVersion, want string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "nvim")
+		recorder.Script("nvim", []string{"--version"}, sdktest.Response{Stdout: "NVIM v0.10.1\nBuild type: Release\n"})
+		app := types.CrossPlatformApp{
+			Name:    "Neovim",
+			Verify:  types.Verify{StatusCommands: map[string]string{"dnf": "nvim"}},
+			Install: []types.InstallOption{{Provider: "dnf", Config: map[string]any{"packages": []string{"neovim", "python3-neovim"}}}},
+		}
+		if dependency {
+			DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+				"dnf": {Schemas: []string{"item"}, Commands: []sdk.PluginCommand{{Name: sdk.CommandIsInstalled}}},
+			}))
+			previous := nativeInstaller
+			DeferCleanup(func() { nativeInstaller = previous })
+			nativeInstaller = func(context.Context, string) types.BaseInstaller {
+				return &versionedFakeInstaller{version: pluginVersion}
+			}
+			settings := config.CrossPlatformSettings{HomeDir: GinkgoT().TempDir(), ApplicationOverrides: []types.CrossPlatformApp{app}}
+			deps := checkDependencies(context.Background(), []string{app.Name}, nil, settings)
+			Expect(deps).To(Equal([]status.DependencyStatus{{Name: app.Name, Installed: true, Status: "installed", Version: want}}))
+		} else {
+			cfg := app.ToLegacyAppConfig()
+			result := status.AppStatus{Name: app.Name, Installed: true, Version: pluginVersion}
+			diagnoseInstalledApp(context.Background(), &cfg, nil, config.CrossPlatformSettings{}, false, &result)
+			Expect(result.PathStatus).To(BeTrue())
+			Expect(result.Version).To(Equal(want))
+		}
+		if pluginVersion != "" {
+			Expect(recorder.Calls("nvim")).To(BeEmpty())
+		}
+	},
+		Entry("application command", false, "", "0.10.1"),
+		Entry("application provider", false, "0.10.1-2.el10", "0.10.1-2.el10"),
+		Entry("dependency command", true, "", "0.10.1"),
+		Entry("dependency provider", true, "0.10.1-2.el10", "0.10.1-2.el10"),
+	)
 })

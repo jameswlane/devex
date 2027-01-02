@@ -16,6 +16,7 @@ install:
         - scope: system
           shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
+      remote: flathub
       packages: [app.zen_browser.zen]
       options:
         uninstall_command: flatpak remove app.zen_browser.zen

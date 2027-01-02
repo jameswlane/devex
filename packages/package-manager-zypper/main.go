@@ -123,7 +123,7 @@ func (p *ZypperPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.Handle(sdk.CommandRepositoryStatus, handleRepositoryStatus)
+	prov.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", handleRepositoryStatus)
 	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
 	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(rpm.PackageInfo))
 	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getZypperDependents))
