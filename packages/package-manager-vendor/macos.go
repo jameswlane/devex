@@ -410,7 +410,7 @@ fi
 if [ -n "$6" ]; then
 	# Fails when another program made the file just now.
 	(umask 077; set -C; printf '%s' "$7" >"$6")
-	trap 'rm -rf "$stage" "$6"' EXIT
+	trap 'rm -rf "$stage"; rm -f "$6"' EXIT
 fi
 installer -pkg "$stage/download.pkg" -target /`
 
