@@ -16,6 +16,7 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 
+	devexfs "github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 )
 
@@ -184,5 +185,5 @@ func (s *Store) writeCache(doc *Doc, binary *binaryFingerprint, schema json.RawM
 	if err := homeowner.MkdirAll(s.dir, 0o750); err != nil {
 		return
 	}
-	_ = os.WriteFile(s.cachePath(doc.Plugin), data, 0o600)
+	_ = devexfs.WriteFileAtomic(s.cachePath(doc.Plugin), data)
 }

@@ -16,6 +16,7 @@ import (
 var _ = Describe("Proton VPN application catalog", func() {
 	DescribeTable("installs Proton VPN from Proton's apt repository on Debian and Ubuntu",
 		func(distribution string) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "optional", "proton-vpn.yaml"))
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
@@ -51,6 +52,7 @@ var _ = Describe("Proton VPN application catalog", func() {
 
 	DescribeTable("installs Proton VPN from Proton's DNF repository on Fedora 44 and 45 (#1166)",
 		func(distribution, version, arch string, supported bool) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			data, err := os.ReadFile(filepath.Join("..", "..", "config", "applications", "optional", "proton-vpn.yaml"))
 			Expect(err).NotTo(HaveOccurred())
 			var app types.CrossPlatformApp
@@ -69,7 +71,17 @@ var _ = Describe("Proton VPN application catalog", func() {
 			Expect(opt.Hooks.PreInstall).To(HaveLen(1))
 			repo := opt.Hooks.PreInstall[0]
 			Expect(repo.Scope).To(Equal("system"))
-			Expect(repo.Shell).To(And(ContainSubstring("https://repo.protonvpn.com/fedora-"), ContainSubstring("protonvpn-setup.gpgcheck=1")))
+			id, ok := opt.Config["repo_id"].(string)
+			Expect(ok).To(BeTrue())
+			Expect(id).To(Equal("protonvpn-fedora-stable"))
+			Expect(repo.Shell).To(And(
+				ContainSubstring("https://repo.protonvpn.com/fedora-"),
+				ContainSubstring("rpm -q protonvpn-stable-release >/dev/null || dnf install"),
+				ContainSubstring(`--repofrompath="`+id+`,$repo"`),
+				ContainSubstring("--repo="+id+" "),
+				ContainSubstring("--setopt="+id+".gpgcheck=1"),
+				ContainSubstring("--setopt="+id+`.gpgkey="file://$key"`),
+			))
 			Expect(repo.Shell).To(MatchRegexp(version+`\) want=[0-9A-F]{40} ;;`), "the signing key of Fedora %s", version)
 			// In one transaction Proton's daemon starts before the library it
 			// needs is visible, and DNF exits 1.

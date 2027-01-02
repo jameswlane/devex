@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 func (r *Recorder) fakePath(command string) string {
@@ -71,7 +69,7 @@ func (r *Recorder) writeCommand(command string) {
 	script.WriteString("#!/bin/sh\n{\n  printf '%s\\0' \"${DEVEX_SDKTEST_ELEVATED:-0}\" \"$#\" \"$@\"\n} >> ")
 	script.WriteString(shellQuote(filepath.Join(r.logDir, command)))
 	script.WriteString("\n")
-	for _, key := range []string{sdk.UnattendedEnv, "NONINTERACTIVE", "DEBIAN_FRONTEND"} {
+	for _, key := range recordedEnvKeys {
 		fmt.Fprintf(&script, "printf '%%s\\0' \"${%s-}\" >> %s\n", key, shellQuote(filepath.Join(r.logDir, command+".env."+key)))
 	}
 

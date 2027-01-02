@@ -3,6 +3,9 @@ package status_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -118,4 +121,107 @@ var _ = Describe("Structured package identity in status checks", func() {
 		Expect(items).To(HaveLen(1))
 		Expect(items[0]).To(MatchJSON(`{"id":"slack-desktop","packages":["slack-desktop"],"sources":[{"name":"slack","uri":"https://packagecloud.io/slacktechnologies/slack/debian"}]}`))
 	})
+})
+
+var _ = Describe("Repository checks for every package (#1786)", func() {
+	DescribeTable("checks only the selected channel and reports distinct findings in package order", func(first, second string, want []string) {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		catalog := types.CrossPlatformApp{
+			Name: "Neovim",
+			Install: []types.InstallOption{
+				{Provider: "brew", Config: map[string]any{"packages": []string{"nvim"}}},
+				{Provider: "apt", Config: map[string]any{
+					"packages": []string{"neovim", "python3-neovim", "neovim"},
+					"sources":  []any{map[string]any{"uri": "https://example.org/stable"}},
+				}},
+			},
+		}
+		selected, err := catalog.WithChannel("apt")
+		Expect(err).NotTo(HaveOccurred())
+		app := selected.ToLegacyAppConfig()
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"apt": {Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}},
+		}))
+		var mu sync.Mutex
+		var items []json.RawMessage
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			items = append(items, req.Items...)
+			var item struct{ ID string }
+			if err := json.Unmarshal(req.Items[0], &item); err != nil {
+				return sdk.Response{}, err
+			}
+			if item.ID == "neovim" && first == "failure" {
+				return sdk.Response{}, errors.New("query failed")
+			}
+			data := map[string]string{"neovim": first, "python3-neovim": second}
+			return sdk.Response{Results: []sdk.Result{{Item: item.ID, Status: sdk.StatusPlanned, Data: []byte(data[item.ID])}}}, nil
+		}))
+
+		got := status.CheckRepositoryStatus(context.Background(), &app)
+		Expect(got).To(HaveExactElements(want))
+		Expect(items).To(ConsistOf(
+			MatchJSON(`{"id":"neovim","packages":["neovim"],"sources":[{"uri":"https://example.org/stable"}]}`),
+			MatchJSON(`{"id":"python3-neovim","packages":["python3-neovim"],"sources":[{"uri":"https://example.org/stable"}]}`),
+		))
+	},
+		Entry("second package from an undeclared source", "[]", `["from a PPA"]`, []string{"from a PPA"}),
+		Entry("both sources declared", "[]", "[]", []string{}),
+		Entry("same problem twice", `["from a PPA"]`, `["from a PPA"]`, []string{"from a PPA"}),
+		Entry("first query fails", "failure", `["from a PPA"]`, []string{"repository-status failed: query failed", "from a PPA"}),
+	)
+})
+
+var _ = Describe("Repository query scheduling (#1786)", func() {
+	DescribeTable("runs the first package alone and respects provider limits", func(method string, stop error, expected []string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			method: {Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}},
+		}))
+		var mu sync.Mutex
+		var calls []string
+		var active, overlap bool
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, _ string, req sdk.Request) (sdk.Response, error) {
+			var item struct{ ID string }
+			if err := json.Unmarshal(req.Items[0], &item); err != nil {
+				return sdk.Response{}, err
+			}
+			mu.Lock()
+			calls = append(calls, item.ID)
+			exclusive := method == "zypper" || item.ID == "first"
+			overlap = overlap || active
+			active = active || exclusive
+			mu.Unlock()
+			if exclusive {
+				time.Sleep(20 * time.Millisecond)
+				mu.Lock()
+				active = false
+				mu.Unlock()
+			}
+			if item.ID == "first" && stop != nil {
+				if errors.Is(stop, context.Canceled) {
+					cancel()
+				}
+				return sdk.Response{}, stop
+			}
+			return sdk.Response{Results: []sdk.Result{{Item: item.ID, Status: sdk.StatusPlanned, Data: []byte("[]")}}}, nil
+		}))
+		app := types.AppConfig{InstallMethod: method, Packages: []string{"first", "second", "third"}}
+		issues := status.CheckRepositoryStatus(ctx, &app)
+		Expect(calls).To(ConsistOf(expected))
+		Expect(calls[0]).To(Equal("first"))
+		Expect(overlap).To(BeFalse())
+		if stop == nil {
+			Expect(issues).To(BeEmpty())
+		} else {
+			Expect(issues).To(Equal([]string{"repository-status failed: " + stop.Error()}))
+		}
+	},
+		Entry("cold schema", "apt", nil, []string{"first", "second", "third"}),
+		Entry("exclusive zypper lock", "zypper", nil, []string{"first", "second", "third"}),
+		Entry("timeout", "apt", context.DeadlineExceeded, []string{"first"}),
+		Entry("cancellation", "apt", context.Canceled, []string{"first"}),
+	)
 })

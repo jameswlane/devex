@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -59,9 +60,13 @@ func PackageOf(request string) string {
 }
 
 // RepositoryIssues reads the output of "dnf info" or "yum info" and says when
-// the installed package came from a repository that isn't the distribution's.
-func RepositoryIssues(name, info string) []string {
+// an installed package came from neither the distribution nor the repository
+// the application names.
+func RepositoryIssues(name, info string, declared ...string) []string {
 	for _, match := range installedFrom.FindAllStringSubmatch(info, -1) {
+		if slices.Contains(declared, match[1]) {
+			continue
+		}
 		switch id := strings.ToLower(match[1]); {
 		case strings.Contains(id, "epel"):
 			return []string{fmt.Sprintf("Package %s installed from EPEL (third-party repository)", name)}
@@ -73,8 +78,8 @@ func RepositoryIssues(name, info string) []string {
 }
 
 // RepositoryStatus runs "dnf info" or "yum info", given as command, and says
-// when the package came from a repository that isn't the distribution's.
-func RepositoryStatus(ctx context.Context, name, command string, args ...string) ([]string, error) {
+// when an installed package came from an unexpected repository.
+func RepositoryStatus(ctx context.Context, name, command string, args []string, declared string) ([]string, error) {
 	info, stderr, err := sdk.RunQuery(ctx, command, append(args, "info", name)...)
 	if sdk.ExitStatus(err) == 1 && onlyNoMatch.MatchString(strings.TrimSpace(stderr)) {
 		return []string{fmt.Sprintf("Package %s is not installed and not in an enabled repository", name)}, nil
@@ -82,7 +87,7 @@ func RepositoryStatus(ctx context.Context, name, command string, args ...string)
 	if err != nil {
 		return nil, err
 	}
-	return RepositoryIssues(name, info), nil
+	return RepositoryIssues(name, info, declared), nil
 }
 
 // PackageInfo returns what RPM records about an installed package.

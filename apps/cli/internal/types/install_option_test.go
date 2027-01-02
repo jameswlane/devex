@@ -10,6 +10,37 @@ import (
 )
 
 var _ = Describe("Catalog v2 InstallOption", func() {
+	It("inherits status commands and binary independently and ignores case in channel keys", func() {
+		var app types.CrossPlatformApp
+		Expect(yaml.Unmarshal([]byte(`name: editor
+verify: {binary: editor, status_commands: {APT: editor-cli, DEFAULT: edit}}
+install:
+  - provider: apt
+    verify: {binary: /opt/editor}
+  - provider: brew
+    verify: {status_commands: {BrEw: brew-editor}}
+  - provider: dnf
+`), &app)).To(Succeed())
+		Expect(app.ValidateDefinition()).To(Succeed())
+		data, err := yaml.Marshal(app)
+		Expect(err).NotTo(HaveOccurred())
+		var restored types.CrossPlatformApp
+		Expect(yaml.Unmarshal(data, &restored)).To(Succeed())
+		for i, command := range []string{"editor-cli", "brew-editor", "edit"} {
+			opt := restored.ResolvedOption(restored.Install[i])
+			Expect(opt.StatusCommand()).To(Equal(command))
+			Expect(opt.InstalledBinary()).To(Equal([]string{"/opt/editor", "editor", "editor"}[i]))
+		}
+	})
+
+	It("rejects ambiguous and unknown status channels on an option", func() {
+		app := types.CrossPlatformApp{Name: "tool", Install: []types.InstallOption{{Provider: "apt"}}}
+		app.Install[0].Verify.StatusCommands = map[string]string{"apt": "tool", "APT": "other"}
+		Expect(app.ValidateDefinition()).To(MatchError(ContainSubstring("duplicate channel")))
+		app.Install[0].Verify.StatusCommands = map[string]string{"apt-old": "tool"}
+		Expect(app.ValidateDefinition()).To(MatchError(ContainSubstring("unknown channel")))
+	})
+
 	DescribeTable("rejects Visual Studio installer overrides", func(option string) {
 		var opt types.InstallOption
 		data := "provider: winget\nscope: system\nwinget:\n  packages: [Microsoft.VisualStudio.Community]\n  visual_studio: {components: [android]}\n  options: {" + option + "}"

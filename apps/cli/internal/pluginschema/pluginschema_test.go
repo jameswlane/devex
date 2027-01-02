@@ -14,6 +14,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -117,6 +118,23 @@ var _ = Describe("Plugin-owned schemas", func() {
 	})
 
 	Describe("loading", func() {
+		It("replaces a stale schema without truncating the previous file (#1786)", func() {
+			dir := filepath.Join(devexpaths.ForHome(home).Cache, "plugin-schemas")
+			Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+			path := filepath.Join(dir, plugin+".json")
+			Expect(os.WriteFile(path, []byte("stale"), 0o600)).To(Succeed())
+			previous := filepath.Join(dir, "previous")
+			Expect(os.Link(path, previous)).To(Succeed())
+			_, err := store.Load(ctx, plugin)
+			Expect(err).NotTo(HaveOccurred())
+			info, err := os.Stat(previous)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Size()).To(Equal(int64(len("stale"))))
+			_, err = pluginschema.NewStore(home, source).Load(ctx, plugin)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(source.fetches).To(Equal(1))
+		})
+
 		It("reads the item and settings sections the plugin publishes", func() {
 			doc, err := store.Load(ctx, plugin)
 			Expect(err).ToNot(HaveOccurred())

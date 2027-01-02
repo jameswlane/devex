@@ -67,7 +67,8 @@ func resolveAndCheckInstalled(ctx context.Context, apps []types.CrossPlatformApp
 // Configured reports whether DevEx has applied a config option of app. Nothing
 // else on the host can tell, so the program it configures doesn't count.
 func Configured(repo types.Repository, app types.CrossPlatformApp) bool {
-	return app.SelectedOption().Provider == types.InstallMethodConfig && CanUpdateInstalled(repo, app)
+	opt := app.SelectedOption()
+	return opt.Provider == types.InstallMethodConfig && !opt.Verify.RecheckConfig && CanUpdateInstalled(repo, app)
 }
 
 func markConfigured(repo types.Repository, apps []types.CrossPlatformApp, installed map[string]bool) {

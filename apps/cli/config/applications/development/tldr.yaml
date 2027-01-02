@@ -17,9 +17,18 @@ install:
       options:
         uninstall_command: tealdeer
   - provider: dnf
-    platforms: [fedora, centos, rhel]
+    platforms: [fedora@>=1]
     official: true
     dnf:
+      packages: [tldr]
+      options:
+        uninstall_command: tldr
+  - provider: dnf
+    platforms: [centos@>=8 <11, rhel@>=8 <11, rocky@>=8 <11, almalinux@>=8 <11]
+    official: true
+    depends_on: [EPEL]
+    dnf:
+      repo_id: epel
       packages: [tldr]
       options:
         uninstall_command: tldr

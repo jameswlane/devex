@@ -294,6 +294,15 @@ var _ = Describe("Applications that install no package (#847)", func() {
 		Expect(content(ran)).To(Equal("x\nx\n"))
 	})
 
+	It("does not skip a config check with a stale receipt", func(ctx SpecContext) {
+		demo := app()
+		demo.Verify.RecheckConfig = true
+		Expect(install(ctx, demo)).To(Succeed())
+		present, err := nativeApplicationInstalled(ctx, demo)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(present).To(BeFalse())
+	})
+
 	It("is planned as a dependency until it has been applied", func(ctx SpecContext) {
 		tool := types.CrossPlatformApp{Name: "tool", Description: "test app", Category: "Utilities", DependsOn: []string{name}, Install: []types.InstallOption{{
 			Provider: types.InstallMethodConfig, Hooks: types.Hooks{PostInstall: []types.InstallCommand{alias("tool")}},

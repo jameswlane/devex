@@ -28,12 +28,34 @@ install:
       options:
         uninstall_command: eza
   - provider: dnf
-    platforms: [fedora]
+    platforms: [fedora@>=1]
     official: true
     dnf:
       packages: [eza]
       options:
         uninstall_command: eza
+  - provider: curlpipe
+    platforms: [centos@>=8 <11/amd64, rhel@>=8 <11/amd64, rocky@>=8 <11/amd64, almalinux@>=8 <11/amd64]
+    official: true
+    curlpipe:
+      url: https://github.com/eza-community/eza/releases/download/v0.23.5/eza_x86_64-unknown-linux-gnu.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 35c70c5c43c29108075e58b893234c67ef585f0b53a7eaf8e9e7d4eec9f339b4
+      installed_binary: eza
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/eza; else sudo rm -f /usr/local/bin/eza; fi
+  - provider: curlpipe
+    platforms: [centos@>=8 <11/arm64, rhel@>=8 <11/arm64, rocky@>=8 <11/arm64, almalinux@>=8 <11/arm64]
+    official: true
+    curlpipe:
+      url: https://github.com/eza-community/eza/releases/download/v0.23.5/eza_aarch64-unknown-linux-gnu.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 40b87ae8628aa2ff0f0d2dc24ab52f689631366385c3da630bae745671fd71ec
+      installed_binary: eza
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/eza; else sudo rm -f /usr/local/bin/eza; fi
   - provider: zypper
     platforms: [opensuse]
     official: true

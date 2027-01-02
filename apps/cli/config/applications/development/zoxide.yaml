@@ -20,12 +20,44 @@ install:
       options:
         uninstall_command: zoxide
   - provider: dnf
-    platforms: [fedora, centos, rhel]
+    platforms: [fedora@>=1]
     official: true
     dnf:
       packages: [zoxide]
       options:
         uninstall_command: zoxide
+  - provider: dnf
+    platforms: [centos@>=8 <10, rhel@>=8 <10, rocky@>=8 <10, almalinux@>=8 <10]
+    official: true
+    depends_on: [EPEL]
+    dnf:
+      repo_id: epel
+      packages: [zoxide]
+      options:
+        uninstall_command: zoxide
+  # EPEL 10 has no zoxide. Use the same archives as the upstream installer.
+  - provider: curlpipe
+    platforms: [centos@10.x/amd64, rhel@10.x/amd64, rocky@10.x/amd64, almalinux@10.x/amd64]
+    official: true
+    curlpipe:
+      url: https://github.com/ajeetdsouza/zoxide/releases/download/v0.11.0/zoxide-0.11.0-x86_64-unknown-linux-musl.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: 566b8401ac2bf1bb8e3c7f823fc7061624b86ad330862ba99bcebd478dce19b0
+      installed_binary: zoxide
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/zoxide; else sudo rm -f /usr/local/bin/zoxide; fi
+  - provider: curlpipe
+    platforms: [centos@10.x/arm64, rhel@10.x/arm64, rocky@10.x/arm64, almalinux@10.x/arm64]
+    official: true
+    curlpipe:
+      url: https://github.com/ajeetdsouza/zoxide/releases/download/v0.11.0/zoxide-0.11.0-aarch64-unknown-linux-musl.tar.gz
+      destination: /usr/local/bin
+      verification:
+        sha256: e45793bd38b9ef8aedfda080180a8e34a34ff09a66b0c01f4c610d7ef0ee1bf5
+      installed_binary: zoxide
+      options:
+        uninstall_command: if [ "$(id -u)" -eq 0 ]; then rm -f /usr/local/bin/zoxide; else sudo rm -f /usr/local/bin/zoxide; fi
   - provider: pacman
     platforms: [arch, manjaro]
     official: true

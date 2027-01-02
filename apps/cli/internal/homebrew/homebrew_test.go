@@ -50,6 +50,9 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 	})
 
 	It("parses the Homebrew version from brew --version output", func() {
+		prevElevated := isElevated
+		DeferCleanup(func() { isElevated = prevElevated })
+		isElevated = func() bool { return false } // the suite may run as root
 		dir := brew("ver", 0o700)
 		Expect(os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nprintf 'Homebrew 4.6.12\\nHomebrew/homebrew-core (git revision 1234)\\n'\n"), 0o600)).To(Succeed())
 		GinkgoT().Setenv("PATH", dir)

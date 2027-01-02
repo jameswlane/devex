@@ -33,7 +33,7 @@ type diagnosticLimiter struct {
 // limit runs query, which is what asked says, for at most
 // packageDiagnosticTimeout.
 func (l *diagnosticLimiter) limit(ctx context.Context, asked diagnosticQuery, query func(context.Context) ([]string, error)) ([]string, error) {
-	timeout := fmt.Errorf("%s took longer than %s, so this was not checked; the network or one of its repositories may not respond", asked.method, packageDiagnosticTimeout)
+	timeout := fmt.Errorf("%s took longer than %s, so this was not checked; the network or one of its repositories may not respond: %w", asked.method, packageDiagnosticTimeout, context.DeadlineExceeded)
 	l.mu.Lock()
 	paused := time.Now().Before(l.until[asked])
 	l.mu.Unlock()

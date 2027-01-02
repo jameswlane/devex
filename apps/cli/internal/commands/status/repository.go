@@ -2,47 +2,100 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// statusPackageName returns the native package identifier for status checks,
-// resolving structured Packages before falling back to InstallCommand or Name.
-func statusPackageName(app *types.AppConfig) string {
-	if app == nil {
-		return ""
-	}
+// statusPackageNames resolves only the channel selected for this installed app.
+func statusPackageNames(app *types.AppConfig) []string {
 	if req, err := types.ReadPackageInstall(app.InstallMethod, app.InstallCommand, app.Packages, app.Options); err == nil && len(req.Packages) > 0 {
-		return req.Packages[0]
+		return req.Packages
 	}
-	if len(app.Packages) > 0 && strings.TrimSpace(app.Packages[0]) != "" {
-		return strings.TrimSpace(app.Packages[0])
+	var names []string
+	for _, pkg := range app.Packages {
+		if name := strings.TrimSpace(pkg); name != "" {
+			names = append(names, name)
+		}
 	}
-	if strings.TrimSpace(app.InstallCommand) != "" {
-		return strings.TrimSpace(app.InstallCommand)
+	if len(names) > 0 {
+		return names
 	}
-	return app.Name
+	if command := strings.TrimSpace(app.InstallCommand); command != "" {
+		return []string{command}
+	}
+	return []string{app.Name}
 }
 
 // CheckRepositoryStatus asks the provider about its package sources.
 func CheckRepositoryStatus(ctx context.Context, app *types.AppConfig) []string {
-	return packageDiagnostics(ctx, app, sdk.CommandRepositoryStatus)
+	return distinctStrings(packageDiagnostics(ctx, app, sdk.CommandRepositoryStatus))
 }
 
 func packageDiagnostics(ctx context.Context, app *types.AppConfig, command string) []string {
 	if app == nil || app.InstallMethod == "" || types.InstallsWithoutPlugin(app.InstallMethod) || app.InstallMethod == types.InstallMethodPlugin {
 		return nil
 	}
-	messages, err := installers.InstalledPackageQuery(ctx, *app, command, statusPackageName(app))
-	if err != nil {
-		return append(messages, fmt.Sprintf("%s failed: %s", command, oneLine(err)))
+	names := statusPackageNames(app)
+	// The first query loads the plugin schema and detects an unresponsive
+	// provider before we start any other processes.
+	first, err := queryPackage(ctx, app, command, names[0])
+	if command != sdk.CommandRepositoryStatus || len(names) == 1 || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return first
 	}
-	return messages
+
+	names = distinctStrings(names)
+	results := make([][]string, len(names))
+	results[0] = first
+	limit := 8
+	if app.InstallMethod == "zypper" {
+		limit = 1 // Even read-only queries take Zypper's exclusive lock.
+	}
+	slots := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+dispatch:
+	for i := 1; i < len(names); i++ {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case slots <- struct{}{}:
+		}
+		wg.Go(func() {
+			defer func() { <-slots }()
+			if ctx.Err() == nil {
+				results[i], _ = queryPackage(ctx, app, command, names[i])
+			}
+		})
+	}
+	wg.Wait()
+
+	return slices.Concat(results...)
+}
+
+func distinctStrings(lines []string) []string {
+	var unique []string
+	seen := make(map[string]bool)
+	for _, line := range lines {
+		if !seen[line] {
+			unique = append(unique, line)
+			seen[line] = true
+		}
+	}
+	return unique
+}
+
+func queryPackage(ctx context.Context, app *types.AppConfig, command, name string) ([]string, error) {
+	messages, err := installers.InstalledPackageQuery(ctx, *app, command, name)
+	if err != nil {
+		messages = append(messages, fmt.Sprintf("%s failed: %s", command, oneLine(err)))
+	}
+	return messages, err
 }
 
 // oneLine returns the error's text without line breaks, for a list of issues.

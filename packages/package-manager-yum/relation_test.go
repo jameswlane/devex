@@ -115,6 +115,6 @@ var _ = Describe("Version relations", func() {
 	It("asks for the repository of the bare name", func() {
 		_, err := run(sdk.CommandRepositoryStatus, "tree>=1.0")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(recorder.Calls("yum")).To(ContainElement(HaveField("Args", []string{"info", "tree"})))
+		Expect(recorder.Calls("yum")).To(ContainElement(HaveField("Args", []string{"--cacheonly", "info", "tree"})))
 	})
 })
