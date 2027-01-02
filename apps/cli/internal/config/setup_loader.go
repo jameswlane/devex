@@ -27,6 +27,7 @@ import (
 
 	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	devexfs "github.com/jameswlane/devex/apps/cli/internal/fs"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -1182,30 +1183,14 @@ func (l *SetupConfigLoader) saveToCache(url string, data []byte, isJSON bool) er
 	}
 
 	metaPath := cachePath + ".meta"
-	if err := writeFileAtomic(metaPath, metaData); err != nil {
+	if err := devexfs.WriteFileAtomic(metaPath, metaData); err != nil {
 		return fmt.Errorf("failed to write metadata file: %w", err)
 	}
 
 	// Write config data last.
-	if err := writeFileAtomic(cachePath, data); err != nil {
+	if err := devexfs.WriteFileAtomic(cachePath, data); err != nil {
 		return fmt.Errorf("failed to write cache file: %w", err)
 	}
 
 	return nil
-}
-
-// writeFileAtomic replaces path in one step, so a reader never sees half a file.
-// Only the user can read it, because a flow may hold private settings.
-func writeFileAtomic(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".setup-cache-*")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }() // finds nothing after the rename
-
-	_, err = tmp.Write(data)
-	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

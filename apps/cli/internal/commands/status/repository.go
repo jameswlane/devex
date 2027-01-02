@@ -2,6 +2,7 @@ package status
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,22 +43,34 @@ func packageDiagnostics(ctx context.Context, app *types.AppConfig, command strin
 		return nil
 	}
 	names := statusPackageNames(app)
-	if command != sdk.CommandRepositoryStatus || len(names) == 1 {
-		return queryPackage(ctx, app, command, names[0])
+	// The first query loads the plugin schema and detects an unresponsive
+	// provider before we start any other processes.
+	first, err := queryPackage(ctx, app, command, names[0])
+	if command != sdk.CommandRepositoryStatus || len(names) == 1 || ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
+		return first
 	}
 
-	// The SDK accepts one package per query. Bound plugin processes and
-	// collect by index so completion order never changes the report.
 	names = distinctStrings(names)
-	const maxConcurrent = 8
-	slots := make(chan struct{}, maxConcurrent)
-	var wg sync.WaitGroup
 	results := make([][]string, len(names))
-	for i, name := range names {
-		slots <- struct{}{}
+	results[0] = first
+	limit := 8
+	if app.InstallMethod == "zypper" {
+		limit = 1 // Even read-only queries take Zypper's exclusive lock.
+	}
+	slots := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+dispatch:
+	for i := 1; i < len(names); i++ {
+		select {
+		case <-ctx.Done():
+			break dispatch
+		case slots <- struct{}{}:
+		}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			results[i] = queryPackage(ctx, app, command, name)
+			if ctx.Err() == nil {
+				results[i], _ = queryPackage(ctx, app, command, names[i])
+			}
 		})
 	}
 	wg.Wait()
@@ -77,12 +90,12 @@ func distinctStrings(lines []string) []string {
 	return unique
 }
 
-func queryPackage(ctx context.Context, app *types.AppConfig, command, name string) []string {
+func queryPackage(ctx context.Context, app *types.AppConfig, command, name string) ([]string, error) {
 	messages, err := installers.InstalledPackageQuery(ctx, *app, command, name)
 	if err != nil {
-		return append(messages, fmt.Sprintf("%s failed: %s", command, oneLine(err)))
+		messages = append(messages, fmt.Sprintf("%s failed: %s", command, oneLine(err)))
 	}
-	return messages
+	return messages, err
 }
 
 // oneLine returns the error's text without line breaks, for a list of issues.

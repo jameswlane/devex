@@ -46,6 +46,7 @@ var _ = Describe("Time limit of package diagnostics", func() {
 
 	It("stops waiting for a package manager that doesn't answer, and says why", func(ctx SpecContext) {
 		_, err := query(ctx, "zypper")
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 		Expect(err).To(MatchError(And(ContainSubstring("zypper took longer than 20ms"), ContainSubstring("not checked"))))
 	}, SpecTimeout(10*time.Second))
 

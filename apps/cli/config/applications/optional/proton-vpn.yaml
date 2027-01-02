@@ -69,7 +69,7 @@ install:
               echo "The Proton signing key for Fedora $fedora is not the expected one ($want). Nothing was installed." >&2
               exit 1
             fi
-            dnf install -y --repofrompath="protonvpn-setup,$repo" --repo=protonvpn-setup --setopt=protonvpn-setup.gpgcheck=1 --setopt=protonvpn-setup.gpgkey="file://$key" protonvpn-stable-release
+            rpm -q protonvpn-stable-release >/dev/null || dnf install -y --repofrompath="protonvpn-fedora-stable,$repo" --repo=protonvpn-fedora-stable --setopt=protonvpn-fedora-stable.gpgcheck=1 --setopt=protonvpn-fedora-stable.gpgkey="file://$key" protonvpn-stable-release
             dnf install -y python3-bcc
       # Tray icon support, which only GNOME Shell needs. Installed outside
       # packages so that uninstalling keeps it.
