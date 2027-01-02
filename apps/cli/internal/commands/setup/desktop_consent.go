@@ -21,16 +21,12 @@ func (m *SetupModel) refreshDesktopPreview(ctx context.Context) {
 	if !m.system.hasDesktop || m.pluginBootstrap == nil {
 		return
 	}
-	desktop := strings.ToLower(m.system.detectedPlatform.DesktopEnv)
-	if desktop == "plasma" {
-		desktop = "kde"
-	}
-	if desktop != "gnome" && desktop != "kde" {
+	name := desktopPlugin(m.system.detectedPlatform)
+	if name == "" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	name := "desktop-" + desktop
 	preview, err := describeDesktop(ctx, installedPlugins{m.pluginBootstrap}, name)
 	if err != nil {
 		return
@@ -80,7 +76,7 @@ func describeDesktop(ctx context.Context, manager configurationPluginExecutor, n
 
 func (m *SetupModel) renderDesktopPreview() string {
 	if m.selections.desktopPreview == "" {
-		return "  • Desktop settings: skipped (no supported preview available)\n"
+		return ""
 	}
 	state := "[ ] disabled"
 	if m.selections.desktopSettings {

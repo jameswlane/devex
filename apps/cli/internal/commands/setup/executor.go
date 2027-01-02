@@ -184,6 +184,9 @@ func (e *SetupExecutor) hiddenSteps(steps, gone []int) []int {
 // showIf evaluates a step's show_if without the answers of the gone steps.
 func (e *SetupExecutor) showIf(index int, gone []int) (bool, error) {
 	step := &e.config.Steps[index]
+	if q := step.Question; q != nil && q.OptionsSource != nil && q.OptionsSource.Transform == "get_theme_names" && len(q.Options) == 0 && len(e.optionsLoader.getThemeOptions()) == 0 {
+		return false, nil
+	}
 	if step.ShowIf == nil {
 		return true, nil
 	}

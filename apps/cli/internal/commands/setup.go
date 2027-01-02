@@ -41,7 +41,7 @@ The setup process includes:
   • Database installation (PostgreSQL, MySQL, MongoDB, etc.)
   • Optional AI coding agents and permission presets
   • Essential development tools and applications
-  • Shell and theme customization
+  • Shell customization and optional themes for selected applications
   • Automated plugin installation
 
 On Confirmation, use Space or c on a conflict to choose a resolution.

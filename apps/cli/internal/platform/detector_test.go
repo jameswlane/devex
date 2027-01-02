@@ -159,10 +159,10 @@ var _ = Describe("Platform Detector", func() {
 			host := platform.Platform{OS: "linux", PackageManagers: []string{"beta", "alpha", "zeta", "beta"}}
 			Expect(host.GetRequiredPlugins()).To(Equal([]string{"package-manager-zeta", "package-manager-alpha", "package-manager-beta", "tool-shell", "tool-git"}))
 		})
-		It("keeps only desktop and tools without manifests", func() {
+		It("keeps only tools without manifests", func() {
 			DeferCleanup(providers.PinForTesting())
 			host := platform.Platform{OS: "linux", DesktopEnv: "gnome", PackageManagers: []string{"apt"}}
-			Expect(host.GetRequiredPlugins()).To(Equal([]string{"desktop-gnome", "tool-shell", "tool-git"}))
+			Expect(host.GetRequiredPlugins()).To(Equal([]string{"tool-shell", "tool-git"}))
 		})
 
 		It("discovers a new provider on PATH and skips absent or invalid commands", func() {

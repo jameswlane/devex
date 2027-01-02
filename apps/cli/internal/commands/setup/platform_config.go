@@ -29,11 +29,12 @@ func DetectRequiredPlugins(plat platform.DetectionResult) []string {
 	if selected.Plugin != "" {
 		plugins = append(plugins, selected.Plugin, "tool-shell")
 	}
-	desktop := map[string]string{"gnome": "desktop-gnome", "kde": "desktop-kde", "plasma": "desktop-kde", "xfce": "desktop-xfce"}
-	if plugin := desktop[plat.DesktopEnv]; plugin != "" {
+	if plugin := desktopPlugin(plat); plugin != "" {
 		plugins = append(plugins, plugin)
-	} else if plat.DesktopEnv != "" && plat.DesktopEnv != "none" && plat.DesktopEnv != "unknown" {
-		plugins = append(plugins, "desktop-themes")
 	}
 	return plugins
+}
+
+func desktopPlugin(plat platform.DetectionResult) string {
+	return platform.Platform{OS: plat.OS, DesktopEnv: plat.DesktopEnv, Distribution: plat.Distribution, DistributionLike: plat.DistributionLike}.DesktopPlugin()
 }

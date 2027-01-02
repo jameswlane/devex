@@ -445,7 +445,11 @@ func Build(index, installed map[string]sdk.PluginMetadata) map[string]Provider {
 			install := (metadata.Type == "" || metadata.Type == PackageManagerType) && normalize(name) == PluginPrefix+key
 			tool := (metadata.Type == "" || metadata.Type == "tool") && normalize(name) == "tool-"+key &&
 				slices.Contains(metadata.Roles, "vcs-host")
-			if !install && (!tool || out[key].Name != "") {
+			// Desktop names may coincide with package managers. Keep a separate
+			// key so a desktop can never satisfy an install provider lookup.
+			if (metadata.Type == "" || metadata.Type == "desktop") && normalize(name) == "desktop-"+key && slices.Contains(metadata.Roles, "desktop") {
+				key = desktopPrefix + key
+			} else if !install && (!tool || out[key].Name != "") {
 				continue
 			}
 			var policy sdk.CatalogPolicy
@@ -548,10 +552,22 @@ func sortedKeys[V any](m map[string]V) []string {
 // would validate and then find no plugin.
 func Lookup(name string) (Provider, bool) {
 	p, ok := find(strings.TrimSpace(name))
-	if strings.HasPrefix(p.Plugin, "tool-") {
+	if strings.HasPrefix(p.Plugin, "tool-") || strings.HasPrefix(p.Plugin, "desktop-") {
 		return Provider{}, false
 	}
 	return p, ok
+}
+
+const desktopPrefix = "desktop:"
+
+// Desktop resolves the desktop plugin declared for a session name.
+func Desktop(name string) (Provider, bool) {
+	name = normalize(name)
+	if name == "plasma" {
+		name = "kde"
+	}
+	p, ok := find(desktopPrefix + name)
+	return p, ok && p.Plugin == "desktop-"+name
 }
 
 // VCSHost resolves a setup-only tool without making it a catalog installer.

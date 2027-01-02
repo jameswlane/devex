@@ -358,14 +358,14 @@ var _ = Describe("AI Coding Agents Setup Flow", func() {
 			Expect(model.View().Content).To(ContainSubstring("balanced"))
 			Expect(model.View().Content).To(ContainSubstring("strict"))
 
-			// Advance to Shell, select zsh, verify zsh -> OhMyZsh -> Theme and full reverse back to Preset -> AIAgents.
+			// Advance to Shell, select zsh, verify zsh -> OhMyZsh -> Git and full reverse back to Preset -> AIAgents.
 			model, _ = model.handleEnter()
 			Expect(model.step).To(Equal(StepShell))
 			model.selections.selectedShell = 0 // zsh
 			model, _ = model.nextStep()
 			Expect(model.step).To(Equal(StepOhMyZsh))
 			model, _ = model.nextStep()
-			Expect(model.step).To(Equal(StepTheme))
+			Expect(model.step).To(Equal(StepGitConfig))
 			model, _ = model.prevStep()
 			Expect(model.step).To(Equal(StepOhMyZsh))
 			model, _ = model.prevStep()

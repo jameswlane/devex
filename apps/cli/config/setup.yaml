@@ -25,7 +25,7 @@ steps:
         We'll guide you through:
         • Selecting programming languages and tools
         • Configuring databases
-        • Customizing your shell and theme
+        • Customizing your shell
         • Setting up Git configuration
 
         Press Enter to continue or 'q' to quit.
@@ -135,25 +135,6 @@ steps:
         required: true
     navigation:
       allow_back: true
-  # Step 6: Theme Selection
-  - id: theme_selection
-    title: "Theme Customization"
-    type: question
-    description: "Choose a visual theme for your development environment"
-    question:
-      type: select
-      variable: selected_theme
-      prompt: "Select a theme:"
-      options_source:
-        type: config
-        path: "config/desktop"
-        key: "themes"
-        transform: "get_theme_names"
-      default: 0
-      validation:
-        required: true
-    navigation:
-      allow_back: true
   # Step 7: Git Configuration
   - id: git_config_name
     title: "Git Configuration - Full Name"
@@ -201,9 +182,6 @@ steps:
         {{end}}
         {{if .selected_shell}}
         Shell: {{.selected_shell}}
-        {{end}}
-        {{if .selected_theme}}
-        Theme: {{.selected_theme}}
         {{end}}
         {{if .git_full_name}}
         Git Name: {{.git_full_name}}

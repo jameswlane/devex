@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/spinner"
@@ -60,11 +61,18 @@ func (m *SetupModel) nextStep() (*SetupModel, tea.Cmd) {
 	case StepShell:
 		if m.getSelectedShell() == "zsh" {
 			m.step = StepOhMyZsh
-		} else {
-			m.step = StepTheme
+			break
 		}
+		fallthrough
 	case StepOhMyZsh:
-		m.step = StepTheme
+		previous := m.getSelectedTheme()
+		m.system.themes = availableThemes(planApps(m.unfilteredPlan()), m.system.detectedPlatform)
+		m.selections.selectedTheme = slices.Index(m.system.themes, previous)
+		if len(m.system.themes) > 0 {
+			m.step = StepTheme
+			break
+		}
+		fallthrough
 	case StepTheme:
 		// Skip the Git step when git already has a global name and email;
 		// 'p' from Confirmation still opens it, pre-filled, to change them.
@@ -137,14 +145,18 @@ func (m *SetupModel) prevStep() (*SetupModel, tea.Cmd) {
 	case StepOhMyZsh:
 		m.step = StepShell
 		m.cursor = m.selections.selectedShell
+	case StepGitConfig:
+		if len(m.system.themes) > 0 {
+			m.step = StepTheme
+			break
+		}
+		fallthrough
 	case StepTheme:
 		if m.getSelectedShell() == "zsh" {
 			m.step = StepOhMyZsh
 		} else {
 			m.step, m.cursor = StepShell, m.selections.selectedShell
 		}
-	case StepGitConfig:
-		m.step = StepTheme
 	case StepConfirmation:
 		m.step = StepGitConfig
 		m.cancelConfirmationRefresh()

@@ -50,6 +50,19 @@ func (m *mockFileInfo) IsDir() bool        { return false }
 func (m *mockFileInfo) Sys() interface{}   { return nil }
 
 var _ = Describe("Platform Detection", func() {
+	DescribeTable("checks session names before falling back to process detection", func(ctx SpecContext, xdg, session, expected string) {
+		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", xdg)
+		GinkgoT().Setenv("DESKTOP_SESSION", session)
+		GinkgoT().Setenv("GDMSESSION", "")
+		GinkgoT().Setenv("KDE_SESSION_VERSION", "")
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		host := &Platform{OS: "linux"}
+		NewDetector().detectDesktopEnvironmentContext(ctx, host)
+		Expect(host.DesktopEnv).To(Equal(expected))
+	}, Entry("generic", "", "default", "unknown"), Entry("lightdm", "", "lightdm-xsession", "unknown"),
+		Entry("ubuntu", "", "ubuntu", "unknown"), Entry("xsession", "", "xsession", "unknown"),
+		Entry("Budgie", "Budgie:GNOME", "", "budgie"))
+
 	Describe("DetectPlatform", func() {
 		DescribeTable("platform detection scenarios",
 			func(mockOS, mockArch string, setupEnv func(), osRelease string, expected DetectionResult) {
@@ -88,6 +101,33 @@ var _ = Describe("Platform Detection", func() {
 
 				Expect(result).To(Equal(expected))
 			},
+			Entry("Linux with a generic session",
+				"linux", "amd64",
+				func() {
+					os.Clearenv()
+					os.Setenv("DESKTOP_SESSION", "default")
+				},
+				"",
+				DetectionResult{OS: "linux", DesktopEnv: "unknown", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
+			),
+			Entry("Linux with Budgie before GNOME",
+				"linux", "amd64",
+				func() {
+					os.Clearenv()
+					os.Setenv("XDG_CURRENT_DESKTOP", "Budgie:GNOME")
+				},
+				"",
+				DetectionResult{OS: "linux", DesktopEnv: "budgie", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
+			),
+			Entry("Linux with an LXQt session",
+				"linux", "amd64",
+				func() {
+					os.Clearenv()
+					os.Setenv("XDG_CURRENT_DESKTOP", "LXQt")
+				},
+				"",
+				DetectionResult{OS: "linux", DesktopEnv: "lxqt", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
+			),
 			Entry("Linux with GNOME",
 				"linux", "amd64",
 				func() {

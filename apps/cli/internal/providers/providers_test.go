@@ -63,13 +63,17 @@ var _ = Describe("Providers from plugin manifests (#865)", func() {
 		Expect(provider.Distributions).To(Equal([]string{"fedora"}))
 		Expect(provider.Priority).To(Equal(17))
 	})
-	It("derives providers from package-manager manifests only", func() {
+	It("keeps desktop manifests separate from package managers", func() {
 		index := map[string]sdk.PluginMetadata{
 			"package-manager-fakepm": manifest("package-manager-fakepm", "package-manager", []string{"linux", "darwin"}, []string{"FakePM"}, []string{"system-packages"}, []string{"fakepm-cli"}),
 			"desktop-gnome":          manifest("desktop-gnome", "desktop", []string{"linux"}, []string{"gnome"}, []string{"desktop"}, nil),
 		}
 		built := providers.Build(index, nil)
-		Expect(built).To(HaveLen(1))
+		DeferCleanup(providers.PinForTesting(built["fakepm"], built["desktop:gnome"]))
+		Expect(providers.Names()).To(Equal([]string{"fakepm"}))
+		desktop, ok := providers.Desktop("gnome")
+		Expect(ok).To(BeTrue())
+		Expect(desktop.Plugin).To(Equal("desktop-gnome"))
 		Expect(built["fakepm"]).To(Equal(providers.Provider{
 			Name: "fakepm", Plugin: "package-manager-fakepm", Platforms: []string{"linux", "macos"},
 			Roles: []string{"system-packages"}, Requires: []string{"fakepm-cli"},

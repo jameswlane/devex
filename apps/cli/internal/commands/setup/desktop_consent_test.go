@@ -38,7 +38,7 @@ var _ = Describe("Desktop settings consent", func() {
 			// A nil repository would fail if installation/finalization were attempted.
 			Expect(RunAutomatedSetup(context.Background(), nil, config.CrossPlatformSettings{})).To(Succeed())
 		})
-		Expect(output).To(ContainSubstring("Desktop settings"))
+		Expect(output).NotTo(ContainSubstring("Desktop settings"))
 		Expect(output).To(ContainSubstring("Setup will make these changes"))
 	})
 	const preview = `[["gsettings","set","org.gnome.desktop.interface","color-scheme","prefer-dark"]]`
