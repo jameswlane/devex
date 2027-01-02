@@ -9,6 +9,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	. "github.com/onsi/ginkgo/v2"
+	"github.com/onsi/ginkgo/v2/types"
 	. "github.com/onsi/gomega"
 )
 
@@ -27,6 +28,14 @@ func TestSystemSetup(t *testing.T) {
 	RegisterFailHandler(Fail)
 	RunSpecs(t, "System setup suite")
 }
+
+var _ = ReportAfterSuite("no cleanup panics on skipped specs", func(report Report) {
+	for _, spec := range report.SpecReports {
+		if spec.State.Is(types.SpecStateSkipped) {
+			Expect(spec.AdditionalFailures).To(BeEmpty(), "skipped spec %q panicked or failed during cleanup", spec.FullText())
+		}
+	}
+})
 
 type recordingPrivilegeAdapter struct {
 	plans []sdk.ExecutionPlan
