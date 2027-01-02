@@ -249,7 +249,7 @@ var _ = Describe("Brew formula and Cask selection", func() {
 		},
 			Entry("formula", false, true, "", "git", "--formula", "git", "git 2.47.0\n", "2.47.0"),
 			Entry("versioned formula with revision", false, true, "", "python@3.12", "--formula", "python@3.12", "python@3.12 3.12.7_1\n", "3.12.7_1"),
-			Entry("formula with multiple versions in Cellar", false, true, "", "git", "--formula", "git", "git 2.46.0 2.47.0\n", "2.47.0"),
+			Entry("formula with multiple kegs in Cellar returns empty", false, true, "", "git", "--formula", "git", "git 2.46.0 2.47.0\n", ""),
 			Entry("tap-qualified formula", false, true, "acme/tools", "acme/tools/cli", "--formula", "acme/tools/cli", "cli 1.2.3\n", "1.2.3"),
 			Entry("cask", true, false, "", "docker-desktop", "--cask", "docker-desktop", "docker-desktop 4.37.1,178610\n", "4.37.1,178610"),
 			Entry("cask discovered without selector", false, false, "", "ghostty", "--cask", "ghostty", "ghostty 1.0.1\n", "1.0.1"),

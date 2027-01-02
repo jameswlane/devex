@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	. "github.com/onsi/ginkgo/v2"
@@ -84,11 +85,81 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 			Entry("Docker Desktop needs restart", string(dockerdesktop.NeedsRestart)),
 			Entry("Docker Desktop starting", string(dockerdesktop.Starting)),
 			Entry("Docker Desktop denied", string(dockerdesktop.Denied)),
-			Entry("Windows restart required", "Restart Windows to finish"),
+			Entry("Windows restart required without row badge", "Restart Windows to finish"),
 			Entry("unfinished config install", "Its last install did not finish; run 'devex install starship' to apply the configuration"),
 			Entry("docker group membership", "User not in docker group - requires 'sudo usermod -aG docker $USER'"),
+			Entry("SSH directory permissions", "SSH directory permissions incorrect (should be 700)"),
+			Entry("SSH key permissions", "SSH key id_ed25519 permissions incorrect (should be 600)"),
 			Entry("missing tool-git plugin", "tool-git is not installed; install it with 'devex plugin install tool-git'"),
 		)
+
+		It("does not repeat Windows restart in both the row and the bullet", func() {
+			results := []status.AppStatus{{
+				Name:            "WSL",
+				Installed:       true,
+				Version:         "2.4.11",
+				InstallMethod:   "windows-feature",
+				Status:          "warning",
+				RestartRequired: true,
+				Issues:          []string{"Restart Windows to finish"},
+			}}
+
+			for _, verbose := range []bool{false, true} {
+				out := sdktest.CaptureStdout(GinkgoT(), func() { outputTable(results, verbose) })
+				Expect(out).To(ContainSubstring("Restart Windows"))
+				Expect(out).NotTo(ContainSubstring("  • Restart Windows to finish"))
+			}
+		})
+
+		It("does not promote service or log lines that happen to contain command phrases", func() {
+			results := []status.AppStatus{{
+				Name:          "nginx",
+				Installed:     true,
+				Version:       "1.24.0",
+				InstallMethod: "apt",
+				Status:        "warning",
+				Issues: []string{
+					"Service nginx: failed; run 'devex install nginx' or requires 'sudo systemctl restart nginx'",
+					"Docker error: requires 'sudo dockerd'",
+				},
+			}}
+
+			plain := sdktest.CaptureStdout(GinkgoT(), func() { outputTable(results, false) })
+			Expect(plain).To(ContainSubstring("2 issue(s)"))
+			Expect(plain).NotTo(ContainSubstring("  • Service nginx:"))
+			Expect(plain).NotTo(ContainSubstring("  • Docker error:"))
+		})
+
+		It("sanitizes control characters, escape sequences, secrets, and length in table versions and bullets", func() {
+			GinkgoT().Setenv("DEVEX_TEST_SECRET_TOKEN", "envsecretvalue987")
+			longTail := strings.Repeat("a", 260)
+			results := []status.AppStatus{{
+				Name:          "Docker",
+				Installed:     true,
+				Version:       "\x1b[31m4.37.1\x1b[0m\ninjected-row",
+				InstallMethod: "vendor",
+				Status:        "warning",
+				Issues: []string{
+					pluginUnavailableIssue + "plugin package-manager-vendor failed; run 'devex plugin install package-manager-vendor' token=inlineSecret123 envsecretvalue987 \x1b[31m" + longTail + "\nsecond-line",
+				},
+			}}
+
+			for _, verbose := range []bool{false, true} {
+				out := sdktest.CaptureStdout(GinkgoT(), func() { outputTable(results, verbose) })
+				Expect(out).NotTo(ContainSubstring("\x1b"))
+				Expect(out).NotTo(ContainSubstring("injected-row"))
+				Expect(out).NotTo(ContainSubstring("second-line"))
+				Expect(out).NotTo(ContainSubstring("inlineSecret123"))
+				Expect(out).NotTo(ContainSubstring("envsecretvalue987"))
+				Expect(out).To(ContainSubstring("4.37.1"))
+				Expect(out).To(ContainSubstring("[REDACTED]"))
+				for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+					if strings.HasPrefix(line, "  • ") {
+						Expect(utf8.RuneCountInString(strings.TrimPrefix(line, "  • "))).To(BeNumerically("<=", 200))
+					}
+				}
+			}
+		})
 
 		It("keeps non-actionable issues as a count until --verbose", func() {
 			results := []status.AppStatus{{
@@ -108,7 +179,7 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 			Expect(verbose).To(ContainSubstring("  • Package curl has available updates\n"))
 		})
 
-		It("aligns columns when versions are longer than 10 characters", func() {
+		It("aligns columns and caps long versions so the issues column fits in 80 columns", func() {
 			results := []status.AppStatus{
 				{Name: "Docker", Installed: true, Version: "5:28.1.1-1~ubuntu.24.04~noble", InstallMethod: "apt", Status: "healthy"},
 				{Name: "Warp", Installed: true, Version: "0.2025.01.15.08.02.stable_02", InstallMethod: "brew", Status: "warning", Issues: []string{"Package warp has available updates"}},
@@ -128,18 +199,28 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 			Expect(methodCol).To(BeNumerically(">", versionCol))
 			Expect(issuesCol).To(BeNumerically(">", methodCol))
 
-			Expect(strings.Index(lines[2], "healthy")).To(Equal(statusCol))
-			Expect(strings.Index(lines[2], "5:28.1.1-1~ubuntu.24.04~noble")).To(Equal(versionCol))
-			Expect(strings.Index(lines[2], "apt")).To(Equal(methodCol))
+			for _, line := range lines {
+				Expect(utf8.RuneCountInString(line)).To(BeNumerically("<=", 80), line)
+			}
 
-			Expect(strings.Index(lines[3], "warning")).To(Equal(statusCol))
-			Expect(strings.Index(lines[3], "0.2025.01.15.08.02.stable_02")).To(Equal(versionCol))
-			Expect(strings.Index(lines[3], "brew")).To(Equal(methodCol))
-			Expect(strings.Index(lines[3], "1 issue(s)")).To(Equal(issuesCol))
+			runeCol := func(line, sub string) int {
+				idx := strings.Index(line, sub)
+				Expect(idx).To(BeNumerically(">=", 0), "%q not found in %q", sub, line)
+				return utf8.RuneCountInString(line[:idx])
+			}
 
-			Expect(strings.Index(lines[4], "healthy")).To(Equal(statusCol))
-			Expect(strings.Index(lines[4], "4.41.97")).To(Equal(versionCol))
-			Expect(strings.Index(lines[4], "vendor")).To(Equal(methodCol))
+			Expect(runeCol(lines[2], "healthy")).To(Equal(statusCol))
+			Expect(runeCol(lines[2], "5:28.1.1-1~ubuntu.")).To(Equal(versionCol))
+			Expect(runeCol(lines[2], "apt")).To(Equal(methodCol))
+
+			Expect(runeCol(lines[3], "warning")).To(Equal(statusCol))
+			Expect(runeCol(lines[3], "0.2025.01.15.08.02")).To(Equal(versionCol))
+			Expect(runeCol(lines[3], "brew")).To(Equal(methodCol))
+			Expect(runeCol(lines[3], "1 issue(s)")).To(Equal(issuesCol))
+
+			Expect(runeCol(lines[4], "healthy")).To(Equal(statusCol))
+			Expect(runeCol(lines[4], "4.41.97")).To(Equal(versionCol))
+			Expect(runeCol(lines[4], "vendor")).To(Equal(methodCol))
 		})
 	})
 
@@ -291,9 +372,65 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 				aptCmd.SetArgs(args)
 				out = sdktest.CaptureStdout(GinkgoT(), func() { err = aptCmd.Execute() })
 				Expect(err).NotTo(HaveOccurred())
-				Expect(out).To(ContainSubstring("1.7.1-3ubuntu0.24.04.1"))
+				Expect(out).To(ContainSubstring("1.7.1-3ubuntu0.24."))
 				Expect(out).NotTo(ContainSubstring("unknown"))
 			}
+
+			aptJSONCmd := NewStatusCmdWithPluginProvider(repo, aptSettings, nil)
+			aptJSONCmd.SetArgs([]string{"--app", "jq", "--format", "json"})
+			jsonOut := sdktest.CaptureStdout(GinkgoT(), func() { err = aptJSONCmd.Execute() })
+			Expect(err).NotTo(HaveOccurred())
+			Expect(jsonOut).To(ContainSubstring(`"version": "1.7.1-3ubuntu0.24.04.1"`))
+		})
+
+		It("carries current catalog apt.sources into status when a tracked app was saved before sources migration (#1714)", func() {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
+			oldDef := types.CrossPlatformApp{
+				Name: "Google Chrome",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config:    map[string]any{"packages": []any{"google-chrome-stable"}},
+				}},
+			}
+			rawOld, err := json.Marshal(oldDef)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(repo.Set("installed-app-definition:google chrome", string(rawOld))).To(Succeed())
+
+			newCatalog := types.CrossPlatformApp{
+				Name: "Google Chrome",
+				Install: []types.InstallOption{{
+					Provider:  "apt",
+					Platforms: []string{"linux"},
+					Config: map[string]any{
+						"packages": []any{"google-chrome-stable"},
+						"sources": []any{map[string]any{
+							"name": "devex-google-chrome",
+							"uri":  "https://dl.google.com/linux/chrome-stable/deb/",
+						}},
+					},
+				}},
+			}
+			settings := config.CrossPlatformSettings{
+				HomeDir:              home,
+				ApplicationOverrides: []types.CrossPlatformApp{newCatalog},
+			}
+
+			resolved := resolveTrackedApp(repo, settings, types.AppConfig{Name: "Google Chrome", InstallMethod: "apt"})
+			Expect(resolved.ProviderConfig).To(HaveKey("sources"))
+			Expect(resolved.ProviderConfig["sources"]).To(ConsistOf(HaveKeyWithValue("uri", "https://dl.google.com/linux/chrome-stable/deb/")))
+
+			var seenApp types.AppConfig
+			results, err := agentapi.Status(context.Background(), settings, repo, agentapi.StatusRequest{
+				Names: []string{"Google Chrome"},
+				Diagnose: func(_ context.Context, _ config.CrossPlatformSettings, app types.AppConfig, _ *status.AppStatus) {
+					seenApp = app
+				},
+			}, func(context.Context, types.AppConfig) (bool, error) { return true, nil })
+			Expect(err).NotTo(HaveOccurred())
+			Expect(results).To(HaveLen(1))
+			Expect(seenApp.ProviderConfig).To(HaveKey("sources"))
+			Expect(seenApp.ProviderConfig["sources"]).To(ConsistOf(HaveKeyWithValue("uri", "https://dl.google.com/linux/chrome-stable/deb/")))
 		})
 	})
 })

@@ -1,13 +1,17 @@
 package homebrew
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -43,6 +47,66 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 		dir := brew("own", 0o700)
 		GinkgoT().Setenv("PATH", dir)
 		Expect(Find()).To(Equal(dir))
+	})
+
+	It("parses the Homebrew version from brew --version output", func() {
+		dir := brew("ver", 0o700)
+		Expect(os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nprintf 'Homebrew 4.6.12\\nHomebrew/homebrew-core (git revision 1234)\\n'\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+		Expect(Version(GinkgoT().Context())).To(Equal("4.6.12"))
+		Expect(parseVersion("warning: something\nHomebrew 4.6.12-42-gabcdef\n")).To(Equal("4.6.12-42-gabcdef"))
+		Expect(parseVersion("unexpected output")).To(BeEmpty())
+	})
+
+	It("never runs brew as pure root and uses the invoking-user runner under sudo", func() {
+		dir := brew("elev", 0o700)
+		marker := filepath.Join(root, "ran-as-root")
+		Expect(os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\ntouch '"+marker+"'\nprintf 'Homebrew 4.6.12\\n'\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		prevElevated, prevUser, prevRun := isElevated, invokingUser, runAsInvokingUser
+		DeferCleanup(func() {
+			isElevated, invokingUser, runAsInvokingUser = prevElevated, prevUser, prevRun
+		})
+		isElevated = func() bool { return true }
+
+		By("leaving version empty without executing brew when there is no invoking non-root user")
+		invokingUser = func() (*sdk.UserIdentity, error) { return nil, nil }
+		runAsInvokingUser = func(context.Context, homeowner.Command, sdk.OperationIO) error {
+			Fail("must not invoke runner without an invoking user")
+			return nil
+		}
+		Expect(Version(GinkgoT().Context())).To(BeEmpty())
+		Expect(marker).NotTo(BeAnExistingFile())
+
+		By("running brew through the invoking-user path under sudo")
+		invokingUser = func() (*sdk.UserIdentity, error) {
+			return &sdk.UserIdentity{Username: "ada", UID: "1000", GID: "1000"}, nil
+		}
+		var captured homeowner.Command
+		runAsInvokingUser = func(_ context.Context, cmd homeowner.Command, streams sdk.OperationIO) error {
+			captured = cmd
+			_, _ = streams.Stdout.Write([]byte("Homebrew 4.6.12\n"))
+			return nil
+		}
+		Expect(Version(GinkgoT().Context())).To(Equal("4.6.12"))
+		Expect(captured.Name).To(Equal("brew"))
+		Expect(captured.Args).To(Equal([]string{"--version"}))
+		Expect(marker).NotTo(BeAnExistingFile())
+	})
+
+	It("times out a stuck brew --version probe promptly", func() {
+		dir := brew("slow", 0o700)
+		Expect(os.WriteFile(filepath.Join(dir, "brew"), []byte("#!/bin/sh\nsleep 10\n"), 0o600)).To(Succeed())
+		GinkgoT().Setenv("PATH", dir)
+
+		prevTimeout := versionProbeTimeout
+		versionProbeTimeout = 100 * time.Millisecond
+		DeferCleanup(func() { versionProbeTimeout = prevTimeout })
+
+		start := time.Now()
+		Expect(Version(GinkgoT().Context())).To(BeEmpty())
+		Expect(time.Since(start)).To(BeNumerically("<", 3*time.Second))
 	})
 
 	It("looks again for the account right before the package runs", func() {

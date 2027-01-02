@@ -3,6 +3,7 @@
 package homebrew
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -53,6 +55,84 @@ func find() string {
 
 // Present reports whether brew is on this computer.
 func Present() bool { return Find() != "" }
+
+const defaultVersionTimeout = 5 * time.Second
+
+var (
+	versionProbeTimeout = defaultVersionTimeout
+	isElevated          = func() bool { return runtime.GOOS != "windows" && os.Geteuid() == 0 }
+	invokingUser        = homeowner.InvokingUser
+	runAsInvokingUser   = homeowner.Run
+)
+
+// Version returns the installed Homebrew version, or "" when brew is absent,
+// cannot be run safely without root, or times out. Under sudo it uses the
+// invoking-user path so a user-owned prefix is never executed as root; pure
+// root returns "" instead of executing brew.
+func Version(ctx context.Context) string {
+	dir := Find()
+	if dir == "" {
+		return ""
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
+	defer cancel()
+
+	if isElevated() {
+		user, err := invokingUser()
+		if err != nil || user == nil {
+			return ""
+		}
+		var out bytes.Buffer
+		err = runAsInvokingUser(probeCtx, homeowner.Command{
+			Name: staticBrewCommand(dir),
+			Args: []string{"--version"},
+		}, sdk.OperationIO{Stdout: &out, Stderr: &out})
+		if err != nil {
+			return ""
+		}
+		return parseVersion(out.String())
+	}
+
+	var cmd *exec.Cmd
+	switch dir {
+	case "/opt/homebrew/bin":
+		cmd = exec.CommandContext(probeCtx, "/opt/homebrew/bin/brew", "--version")
+	case "/usr/local/bin":
+		cmd = exec.CommandContext(probeCtx, "/usr/local/bin/brew", "--version")
+	case "/home/linuxbrew/.linuxbrew/bin":
+		cmd = exec.CommandContext(probeCtx, "/home/linuxbrew/.linuxbrew/bin/brew", "--version")
+	default:
+		cmd = exec.CommandContext(probeCtx, "brew", "--version")
+	}
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	return parseVersion(string(output))
+}
+
+func staticBrewCommand(dir string) string {
+	switch dir {
+	case "/opt/homebrew/bin":
+		return "/opt/homebrew/bin/brew"
+	case "/usr/local/bin":
+		return "/usr/local/bin/brew"
+	case "/home/linuxbrew/.linuxbrew/bin":
+		return "/home/linuxbrew/.linuxbrew/bin/brew"
+	default:
+		return "brew"
+	}
+}
+
+func parseVersion(output string) string {
+	for line := range strings.Lines(output) {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "Homebrew") {
+			return fields[1]
+		}
+	}
+	return ""
+}
 
 // Problem says why Homebrew's own installer refuses this computer, or returns
 // "".
