@@ -109,6 +109,6 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 Read-only package queries include `repository-status`, `security-updates`, `package-info`, `dependents`. A query fails, with APT's own message, when one of its commands fails. If `repository-status` finds a problem with the source but can't check for updates, or the other way round, the failed result still holds what it found. The separate `autoremove` command runs system orphan cleanup only when requested. Inventory uses the version from a single-package `is-installed` result.
 
-`repository-status` looks at the sources of the installed version. A package from a PPA or a vendor is reported even when Debian or Ubuntu also has a version of it.
+`repository-status` looks at the sources of the installed version and accepts official Debian/Ubuntu repositories as well as any `sources` declared on the item or in APT settings (matching host and path). A package from an undeclared PPA or third-party repository is reported even when Debian or Ubuntu also has a version of it.
 
 Update checks match the whole package name, so `bc` does not match `libc6`. For a `name=version` request, `is-installed` looks up the name and requires that exact version, as `apt-get install` does; for `name/release` it checks the name only. APT does not accept `name>=version`.

@@ -87,4 +87,35 @@ var _ = Describe("Structured package identity in status checks", func() {
 		}, `{"id":"devel_basis","packages":["devel_basis"],"options":{"type":"pattern"}}`),
 		Entry("a plain package", types.AppConfig{InstallMethod: "zypper", Packages: []string{"devel_basis"}}, `{"id":"devel_basis","packages":["devel_basis"]}`),
 	)
+
+	It("sends declared apt sources in repository-status requests (#1714)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		var items []json.RawMessage
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(map[string]sdk.PluginInfo{
+			"apt": {Commands: []sdk.PluginCommand{{Name: sdk.CommandRepositoryStatus}}},
+		}))
+		DeferCleanup(installers.SetProviderRequestRunnerForTesting(func(_ context.Context, provider string, req sdk.Request) (sdk.Response, error) {
+			Expect(provider).To(Equal("apt"))
+			Expect(req.Command).To(Equal(sdk.CommandRepositoryStatus))
+			items = req.Items
+			return sdk.Response{Results: []sdk.Result{{Item: "slack-desktop", Status: sdk.StatusPlanned, Data: []byte(`[]`)}}}, nil
+		}))
+		app := (&types.CrossPlatformApp{
+			Name: "Slack",
+			Install: []types.InstallOption{{
+				Provider: "apt",
+				Config: map[string]any{
+					"packages": []any{"slack-desktop"},
+					"sources": []any{map[string]any{
+						"name": "slack",
+						"uri":  "https://packagecloud.io/slacktechnologies/slack/debian",
+					}},
+				},
+			}},
+		}).ToLegacyAppConfig()
+
+		Expect(status.CheckRepositoryStatus(context.Background(), &app)).To(BeEmpty())
+		Expect(items).To(HaveLen(1))
+		Expect(items[0]).To(MatchJSON(`{"id":"slack-desktop","packages":["slack-desktop"],"sources":[{"name":"slack","uri":"https://packagecloud.io/slacktechnologies/slack/debian"}]}`))
+	})
 })

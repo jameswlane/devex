@@ -55,6 +55,11 @@ func NewAPTPlugin() *APTInstaller {
 				Usage:       "Report per-item installed or not_installed status",
 			},
 			{
+				Name:        sdk.CommandRepositoryStatus,
+				Description: "Check package origin and repository status",
+				Privilege:   &sdk.OperationPrivilege{Scope: sdk.ScopeUser},
+			},
+			{
 				Name:        sdk.CommandUpgrade,
 				Description: "Upgrade installed packages",
 				Usage:       "Upgrade all packages when no items are supplied, or only the named packages",
