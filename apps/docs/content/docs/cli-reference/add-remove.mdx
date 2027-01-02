@@ -367,7 +367,7 @@ When uninstalling an application, DevEx undoes the changes the install made to y
 - **systemd user units (`systemd_user`):** DevEx stops and disables the [units](/docs/configuration/applications#systemd-user-units) that the install enabled and started, and removes the unit files it installed. It stops them before it removes the application, and starts them again if the removal fails. Units that another installed application uses, and unit files you edited, stay. `--keep-config` keeps the unit files.
 - **Keeping configuration:** `--keep-config` keeps both the managed configuration copies and the shell startup lines.
 - **Cleanup paths (`cleanup_files`):** Any path in `cleanup_files` that holds one of your own files (a restored original, a backup, or a changed copy) is kept, with a message naming the file.
-- **Dry run:** `--dry-run` previews all of these actions (`Would restore configuration`, `Would remove configuration`, `Would keep configuration`, and `Would remove from <startup file>`).
+- **Dry run:** `--dry-run` previews all of these actions (`Would restore configuration`, `Would remove configuration`, `Would keep configuration`, and `Would remove from <startup file>`). When a plugin that previews its own removals (such as `vendor` or Visual Studio through `winget`) does not answer within 30 seconds, DevEx reports `the plugin did not answer within 30s. Try again`. For `vendor`, the removal stays in the preview; for Visual Studio, the preview prints `Would not remove <app>: the plugin did not answer within 30s. Try again` and exits nonzero because `winget` supplies the exact removal command.
 
 ### Clear a stuck uninstall record
 

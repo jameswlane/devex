@@ -246,6 +246,12 @@ An edition whose PowerShell version is older than a module's
 `PowerShellVersion` requirement skips that module; if no installed edition
 satisfies it, the command fails.
 
+When `devex install --dry-run` or `devex setup` previews `powershell-modules apply`,
+`tool-shell` gives gallery lookups 20 seconds so it can answer within DevEx's
+30-second preview limit. If the gallery does not answer in time, the preview
+lists each configured module as `Would check PowerShell module <name> before installing it if needed (<repo> lookup did not finish in time. Try again)` without
+promising specific versions. Try the preview again when the gallery is responsive.
+
 DevEx refuses instead of changing host trust or installing unlisted packages:
 
 - **Blocked execution policy:** If an edition's policy is `Restricted`,
