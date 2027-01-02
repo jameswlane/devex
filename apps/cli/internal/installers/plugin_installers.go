@@ -216,12 +216,10 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 }
 
 func installedResultVersion(resp sdk.Response) string {
-	for _, res := range resp.Results {
-		if v := strings.TrimSpace(res.Version); v != "" {
-			return v
-		}
+	if len(resp.Results) != 1 {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(resp.Results[0].Version)
 }
 
 func (p *PluginBasedInstaller) checkInstalledPackages(command string) ([]string, string, error) {

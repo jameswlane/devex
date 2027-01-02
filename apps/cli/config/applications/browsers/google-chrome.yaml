@@ -8,29 +8,41 @@ desktop_environments:
 verify:
   binary: google-chrome
 install:
+  # Google's own signed repository. Chrome's package postinst unconditionally
+  # rewrites /etc/apt/sources.list.d/google-chrome.sources when that filename
+  # exists, and creates it unless /etc/default/google-chrome disables repo
+  # auto-add. Naming DevEx's file devex-google-chrome.sources and writing
+  # /etc/default/google-chrome leaves one DevEx-managed source with no
+  # Signed-By conflicts or duplicate warnings.
   - provider: apt
-    platforms: [debian, ubuntu]
+    platforms: [debian/amd64, ubuntu/amd64]
     official: true
     hooks:
       pre_install:
         - scope: system
           shell: |
             set -eu
-            arch="$(dpkg --print-architecture)"
-            if [ "$arch" != "amd64" ]; then
-              echo "Google Chrome APT packages are only available for amd64 (detected: $arch)." >&2
-              exit 1
+            settings=/etc/default/google-chrome
+            if [ ! -e "$settings" ]; then
+              printf '%s\n' '# DevEx manages the Google Chrome apt repository in devex-google-chrome.sources.' \
+                'repo_add_once="false"' 'repo_reenable_on_distupgrade="false"' > "$settings"
+            else
+              sed -i -e 's/^[[:space:]]*repo_add_once=.*/repo_add_once="false"/' \
+                -e 's/^[[:space:]]*repo_reenable_on_distupgrade=.*/repo_reenable_on_distupgrade="false"/' "$settings"
+              grep -q '^[[:space:]]*repo_add_once=' "$settings" || printf '%s\n' 'repo_add_once="false"' >> "$settings"
+              grep -q '^[[:space:]]*repo_reenable_on_distupgrade=' "$settings" || printf '%s\n' 'repo_reenable_on_distupgrade="false"' >> "$settings"
             fi
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update
-            apt-get install -y ca-certificates curl gpg
-            install -m 0755 -d /etc/apt/keyrings
-            curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | gpg --batch --yes --dearmor -o /etc/apt/keyrings/google-chrome.gpg
-            chmod a+r /etc/apt/keyrings/google-chrome.gpg
-            printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main\n' \
-              > /etc/apt/sources.list.d/google-chrome.list
     apt:
       packages: [google-chrome-stable]
+      sources:
+        - name: devex-google-chrome
+          uri: https://dl.google.com/linux/chrome-stable/deb/
+          suites: [stable]
+          components: [main]
+          arch: [amd64]
+          key_url: https://dl.google.com/linux/linux_signing_key.pub
+          # nosemgrep: generic.secrets.gitleaks.generic-api-key.generic-api-key -- a public key's ID
+          key_fingerprint: EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
       options:
         uninstall_command: google-chrome-stable
   # Not official: Google offers only its own download, https://support.google.com/chrome/answer/95346
