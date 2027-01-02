@@ -806,7 +806,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		} else if !noPlugin && (installed || target.structured || app.HasProviderSources()) {
 			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
-		restart := false
+		var restart bool
 		if target.visualStudio() {
 			restart, err = installers.StudioChange(uninstallResp, app.Name, err)
 		} else {
