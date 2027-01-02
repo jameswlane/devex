@@ -634,6 +634,7 @@ cobra-cli add config --config   # Add config management command
 ## Resources & Documentation
 
 - **Live CLI docs**: https://docs.devex.sh/
+- **Setup editor**: https://cloud.devex.sh/
 - **Website**: https://devex.sh/
 - **Configuration examples**: See `config/*.yaml` files
 - **Testing examples**: See `pkg/commands/*_test.go` files

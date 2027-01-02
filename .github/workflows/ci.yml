@@ -19,6 +19,7 @@ jobs:
       cli: ${{ steps.changes.outputs.cli }}
       sdk: ${{ steps.changes.outputs.sdk }}
       plugins: ${{ steps.changes.outputs.plugins }}
+      cloud: ${{ steps.changes.outputs.cloud }}
       web: ${{ steps.changes.outputs.web }}
       registry: ${{ steps.changes.outputs.registry }}
       docs: ${{ steps.changes.outputs.docs }}
@@ -77,6 +78,17 @@ jobs:
             plugins:
               - 'packages/**'
               - '!packages/plugin-sdk/**'
+            cloud:
+              - 'turbo.json'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
+              - '.mise.toml'
+              - 'biome.json'
+              - 'scripts/turbo/**'
+              - 'packages/turbo-next/**'
+              - 'apps/cloud/**'
+              - '.github/workflows/ci.yml'
             web:
               - 'turbo.json'
               - 'package.json'
@@ -569,7 +581,7 @@ jobs:
     name: Test JS
     runs-on: ubuntu-latest
     needs: detect-changes
-    if: needs.detect-changes.outputs.web == 'true' || needs.detect-changes.outputs.registry == 'true' || needs.detect-changes.outputs.docs == 'true'
+    if: needs.detect-changes.outputs.cloud == 'true' || needs.detect-changes.outputs.web == 'true' || needs.detect-changes.outputs.registry == 'true' || needs.detect-changes.outputs.docs == 'true'
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/devex
       PRISMA_DATABASE_URL: postgresql://ci:ci@localhost:5432/devex
@@ -606,6 +618,13 @@ jobs:
         run: |
           pnpm --filter @devex/registry db:emit
           git diff --exit-code -- apps/registry/prisma/contract
+      - name: Check and build the setup editor
+        if: needs.detect-changes.outputs.cloud == 'true'
+        run: |
+          pnpm --filter @devex/cloud lint
+          pnpm --filter @devex/cloud typecheck
+          pnpm --filter @devex/cloud test
+          pnpm --filter @devex/cloud build
       - name: Typecheck web
         if: needs.detect-changes.outputs.web == 'true'
         run: pnpm --filter @devex/web exec tsc --noEmit

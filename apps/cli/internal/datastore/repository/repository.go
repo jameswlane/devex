@@ -38,14 +38,14 @@ func (r *repository) AddApp(appName string) error {
 }
 
 func (r *repository) GetApp(appName string) (*types.AppConfig, error) {
-	log.Info("Retrieving app via repository", "appName", appName)
+	log.Debug("Retrieving app via repository", "appName", appName)
 	app, err := r.appRepo.GetApp(appName)
 	if err != nil {
 		log.Error("Failed to retrieve app", err, "appName", appName)
 		return nil, err
 	}
 	if app == nil {
-		log.Warn("App not found", "appName", appName)
+		log.Debug("App not found", "appName", appName)
 		return nil, nil
 	}
 	return app, nil
@@ -72,7 +72,7 @@ func (r *repository) SaveApp(app types.AppConfig) error {
 }
 
 func (r *repository) ListApps() ([]types.AppConfig, error) {
-	log.Info("Listing all apps from repository")
+	log.Debug("Listing all apps from repository")
 	apps, err := r.appRepo.ListAllApps()
 	if err != nil {
 		log.Error("Failed to list apps", err)
@@ -86,13 +86,13 @@ func (r *repository) ListApps() ([]types.AppConfig, error) {
 			},
 		}
 	}
-	log.Info("Apps listed successfully", "count", len(appConfigs))
+	log.Debug("Apps listed successfully", "count", len(appConfigs))
 	return appConfigs, nil
 }
 
 // SystemRepository Methods
 func (r *repository) Get(key string) (string, error) {
-	log.Info("Retrieving system configuration", "key", key)
+	log.Debug("Retrieving system configuration", "key", key)
 	value, err := r.systemRepo.Get(key)
 	if errors.Is(err, errors.ErrKeyNotFound) {
 		return "", err
@@ -101,7 +101,7 @@ func (r *repository) Get(key string) (string, error) {
 		log.Error("Failed to retrieve system configuration", err, "key", key)
 		return "", err
 	}
-	log.Info("System configuration retrieved successfully", "key", key)
+	log.Debug("System configuration retrieved successfully", "key", key)
 	return value, nil
 }
 
@@ -116,13 +116,13 @@ func (r *repository) Set(key, value string) error {
 }
 
 func (r *repository) GetAll() (map[string]string, error) {
-	log.Info("Retrieving all system configurations")
+	log.Debug("Retrieving all system configurations")
 	configs, err := r.systemRepo.GetAll()
 	if err != nil {
 		log.Error("Failed to retrieve all system configurations", err)
 		return nil, err
 	}
-	log.Info("System configurations retrieved successfully", "count", len(configs))
+	log.Debug("System configurations retrieved successfully", "count", len(configs))
 	return configs, nil
 }
 

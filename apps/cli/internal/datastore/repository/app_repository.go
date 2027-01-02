@@ -50,7 +50,7 @@ func (r *AppRepository) RemoveApp(appName string) error {
 }
 
 func (r *AppRepository) ListAllApps() ([]string, error) {
-	log.Info("Retrieving all apps from the database")
+	log.Debug("Retrieving all apps from the database")
 
 	query := `SELECT app_name FROM installed_apps`
 	rows, err := r.db.Query(query)
@@ -81,6 +81,6 @@ func (r *AppRepository) ListAllApps() ([]string, error) {
 		return nil, err
 	}
 
-	log.Info("Apps retrieved successfully", "count", len(apps))
+	log.Debug("Apps retrieved successfully", "count", len(apps))
 	return apps, nil
 }

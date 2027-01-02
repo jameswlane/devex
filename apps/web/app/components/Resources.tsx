@@ -1,6 +1,7 @@
 export function Resources() {
 	const resources = [
 		{ name: "Documentation", url: "https://docs.devex.sh", icon: "📚" },
+		{ name: "Setup Editor", url: "https://cloud.devex.sh", icon: "☁️" },
 		{
 			name: "Discord",
 			url: "https://discord.gg/6eNy4W6Zfu",

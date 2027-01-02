@@ -20,7 +20,7 @@ func NewSystemRepository(db types.Database) types.SystemRepository {
 }
 
 func (r *systemRepository) Get(key string) (string, error) {
-	log.Info("Retrieving system configuration", "key", key)
+	log.Debug("Retrieving system configuration", "key", key)
 
 	query := "SELECT value FROM system_data WHERE key = ? LIMIT 1"
 	ctx := context.Background()
@@ -54,7 +54,7 @@ func (r *systemRepository) Set(key, value string) error {
 }
 
 func (r *systemRepository) GetAll() (map[string]string, error) {
-	log.Info("Retrieving all system configurations")
+	log.Debug("Retrieving all system configurations")
 
 	query := "SELECT key, value FROM system_data"
 	ctx := context.Background()
