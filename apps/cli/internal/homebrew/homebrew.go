@@ -74,6 +74,7 @@ func Version(ctx context.Context) string {
 	if dir == "" {
 		return ""
 	}
+	brew := filepath.Join(dir, "brew")
 	probeCtx, cancel := context.WithTimeout(ctx, versionProbeTimeout)
 	defer cancel()
 
@@ -84,7 +85,7 @@ func Version(ctx context.Context) string {
 		}
 		var out bytes.Buffer
 		err = runAsInvokingUser(probeCtx, homeowner.Command{
-			Name: staticBrewCommand(dir),
+			Name: brew,
 			Args: []string{"--version"},
 		}, sdk.OperationIO{Stdout: &out, Stderr: &out})
 		if err != nil {
@@ -93,35 +94,12 @@ func Version(ctx context.Context) string {
 		return parseVersion(out.String())
 	}
 
-	var cmd *exec.Cmd
-	switch dir {
-	case "/opt/homebrew/bin":
-		cmd = exec.CommandContext(probeCtx, "/opt/homebrew/bin/brew", "--version")
-	case "/usr/local/bin":
-		cmd = exec.CommandContext(probeCtx, "/usr/local/bin/brew", "--version")
-	case "/home/linuxbrew/.linuxbrew/bin":
-		cmd = exec.CommandContext(probeCtx, "/home/linuxbrew/.linuxbrew/bin/brew", "--version")
-	default:
-		cmd = exec.CommandContext(probeCtx, "brew", "--version")
-	}
+	cmd := sdk.NewCommandContext(probeCtx, brew, "--version")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return ""
 	}
 	return parseVersion(string(output))
-}
-
-func staticBrewCommand(dir string) string {
-	switch dir {
-	case "/opt/homebrew/bin":
-		return "/opt/homebrew/bin/brew"
-	case "/usr/local/bin":
-		return "/usr/local/bin/brew"
-	case "/home/linuxbrew/.linuxbrew/bin":
-		return "/home/linuxbrew/.linuxbrew/bin/brew"
-	default:
-		return "brew"
-	}
 }
 
 func parseVersion(output string) string {

@@ -90,7 +90,7 @@ var _ = Describe("Homebrew on this computer (#1731)", func() {
 			return nil
 		}
 		Expect(Version(GinkgoT().Context())).To(Equal("4.6.12"))
-		Expect(captured.Name).To(Equal("brew"))
+		Expect(captured.Name).To(Equal(filepath.Join(dir, "brew")))
 		Expect(captured.Args).To(Equal([]string{"--version"}))
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
