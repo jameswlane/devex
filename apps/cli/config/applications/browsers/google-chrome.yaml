@@ -53,6 +53,7 @@ install:
       product: Google Chrome
       install_args: [/silent, /install]
       uninstall_args: [--uninstall, --force-uninstall]
+      chromium_uninstaller: true
   - provider: vendor
     platforms: [windows/arm64]
     official: true
@@ -64,6 +65,7 @@ install:
       product: Google Chrome
       install_args: [/silent, /install]
       uninstall_args: [--uninstall, --force-uninstall]
+      chromium_uninstaller: true
   # Not official: Google offers only its own download, https://support.google.com/chrome/answer/95346
   - provider: winget
     platforms: [windows]

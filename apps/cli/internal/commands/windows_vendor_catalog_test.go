@@ -35,6 +35,8 @@ var _ = Describe("Windows vendor downloads (#1760)", func() {
 				Expect(opt.Config).To(HaveKeyWithValue("product", product))
 				var checksums string
 				switch name {
+				case "Google Chrome":
+					Expect(opt.Config).To(HaveKeyWithValue("chromium_uninstaller", true))
 				case "Ollama":
 					checksums = "https://github.com/ollama/ollama/releases/latest/download/sha256sum.txt"
 				case "Orca":

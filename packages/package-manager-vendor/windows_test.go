@@ -62,7 +62,8 @@ func (pc *fakePC) clear() {
 }
 
 func (pc *fakePC) change(name, arguments string) {
-	if pc.code != 0 && pc.code != exitRestartRequired {
+	chromiumRemoved := pc.code == 19 && strings.Contains(arguments, "uninstall")
+	if pc.code != 0 && pc.code != exitRestartRequired && !chromiumRemoved {
 		return
 	}
 	if strings.Contains(arguments, "uninstall") || strings.HasPrefix(arguments, "/x ") {
@@ -349,6 +350,35 @@ var _ = Describe("Vendor downloads on Windows", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
 			Expect(pc.runs).To(Equal([]string{`C:\Apps\Tool\Tool Setup.exe uninstall --quiet`}))
+		})
+
+		It("recognizes Chromium removal codes only for its signed uninstaller (#1760)", func() {
+			pc.code = 20
+			tool.ChromiumUninstaller = true
+			_, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 20")))
+
+			pc.code = 19
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(resp.Results[0].Data).To(BeEmpty())
+
+			_, err = send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 19")))
+			pc.onInstall()
+			tool.ChromiumUninstaller = false
+			_, err = send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("exit code 19")))
+		})
+
+		It("reports a pending restart when Chromium returns 29 (#1760)", func() {
+			pc.code = 29
+			tool.ChromiumUninstaller = true
+			resp, err := send(plugin, sdk.CommandUninstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusRemoved))
+			Expect(string(resp.Results[0].Data)).To(MatchJSON(`{"restart_required":true}`))
 		})
 
 		It("waits for an uninstaller that goes on in a copy of itself", func() {

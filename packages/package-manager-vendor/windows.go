@@ -369,6 +369,16 @@ func (w windowsOS) run(ctx context.Context, item VendorItem, scope sdk.Operation
 		}
 		code = exit.ExitCode()
 	}
+	// Only a signed EXE uninstaller supplies a certificate. Chromium's setup.exe
+	// returns its InstallStatus on removal (chrome/installer/util/util_constants.h).
+	if certificate != nil && item.ChromiumUninstaller {
+		switch code {
+		case 19: // UNINSTALL_SUCCESSFUL
+			return false, nil
+		case 29: // UNINSTALL_REQUIRES_REBOOT
+			return true, nil
+		}
+	}
 	switch code {
 	case 0:
 		return false, nil
