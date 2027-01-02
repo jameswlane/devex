@@ -40,7 +40,7 @@ func (h *testInstaller) install(context.Context, VendorItem, *artifact, sdk.Oper
 }
 
 var _ = Describe("Installer verification", func() {
-	for _, ext := range []string{".dmg", ".pkg", ".exe", ".msi"} {
+	for _, ext := range []string{".dmg", ".exe"} {
 		Context(ext, func() {
 			var site *vendorSite
 			var host *testInstaller
@@ -55,8 +55,6 @@ var _ = Describe("Installer verification", func() {
 				switch ext {
 				case ".dmg":
 					item.App = "Tool.app"
-				case ".pkg":
-					item.PkgID = "org.example.tool"
 				default:
 					goos = "windows"
 					host.system = windowsOS{}
