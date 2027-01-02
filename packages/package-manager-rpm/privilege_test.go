@@ -75,7 +75,7 @@ var _ = Describe("RPM execution boundary", func() {
 
 	Context("with the default sudo adapter", func() {
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
 			plugin = main.NewRpmPlugin()
 		})
 
@@ -119,11 +119,23 @@ var _ = Describe("RPM execution boundary", func() {
 		var home string
 
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
 			plugin = main.NewRpmPlugin()
 			home = GinkgoT().TempDir()
 			GinkgoT().Setenv("SUDO_USER", "builder")
 			sdk.NewPrivilegeResolver = elevatedResolver(home)
+		})
+
+		It("reads the private verified copy as its owner before querying the installed package as the user", func() {
+			query := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}
+			recorder.Script("rpm", query, sdktest.Response{Stdout: "git"})
+			installed := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", "LC_ALL=C", "rpm", "--query", "git"}
+			recorder.Script("sudo", installed, sdktest.Response{})
+			resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandEnsureInstalled, "testdata/git.rpm"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
+			Expect(recorder.Calls("rpm")).To(HaveExactElements(sdktest.Call{Args: query}))
+			Expect(recorder.Calls("sudo")).To(HaveExactElements(sdktest.Call{Args: installed}))
 		})
 
 		for _, contract := range contracts {

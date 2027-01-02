@@ -2,6 +2,8 @@ package sdk
 
 import (
 	"context"
+	"crypto"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,12 +110,18 @@ func ArtifactAvailableOffline(ctx context.Context, verification ArtifactVerifica
 }
 
 // FetchArtifact puts the artifact at source into destination (an existing
-// file the caller owns) and verifies that exact file. An artifact pinned by
-// SHA256 is served from the artifact cache when present and stored there after
-// a verified download. Offline installs need a cached, SHA256-pinned artifact.
+// file the caller owns) and verifies that exact file. A configured or published
+// SHA256 identifies a cache entry to check before downloading and to populate
+// after verification. Offline installs need a configured SHA256 and a cache hit.
 // A checksum file is fetched before the artifact, and lists it under the file
 // name in source.
 func FetchArtifact(ctx context.Context, source, destination string, verification ArtifactVerification, options ArtifactFetchOptions, download ArtifactDownloader) (VerificationResult, error) {
+	return FetchCheckedArtifact(ctx, source, destination, verification, options, download, func(VerificationResult) error { return nil })
+}
+
+// FetchCheckedArtifact also requires a platform check of destination after the
+// SDK checks, including on cache hits. Only publish a new file after both pass.
+func FetchCheckedArtifact(ctx context.Context, source, destination string, verification ArtifactVerification, options ArtifactFetchOptions, download ArtifactDownloader, check func(VerificationResult) error) (VerificationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return VerificationResult{}, err
 	}
@@ -132,6 +140,9 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 		return VerificationResult{}, fmt.Errorf("download integrity verification failed: %w", err)
 	}
 	digest := pinnedDigest(verification)
+	if published != nil && published.hash == crypto.SHA256 {
+		digest = hex.EncodeToString(published.sum)
+	}
 	var cached string
 	if digest != "" && !options.NoCache {
 		if dir, err := artifactCacheDir(); err == nil {
@@ -140,7 +151,7 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 				// Verify the private copy the caller consumes, not the cache file.
 				if err := CopyCachedArtifact(ctx, cached, destination); err == nil {
 					if result, err := verifyArtifact(ctx, destination, verification, published); err == nil {
-						return result, nil
+						return result, check(result)
 					}
 				}
 				// A failed signature or checksum file says nothing about the cache.
@@ -162,6 +173,9 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 	result, err := verifyArtifact(ctx, destination, verification, published)
 	if err != nil {
 		return result, fmt.Errorf("download integrity verification failed: %w", err)
+	}
+	if err := check(result); err != nil {
+		return result, err
 	}
 	if cached != "" && result.ChecksumVerified {
 		storeCachedArtifact(destination, cached)

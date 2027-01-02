@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	file = regexp.MustCompile(`^[^-].*(?:://|\.rpm$)`)
+	file = regexp.MustCompile(`(?i)^[^-].*(?:://|\.rpm$)`)
 	// fileName matches a file that is named after its package:
 	// name-version-release.arch.rpm.
 	fileName = regexp.MustCompile(`(?:^|/)([^-/?#][^/?#]*-[^-/?#]+-[^-/?#]+\.\w+)\.rpm(?:[?#].*)?$`)

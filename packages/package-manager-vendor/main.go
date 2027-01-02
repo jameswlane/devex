@@ -87,8 +87,8 @@ func newPlugin(goos string, host system) *vendorPlugin {
 		Schemas:      []string{"item", "settings"},
 		Capabilities: []string{sdk.CapabilityDownloadsArtifacts},
 		Commands: []sdk.PluginCommand{
-			{Name: sdk.CommandEnsureInstalled, Description: "Install applications that are missing", Usage: "Download the vendor's file, check it and install it"},
-			{Name: sdk.CommandInstall, Description: "Install applications from the vendor's own file", Usage: "Download the vendor's file, check it and install it"},
+			{Name: sdk.CommandEnsureInstalled, Description: "Install applications that are missing", Usage: "Check the publisher signature and configured checksums or OpenPGP signature before installation"},
+			{Name: sdk.CommandInstall, Description: "Install applications from the vendor's own file", Usage: "Check the publisher signature and configured checksums or OpenPGP signature before installation"},
 			{Name: sdk.CommandUpgrade, Description: "Upgrade applications this plugin installed", Usage: "Install the vendor's file again when it holds a newer version"},
 			{Name: sdk.CommandUninstall, Description: "Remove applications", Usage: "Remove the application or run the vendor's uninstaller"},
 			{Name: sdk.CommandIsInstalled, Description: "Check whether applications are installed", Usage: "Report installed or not_installed for every application"},
@@ -195,6 +195,9 @@ func (p *vendorPlugin) upgrade(ctx context.Context, cc *sdk.CommandContext, item
 	if err != nil {
 		return sdk.Result{}, err
 	}
+	if cc.Options.DryRun {
+		return p.fetch(ctx, cc, item, found)
+	}
 	pin, err := sdk.LatestPin(ctx, item.URL, verification, sdk.FetchOptionsFrom(cc))
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("look for a new version of %s: %w", item.name(), err)
@@ -244,17 +247,17 @@ func leftAlone(item VendorItem, found *installation) (string, error) {
 // fetch downloads, checks and installs item. found is the version it replaces.
 func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item VendorItem, found *installation) (sdk.Result, error) {
 	scope, _ := p.host.scope(item, sdk.OperationScope(cc.Options.Scope))
+	verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
+	if err != nil {
+		return sdk.Result{}, err
+	}
 	if cc.Options.DryRun {
 		if err := accountTaken(item); err != nil {
 			return sdk.Result{}, err
 		}
-		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "install", "", nil)}, nil
+		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "install", "", map[string]any{"verification": verification.Checks(p.host.signedBy(item))})}, nil
 	}
 	if err := p.host.ready(ctx, item, found, scope); err != nil {
-		return sdk.Result{}, err
-	}
-	verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
-	if err != nil {
 		return sdk.Result{}, err
 	}
 	dir, err := os.MkdirTemp("", "devex-vendor-")
@@ -278,25 +281,28 @@ func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item V
 	// The checksum is taken before the SDK checks a signature beside the file, so
 	// a change after that check is noticed.
 	var checksum string
-	verified, err := sdk.FetchArtifact(ctx, item.URL, path, verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
+	var file *artifact
+	verified, err := sdk.FetchCheckedArtifact(ctx, item.URL, path, verification, sdk.FetchOptionsFrom(cc), func(ctx context.Context, source, destination string) error {
 		err := downloadTo(cc, item.id())(ctx, source, destination)
 		if err == nil {
 			checksum, err = checksumOf(destination, "")
 		}
 		return err
+	}, func(result sdk.VerificationResult) error {
+		cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s (a large application takes a few minutes)", item.name(), p.host.signedBy(item)), 0)
+		var openErr error
+		file, openErr = p.host.open(ctx, item, path, cmp.Or(result.Checksum, checksum))
+		return openErr
 	})
+	if file != nil {
+		defer file.close()
+	}
 	if ctx.Err() != nil {
 		return sdk.Result{}, fmt.Errorf("stopped during the download for %s, so nothing was changed: %w", item.name(), ctx.Err())
 	}
 	if err != nil {
 		return sdk.Result{}, fmt.Errorf("nothing was installed: the download for %s failed: %w", item.name(), err)
 	}
-	cc.Progress(item.id(), fmt.Sprintf("Checking that %s has %s (a large application takes a few minutes)", item.name(), p.host.signedBy(item)), 0)
-	file, err := p.host.open(ctx, item, path, cmp.Or(verified.Checksum, checksum))
-	if err != nil {
-		return sdk.Result{}, err
-	}
-	defer file.close()
 
 	// A download takes minutes, in which the application can start, update
 	// itself or arrive from elsewhere.

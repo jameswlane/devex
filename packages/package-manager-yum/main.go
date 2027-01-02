@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var version = "dev"
@@ -18,8 +19,9 @@ const backendUnavailable = "no yum or dnf executable found on PATH; package-mana
 type YumItem struct {
 	sdk.PackagesItem `devex:"operands=install:url|ensure-installed:url|upgrade:url|add-repository:url"`
 
-	URL   string `json:"url,omitempty" devex:"source=url"`
-	Query string `json:"query,omitempty"`
+	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM file or HTTPS download"`
+	URL          string                   `json:"url,omitempty" devex:"source=url"`
+	Query        string                   `json:"query,omitempty"`
 }
 
 func (i YumItem) effectivePackages() []string {
@@ -75,10 +77,10 @@ func NewYumPlugin() *YumPlugin {
 		Provides:    []string{"yum"},
 		Roles:       []string{"system-packages"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using YUM"},
-			{Name: sdk.CommandInstall, Description: "Install packages using YUM", Usage: "Install one or more packages with dependency resolution"},
+			{Name: sdk.CommandInstall, Description: "Install packages using YUM", Usage: "Install repository packages or signed RPMs from local files or HTTPS after verification"},
 			{Name: sdk.CommandUninstall, Description: "Uninstall packages using YUM", Usage: "Remove one or more packages from the system"},
 			{Name: sdk.CommandIsInstalled, Description: "Check whether requested RPM packages are installed"},
 			{Name: sdk.CommandUpgrade, Description: "Upgrade installed packages"},
@@ -170,22 +172,43 @@ func collectPackages(items []YumItem) ([]string, error) {
 	return packages, nil
 }
 
+// Resolve an installer's URL only for installation, leaving names available
+// for queries and removal. Bind checks before collectPackages deduplicates.
+func installPackages(items []YumItem) ([]string, rpm.Files, error) {
+	files := rpm.Files{}
+	for i := range items {
+		item := &items[i]
+		if item.URL != "" {
+			if !strings.Contains(item.URL, "://") {
+				return nil, nil, fmt.Errorf("RPM downloads require an HTTPS URL")
+			}
+			item.Packages = []string{item.URL}
+		}
+		if err := files.Add(item.effectivePackages(), item.Verification, item.Options); err != nil {
+			return nil, nil, err
+		}
+	}
+	packages, err := collectPackages(items)
+	return packages, files, err
+}
+
 func (p *YumPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []YumItem, settings YumSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	packages, err := collectPackages(items)
+	packages, files, err := installPackages(items)
 	if err != nil {
 		return nil, err
 	}
+	defer files.Close()
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "install"),
+				Changes: files.Changes(item.effectivePackages(), "install"),
 			})
 		}
 		return results, nil
@@ -194,6 +217,10 @@ func (p *YumPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	if err != nil {
 		return nil, err
 	}
+	if err := files.Prepare(ctx, sdk.FetchOptionsFrom(cc)); err != nil {
+		return nil, err
+	}
+	packages = files.Paths(packages)
 	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 50)
 	fmt.Printf("Installing packages: %s\n", strings.Join(packages, ", "))
 	if err := sdk.ExecCommandWithContext(ctx, true, backend, append([]string{"install", "--assumeyes"}, packages...)...); err != nil {
@@ -204,7 +231,7 @@ func (p *YumPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(item.effectivePackages(), "installed"),
+			Changes: files.Changes(item.effectivePackages(), "installed"),
 		})
 	}
 	return results, nil
@@ -215,7 +242,7 @@ func (p *YumPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	packages, err := collectPackages(items)
+	packages, _, err := installPackages(items)
 	if err != nil {
 		return nil, err
 	}
@@ -350,17 +377,18 @@ func (p *YumPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		}
 		return []sdk.Result{{Item: "yum", Status: sdk.StatusUpgraded}}, nil
 	}
-	packages, err := collectPackages(items)
+	packages, files, err := installPackages(items)
 	if err != nil {
 		return nil, err
 	}
+	defer files.Close()
 	if cc.Options.DryRun {
 		results := make([]sdk.Result, 0, len(items))
 		for _, item := range items {
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "upgrade"),
+				Changes: files.Changes(item.effectivePackages(), "upgrade"),
 			})
 		}
 		return results, nil
@@ -369,6 +397,10 @@ func (p *YumPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 	if err != nil {
 		return nil, err
 	}
+	if err := files.Prepare(ctx, sdk.FetchOptionsFrom(cc)); err != nil {
+		return nil, err
+	}
+	packages = files.Paths(packages)
 	if err := sdk.ExecCommandWithContext(ctx, true, backend, append([]string{"upgrade", "--assumeyes"}, packages...)...); err != nil {
 		return nil, err
 	}
@@ -377,7 +409,7 @@ func (p *YumPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusUpgraded,
-			Changes: packageChanges(item.effectivePackages(), "upgraded"),
+			Changes: files.Changes(item.effectivePackages(), "upgraded"),
 		})
 	}
 	return results, nil
@@ -479,7 +511,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	}
 	switch targetCommand {
 	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
-		pkgs, err := collectPackages(items)
+		pkgs, files, err := installPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -491,6 +523,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 				Detail: fmt.Sprintf("Install YUM package %s", pkg),
 			})
 		}
+		files.Describe(&desc)
 		return desc, nil
 	case sdk.CommandUninstall:
 		pkgs, err := collectPackages(items)
@@ -516,7 +549,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			})
 			return desc, nil
 		}
-		pkgs, err := collectPackages(items)
+		pkgs, files, err := installPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -528,6 +561,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 				Detail: fmt.Sprintf("Upgrade YUM package %s", pkg),
 			})
 		}
+		files.Describe(&desc)
 		return desc, nil
 	case "update":
 		if len(items) > 0 {

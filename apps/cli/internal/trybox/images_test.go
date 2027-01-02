@@ -189,7 +189,9 @@ var _ = Describe("ImageFor and image table", func() {
 		Expect(zypperSetupScript).To(Equal(string(e2eZypper)), "embedded zypper-setup.sh drifted from test/e2e/docker/zypper-setup.sh")
 
 		testOnlyPackages := map[string]bool{
+			"gnupg2":     true,
 			"rpm-build":  true,
+			"rpm-sign":   true,
 			"sequoia-sq": true,
 		}
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 var version = "dev" // Set by goreleaser
@@ -23,7 +24,9 @@ const (
 
 // RpmItem is the per-item payload accepted by the RPM plugin.
 type RpmItem struct {
-	sdk.PackagesItem
+	sdk.DownloadItemBase `devex:"operands=install:url|ensure-installed:url|upgrade:url"`
+	URL                  string                   `json:"url,omitempty" devex:"source=url,description=HTTPS address of a signed RPM"`
+	Verification         sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM"`
 }
 
 func (i RpmItem) effectivePackages() []string {
@@ -43,7 +46,7 @@ func (i RpmItem) itemID() string {
 	if len(i.Packages) > 0 {
 		return i.Packages[0]
 	}
-	return ""
+	return sdk.ShownURL(i.URL)
 }
 
 // RpmSettings holds provider-wide settings for RPM commands.
@@ -71,18 +74,18 @@ func NewRpmPlugin() *RpmPlugin {
 		Provides:    []string{"rpm"},
 		Roles:       []string{"system-packages"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{
 				Name:        sdk.CommandEnsureInstalled,
-				Description: "Ensure local RPM package files are installed",
-				Usage:       "Install any requested local .rpm files not already present",
+				Description: "Ensure signed RPM packages are installed",
+				Usage:       "Verify local or HTTPS RPMs and install missing packages",
 				Privilege:   system,
 			},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install package files using RPM",
-				Usage:       "Install one or more local .rpm files (rpm --install --nomanifest); dependencies are not resolved",
+				Usage:       "Verify the trusted RPM signature and configured checks for local .rpm files or HTTPS downloads before installation; dependencies are not resolved",
 				Privilege:   system,
 			},
 			{
@@ -99,8 +102,8 @@ func NewRpmPlugin() *RpmPlugin {
 			},
 			{
 				Name:        sdk.CommandUpgrade,
-				Description: "Upgrade local RPM package files",
-				Usage:       "Upgrade one or more local .rpm files (rpm --upgrade --nomanifest)",
+				Description: "Upgrade from signed RPM files",
+				Usage:       "Verify local or HTTPS RPMs before upgrading",
 				Privilege:   system,
 			},
 			{
@@ -133,11 +136,11 @@ func NewRpmPlugin() *RpmPlugin {
 
 func (p *RpmPlugin) initProvider(info sdk.PluginInfo) {
 	prov := sdk.NewProvider[RpmItem, RpmSettings](info)
-	prov.Handle(sdk.CommandEnsureInstalled, p.handleEnsureInstalled)
+	prov.Handle(sdk.CommandEnsureInstalled, p.handleInstall)
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
-	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
+	prov.Handle(sdk.CommandUpgrade, p.handleInstall)
 	prov.Handle("update", p.handleUpdate)
 	prov.Handle("search", p.handleSearch)
 	prov.Handle(sdk.CommandList, p.handleList)
@@ -181,190 +184,113 @@ func collectRPMItems(items []RpmItem) ([]string, error) {
 	return all, nil
 }
 
+func (i RpmItem) sources() []string {
+	if i.URL != "" {
+		return []string{i.URL}
+	}
+	return i.effectivePackages()
+}
+
+func installFiles(items []RpmItem) (rpm.Files, error) {
+	if len(items) == 0 {
+		return nil, fmt.Errorf("no packages specified")
+	}
+	files := rpm.Files{}
+	for _, item := range items {
+		sources := item.sources()
+		if item.URL != "" && !strings.Contains(item.URL, "://") {
+			return nil, fmt.Errorf("RPM downloads require an HTTPS URL")
+		}
+		if len(sources) == 0 {
+			return nil, fmt.Errorf("invalid package name: %q", item.ID)
+		}
+		if err := files.Add(sources, item.Verification, item.Options); err != nil {
+			return nil, err
+		}
+		for _, source := range sources {
+			if !rpm.IsFile(source) {
+				return nil, fmt.Errorf("%q is not an .rpm file; use dnf or zypper to install by name", source)
+			}
+		}
+	}
+	return files, nil
+}
+
 func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	files, err := collectRPMItems(items)
+	files, err := installFiles(items)
 	if err != nil {
 		return nil, err
 	}
-	for _, file := range files {
-		if err := validateRPMFile(file); err != nil {
+	defer files.Close()
+	operation, status, action := sdk.CommandInstall, sdk.StatusInstalled, "installed"
+	if cc.Request.Command == sdk.CommandUpgrade {
+		operation, status, action = sdk.CommandUpgrade, sdk.StatusUpgraded, "upgraded"
+	}
+	if cc.Options.DryRun {
+		status, action = sdk.StatusPlanned, operation
+	} else {
+		if !p.IsAvailable() {
+			return nil, fmt.Errorf("rpm is not available on this system; this plugin requires an RPM-based distribution")
+		}
+		if err := files.Prepare(ctx, sdk.FetchOptionsFrom(cc)); err != nil {
 			return nil, err
 		}
 	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "install"),
-			})
+	results := make([]sdk.Result, 0, len(items))
+	var paths []string
+	for _, item := range items {
+		sources := item.sources()
+		if !cc.Options.DryRun {
+			staged := files.Paths(sources)
+			if cc.Request.Command == sdk.CommandEnsureInstalled {
+				present, err := p.allInstalled(ctx, staged)
+				if err != nil {
+					return nil, err
+				}
+				if present {
+					results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
+					continue
+				}
+			}
+			paths = append(paths, staged...)
 		}
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: files.Changes(sources, action)})
+	}
+	if len(paths) == 0 {
 		return results, nil
 	}
-
-	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(files, ", ")), 50)
-	fmt.Printf("Installing packages: %s\n", strings.Join(files, ", "))
-
 	var stderr bytes.Buffer
-	err = p.runWithIO(ctx, sdk.CommandInstall, os.Stdout, io.MultiWriter(os.Stderr, &stderr), nil, append([]string{"--install", "--nomanifest"}, files...)...)
+	err = p.runWithIO(ctx, operation, os.Stdout, io.MultiWriter(os.Stderr, &stderr), nil, append([]string{"--" + operation, "--nomanifest"}, paths...)...)
 	if err != nil {
 		if strings.Contains(stderr.String(), "Failed dependencies") {
 			return nil, fmt.Errorf("rpm does not resolve dependencies; use dnf or zypper to install them (for example, dnf install ./file.rpm): %w", err)
 		}
 		return nil, err
 	}
-
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(item.effectivePackages(), "installed"),
-		})
-	}
 	return results, nil
 }
 
-func (p *RpmPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, settings RpmSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	files, err := collectRPMItems(items)
-	if err != nil {
-		return nil, err
-	}
+func (p *RpmPlugin) allInstalled(ctx context.Context, files []string) (bool, error) {
 	for _, file := range files {
-		if err := validateRPMFile(file); err != nil {
-			return nil, err
+		// These are verified private copies. Under sudo only this process's
+		// account can read them. Keep the database query at user scope.
+		output, _, err := sdk.RunQuery(ctx, "rpm", nameQuery(file)...)
+		if err != nil {
+			return false, err
+		}
+		name, err := parseName(file, output)
+		if err != nil {
+			return false, err
+		}
+		installed, err := p.checkSingleInstalled(ctx, name)
+		if err != nil || !installed {
+			return false, err
 		}
 	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "install"),
-			})
-		}
-		return results, nil
-	}
-
-	results := make([]sdk.Result, len(items))
-	var missingItems []RpmItem
-	var missingIdx []int
-
-	for i, item := range items {
-		allInstalled := true
-		for _, file := range item.effectivePackages() {
-			var nameOut bytes.Buffer
-			if err := p.runWithIO(ctx, sdk.CommandIsInstalled, &nameOut, io.Discard, []string{"LC_ALL=C"}, "--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", file); err != nil {
-				return nil, err
-			}
-			pkgName := strings.TrimSpace(nameOut.String())
-			if pkgName == "" {
-				allInstalled = false
-				break
-			}
-			installed, err := p.checkSingleInstalled(ctx, pkgName)
-			if err != nil {
-				return nil, err
-			}
-			if !installed {
-				allInstalled = false
-				break
-			}
-		}
-		if allInstalled {
-			results[i] = sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled}
-		} else {
-			missingItems = append(missingItems, item)
-			missingIdx = append(missingIdx, i)
-		}
-	}
-
-	if len(missingItems) == 0 {
-		return results, nil
-	}
-
-	installedResults, err := p.handleInstall(ctx, cc, missingItems, settings)
-	if err != nil {
-		return nil, err
-	}
-	for j, idx := range missingIdx {
-		if j < len(installedResults) {
-			results[idx] = installedResults[j]
-		}
-	}
-	return results, nil
-}
-
-func (p *RpmPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	files, err := collectRPMItems(items)
-	if err != nil {
-		return nil, err
-	}
-	for _, file := range files {
-		if err := validateRPMFile(file); err != nil {
-			return nil, err
-		}
-	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "upgrade"),
-			})
-		}
-		return results, nil
-	}
-
-	var stderr bytes.Buffer
-	err = p.runWithIO(ctx, sdk.CommandUpgrade, os.Stdout, io.MultiWriter(os.Stderr, &stderr), nil, append([]string{"--upgrade", "--nomanifest"}, files...)...)
-	if err != nil {
-		if strings.Contains(stderr.String(), "Failed dependencies") {
-			return nil, fmt.Errorf("rpm does not resolve dependencies; use dnf or zypper to install them (for example, dnf install ./file.rpm): %w", err)
-		}
-		return nil, err
-	}
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusUpgraded,
-			Changes: packageChanges(item.effectivePackages(), "upgraded"),
-		})
-	}
-	return results, nil
-}
-
-func validateRPMFile(file string) error {
-	if strings.Contains(file, "://") {
-		return fmt.Errorf("remote RPM URLs are not supported: %q; download and verify the file yourself, then pass its local path, or use dnf or zypper to install URLs", file)
-	}
-	if !strings.HasSuffix(strings.ToLower(file), ".rpm") {
-		return fmt.Errorf("rpm installs package files, not repository packages: %q is not an .rpm file; use the dnf or zypper plugin to install by name", file)
-	}
-	info, err := os.Stat(file)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("RPM package file %q does not exist; pass an existing local .rpm file", file)
-		}
-		return fmt.Errorf("cannot access RPM package file %q: %w", file, err)
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("RPM package file %q is not a regular file; pass a local .rpm file", file)
-	}
-	return nil
+	return true, nil
 }
 
 func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
@@ -435,39 +361,21 @@ func (p *RpmPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		Actions:       []sdk.PlannedAction{},
 	}
 	switch targetCommand {
-	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
-		files, err := collectRPMItems(items)
+	case sdk.CommandInstall, sdk.CommandEnsureInstalled, sdk.CommandUpgrade:
+		files, err := installFiles(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
-		for _, file := range files {
-			if err := validateRPMFile(file); err != nil {
-				return sdk.Description{}, err
+		action := "Install"
+		if targetCommand == sdk.CommandUpgrade {
+			action = "Upgrade"
+		}
+		for _, item := range items {
+			for _, source := range item.sources() {
+				desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionPackage, Target: source, Scope: sdk.ScopeSystem, Detail: action + " RPM " + source})
 			}
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: file,
-				Scope:  sdk.ScopeSystem,
-				Detail: fmt.Sprintf("Install local RPM file %s", file),
-			})
 		}
-		return desc, nil
-	case sdk.CommandUpgrade:
-		files, err := collectRPMItems(items)
-		if err != nil {
-			return sdk.Description{}, err
-		}
-		for _, file := range files {
-			if err := validateRPMFile(file); err != nil {
-				return sdk.Description{}, err
-			}
-			desc.Actions = append(desc.Actions, sdk.PlannedAction{
-				Kind:   sdk.ActionPackage,
-				Target: file,
-				Scope:  sdk.ScopeSystem,
-				Detail: fmt.Sprintf("Upgrade local RPM file %s", file),
-			})
-		}
+		files.Describe(&desc)
 		return desc, nil
 	case sdk.CommandUninstall:
 		pkgs, err := collectRPMItems(items)

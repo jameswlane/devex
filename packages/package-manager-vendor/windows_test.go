@@ -180,6 +180,16 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		Expect(program).NotTo(BeAnExistingFile(), "the download is removed afterwards")
 	})
 
+	It("does not cache an unsigned installer", func() {
+		pc.signature.Status = "NotSigned"
+		for range 2 {
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("Windows reports NotSigned")))
+		}
+		Expect(site.requested).To(Equal([]string{sums, exe, sums, exe}))
+		Expect(pc.runs).To(BeEmpty())
+	})
+
 	DescribeTable("runs nothing that the vendor didn't sign", func(message string, change func()) {
 		change()
 		_, err := send(plugin, sdk.CommandInstall, "", tool)
