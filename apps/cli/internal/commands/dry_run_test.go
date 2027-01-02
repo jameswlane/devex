@@ -596,9 +596,9 @@ install:
 			Expect(gotValue).To(Equal("false"))
 			Expect(gotChanged).To(BeTrue())
 		},
-		Entry("add", []string{"add"}, nil),
+		Entry("add", []string{"add"}, []string{"docker"}),
 		Entry("add --custom", []string{"add"}, []string{"--custom"}),
-		Entry("remove", []string{"remove"}, nil),
+		Entry("remove", []string{"remove"}, []string{"docker"}),
 		Entry("remove --template", []string{"remove"}, []string{"--template", "demo"}),
 		Entry("cache cleanup", []string{"cache", "cleanup"}, nil),
 		Entry("detect apply", []string{"detect", "apply"}, nil),
