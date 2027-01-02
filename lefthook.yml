@@ -41,12 +41,15 @@ pre-commit:
       root: 'apps/cli/'
       glob: '*.go'
       run: |
-        pkgs=$(echo {staged_files} | xargs -n1 dirname \
-          | sed 's|^\./||' | sort -u | awk '{print ($1 == "." ? "." : "./" $1)}')
+        # Split package lists only on newlines, without expanding globs.
+        set -f
+        IFS='
+        '
+        pkgs=$(printf '%s\n' {staged_files} | sed 's|/[^/]*$||' | sort -u)
         # e2e specs build only with the e2e tag; only ./test/e2e uses Unix syscalls.
         if [ "$(go env GOOS)" = "windows" ]; then
-          native_pkgs=$(printf '%s\n' $pkgs | grep -vE '^\./test/e2e(/|$)' || true)
-          linux_e2e_pkgs=$(printf '%s\n' $pkgs | grep -E '^\./test/e2e(/|$)' || true)
+          native_pkgs=$(printf '%s\n' "$pkgs" | grep -vE '^\./test/e2e(/|$)' || true)
+          linux_e2e_pkgs=$(printf '%s\n' "$pkgs" | grep -E '^\./test/e2e(/|$)' || true)
           if [ -n "$native_pkgs" ]; then
             golangci-lint run --fix --build-tags=e2e $native_pkgs || exit 1
           fi
@@ -56,6 +59,7 @@ pre-commit:
         else
           golangci-lint run --fix --build-tags=e2e $pkgs
         fi
+      stage_fixed: true
     plugin-go-fmt:
       root: 'packages/'
       glob: '**/*.go'

@@ -76,6 +76,7 @@ function git(args) {
 		0,
 		`git ${args.join(" ")} failed: ${result.stdout}${result.stderr}`,
 	);
+	return result.stdout;
 }
 
 /**
@@ -244,6 +245,77 @@ echo "GOOS=\${GOOS:-} golangci-lint $*" >> "$FAKE_LOG"
 		fs.writeFileSync("repo/apps/cli/test/e2e-try/baz_test.go", "package p\n");
 		fs.writeFileSync("repo/apps/cli/internal/help/help.go", "package p\n");
 		git(["add", ...files.map((file) => `apps/cli/${file}`)]);
+	}
+
+	it("stages lint fixes only for staged files and restores unstaged edits", () => {
+		setupCliStubs("linux");
+		stageCliFiles(["internal/help/help.go"]);
+		fs.writeFileSync("repo/apps/cli/internal/help/other.go", "package p\n");
+		git(["add", "apps/cli/internal/help/other.go"]);
+		git(["commit", "-qm", "initial"]);
+		const staged = "package p\n\nvar staged = 1\n";
+		fs.writeFileSync("repo/apps/cli/internal/help/help.go", staged);
+		git(["add", "apps/cli/internal/help/help.go"]);
+		fs.appendFileSync("repo/apps/cli/internal/help/help.go", "// local\n");
+		fs.appendFileSync(
+			"bin/golangci-lint",
+			`
+for file in internal/help/*.go; do
+  sed 's/package p/package fixed/' "$file" > tmp && mv tmp "$file" || exit 1
+done
+`,
+		);
+		const res = runHook("go-lint");
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		const fixed = "package fixed\n\nvar staged = 1\n";
+		assert.equal(git(["show", ":apps/cli/internal/help/help.go"]), fixed);
+		assert.equal(
+			fs.readFileSync("repo/apps/cli/internal/help/help.go", "utf8"),
+			`${fixed}// local\n`,
+		);
+		assert.equal(
+			git(["show", ":apps/cli/internal/help/other.go"]),
+			"package p\n",
+		);
+		assert.equal(
+			fs.readFileSync("repo/apps/cli/internal/help/other.go", "utf8"),
+			"package fixed\n",
+		);
+	});
+
+	it("blocks the commit when native lint fails on Windows", () => {
+		setupCliStubs("windows");
+		stageCliFiles(["internal/help/help.go", "test/e2e/foo_test.go"]);
+		fs.appendFileSync("bin/golangci-lint", "exit 1\n");
+		const res = runHook("go-lint");
+		assert.equal(res.status, 1, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, [
+			"GOOS= golangci-lint run --fix --build-tags=e2e ./internal/help",
+		]);
+	});
+
+	for (const goos of ["linux", "windows"]) {
+		it(`preserves package arguments on ${goos}`, () => {
+			setupCliStubs(goos);
+			fs.mkdirSync("repo/apps/cli/with space", { recursive: true });
+			fs.writeFileSync("repo/apps/cli/with space/a b.go", "package p\n");
+			const files = ["with space/a b.go"];
+			const packages = ["./with space"];
+			if (!windows) {
+				fs.mkdirSync("repo/apps/cli/with\\slash");
+				fs.writeFileSync("repo/apps/cli/with\\slash/a.go", "package p\n");
+				files.push("with\\slash/a.go");
+				packages.push("./with\\slash");
+			}
+			stageCliFiles(files);
+			fs.appendFileSync(
+				"bin/golangci-lint",
+				'shift 3\nprintf "%s\\n" "$@" >> "$FAKE_LOG"\n',
+			);
+			const res = runHook("go-lint");
+			assert.equal(res.status, 0, res.stdout + res.stderr);
+			assert.deepEqual(res.calls.slice(1).sort(), packages.sort());
+		});
 	}
 
 	it("routes only ./test/e2e to GOOS=linux on Windows", () => {
