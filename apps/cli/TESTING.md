@@ -160,6 +160,18 @@ DEVEX_E2E_BINARY=/tmp/devex go test -tags e2e -timeout 20m ./test/e2e-try
 
 The `command` specs skip without `DEVEX_E2E_BINARY`. Set `DEVEX_E2E_ENGINES="docker podman"` to fail instead of skip when one of them is missing, and `DEVEX_E2E_IMAGE=debian:12` to fail when `devex try` picks another image.
 
+By default the container downloads released plugins, as it does on daily and manual CI runs. Pull requests and pushes to `main` build the plugins once and share them with all jobs. To run that way locally from `apps/cli`:
+
+```bash
+plugins=$(mktemp -d)
+for plugin in package-manager-{apt,curlpipe,dnf,pacman,zypper} tool-git; do
+  CGO_ENABLED=0 go build -C "../../packages/$plugin" -trimpath -o "$plugins/devex-plugin-$plugin" .
+done
+DEVEX_E2E_PLUGINS="$plugins" DEVEX_E2E_BINARY=/tmp/devex go test -tags e2e -timeout 20m ./test/e2e-try
+```
+
+With `DEVEX_E2E_PLUGINS` set, the suite seeds the provider index from `packages/*/metadata.yaml` and makes the binaries available in the temporary profile. `devex try` copies only the plugins the plan uses. The registry is unreachable in this mode so a missing plugin fails the trial.
+
 In CI, `.github/workflows/try-e2e.yml` (`Container trial`) runs the `system` spec once for every image in `internal/trybox/images.go`, with Docker and with Podman, and the other specs in one more job. `devex try` picks the image that matches the computer, so each job first replaces the runner's `/etc/os-release` with the one of the image. `test/e2e-native` checks the message and the exit code on macOS and Windows.
 
 ## Native macOS and Windows suite

@@ -1,21 +1,28 @@
 name: Container trial
 on:
   pull_request:
-    paths:
+    paths: &trial-paths
       - 'apps/cli/**'
+      - 'packages/package-manager-apt/**'
+      - 'packages/package-manager-curlpipe/**'
+      - 'packages/package-manager-dnf/**'
+      - 'packages/package-manager-pacman/**'
+      - 'packages/package-manager-zypper/**'
       - 'packages/plugin-sdk/**'
+      - 'packages/tool-git/**'
       - '.mise.toml'
       - '.github/workflows/try-e2e.yml'
   push:
     branches: [main]
-    paths:
-      - 'apps/cli/**'
-      - 'packages/plugin-sdk/**'
-      - '.mise.toml'
-      - '.github/workflows/try-e2e.yml'
+    paths: *trial-paths
+  schedule:
+    - cron: '43 5 * * *'
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  # Scheduled and manual trials download released plugins.
+  DEVEX_E2E_PLUGINS: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'plugins' || '' }}
 concurrency:
   group: try-e2e-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -27,11 +34,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           install_args: go
           cache: true
-          github_token: ${{ secrets.GITHUB_TOKEN }}
       - name: Build
         working-directory: apps/cli
         env:
@@ -41,6 +49,16 @@ jobs:
           go build -trimpath -o "$RUNNER_TEMP/try/devex" ./cmd
           go test -tags e2e -c -o "$RUNNER_TEMP/try/suite" ./test/e2e-try
           cp -R test/e2e-try/testdata "$RUNNER_TEMP/try/"
+          if [[ -n "$DEVEX_E2E_PLUGINS" ]]; then
+            cd "$GITHUB_WORKSPACE"
+            dest="$RUNNER_TEMP/try/$DEVEX_E2E_PLUGINS"
+            mkdir -p "$dest"
+            for plugin in package-manager-{apt,curlpipe,dnf,pacman,zypper} tool-git; do
+              go build -C "packages/$plugin" -trimpath -o "$dest/devex-plugin-$plugin" .
+            done
+            # SeedProviderIndex needs the full catalog and locates packages by plugin-sdk.
+            cp --parents packages/*/metadata.yaml packages/plugin-sdk/go.mod "$RUNNER_TEMP/try/"
+          fi
           # Artifacts don't keep file modes.
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/try.tar.gz" try
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -18,6 +18,8 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 )
 
 type outcome struct {
@@ -37,6 +39,21 @@ func tryCommand(engine string, args ...string) (*exec.Cmd, string, *bytes.Buffer
 	home := GinkgoT().TempDir()
 	cmd := exec.Command(binary, append([]string{"try"}, args...)...)
 	cmd.Env = engineIsolatedEnv(engine, home, "trycanary-"+randomHex(6), true)
+	// Keep Podman's XDG_DATA_HOME, but never pick up the caller's installed plugins.
+	data := filepath.Join(home, ".local", "share", "devex")
+	cmd.Env = append(cmd.Env, "DEVEX_DATA_DIR="+data)
+	if plugins := os.Getenv("DEVEX_E2E_PLUGINS"); plugins != "" {
+		// try copies the plugins used by the plan. Fail if one is missing
+		// instead of silently downloading a release inside the container.
+		dir, err := filepath.Abs(plugins)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dir).To(BeADirectory())
+		Expect(os.MkdirAll(data, 0o700)).To(Succeed())
+		Expect(os.Symlink(dir, filepath.Join(data, "plugins"))).To(Succeed())
+		_, err = testhelper.SeedProviderIndex(cmd.Env)
+		Expect(err).NotTo(HaveOccurred())
+		cmd.Env = append(cmd.Env, "DEVEX_PLUGIN_REGISTRY_URL=http://127.0.0.1:1")
+	}
 	owner := ownerLabelForHome(home)
 	DeferCleanup(func() { forceRemoveContainers(engine, listContainersByOwner(engine, owner)) })
 	var out bytes.Buffer
