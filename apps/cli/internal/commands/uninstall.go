@@ -859,6 +859,13 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(kept))
 			installed = false
 		}
+		if restart {
+			// Also for a Windows feature that is off already, but not finished.
+			fmt.Fprintln(out, tui.RestartMessage(app.Name))
+			if opts.restartNeeded != nil {
+				opts.restartNeeded(app.Name)
+			}
+		}
 		unitErr := undoUserUnits(ctx, app.Name, removed, keepConfig, false, out)
 		if !installed && keepConfig && keepData && unitErr == nil {
 			switch {
@@ -898,12 +905,7 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		removed[strings.ToLower(app.Name)] = true
 		if installed {
 			success++
-			if restart {
-				fmt.Fprintln(out, tui.RestartMessage(app.Name))
-				if opts.restartNeeded != nil {
-					opts.restartNeeded(app.Name)
-				}
-			} else {
+			if !restart {
 				fmt.Printf("  %s Successfully uninstalled\n", green("✅"))
 			}
 		} else {

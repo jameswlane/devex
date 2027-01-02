@@ -230,6 +230,6 @@ var _ = Describe("Docker backend question (#1740)", func() {
 		viper.Set("dry-run", true)
 		Expect(run("", "Docker", "--format", "json")).To(Succeed())
 		Expect(out.String()).To(And(ContainSubstring(`"backend":"docker-vmm"`), ContainSubstring(`"dependencies":["Windows Hypervisor Platform"]`),
-			ContainSubstring(`"notes":["Docker's installer makes Docker Desktop open each time you sign in`)))
+			ContainSubstring(`"notes":["Docker Desktop will run Linux containers with `)))
 	})
 })

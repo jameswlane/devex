@@ -1598,6 +1598,25 @@ var _ = Describe("structured uninstall presence", func() {
 		Entry("cancelled", `{"reason":"cancelled"}`, "cancelled", true),
 		Entry("admin", `{"reason":"administrator_rights"}`, "administrator rights needed", true))
 
+	It("says that Windows needs a restart also when the feature is off already", func() {
+		viper.Reset()
+		DeferCleanup(viper.Reset)
+		testhelper.SetProfileEnv(GinkgoT(), GinkgoT().TempDir())
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		repo := mocks.NewMockRepository()
+		Expect(repo.SaveApp(types.AppConfig{BaseConfig: types.BaseConfig{Name: "Platform"}, InstallMethod: types.InstallMethodWindowsFeature,
+			ProviderConfig: map[string]any{"features": []string{"HypervisorPlatform"}}})).To(Succeed())
+		recorder := &recordingProviderItemInstaller{uninstallResp: sdk.Response{Results: []sdk.Result{{
+			Item: "Platform", Status: sdk.StatusNotInstalled, Data: []byte(`{"restart_required":true}`)}}}}
+		DeferCleanup(commands.SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return recorder }))
+		var out bytes.Buffer
+		cmd := commands.NewUninstallCmd(repo, config.CrossPlatformSettings{})
+		cmd.SetOut(&out)
+		cmd.SetArgs([]string{"--app", "Platform", "--force", "--backup=false", "--keep-config", "--keep-data"})
+		Expect(cmd.Execute()).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("restart needed Platform:"), ContainSubstring("Not installed (skipping)")))
+	})
+
 	It("keeps the record and aborts before removal on a probe error", func() {
 		viper.Reset()
 		DeferCleanup(viper.Reset)

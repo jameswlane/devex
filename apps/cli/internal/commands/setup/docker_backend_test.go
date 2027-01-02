@@ -61,6 +61,15 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		}
 		Expect(model.selections.backend.answer).To(Equal(backend))
 	}
+	// planHere plans for this terminal. A Windows test machine can run as
+	// administrator, where Docker waits for another one.
+	planHere := func() {
+		oldPlan := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = oldPlan })
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Ready: apps}
+		}
+	}
 	start := func() {
 		var cmd tea.Cmd
 		model, cmd = model.nextStep()
@@ -102,12 +111,7 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 	})
 
 	It("asks before setup can start, then plans and saves the answer", func() {
-		oldPlan := planTerminalInstalls
-		DeferCleanup(func() { planTerminalInstalls = oldPlan })
-		// A Windows test machine can run as administrator, where Docker waits for another terminal.
-		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
-			return tui.TerminalPlan{Ready: apps}
-		}
+		planHere()
 		start()
 		view := model.renderInstallPlan()
 		Expect(view).To(And(ContainSubstring(dockerdesktop.BackendQuestion), ContainSubstring("[ ] Docker VMM: Recommended. No WSL."),
@@ -139,6 +143,22 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		choose(types.BackendDockerVMM)
 		Expect(names()).To(ContainElement("Docker"))
 	})
+	It("names the configured backend in the plan", func() {
+		viper.Set("backends", map[string]any{"Docker": "docker-vmm"})
+		planHere()
+		start()
+		Expect(model.renderInstallPlan()).To(ContainSubstring("Docker Desktop will run Linux containers with Docker VMM."))
+	})
+	It("has no conflict with a Docker that is declined", func() {
+		other := app("Other", "vendor", map[string]any{"url": "https://example.test/Other.exe"})
+		other.Default, other.Conflicts = true, []string{"Docker"}
+		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, other)
+		start()
+		Expect(model.validatePlanChannels()).To(MatchError(ContainSubstring("Other")))
+		choose(types.BackendNone)
+		Expect(model.validatePlanChannels()).To(Succeed())
+		Expect(names()).To(ConsistOf("Redis", "Other"))
+	})
 	It("leaves out Docker and says why when nothing works on this PC", func() {
 		dockerBackends = func(context.Context, string) ([]dockerdesktop.Backend, string) { return nil, "no virtualization" }
 		start()
@@ -151,11 +171,7 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 		start()
 		Expect(model.renderInstallPlan()).NotTo(ContainSubstring(dockerdesktop.BackendQuestion))
 		Expect(model.validatePlanChannels()).To(Succeed())
-		for _, item := range model.installPlan() {
-			if item.app.Name == "Docker" {
-				Expect(item.app.Backend).To(Equal(backend))
-			}
-		}
+		Expect(planApps(model.installPlan())).To(ContainElement(And(HaveField("Name", "Docker"), HaveField("Backend", backend))))
 	},
 		Entry("the configuration", func() { viper.Set("backends", map[string]any{"Docker": "hyper-v"}) }, types.BackendHyperV),
 		Entry("WSL 2 that is there", func() { DeferCleanup(channels.SetWindowsForTesting(false, true)) }, types.BackendWSL2),

@@ -95,7 +95,7 @@ func (m *SetupModel) tryAnswer(a agentapi.Resolution, choices []channels.Conflic
 }
 
 func (m *SetupModel) options(plan []planItem, c agentapi.Conflict, choices []channels.ConflictChoice) agentapi.Conflict {
-	return c.WithOptions(planApps(plan), func(a agentapi.Resolution) ([]types.CrossPlatformApp, error) {
+	return c.WithOptions(planApps(withoutDeclined(plan)), func(a agentapi.Resolution) ([]types.CrossPlatformApp, error) {
 		if a.Channel != "" && channels.PreferencesFromViper().Channel != "" && slices.ContainsFunc(plan, func(item planItem) bool {
 			return item.app.Name == a.App && m.isChosen(item.app)
 		}) {
@@ -103,6 +103,7 @@ func (m *SetupModel) options(plan []planItem, c agentapi.Conflict, choices []cha
 		}
 		next, saved := m.tryAnswer(a, choices)
 		items, _, err := next.resolvedPlan(saved)
+		items = withoutDeclined(items)
 		return planApps(items), errors.Join(err, joinPlanChannelErrors(items))
 	})
 }
@@ -129,7 +130,7 @@ func (m *SetupModel) installPlan() []planItem {
 		plan, notes, state.err = working.resolvedPlan(choices)
 	}
 	state.warnings = notes
-	for _, c := range agentapi.DetectConflicts(planApps(plan), m.records()) {
+	for _, c := range agentapi.DetectConflicts(planApps(withoutDeclined(plan)), m.records()) {
 		c = working.options(plan, c, choices)
 		selected := -1
 		if c.File != "" {
@@ -154,7 +155,7 @@ func (m *SetupModel) installPlan() []planItem {
 }
 
 func (m *SetupModel) answeredRow(plan []planItem, choices []channels.ConflictChoice, a agentapi.Resolution) (conflictRow, bool) {
-	for _, c := range agentapi.DetectConflicts(planApps(plan), m.records()) {
+	for _, c := range agentapi.DetectConflicts(planApps(withoutDeclined(plan)), m.records()) {
 		c = m.options(plan, c, choices)
 		for i, opt := range c.Options {
 			if opt.YAML() == a.YAML() {
