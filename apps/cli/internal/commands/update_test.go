@@ -186,21 +186,16 @@ esac
 echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1,\"plugin\":\"package-manager-apt\",\"command\":\"upgrade\",\"already_satisfied\":false,\"actions\":[{\"kind\":\"package\",\"target\":\"git\",\"scope\":\"system\"}]$notes}}" > "$4"
 `
 
-var _ = Describe("Package maintenance commands", func() {
-	It("shows vendor upgrade checks and the Windows prompt without URL credentials (#1760)", func() {
-		DeferCleanup(types.PinCatalogOSForTesting("windows"))
-		op := packageMaintenanceOperation{manager: "vendor", command: "upgrade", args: []string{"upgrade", "Tool"}}
-		desc := sdk.Description{
-			Downloads: []sdk.PlannedDownload{{URL: "https://user:secret@vendor.test/tool.msi?key=secret", Detail: "must have a valid signature by Tool Inc."}},
-			Notes:     []string{"Windows will prompt for administrator rights.\n"},
-		}
-		op.previewVendor(desc, func(line string) string { return line })
-		Expect(op.preview).To(Equal([]string{
-			"Would download https://vendor.test/tool.msi, which must have a valid signature by Tool Inc.",
-			"Windows will prompt for administrator rights. ",
-		}))
-	})
+// plannedVendor is a vendor plugin that describes one upgrade.
+const plannedVendor = `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"package-manager-vendor","version":"1.0.0","api_version":2,"supports_describe":true,"provides":["vendor"],"catalog":{"maintenance":["upgrade"]},"commands":[{"name":"install"},{"name":"upgrade"}]}'
+ exit 0
+fi
+echo '{"type":"result","status":"planned","data":{"schema_version":1,"plugin":"package-manager-vendor","command":"upgrade","already_satisfied":false,"downloads":[{"url":"https://user:secret@vendor.test/tool.msi?key=secret","detail":"must have a valid signature by Tool Inc."}],"actions":[{"kind":"package","target":"Tool","scope":"system"}],"notes":["Windows will prompt for administrator rights."]}}' > "$4"
+`
 
+var _ = Describe("Package maintenance commands", func() {
 	It("preserves the ordinary winget preview and package upgrade with native fields", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		cfg := types.ProviderConfig([]string{"Git.Git", "jqlang.jq"}, map[string]any{"uninstall_command": "other.id", "flags": []string{"--scope=user"}})
@@ -448,6 +443,29 @@ var _ = Describe("Package maintenance commands", func() {
 		settings.Terminal.Utilities = []types.CrossPlatformApp{app("git", "apt", "git")}
 		Expect(run("update", "git", "--dry-run")).To(MatchError(ContainSubstring("does not declare safe update")))
 		Expect(initialized).To(BeZero())
+	})
+	It("shows vendor upgrade checks and the Windows prompt without URL credentials (#1760)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("the fake plugin is a POSIX script")
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		dir := sdk.PathsForHome(home).Plugins()
+		Expect(os.MkdirAll(dir, 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-package-manager-vendor"), []byte(plannedVendor), 0o700)).To(Succeed()) //nolint:gosec // test plugin fixture
+		settings.Terminal.Utilities = []types.CrossPlatformApp{{
+			Name: "Tool", Category: "Tools",
+			Install: []types.InstallOption{{Provider: "vendor", Scope: "system", Config: map[string]any{
+				"url": "https://vendor.test/tool.msi", "publisher": "Tool Inc.", "product": "Tool",
+			}}},
+		}}
+		Expect(run("upgrade", "Tool", "--dry-run")).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring("Would download https://vendor.test/tool.msi, which must have a valid signature by Tool Inc."),
+			ContainSubstring("Windows will prompt for administrator rights."),
+			Not(ContainSubstring("secret")),
+		))
 	})
 	It("reports how to update a maintenance plugin still missing catalog metadata", func() {
 		recorder.legacy = true

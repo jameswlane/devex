@@ -31,14 +31,25 @@ func (i VendorItem) checkURL() error {
 	if err := checkOrigin(parsed); err != nil {
 		return err
 	}
-	if i.Format != "" && (path.Ext(parsed.Path) != "" || (i.Format != "exe" && i.Format != "msi")) {
-		return errors.New("format must be exe or msi and is only for addresses without a file extension")
+	if i.Format != "" && i.Format != "exe" && i.Format != "msi" {
+		return errors.New("format must be exe or msi")
 	}
-	switch i.kind() {
-	case ".dmg", ".pkg", ".exe", ".msi":
+	// A version such as latest-1.2 also looks like it has an extension.
+	if i.Format != "" && installerFile(path.Ext(parsed.Path)) {
+		return errors.New("format is only for addresses that do not name a .dmg, .pkg, .exe or .msi file")
+	}
+	if installerFile(i.kind()) {
 		return nil
 	}
 	return fmt.Errorf("%s must name a .dmg, .pkg, .exe or .msi file", sdk.ShownURL(raw))
+}
+
+func installerFile(extension string) bool {
+	switch strings.ToLower(extension) {
+	case ".dmg", ".pkg", ".exe", ".msi":
+		return true
+	}
+	return false
 }
 
 // checkOrigin applies to the configured address and to every redirect.

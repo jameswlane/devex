@@ -171,7 +171,7 @@ var _ = Describe("Vendor downloads on Windows", func() {
 	})
 
 	It("uses the declared format for a latest link and still checks its signer", func() {
-		tool.URL = "https://vendor.test/latest/win32/x64"
+		tool.URL = "https://vendor.test/latest/win32/x64-1.2"
 		tool.Format = "exe"
 		tool.Verification = sdk.ArtifactVerification{}
 		site.redirects[tool.URL] = exe
@@ -534,11 +534,12 @@ var _ = Describe("Vendor downloads on Windows", func() {
 
 	It("previews the per-user installer and uninstaller without exposing custom values", func() {
 		tool.Product = "c6dbe996-22a9-5998-b542-7abe33da3b83"
-		tool.InstallArgs = []string{"/S", "/currentuser", "--key=private"}
+		tool.InstallArgs = []string{"install", "/S", "/currentuser", "--key=private", "KEY=private"}
 		tool.UninstallArgs = []string{"/S"}
 		plan, err := describe(plugin, sdk.CommandInstall, "user", tool)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(plan.Notes).To(ContainElement(ContainSubstring("tool with /S /currentuser")))
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("tool with install /S /currentuser --key=<hidden> <hidden>")))
+		Expect(plan.Actions[0].Target).To(Equal("tool")) // not the generated key
 		Expect(plan.Notes).NotTo(ContainElement(Or(ContainSubstring("private"), ContainSubstring("prompt"))))
 		pc.products = []product{{key: tool.Product, name: "Tool", scope: sdk.ScopeUser}}
 		plan, err = describe(plugin, sdk.CommandUninstall, "user", tool)

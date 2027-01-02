@@ -16,7 +16,7 @@ import (
 type VendorItem struct {
 	sdk.ItemBase
 	URL          string                   `json:"url" devex:"required,source=url,description=HTTPS address of the vendor's .dmg, .pkg, .exe or .msi file"`
-	Format       string                   `json:"format,omitempty" devex:"description=Installer type (exe or msi) for a Windows download URL without a file extension"`
+	Format       string                   `json:"format,omitempty" devex:"enum=exe|msi,description=Installer type (exe or msi) for a Windows download URL without a file extension"`
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checksum or OpenPGP signature alongside the required publisher signature"`
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
@@ -52,10 +52,13 @@ func (i VendorItem) record() string {
 	return i.id() + "_" + cmp.Or(i.Product, i.App, i.PkgID)
 }
 
+// An installer can register under a generated key, which tells a user nothing.
+var generatedKey = regexp.MustCompile("(?i)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
 // name is what messages call the application.
 func (i VendorItem) name() string {
 	switch {
-	case i.Product != "":
+	case i.Product != "" && !generatedKey.MatchString(i.Product):
 		return i.Product
 	case i.App != "":
 		return strings.TrimSuffix(i.App, ".app")

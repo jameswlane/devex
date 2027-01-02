@@ -88,7 +88,7 @@ inside the `vendor:` section.
 | Field | Required | What it sets |
 | --- | --- | --- |
 | `url` | Yes | HTTPS address of the vendor's `.dmg`, `.pkg`, `.exe`, or `.msi` file. Redirects must stay on HTTPS (up to 10 redirects). Private network addresses are refused. |
-| `format` | No (Windows) | Installer type (`exe` or `msi`) for a Windows download URL whose path has no file extension (for example `https://lmstudio.ai/download/latest/win32/x64`). Refused when the URL path already has an extension or when the value is not `exe` or `msi`. |
+| `format` | No (Windows) | Installer type (`exe` or `msi`) for a Windows download URL whose path has no file extension (for example `https://lmstudio.ai/download/latest/win32/x64`). Refused when the URL already names a `.dmg`, `.pkg`, `.exe`, or `.msi` file. |
 | `publisher` | Yes | Expected signer. On macOS, a 10-character Apple Team ID (uppercase letters and digits). On Windows, the exact organization (`O=`) in the Authenticode certificate. |
 | `app` | macOS `.dmg` | Application bundle name in `/Applications`, such as `Example.app`. |
 | `pkg_id` | macOS `.pkg` | Receipt ID the `.pkg` leaves, as `pkgutil --pkgs` lists it. |

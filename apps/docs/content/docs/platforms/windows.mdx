@@ -702,8 +702,8 @@ install:
   mismatch installs nothing and deletes the temporary download.
 - **Extensionless URLs (`format`).** When a vendor's download address has no
   file extension (such as LM Studio's `latest` link), set `format: exe` or
-  `format: msi` under `vendor:`. DevEx refuses `format` when the URL path
-  already has an extension or when the value is not `exe` or `msi`.
+  `format: msi` under `vendor:`. DevEx refuses `format` when the URL already
+  names a `.dmg`, `.pkg`, `.exe`, or `.msi` file.
 - **Administrator rights and previews.** The default `scope: user` installs for
   your account without a prompt and refuses an administrator terminal. With
   `scope: system`, an administrator terminal runs without a prompt, an

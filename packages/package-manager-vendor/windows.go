@@ -188,8 +188,22 @@ func msiRemove(key string) []string {
 	return []string{"/x", key, "/qn", "/norestart"}
 }
 
-// Only show switches, never values such as a custom MSI property or a path.
-var publicSwitch = regexp.MustCompile("^(/|--?)[a-zA-Z][a-zA-Z0-9-]*$")
+// Show switches and the two verbs, never a value such as a custom MSI property
+// or a path.
+var (
+	publicSwitch   = regexp.MustCompile("^((/|--?)[a-zA-Z][a-zA-Z0-9-]*|install|uninstall)$")
+	switchWithText = regexp.MustCompile("^((/|--?)[a-zA-Z][a-zA-Z0-9-]*=).")
+)
+
+func shownArgument(arg string) string {
+	if publicSwitch.MatchString(arg) {
+		return arg
+	}
+	if match := switchWithText.FindStringSubmatch(arg); match != nil {
+		return match[1] + "<hidden>"
+	}
+	return "<hidden>"
+}
 
 func windowsPreview(item VendorItem, command string, found *installation, scope sdk.OperationScope) string {
 	program, args := "installer", item.installerArgs(command == sdk.CommandUpgrade)
@@ -204,9 +218,7 @@ func windowsPreview(item VendorItem, command string, found *installation, scope 
 	}
 	shown := slices.Clone(args)
 	for n, arg := range shown {
-		if !publicSwitch.MatchString(arg) {
-			shown[n] = "<hidden>"
-		}
+		shown[n] = shownArgument(arg)
 	}
 	if msi != nil {
 		return "Would run msiexec " + commandLine(append(msi, shown...))
