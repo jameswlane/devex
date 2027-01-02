@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
@@ -1326,7 +1327,8 @@ func GetAppVersionForTesting(ctx context.Context, app *types.AppConfig) string {
 // extractGenericVersion attempts to extract a version number from generic output
 func extractGenericVersion(output string) string {
 	// wsl.exe writes UTF-16, which is ASCII with a zero byte after each character.
-	output = strings.TrimSpace(strings.ReplaceAll(output, "\x00", ""))
+	// btop prints its version in bold.
+	output = strings.TrimSpace(ansi.Strip(strings.ReplaceAll(output, "\x00", "")))
 	if output == "" {
 		return ""
 	}
