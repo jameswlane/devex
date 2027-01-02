@@ -119,6 +119,25 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			dryRun := viper.GetBool("dry-run")
+			// Decide headless mode once before planning or execution so template
+			// installs, rollback batches, confirmed plans, and normal installs all
+			// run plugins unattended when no interactive terminal is attached.
+			headless := interaction.IsInteractiveMode() && !installHasTerminal(cmd)
+			if !interaction.IsInteractiveMode() || headless {
+				ctx = sdk.WithUnattended(ctx)
+			}
+			headlessNoticeWritten := false
+			announceHeadless := func(out io.Writer) {
+				if !headless || dryRun || headlessNoticeWritten {
+					return
+				}
+				headlessNoticeWritten = true
+				fmt.Fprintln(out, headlessPlainNotice)
+			}
 			// Sections plugins own are checked before anything is planned, so
 			// a misconfigured provider fails the dry run rather than an
 			// install already under way.
@@ -202,7 +221,6 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 
 			// Get configuration from Viper (respects hierarchy)
 			verbose := viper.GetBool("verbose")
-			dryRun := viper.GetBool("dry-run")
 			categories := viper.GetStringSlice("categories")
 
 			if approvalFile != "" && expectPlan == "" {
@@ -235,6 +253,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				if err != nil {
 					return err
 				}
+				noticeOut := cmd.OutOrStdout()
+				if snapshot.Policy.RollbackOnFailure {
+					noticeOut = cmd.ErrOrStderr()
+				}
+				announceHeadless(noticeOut)
 				return executeSnapshot(ctx, cmd, snapshot, verbose, repo, getPluginBootstrap)
 			}
 
@@ -257,7 +280,8 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Format:         format,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
-					NonInteractive: nonInteractive || !installHasTerminal(cmd),
+					NonInteractive: nonInteractive || headless,
+					HeadlessNotice: headless && !dryRun && format != "json",
 					DryRun:         dryRun,
 					Repo:           repo,
 				}, settings, getPluginBootstrap)
@@ -283,6 +307,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				if len(selection.Apps) == 0 {
 					return ctx.Err()
 				}
+				announceHeadless(cmd.ErrOrStderr())
 				fmt.Fprintln(cmd.ErrOrStderr(), rollbackEnabledNotice)
 				return runRollbackBatch(ctx, cmd.ErrOrStderr(), selection.Apps, repo, selection.Settings, getPluginBootstrap)
 			}
@@ -634,13 +659,15 @@ func pinExecution(snapshot agentapi.ExecutionSnapshot) error {
 	return nil
 }
 
+const headlessPlainNotice = "No interactive terminal detected; using plain output (same as --non-interactive)."
+
 // installSelected installs already selected applications.
 func installSelected(ctx context.Context, span trace.Span, cmd *cobra.Command, appsToInstall []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
 	if !interaction.IsInteractiveMode() {
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
 	}
 	if !installHasTerminal(cmd) {
-		fmt.Fprintln(out, "No interactive terminal detected; using plain output (same as --non-interactive).")
+		fmt.Fprintln(out, headlessPlainNotice)
 		return runPlainInstall(sdk.WithUnattended(ctx), out, appsToInstall, repo, settings, provider)
 	}
 
@@ -703,6 +730,7 @@ type templateInstallOptions struct {
 	Answers        []string
 	AnswerFiles    []string
 	NonInteractive bool
+	HeadlessNotice bool
 	DryRun         bool
 	Repo           types.Repository
 }
@@ -813,6 +841,9 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	}
 	if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
 		return err
+	}
+	if opts.HeadlessNotice {
+		fmt.Fprintln(opts.Out, headlessPlainNotice)
 	}
 
 	var store state.StateStore

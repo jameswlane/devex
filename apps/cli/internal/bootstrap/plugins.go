@@ -1505,6 +1505,12 @@ func (b *PluginBootstrap) handleRunPlugin(cmd *cobra.Command, args []string) err
 	opts.Env = []string{fmt.Sprintf("DEVEX_DRY_RUN=%t", req.Options.DryRun)}
 	resp, err := b.manager.Run(ctx, args[0], req, opts)
 	if err != nil {
+		if req.Command == sdk.CommandDescribe && (errors.Is(err, sdk.ErrDescribeUnsupported) || sdk.ExitStatus(err) == sdk.DescribeUnsupportedExitCode) {
+			if req.TargetCommand != "" {
+				return fmt.Errorf("plugin %s (%s) does not support 'describe %s'; if a newer version adds it, run 'devex plugin update %s': %w", args[0], metadata.Version, req.TargetCommand, args[0], err)
+			}
+			return fmt.Errorf("plugin %s (%s) does not support 'describe'; if a newer version adds it, run 'devex plugin update %s': %w", args[0], metadata.Version, args[0], err)
+		}
 		return err
 	}
 	// is-installed exits nonzero when something is missing, so shell

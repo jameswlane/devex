@@ -97,9 +97,10 @@ as root without an invoking user sets up root's own home directory.
 `switch` uses `sudo` to run `chsh` for the invoking user (`SUDO_USER` when run
 under `sudo`), so the system may ask for your account or `sudo` password.
 Run `devex plugin run tool-shell describe switch --shell=<shell>` to preview
-the login shell change without running `chsh`. Running as root without an
-invoking user changes root's own login shell. `switch` does not support
-`powershell` on Windows.
+the login shell change without running `chsh` (the target shell must be
+installed; older `tool-shell` versions need `devex plugin update tool-shell`).
+Running as root without an invoking user changes root's own login shell.
+`switch` does not support `powershell` on Windows.
 
 ## PowerShell (Windows)
 

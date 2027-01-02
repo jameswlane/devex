@@ -9,27 +9,48 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-// handleSwitch changes the default shell to the specified target shell.
-func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+// resolveSwitchTarget validates the switch request, confirms the target shell
+// is installed on PATH, and resolves the account whose login shell would change.
+func (p *ShellPlugin) resolveSwitchTarget(ctx context.Context, command string, items []ShellItem, settings ShellSettings) (string, string, *sdk.UserIdentity, error) {
 	if err := p.validatePayload(items, settings); err != nil {
-		return nil, err
+		return "", "", nil, err
 	}
 
-	targetShell, err := resolveShellTarget(cc.Request.Command, items, settings)
+	targetShell, err := resolveShellTarget(command, items, settings)
 	if err != nil {
-		return nil, err
+		return "", "", nil, err
 	}
 	if targetShell == "" {
-		return nil, fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
+		return "", "", nil, fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
 	}
 
 	if err := p.ValidateShell(targetShell); err != nil {
+		return "", "", nil, err
+	}
+
+	shellPath, err := p.getShellPath(ctx, targetShell)
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
+	if err != nil {
+		return "", "", nil, fmt.Errorf("resolve the user whose shell to change: %w", err)
+	}
+
+	return targetShell, shellPath, targetUser, nil
+}
+
+// handleSwitch changes the default shell to the specified target shell.
+func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, items []ShellItem, settings ShellSettings) ([]sdk.Result, error) {
+	targetShell, shellPath, targetUser, err := p.resolveSwitchTarget(ctx, cc.Request.Command, items, settings)
+	if err != nil {
 		return nil, err
 	}
 
 	if cc.Options.DryRun {
-		fmt.Printf("Would change the login shell to %s with chsh (the system may ask for your account password)\n", targetShell)
-		data, _ := json.Marshal(map[string]any{"shell": targetShell, "dry_run": true})
+		fmt.Printf("Would change the login shell for %s to %s with chsh (the system may ask for your account password)\n", targetUser.Username, shellPath)
+		data, _ := json.Marshal(map[string]any{"shell": targetShell, "path": shellPath, "dry_run": true})
 		return []sdk.Result{{
 			Item:   targetShell,
 			Status: sdk.StatusPlanned,
@@ -39,12 +60,7 @@ func (p *ShellPlugin) handleSwitch(ctx context.Context, cc *sdk.CommandContext, 
 
 	fmt.Printf("Switching to %s shell...\n", targetShell)
 
-	shellPath, err := p.getShellPath(ctx, targetShell)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := p.changeDefaultShell(ctx, shellPath); err != nil {
+	if err := p.changeDefaultShell(ctx, targetUser, shellPath); err != nil {
 		return nil, err
 	}
 
@@ -89,11 +105,7 @@ func (p *ShellPlugin) getShellPath(ctx context.Context, shell string) (string, e
 }
 
 // changeDefaultShell changes the user's default shell using chsh.
-func (p *ShellPlugin) changeDefaultShell(ctx context.Context, shellPath string) error {
-	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
-	if err != nil {
-		return fmt.Errorf("resolve the user whose shell to change: %w", err)
-	}
+func (p *ShellPlugin) changeDefaultShell(ctx context.Context, targetUser *sdk.UserIdentity, shellPath string) error {
 	fmt.Printf("Changing default login shell for %s to %s with chsh (the system may ask for your password)...\n", targetUser.Username, shellPath)
 	if err := sdk.ExecCommandWithContext(ctx, true, "chsh", "-s", shellPath, targetUser.Username); err != nil {
 		return fmt.Errorf("failed to change shell: %w", err)
@@ -103,33 +115,16 @@ func (p *ShellPlugin) changeDefaultShell(ctx context.Context, shellPath string) 
 
 // describeSwitch previews a login shell change without running chsh.
 func (p *ShellPlugin) describeSwitch(ctx context.Context, items []ShellItem, settings ShellSettings) (sdk.Description, error) {
-	if err := p.validatePayload(items, settings); err != nil {
-		return sdk.Description{}, err
-	}
-	targetShell, err := resolveShellTarget("switch", items, settings)
+	_, shellPath, targetUser, err := p.resolveSwitchTarget(ctx, "switch", items, settings)
 	if err != nil {
 		return sdk.Description{}, err
-	}
-	if targetShell == "" {
-		return sdk.Description{}, fmt.Errorf("shell switch requires a target shell (bash, zsh, fish)")
-	}
-	if err := p.ValidateShell(targetShell); err != nil {
-		return sdk.Description{}, err
-	}
-	targetUser, err := sdk.NewPrivilegeResolver().ResolveUser(nil)
-	if err != nil {
-		return sdk.Description{}, fmt.Errorf("resolve the user whose shell to change: %w", err)
-	}
-	target := targetShell
-	if shellPath, err := p.getShellPath(ctx, targetShell); err == nil && shellPath != "" {
-		target = shellPath
 	}
 	changes := sdk.NewChanges(true)
 	_ = changes.Do(sdk.PlannedAction{
 		Kind:   sdk.ActionShell,
-		Target: target,
+		Target: shellPath,
 		Scope:  sdk.ScopeSystem,
-		Detail: fmt.Sprintf("change login shell for %s to %s with chsh", targetUser.Username, target),
+		Detail: fmt.Sprintf("change login shell for %s to %s with chsh", targetUser.Username, shellPath),
 	}, nil)
 	changes.Note("Changing the login shell runs chsh; the system may ask for your account password (or sudo password when elevated).")
 	return changes.Description(p.Info().Name, "switch", nil), nil
