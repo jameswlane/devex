@@ -246,6 +246,10 @@ var _ = Describe("Docker application catalog", func() {
 			if channel == "winget" {
 				passed, _ := opt.Config["backend"].(string)
 				Expect(passed).To(Equal(arguments[0]))
+				own := types.CrossPlatformApp{Name: "Docker", Backend: backend, Install: []types.InstallOption{{Provider: "winget", Config: map[string]any{"backend": "hyper-v"}}}}
+				own.Install[0].SystemRequirements.DockerDesktop = true
+				passed, _ = own.SelectedOption().Config["backend"].(string)
+				Expect(passed).To(Equal(arguments[0]), "an entry of the user's own")
 				return
 			}
 			Expect(opt.Config["install_args"]).To(Equal(arguments))

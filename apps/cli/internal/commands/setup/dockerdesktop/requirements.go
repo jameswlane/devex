@@ -159,7 +159,7 @@ func (p probes) windowsChecks(ctx context.Context, arch Check, provider, backend
 	case backend == "" && p.desktop != nil && p.desktop():
 		results = append(results, Check{BackendCheck, Passed, "Docker Desktop keeps the one it uses."})
 	default:
-		results = append(results, p.backendCheck(facts, provider, backend))
+		results = append(results, p.backendCheck(ctx, facts, provider, backend))
 	}
 	restart := unknown("pending restart")
 	if facts.Restart != nil {

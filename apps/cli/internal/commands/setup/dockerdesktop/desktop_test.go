@@ -64,7 +64,7 @@ var _ = Describe("Desktop prerequisites", func() {
 	BeforeEach(func() {
 		DeferCleanup(types.PinCatalogOSForTesting(windows))
 		p = host()
-		p.arch = "amd64"
+		p.arch, p.desktop = "amd64", func() bool { return false }
 		facts = windowsFacts{Build: recent, Product: 1, Hypervisor: &yes, Firmware: &no, Features: map[string]int{machinePlatform: 1, hyperVFeature: 2}, Restart: &no}
 		wsl, wslErr, cimErr = wslVersion, nil, nil
 		backend = types.BackendWSL2
@@ -234,6 +234,19 @@ var _ = Describe("Desktop prerequisites", func() {
 		Expect(backends).To(BeEmpty())
 		Expect(reason).To(ContainSubstring("BIOS"))
 	})
+	DescribeTable("doesn't offer a WSL that is there and can't be used", func(version string, platform int, why string) {
+		wsl, facts.Features[machinePlatform] = version, platform
+		backends, _ := p.offered(context.Background(), "vendor")
+		Expect(backends).To(And(Not(BeEmpty()), Not(ContainElement(HaveField("Name", types.BackendWSL2)))))
+		backend = ""
+		Expect(checkOne("backend").Message).NotTo(ContainSubstring("wsl-2"))
+		p.arch = "arm64"
+		backends, reason := p.offered(context.Background(), "vendor")
+		Expect(backends).To(BeEmpty())
+		Expect(reason).To(ContainSubstring(why))
+	},
+		Entry("its platform is off", wslVersion, 2, "Virtual Machine Platform"),
+		Entry("it is old", "2.0.9", 1, "wsl --update"))
 	It("says what winget's install for all users adds", func() {
 		for _, option := range p.backends(facts, "winget") {
 			Expect(option.Effect).To(ContainSubstring("Hyper-V"))

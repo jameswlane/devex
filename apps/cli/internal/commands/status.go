@@ -608,7 +608,7 @@ func diagnoseDockerDesktop(ctx context.Context, app *types.AppConfig, appStatus 
 // integrity and health details to an installed application's status.
 func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	configures := app.InstallMethod == types.InstallMethodConfig
-	if types.CatalogOS() != "linux" && strings.EqualFold(app.Name, "docker") && !status.InContainer(app) {
+	if types.CatalogOS() != "linux" && strings.EqualFold(app.Name, "docker") && !configures && !status.InContainer(app) {
 		diagnoseDockerDesktop(ctx, app, appStatus)
 		return
 	}

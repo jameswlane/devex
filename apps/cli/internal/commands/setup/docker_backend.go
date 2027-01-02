@@ -53,7 +53,7 @@ func (m *SetupModel) settleBackend(plan []planItem) []planItem {
 }
 
 func withoutDeclined(plan []planItem) []planItem {
-	return slices.DeleteFunc(plan, func(item planItem) bool { return item.app.Backend == types.BackendNone })
+	return slices.DeleteFunc(slices.Clone(plan), func(item planItem) bool { return item.app.Backend == types.BackendNone })
 }
 
 // backendUnanswered is false for an automated setup, which can't ask: there the

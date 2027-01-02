@@ -53,6 +53,7 @@ func withDockerBackend(opt InstallOption, backend string) InstallOption {
 	opt.Config = maps.Clone(opt.Config)
 	if !vendor {
 		// The plugin's own default, which released plugins don't take by name.
+		delete(opt.Config, "backend")
 		if backend != BackendWSL2 {
 			opt.Config["backend"] = backend
 		}
