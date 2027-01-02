@@ -69,7 +69,7 @@ launchctl)
   "print pid/"*) printf 'pid/1 = {\n\tasid = 100002\n}\n' ;;
   *) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
   esac ;;
-installer) [ ! -e "$MAC/chosen" ] || cp -p "$MAC/chosen" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
+installer) [ ! -e "$CHOSEN" ] || cp -p "$CHOSEN" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
 
@@ -552,7 +552,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		})
 
 		It("installs a package that chooses an account only for the one that runs DevEx", func() {
-			tool.AccountFile, tool.AccountKey = filepath.Join(state, "chosen"), "TOOL_USER"
+			chosen, err := os.CreateTemp("/var/tmp", ".devex-test-*")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(chosen.Close()).To(Succeed())
+			DeferCleanup(os.RemoveAll, chosen.Name())
+			tool.AccountFile, tool.AccountKey = chosen.Name(), "TOOL_USER"
+			GinkgoT().Setenv("CHOSEN", tool.AccountFile)
+			Expect(os.Remove(tool.AccountFile)).To(Succeed())
 			install := func() error {
 				_, err := send(plugin, sdk.CommandInstall, "", tool)
 				return err
@@ -560,11 +566,11 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			flag("screen", "somebody-else\n")
 			Expect(install()).To(MatchError(ContainSubstring("set itself up for another account than " + accountName())))
 			flag("screen", accountName()+"\n")
-			flag("chosen", "")
+			Expect(os.WriteFile(tool.AccountFile, nil, 0o600)).To(Succeed())
 			requested := len(site.requested)
 			Expect(install()).To(MatchError(ContainSubstring(tool.AccountFile + " already chooses an account")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
-			_, err := describe(plugin, sdk.CommandInstall, "", tool)
+			_, err = describe(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("already chooses an account")))
 			Expect(site.requested).To(HaveLen(requested), "before the download")
 			Expect(os.Remove(tool.AccountFile)).To(Succeed())

@@ -37,7 +37,10 @@ var _ = Describe("Vendor items", func() {
 		Entry("an application outside the folder", "darwin", "name of an application", func(i *VendorItem) { i.App = "../Tool.app" }),
 		Entry("a package without pkg_id", "darwin", "needs pkg_id", func(i *VendorItem) { i.URL = "https://vendor.test/Tool.pkg" }),
 		Entry("a package with app", "darwin", "takes pkg_id, not app", func(i *VendorItem) { i.URL, i.PkgID = "https://vendor.test/Tool.pkg", "com.tool" }),
-		Entry("an account_file for an application", "darwin", "account_file is the absolute path of a file that a .pkg reads", func(i *VendorItem) { i.AccountFile = "/var/tmp/choice" }),
+		Entry("an account_file for an application", "darwin", "account_file is a file in /var/tmp that a .pkg reads", func(i *VendorItem) { i.AccountFile = "/var/tmp/choice" }),
+		Entry("an account_file in another folder", "darwin", "account_file is a file in /var/tmp", func(i *VendorItem) {
+			i.URL, i.App, i.PkgID, i.AccountFile = "https://example.com/Tool.pkg", "", "com.tool.pkg", "/var/tmp/../../Users/ada/choice"
+		}),
 		Entry("an account_file without its key", "darwin", "account_file and account_key belong together", func(i *VendorItem) {
 			i.URL, i.App, i.PkgID, i.AccountFile = "https://example.com/Tool.pkg", "", "com.tool.pkg", "/var/tmp/choice"
 		}),
