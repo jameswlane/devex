@@ -20,7 +20,7 @@ func Specs(backend string, plugin func() sdk.RequestHandler) {
 		recorder := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm", "rpmkeys")
 		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "unsigned.rpm")
 		gomega.Expect(os.WriteFile(path, []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(gomega.Succeed())
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header SHA256 digest: OK"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header SHA256 digest: OK"})
 		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "tool", Packages: []string{"git", path}}).Build()
 		_, err := sdktest.RunProvider(context.Background(), plugin(), req)
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("trusted RPM signature")))

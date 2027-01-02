@@ -15,6 +15,7 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
+const stagedName = "package.rpm"
 const signatureCheck = "a trusted RPM signature"
 
 // Files holds one transaction's private copies. Repository names pass through
@@ -105,7 +106,7 @@ func (f *packageFile) prepare(ctx context.Context, source string, options sdk.Ar
 		return err
 	}
 	f.dir = dir
-	name := "package.rpm"
+	name := stagedName
 	if !f.remote && f.verification.ChecksumURL != "" {
 		name = filepath.Base(source)
 	}
@@ -114,7 +115,7 @@ func (f *packageFile) prepare(ctx context.Context, source string, options sdk.Ar
 		return err
 	}
 	if f.remote {
-		f.result, err = sdk.FetchCheckedArtifact(ctx, source, f.path, f.verification, options, download, func(sdk.VerificationResult) error { return checkSignature(ctx, dir, name) })
+		f.result, err = sdk.FetchCheckedArtifact(ctx, source, f.path, f.verification, options, download, func(sdk.VerificationResult) error { return checkSignature(ctx, dir) })
 		return err
 	}
 	if options.Offline && (f.verification.SignatureURL != "" || f.verification.ChecksumURL != "") {
@@ -127,13 +128,22 @@ func (f *packageFile) prepare(ctx context.Context, source string, options sdk.Ar
 	if err != nil {
 		return err
 	}
-	return checkSignature(ctx, dir, name)
+	// The checksum list uses the original basename. Give rpmkeys only a
+	// fixed operand so that the filename cannot become a diagnostic line.
+	if name != stagedName {
+		path := filepath.Join(dir, stagedName)
+		if err := os.Rename(f.path, path); err != nil {
+			return err
+		}
+		f.path = path
+	}
+	return checkSignature(ctx, dir)
 }
 
-func checkSignature(ctx context.Context, dir, name string) error {
+func checkSignature(ctx context.Context, dir string) error {
 	// rpmkeys accepts manifests as well as packages. Never give it a list of
 	// other files or URLs to verify in place of this artifact.
-	file, err := os.OpenInRoot(dir, name)
+	file, err := os.OpenInRoot(dir, stagedName)
 	if err != nil {
 		return err
 	}
@@ -145,19 +155,28 @@ func checkSignature(ctx context.Context, dir, name string) error {
 	// Keep the platform's own configuration and keyring. In particular, a
 	// caller's ~/.rpmmacros, XDG configuration or RPM_* settings can change
 	// the database used to decide whether a signer is trusted.
-	cmd := sdk.NewCommandContext(ctx, "rpmkeys", "--checksig", "-v", file.Name())
+	const operand = "./" + stagedName
+	cmd := sdk.NewCommandContext(ctx, "rpmkeys", "--checksig", "-v", operand)
+	cmd.Dir = dir
 	cmd.Env = []string{"LC_ALL=C", "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null"}
-	output, err := cmd.CombinedOutput()
+	output, err := cmd.Output()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return signatureResult(string(output), err)
+	diagnostics, ok := strings.CutPrefix(string(output), operand+":\n")
+	if !ok {
+		if err != nil {
+			return fmt.Errorf("RPM signature check failed: %w", err)
+		}
+		return errors.New("unexpected rpmkeys output, do not install this file")
+	}
+	return signatureResult(diagnostics, err)
 }
 
 // RPM 4 reports a key ID. RPM 6 reports a fingerprint for known keys and
 // an ID for unknown ones. Digests alone can still give a zero exit status.
 var signerLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:Header|Legacy) )?(?:OpenPGP )?V[0-9]+ \S+ signature, key (?:ID |fingerprint: )([[:xdigit:]]+): (OK|NOKEY|BAD|NOTTRUSTED)$`)
-var failedCheck = regexp.MustCompile(`: (BAD|NOKEY|NOTTRUSTED)\b`)
+var failedCheck = regexp.MustCompile(`: (BAD|NOTTRUSTED)\b`)
 
 func signatureResult(output string, err error) error {
 	var signer, missing string
@@ -171,11 +190,14 @@ func signatureResult(output string, err error) error {
 			return fmt.Errorf("RPM signature from key %s failed verification, do not install this file", match[1])
 		}
 	}
+	if failedCheck.MatchString(output) {
+		return errors.New("RPM signature or digest check failed, do not install this file")
+	}
 	if missing != "" {
 		return fmt.Errorf("RPM signing key %s is missing (NOKEY). Check the fingerprint of the vendor's key before importing it with sudo rpmkeys --import <file>", missing)
 	}
-	if failedCheck.MatchString(output) {
-		return errors.New("RPM signature or digest check failed, do not install this file")
+	if strings.Contains(output, ": NOKEY") {
+		return errors.New("RPM signing key is missing (NOKEY)")
 	}
 	if signer == "" && (err == nil || strings.Contains(output, "signature: NOTFOUND")) {
 		return errors.New("unsigned RPM: DevEx requires a trusted RPM signature. Obtain a signed copy from the vendor")

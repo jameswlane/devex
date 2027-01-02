@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
+
 	"path/filepath"
 	"slices"
 
@@ -19,29 +19,13 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 )
 
-// rpmRecorder normalizes only the checked temporary path so existing argv
-// contracts can script the native command using the fixture name.
 func rpmRecorder() *sdktest.Recorder {
 	GinkgoHelper()
 	recorder := sdktest.NewRecorder(GinkgoT(), "rpm", "rpmkeys")
-	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
+	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
 	GinkgoT().Chdir(GinkgoT().TempDir())
 	Expect(os.Mkdir("testdata", 0o700)).To(Succeed())
 	Expect(os.WriteFile("testdata/git.rpm", []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(Succeed())
-	original := sdk.NewCommandContext
-	var checked string
-	sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
-		if name == "rpmkeys" {
-			checked = args[len(args)-1]
-			Expect(checked).NotTo(Equal("testdata/git.rpm"))
-			Expect(checked).To(BeAnExistingFile())
-		} else if checked != "" && len(args) > 0 && args[len(args)-1] == checked {
-			args = slices.Clone(args)
-			args[len(args)-1] = "testdata/git.rpm"
-		}
-		return original(ctx, name, args...)
-	}
-	DeferCleanup(func() { sdk.NewCommandContext = original })
 	return recorder
 }
 
@@ -63,9 +47,19 @@ type operationContract struct {
 	env        []string
 }
 
+func (c operationContract) expected(checkedPath func() string) []string {
+	if c.command != sdk.CommandInstall && c.command != sdk.CommandUpgrade {
+		return c.nativeArgv
+	}
+	path := checkedPath()
+	Expect(path).NotTo(Equal(c.args[0]))
+	Expect(path).NotTo(BeAnExistingFile())
+	return append(slices.Clone(c.nativeArgv), path)
+}
+
 var contracts = []operationContract{
-	{command: sdk.CommandInstall, args: []string{"testdata/git.rpm"}, nativeArgv: []string{"--install", "--nomanifest", "testdata/git.rpm"}, elevated: true},
-	{command: sdk.CommandUpgrade, args: []string{"testdata/git.rpm"}, nativeArgv: []string{"--upgrade", "--nomanifest", "testdata/git.rpm"}, elevated: true},
+	{command: sdk.CommandInstall, args: []string{"testdata/git.rpm"}, nativeArgv: []string{"--install", "--nomanifest"}, elevated: true},
+	{command: sdk.CommandUpgrade, args: []string{"testdata/git.rpm"}, nativeArgv: []string{"--upgrade", "--nomanifest"}, elevated: true},
 	{command: sdk.CommandUninstall, args: []string{"git", "vim"}, nativeArgv: []string{"--erase", "git", "vim"}, elevated: true},
 	{command: sdk.CommandList, nativeArgv: []string{"--query", "--all"}},
 	{command: sdk.CommandIsInstalled, args: []string{"git"}, nativeArgv: []string{"--query", "git"}, env: []string{"LC_ALL=C"}},
@@ -80,12 +74,14 @@ var unsupported = map[string]string{
 
 var _ = Describe("RPM command contracts", func() {
 	var (
-		plugin   *main.RpmPlugin
-		recorder *sdktest.Recorder
+		checkedPath func() string
+		plugin      *main.RpmPlugin
+		recorder    *sdktest.Recorder
 	)
 
 	BeforeEach(func() {
 		recorder = rpmRecorder()
+		checkedPath = rpmtest.TrackCheckedPath()
 		plugin = main.NewRpmPlugin()
 	})
 
@@ -172,7 +168,7 @@ var _ = Describe("RPM command contracts", func() {
 		expectNoNativeCalls()
 	})
 	It("reports already_installed and installs only missing items in ensure-installed", func() {
-		recorder.Script("rpm", []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", "testdata/git.rpm"}, sdktest.Response{Stdout: "git\n"})
+		recorder.Fallback("rpm", sdktest.Response{Stdout: "git\n"})
 		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{Stdout: "git-2.51.0-1.fc44.x86_64\n"})
 		resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandEnsureInstalled, "testdata/git.rpm"))
 		Expect(err).NotTo(HaveOccurred())
@@ -183,7 +179,7 @@ var _ = Describe("RPM command contracts", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveLen(1))
 		Expect(resp.Results[0].Status).To(Equal(sdk.StatusInstalled))
-		Expect(recorder.Calls("rpm")).To(ContainElement(sdktest.Call{Args: []string{"--install", "--nomanifest", "testdata/git.rpm"}, ElevationRequested: true}))
+		Expect(recorder.Calls("rpm")).To(ContainElement(sdktest.Call{Args: []string{"--install", "--nomanifest", checkedPath()}, ElevationRequested: true}))
 	})
 
 	for _, contract := range contracts {
@@ -192,7 +188,7 @@ var _ = Describe("RPM command contracts", func() {
 			_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(contract.command, contract.args...))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(recorder.Calls("rpm")).To(Equal([]sdktest.Call{{
-				Args:               contract.nativeArgv,
+				Args:               contract.expected(checkedPath),
 				ElevationRequested: contract.elevated,
 			}}))
 		})
@@ -208,7 +204,7 @@ var _ = Describe("RPM command contracts", func() {
 		})
 
 		It(fmt.Sprintf("propagates the native exit status from %s", contract.command), func() {
-			recorder.Script("rpm", contract.nativeArgv, sdktest.Response{ExitCode: 42, Stderr: "rpm failed\n"})
+			recorder.Fallback("rpm", sdktest.Response{ExitCode: 42, Stderr: "rpm failed\n"})
 			var stdout, stderr bytes.Buffer
 			resp, exitCode, err := sdktest.RunProviderWithIO(context.Background(), plugin, rpmReq(contract.command, contract.args...), &stdout, &stderr)
 			Expect(err).NotTo(HaveOccurred())
@@ -273,7 +269,7 @@ var _ = Describe("RPM command contracts", func() {
 
 	It("explains dependency failures while preserving native stderr", func() {
 		nativeStderr := "error: Failed dependencies:\n\tlibexample.so()(64bit) is needed by git-1.0-1.x86_64\n"
-		recorder.Script("rpm", []string{"--install", "--nomanifest", "testdata/git.rpm"}, sdktest.Response{ExitCode: 1, Stderr: nativeStderr})
+		recorder.Fallback("rpm", sdktest.Response{ExitCode: 1, Stderr: nativeStderr})
 		var err error
 		stderr := captureStderr(func() {
 			_, err = sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandInstall, "testdata/git.rpm"))
