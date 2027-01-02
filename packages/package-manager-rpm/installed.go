@@ -65,12 +65,12 @@ func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 // Without names, ensure-installed reads the private copies as their owner.
 func (p *RpmPlugin) allInstalled(ctx context.Context, item RpmItem, staged []string) (bool, error) {
 	packages, resolve := staged, verifiedName
-	if staged == nil || len(item.uninstallNames()) > 0 {
+	if staged == nil {
 		packages = item.queryPackages()
 		resolve = p.packageName
 	}
 	for _, pkg := range packages {
-		if strings.HasPrefix(pkg, "-") {
+		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
 			return false, fmt.Errorf("invalid package name: %q", pkg)
 		}
 		name, err := resolve(ctx, pkg)

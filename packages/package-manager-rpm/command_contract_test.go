@@ -337,11 +337,57 @@ var _ = Describe("RPM catalog sources", func() {
 		_, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("at most one package")))
 	})
+	It("never treats a URL-only catalog ID as an installed package name", func() {
+		recorder := rpmRecorder()
+		plugin := main.NewRpmPlugin()
+		for _, command := range []string{sdk.CommandUninstall, sdk.CommandIsInstalled} {
+			req := sdktest.NewRequest(command).Item(map[string]any{"id": "git", "url": "https://vendor.test/tool.rpm"}).Build()
+			_, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).To(MatchError(ContainSubstring("set uninstall_command")))
+			if command == sdk.CommandUninstall {
+				_, err = sdktest.DescribeProvider(context.Background(), plugin, req)
+				Expect(err).To(MatchError(ContainSubstring("set uninstall_command")))
+			}
+		}
+		Expect(recorder.Calls("rpm")).To(BeEmpty())
+	})
+	It("ensures known names offline even when the source file is gone", func() {
+		recorder := rpmRecorder()
+		const address = "https://offline.invalid/tool.rpm"
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+			Item(map[string]any{"id": "first", "packages": []string{"gone.rpm"}, "options": map[string]any{"uninstall_command": "one"}}).
+			Item(map[string]any{"id": "second", "url": address, "packages": []string{"two"}}).
+			Item(map[string]any{"id": "third", "url": address, "options": map[string]any{"uninstall_command": "three"}}).
+			Build()
+		req.Options.Offline = true
+		resp, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(
+			sdk.Result{Item: "first", Status: sdk.StatusAlreadyInstalled},
+			sdk.Result{Item: "second", Status: sdk.StatusAlreadyInstalled},
+			sdk.Result{Item: "third", Status: sdk.StatusAlreadyInstalled}))
+		Expect(recorder.Calls("rpmkeys")).To(BeEmpty())
+		Expect(recorder.Calls("rpm")).To(HaveExactElements(
+			HaveField("Args", []string{"--query", "one"}), HaveField("Args", []string{"--query", "two"}), HaveField("Args", []string{"--query", "three"})))
+	})
+	It("queries each known name once and verifies only missing items", func() {
+		recorder := rpmRecorder()
+		checked := rpmtest.TrackCheckedPath()
+		recorder.Script("rpm", []string{"--query", "git"}, sdktest.Response{ExitCode: 1, Stdout: "package git is not installed\n"})
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).
+			Item(sdk.PackagesItem{ID: "first", Packages: []string{"testdata/git.rpm"}, Options: map[string]any{"uninstall_command": "git"}}).
+			Item(sdk.PackagesItem{ID: "second", Packages: []string{"gone.rpm"}, Options: map[string]any{"uninstall_command": "other"}}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusInstalled), HaveField("Status", sdk.StatusAlreadyInstalled)))
+		Expect(recorder.Calls("rpm")).To(HaveExactElements(HaveField("Args", []string{"--query", "git"}), HaveField("Args", []string{"--query", "other"}), HaveField("Args", []string{"--install", "--nomanifest", checked()})))
+	})
 	It("uses the configured name for an installed check during ensure", func() {
 		recorder := rpmRecorder()
 		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(sdk.PackagesItem{ID: "demo", Packages: []string{"testdata/git.rpm"}, Options: map[string]any{"uninstall_command": "mytool"}}).Build()
 		_, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("rpmkeys")).To(BeEmpty())
 		Expect(recorder.Calls("rpm")).To(HaveExactElements(HaveField("Args", []string{"--query", "mytool"})))
 	})
 })
