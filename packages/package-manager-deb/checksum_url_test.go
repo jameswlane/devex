@@ -58,6 +58,17 @@ var _ = Describe("DEB packages with a checksum file (#852)", func() {
 		Entry("list", "SHA256SUMS", strings.Repeat("0", 64)+"  other.deb\n"+digest+"  tool.deb\n"),
 	)
 
+	It("installs a cached deb listed in the current checksum file", func() {
+		const sums = "https://vendor.test/SHA256SUMS"
+		files[sums] = digest
+		for range 2 {
+			_, err := sdktest.RunProvider(context.Background(), main.NewDebPlugin(), request(sdk.ArtifactVerification{ChecksumURL: sums}).Build())
+			Expect(err).NotTo(HaveOccurred())
+			delete(files, url)
+		}
+		Expect(recorder.Calls("dpkg")).To(HaveLen(2))
+	})
+
 	DescribeTable("runs no package command when the check fails", func(content, message string) {
 		files["https://vendor.test/SHA256SUMS"] = content
 		_, err := sdktest.RunProvider(context.Background(), main.NewDebPlugin(), request(sdk.ArtifactVerification{ChecksumURL: "https://vendor.test/SHA256SUMS"}).Build())
