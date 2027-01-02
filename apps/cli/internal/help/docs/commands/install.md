@@ -205,6 +205,8 @@ install:
       packages: [BurntSushi.ripgrep.MSVC]
 ```
 
+On Windows, install and upgrade use `--source winget` for community packages and `--source msstore` for Microsoft Store IDs. To use another source, set `options: {flags: [--source, Private]}` under `winget`.
+
 For tools managed the same way on every platform, omit `platforms`:
 
 ```yaml
