@@ -26,7 +26,7 @@ for last; do :; done
 case "$(basename "$0")" in
 sudo)
   [ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
-  while [ "$1" != "--" ]; do shift; done
+  while [ "$1" != "--" ]; do [ $# -gt 0 ] || exit 0; shift; done
   shift
   exec "$@" ;;
 hdiutil)
