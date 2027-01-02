@@ -56,13 +56,13 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 
 	DescribeTable("uses the package source for each Enterprise Linux release (#1784)", func(distro, version string) {
 		host := platform.DetectionResult{Distribution: distro, Version: version, Architecture: "amd64", DistributionLike: []string{"fedora"}}
-		for _, name := range []string{"bat", "fd-find", "fzf", "ripgrep", "tldr", "zoxide", "../optional/gnome-tweaks"} {
+		for _, name := range []string{"bat", "fd-find", "fzf", "ripgrep", "tldr", "btop", "eza", "zoxide", "../optional/gnome-tweaks"} {
 			opt, ok := load(name).SelectedOptionForPlatform("linux", host)
 			Expect(ok).To(BeTrue(), name)
-			if name == "zoxide" && strings.HasPrefix(version, "10") {
+			if (name == "eza" && distro != "fedora") || (name == "zoxide" && strings.HasPrefix(version, "10")) {
 				Expect(opt.Provider).To(Equal("curlpipe"))
-				Expect(opt.InstalledBinary()).To(Equal("zoxide"))
-				Expect(opt.UninstallCommand()).To(ContainSubstring("rm -f /usr/local/bin/zoxide"))
+				Expect(opt.InstalledBinary()).To(Equal(name))
+				Expect(opt.UninstallCommand()).To(ContainSubstring("rm -f /usr/local/bin/" + name))
 				continue
 			}
 			Expect(opt.Provider).To(Equal("dnf"), name)
@@ -89,15 +89,57 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 		for _, distro := range []string{"centos", "almalinux", "rocky", "rhel"} {
 			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distro, Version: "9"})
 			Expect(ok).To(BeTrue())
-			Expect(opt.Packages()).To(Equal([]string{"epel-release"}))
 			if distro != "rhel" {
+				Expect(opt.Packages()).To(Equal([]string{"epel-release"}))
 				Expect(opt.Hooks.PreInstall).To(BeEmpty())
 				continue
 			}
+			Expect(opt.Provider).To(Equal(types.InstallMethodConfig))
+			Expect(opt.Packages()).To(BeEmpty())
+			Expect(opt.UninstallCommand()).To(BeEmpty())
 			Expect(opt.Hooks.PreInstall).To(HaveLen(1))
 			hook := opt.Hooks.PreInstall[0]
-			Expect(hook.Scope).To(Equal("system"))
+			Expect(hook.Scope).To(Equal("user"))
 			Expect(hook.Shell).To(And(ContainSubstring("repolist --enabled"), ContainSubstring("Enable CodeReady Builder and EPEL"), Not(ContainSubstring(".rpm"))))
+		}
+	})
+
+	It("offers the yum channel for the EPEL release package on EL derivatives", func() {
+		app := load("epel")
+		app.SelectedOptionID = "yum"
+		for _, distro := range []string{"centos", "rocky", "almalinux"} {
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distro, Version: "9"})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("yum"))
+			Expect(opt.Packages()).To(Equal([]string{"epel-release"}))
+		}
+	})
+
+	It("limits the EPEL channels to supported releases", func() {
+		for _, host := range []platform.DetectionResult{
+			{Distribution: "amzn", Version: "2", DistributionLike: []string{"rhel", "fedora"}},
+			{Distribution: "rhel", Version: "7", DistributionLike: []string{"fedora"}},
+		} {
+			for _, name := range []string{"btop", "eza"} {
+				opt, _ := load(name).SelectedOptionForPlatform("linux", host)
+				Expect(opt.Provider).NotTo(Equal("dnf"), name)
+			}
+		}
+		for name, version := range map[string]string{"7zip": "9", "shellcheck": "9", "yamllint": "9", "syncthing": "10"} {
+			opt, ok := load(name).SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "rhel", Version: version, Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), name)
+			Expect(opt.DependsOn).To(ContainElement("EPEL"), name)
+		}
+	})
+
+	It("pins both Eza archives on EL 8 through 10", func() {
+		for arch, target := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
+			for _, version := range []string{"8.10", "9", "10.1"} {
+				opt, ok := load("eza").SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "rhel", Version: version, Architecture: arch})
+				Expect(ok).To(BeTrue())
+				Expect(opt.DownloadURL()).To(ContainSubstring("eza_" + target + "-unknown-linux-gnu.tar.gz"))
+				Expect(opt.Config["verification"]).To(HaveKeyWithValue("sha256", MatchRegexp("^[0-9a-f]{64}$")))
+			}
 		}
 	})
 

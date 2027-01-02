@@ -41,6 +41,9 @@ func (h Hooks) Validate() error {
 
 // Verify describes how DevEx checks whether an application is installed.
 type Verify struct {
+	// RecheckConfig reruns a config prerequisite whose external state may
+	// have changed since its last successful check.
+	RecheckConfig bool `mapstructure:"recheck_config" yaml:"recheck_config,omitempty" json:"recheck_config,omitempty"`
 	// Binary names the executable the app installs. Setup skips the app
 	// when it is already present.
 	Binary string `mapstructure:"binary" yaml:"binary,omitempty" json:"binary,omitempty"`
@@ -50,9 +53,41 @@ type Verify struct {
 	StatusCommands map[string]string `mapstructure:"status_commands" yaml:"status_commands,omitempty" json:"status_commands,omitempty"`
 }
 
-// IsEmpty reports whether no verification check is configured.
-func (v Verify) IsEmpty() bool {
-	return strings.TrimSpace(v.Binary) == "" && len(v.StatusCommands) == 0
+// ValidateStatusCommands checks names before any channel is selected.
+func (v Verify) ValidateStatusCommands(options []InstallOption) error {
+	if len(v.StatusCommands) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool)
+	for _, key := range slices.Sorted(maps.Keys(v.StatusCommands)) {
+		id := strings.ToLower(key)
+		if id != "default" && !slices.ContainsFunc(options, func(o InstallOption) bool {
+			return id != "" && strings.EqualFold(o.OptionID(), key)
+		}) {
+			return fmt.Errorf("verify.status_commands: unknown channel %q", key)
+		}
+		if seen[id] {
+			return fmt.Errorf("verify.status_commands: duplicate channel %q", key)
+		}
+		seen[id] = true
+		if !ValidPackageNamePattern.MatchString(v.StatusCommands[key]) {
+			return fmt.Errorf("verify.status_commands: expected a bare executable name for %q", key)
+		}
+	}
+	return nil
+}
+
+func (v Verify) statusCommand(channel string) string {
+	var fallback string
+	for key, name := range v.StatusCommands {
+		if strings.EqualFold(key, channel) {
+			return name
+		}
+		if strings.EqualFold(key, "default") {
+			fallback = name
+		}
+	}
+	return fallback
 }
 
 // InstallOption defines one way to install an application through a provider.
@@ -72,10 +107,7 @@ type InstallOption struct {
 	Themes               []Theme            `mapstructure:"themes" yaml:"themes,omitempty" json:"themes,omitempty"`
 	SandboxPrerequisites []string           `mapstructure:"sandbox_prerequisites" yaml:"sandbox_prerequisites,omitempty" json:"sandbox_prerequisites,omitempty"`
 
-	// Verify is the app-level verify block, filled by ResolvedOption. An
-	// install option does not declare its own: download providers name the
-	// executable they install as installed_binary in their provider section.
-	Verify Verify `mapstructure:"-" yaml:"-" json:"-"`
+	Verify Verify `mapstructure:"verify" yaml:"verify,omitempty" json:"verify,omitzero"`
 
 	// Config holds the provider-owned section decoded from the YAML key named
 	// after Provider (for example `apt:`, `brew:`, `curlpipe:`).
@@ -91,6 +123,7 @@ var installOptionBaseKeys = map[string]bool{
 	"self_updating":         true,
 	"depends_on":            true,
 	"hooks":                 true,
+	"verify":                true,
 	"system_requirements":   true,
 	"config_files":          true,
 	"themes":                true,
@@ -111,6 +144,7 @@ type rawInstallOption struct {
 	SelfUpdating         bool               `yaml:"self_updating,omitempty"`
 	DependsOn            []string           `yaml:"depends_on,omitempty"`
 	Hooks                Hooks              `yaml:"hooks,omitempty"`
+	Verify               Verify             `yaml:"verify,omitempty"`
 	SystemRequirements   SystemRequirements `yaml:"system_requirements,omitempty"`
 	ConfigFiles          []ConfigFile       `yaml:"config_files,omitempty"`
 	Themes               []Theme            `yaml:"themes,omitempty"`
@@ -179,6 +213,7 @@ func (opt *InstallOption) UnmarshalYAML(value *yaml.Node) error {
 		SelfUpdating:         raw.SelfUpdating,
 		DependsOn:            raw.DependsOn,
 		Hooks:                raw.Hooks,
+		Verify:               raw.Verify,
 		SystemRequirements:   raw.SystemRequirements,
 		ConfigFiles:          raw.ConfigFiles,
 		Themes:               raw.Themes,
@@ -416,6 +451,7 @@ func (opt InstallOption) MarshalYAML() (any, error) {
 		SelfUpdating:         opt.SelfUpdating,
 		DependsOn:            opt.DependsOn,
 		Hooks:                opt.Hooks,
+		Verify:               opt.Verify,
 		SystemRequirements:   opt.SystemRequirements,
 		ConfigFiles:          opt.ConfigFiles,
 		Themes:               opt.Themes,
@@ -699,10 +735,7 @@ func (opt InstallOption) InstalledBinary() string {
 // StatusCommand returns a bare executable name. An absolute download
 // destination is not evidence that the program is on PATH.
 func (opt InstallOption) StatusCommand() string {
-	command := opt.Verify.StatusCommands[opt.OptionID()]
-	if command == "" {
-		command = opt.Verify.StatusCommands["default"]
-	}
+	command := opt.Verify.statusCommand(opt.OptionID())
 	if command == "" {
 		command = filepath.Base(opt.InstalledBinary())
 	}

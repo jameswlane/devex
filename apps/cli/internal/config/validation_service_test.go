@@ -27,6 +27,21 @@ var _ = Describe("Shared semantic validation", func() {
 		Expect(os.MkdirAll(filepath.Dir(path), 0750)).To(Succeed())
 		Expect(os.WriteFile(path, []byte(content), 0600)).To(Succeed())
 	}
+	DescribeTable("validates status commands in configuration and definitions", func(key, command string) {
+		path := filepath.Join(settings.GetUserConfigDir(), "applications", "editor.yaml")
+		write(path, "name: editor\ndescription: Editor\nverify:\n  status_commands: {"+key+": '"+command+"'}\ninstall: [{provider: apt, apt: {packages: [editor]}}]\n")
+		result, err := config.ValidateConfig(context.Background(), settings, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.Diagnostics).To(ContainElement(And(HaveField("Severity", config.SeverityError), HaveField("Field", "verify.status_commands"))))
+		app := types.CrossPlatformApp{Name: "editor", Install: []types.InstallOption{{Provider: "apt"}}, Verify: types.Verify{StatusCommands: map[string]string{key: command}}}
+		Expect(app.ValidateDefinition()).To(MatchError(ContainSubstring("verify.status_commands")))
+	},
+		Entry("unknown channel", "aptt", "edit"),
+		Entry("command with arguments", "apt", "edit -v"),
+		Entry("path", "default", "/bin/edit"),
+		Entry("empty name", "default", ""),
+	)
+
 	It("warns when catalog metadata cannot establish script platform and download requirements", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(providers.PinForTesting(providers.Provider{Name: "curlpipe", Plugin: "package-manager-curlpipe", Platforms: []string{"linux", "windows"}}))

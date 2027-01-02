@@ -5,7 +5,10 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -45,6 +48,17 @@ func cliToolHost(name string) platform.DetectionResult {
 }
 
 var _ = Describe("Command-line tools catalog (#853)", func() {
+	It("rechecks the administrator's EPEL repository after a successful RHEL install", func(ctx SpecContext) {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "rhel", Version: "9"}))
+		repo := mocks.NewMockRepository()
+		app := catalogApp("EPEL")
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(tui.RecordLifecycle(repo, app.Name, true)).To(Succeed())
+		Expect(tui.CanUpdateInstalled(repo, app)).To(BeTrue())
+		Expect(agentapi.DependencyPresent(repo, app, app.Name)).To(BeFalse())
+	})
+
 	It("shows EPEL once before the tools that require it in the confirmation plan (#1784)", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(cliToolHost("centos-9")))
@@ -218,6 +232,20 @@ var _ = Describe("Catalog command names (#1785)", func() {
 			}
 		}
 		Expect(missing).To(BeEmpty())
+	})
+
+	It("finds 7-Zip on each supported package channel", func() {
+		app := catalogApp("7zip")
+		for _, opt := range app.Install {
+			want := "7z"
+			switch opt.Provider {
+			case "nixpkgs", "brew", "emerge":
+				want = "7zz"
+			case "winget":
+				continue // the Windows installer does not add 7-Zip to PATH
+			}
+			Expect(app.ResolvedOption(opt).StatusCommand()).To(Equal(want), opt.OptionID())
+		}
 	})
 
 	It("uses the channel command only for diagnostics (#1785)", func() {

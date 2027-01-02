@@ -7,12 +7,12 @@ default: false
 desktop_environments:
   - all
 verify:
-  status_commands: {apt: 7z, dnf: 7z, dnf-el: 7z}
+  status_commands: {default: 7z, emerge: 7zz, nixpkgs: 7zz, brew: 7zz}
 install:
   # 7-zip.org offers only downloads, and no package manager, so no option is marked
   # official.
-  # The command is 7z on Linux. It is 7zz on NixOS and macOS, and not on PATH on
-  # Windows, so there is no verify.binary.
+  # Gentoo only provides the 7z symlink with USE=symlink. Windows does
+  # not put 7-Zip on PATH, so there is no verify.binary.
   - provider: apt
     platforms: [debian@>=13, ubuntu@>=24.04]
     apt:
@@ -36,7 +36,7 @@ install:
   # Enterprise Linux has the package in EPEL.
   - id: dnf-el
     provider: dnf
-    platforms: [centos@>=9, rocky@>=9, almalinux@>=9]
+    platforms: [centos@>=9, rhel@>=9, rocky@>=9, almalinux@>=9]
     depends_on: [EPEL]
     dnf:
       repo_id: epel
