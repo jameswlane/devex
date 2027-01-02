@@ -122,6 +122,15 @@ For every application the installed-state probe reports as installed, `devex sta
 
 Each dependency is checked the same way as `devex status --app <dependency>`, using its recorded install channel. The exception is Docker: any Docker engine that works meets the dependency, whichever package it came from, such as `docker.io` on Debian and Ubuntu. In JSON and YAML output, each dependency entry has a `status` of `installed`, `not_installed`, `unknown` (the provider has no installed check), or `error` (the check failed; `error` holds the reason). A failed check adds `Failed to check dependency <name>: <reason>`, and a missing dependency adds `Missing dependency: <name>`; both make the application `error`.
 
+For package-manager applications, `devex status` compares each installed package's source against official distribution repositories and the source declared by the application or plugin settings, without refreshing remote metadata:
+
+- **APT**: checks the installed version's origins against official Debian/Ubuntu repositories and declared `sources` (matching host and path).
+- **DNF and YUM**: runs with `--cacheonly` and checks the installed package's `From repo` / `From repository` ID against official distribution IDs and an exact `repo_id` (DNF also honors `plugins.package-manager-dnf.repo_id`).
+- **Zypper**: reads the installed RPM vendor (`rpm -q`) or pattern vendor (`zypper --no-refresh info --type pattern`) and accepts openSUSE/SUSE vendors, or verifies that a declared `repo_id` alias is enabled and provides the installed version (`--no-refresh`).
+- **Homebrew**: runs `brew info --json=v2` with `HOMEBREW_NO_AUTO_UPDATE=1` (checking only the installed formula or Cask when a bare name matches both) and accepts `homebrew/core`, `homebrew/cask`, and declared `tap` / `settings.taps` entries (also checking `tap.url` against `brew tap-info --json` when set).
+- **Flatpak**: checks `flatpak info --show-origin` against official Flathub (verifying the remote's URL even when named `flathub`) and any other exact declared `remote`.
+- **Pacman**: checks every repository block in `pacman -Si` against official Arch repositories and an exact `<repo>/<package>` prefix. Because Pacman does not record install origin, this reflects the current local sync databases.
+
 A check that can't run adds an issue with the reason, so that it does not look like a check that found nothing. One failed check does not hide what the others found:
 
 - `repository-status failed: <reason>` and `security-updates failed: <reason>` come from the package manager.
