@@ -169,6 +169,23 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		}
 	})
 
+	It("uses the declared format for a latest link and still checks its signer", func() {
+		tool.URL = "https://vendor.test/latest/win32/x64"
+		tool.Format = "exe"
+		tool.Verification = sdk.ArtifactVerification{}
+		site.redirects[tool.URL] = exe
+		pc.signature.Status = "NotSigned"
+		_, err := send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("NotSigned")))
+		Expect(pc.runs).To(BeEmpty())
+
+		pc.signature.Status = "Valid"
+		_, err = send(plugin, sdk.CommandInstall, "", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pc.runs).To(ConsistOf(ContainSubstring("download.exe install --quiet")))
+		Expect(site.requested).To(Equal([]string{tool.URL, exe, tool.URL, exe}))
+	})
+
 	It("runs the installer for this account without a prompt", func() {
 		resp, err := send(plugin, sdk.CommandInstall, "", tool)
 		Expect(err).NotTo(HaveOccurred())

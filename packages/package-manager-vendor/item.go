@@ -16,6 +16,7 @@ import (
 type VendorItem struct {
 	sdk.ItemBase
 	URL          string                   `json:"url" devex:"required,source=url,description=HTTPS address of the vendor's .dmg, .pkg, .exe or .msi file"`
+	Format       string                   `json:"format,omitempty" devex:"description=Installer type (exe or msi) for a Windows download URL without a file extension"`
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checksum or OpenPGP signature alongside the required publisher signature"`
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
@@ -67,6 +68,9 @@ func (i VendorItem) kind() string {
 	if err != nil {
 		return ""
 	}
+	if i.Format != "" {
+		return "." + i.Format
+	}
 	return strings.ToLower(path.Ext(parsed.Path))
 }
 
@@ -95,7 +99,7 @@ func (i VendorItem) validate(goos string) error {
 	if i.id() == "" {
 		return fmt.Errorf("no application specified")
 	}
-	if err := checkURL(i.URL); err != nil {
+	if err := i.checkURL(); err != nil {
 		return fmt.Errorf("%s: %w", i.id(), err)
 	}
 	if strings.TrimSpace(i.Publisher) == "" {

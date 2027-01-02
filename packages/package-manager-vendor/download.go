@@ -12,13 +12,15 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // checkURL accepts an HTTPS address of a file this plugin can install.
-func checkURL(raw string) error {
+func (i VendorItem) checkURL() error {
+	raw := i.URL
 	if raw == "" {
 		return errors.New("url is missing")
 	}
@@ -29,7 +31,10 @@ func checkURL(raw string) error {
 	if err := checkOrigin(parsed); err != nil {
 		return err
 	}
-	switch (VendorItem{URL: raw}).kind() {
+	if i.Format != "" && (path.Ext(parsed.Path) != "" || (i.Format != "exe" && i.Format != "msi")) {
+		return errors.New("format must be exe or msi and is only for addresses without a file extension")
+	}
+	switch i.kind() {
 	case ".dmg", ".pkg", ".exe", ".msi":
 		return nil
 	}
