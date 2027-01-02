@@ -191,7 +191,7 @@ Native Windows support is experimental, using `winget`, PowerShell `curlpipe` in
 irm https://get.devex.sh/install.ps1 | iex
 ```
 
-When DevEx installs `mise` on Windows, it verifies `https://mise.run/powershell` against `install.ps1.sig` from GitHub Releases using mise's built-in OpenPGP release key before running PowerShell (the verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases). When the signature doesn't match, nothing runs. See [Windows](/docs/platforms/windows) for what to do then.
+When DevEx installs `mise` on Windows, it downloads `https://github.com/jdx/mise/releases/latest/download/install.ps1` and verifies it against `install.ps1.sig` from mise's latest GitHub release using mise's built-in OpenPGP release key before running PowerShell (the verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases). When the signature doesn't match, nothing runs. See [Windows](/docs/platforms/windows) for details.
 
 ## Docker Installation
 

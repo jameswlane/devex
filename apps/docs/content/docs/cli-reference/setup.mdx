@@ -171,6 +171,8 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
     On the Confirmation screen, `↑`/`↓` also reaches dependencies under **Required by your selections** that are not already installed and offer more than one available channel, any Windows Docker backend question, any Homebrew question when a planned application uses `brew` and Homebrew is missing, and any rows under **Conflicts**. Press `c` on a highlighted default tool or dependency to switch its channel, or press `Space` or `c` on a conflict, Docker backend, or Homebrew row to cycle through its options; setup recalculates the plan after each change and shows what each option changes. You must resolve every application conflict and answer any Windows Docker backend or Homebrew question before you can start installation (`Enter` stays blocked until each one has a choice; see [How Docker Desktop runs containers](/platforms/windows#how-docker-desktop-runs-containers) and [Installing Homebrew](/platforms/macos#installing-homebrew)). File conflicts start with the last copy selected and are saved only if you change the choice.
 
     Any changed stack, switched dependency channel, Windows Docker backend, or conflict choice still in the plan is previewed with the config file that will be updated (`--config` when it is YAML, or `$DEVEX_CONFIG_DIR/config.yaml`). When installation starts, setup validates the result, backs up the config file (`devex undo` for `config.yaml`, or `<file>.bak-...` beside `--config`), saves `stack:`, `channels:`, `backends:`, and `conflict_choices:` together in one step, and reports `Backup: ...`, `Conflict choices saved to <path>`, `Stack saved to <path>`, `Dependency channels saved to <path>`, and `Docker backend saved to <path>` in the completion summary. Quitting, going back, or running `--dry-run` saves nothing. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
+
+    During an interactive Homebrew install on macOS, the progress screen pauses, prints `Installing with Homebrew. If prompted, enter your password or press Ctrl+C to cancel.`, and shows Homebrew's output directly in the terminal so you can enter your password or press `Ctrl+C` to cancel. The progress screen resumes when Homebrew finishes (see [Password prompts during Homebrew installs](/platforms/macos#password-prompts-during-homebrew-installs)).
   </Step>
 </Steps>
 
@@ -516,6 +518,7 @@ Setup adapts to your platform:
   
   <Tab value="macOS">
     - Uses Homebrew for applications whose chosen channel is `brew` (including the macOS default tools), and asks on the Confirmation screen before installing it when missing (see [Installing Homebrew](/platforms/macos#installing-homebrew))
+    - Pauses the progress screen during each Homebrew install so you can answer an administrator password prompt or press `Ctrl+C` to cancel, then resumes automatically (see [Password prompts during Homebrew installs](/platforms/macos#password-prompts-during-homebrew-installs))
     - Uses `vendor` for verified downloads such as [Docker Desktop](/platforms/macos#docker-desktop)
     - Configures macOS defaults and dock
     - Installs from Mac App Store when available

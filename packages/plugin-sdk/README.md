@@ -476,7 +476,7 @@ A `describe` request (`command: "describe"`, `target_command: "<command>"`, `opt
     {"kind": "file", "target": "/home/dev/.bashrc", "scope": "user", "detail": "append mise activation"}
   ],
   "downloads": [
-    {"url": "https://mise.run", "verification": {"policy": "required", "signature_url": "…", "fingerprint": "…"}}
+    {"url": "https://github.com/jdx/mise/releases/latest/download/install.sh", "verification": {"policy": "required", "signature_url": "…", "fingerprint": "…"}}
   ],
   "notes": []
 }

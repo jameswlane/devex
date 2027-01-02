@@ -234,7 +234,7 @@ func (m *MisePlugin) ExecuteRequest(ctx context.Context, req sdk.Request, emit *
 	if results, handled, err := sdk.RunAsInvokingUser(ctx, req, emit); handled || err != nil {
 		return results, err
 	}
-	// The mise.run installer puts mise in ~/.local/bin, which a fresh login
+	// mise's official installer puts mise in ~/.local/bin, which a fresh login
 	// session often lacks on PATH. Find it there so the steps after
 	// ensure-installed can run in the same DevEx invocation.
 	addUserBinToPath()
@@ -249,8 +249,8 @@ func (m *MisePlugin) checkAvailable() error {
 }
 
 // addUserBinToPath prepends the directory an installer put mise in when mise
-// is installed there but not yet reachable on PATH: ~/.local/bin for mise.run
-// (and mise.run/powershell on Windows), and on Windows winget's per-user Links
+// is installed there but not yet reachable on PATH: ~/.local/bin for mise's
+// official install.sh (and install.ps1 on Windows), and on Windows winget's per-user Links
 // or package directory, which installers add to the user PATH only for new
 // terminals.
 func addUserBinToPath() {

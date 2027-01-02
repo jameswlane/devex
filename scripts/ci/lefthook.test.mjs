@@ -208,3 +208,87 @@ echo "go $dir $*" >> "$FAKE_LOG"
 		assert.deepEqual(res.calls, ["go a mod tidy"]);
 	});
 });
+
+describe("lefthook go-lint hook for apps/cli", () => {
+	function setupCliStubs(goos) {
+		fs.writeFileSync(
+			"bin/go",
+			`#!/bin/sh
+if [ "$1" = "env" ] && [ "$2" = "GOOS" ]; then
+  echo "${goos}"
+  exit 0
+fi
+exit 1
+`,
+			{ mode: 0o755 },
+		);
+		fs.writeFileSync(
+			"bin/golangci-lint",
+			`#!/bin/sh
+echo "GOOS=\${GOOS:-} golangci-lint $*" >> "$FAKE_LOG"
+`,
+			{ mode: 0o755 },
+		);
+	}
+
+	function stageCliFiles(files) {
+		fs.mkdirSync("repo/apps/cli/test/e2e", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/test/e2e-native", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/test/e2e-try", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/internal/help", { recursive: true });
+		fs.writeFileSync("repo/apps/cli/test/e2e/foo_test.go", "package p\n");
+		fs.writeFileSync(
+			"repo/apps/cli/test/e2e-native/bar_test.go",
+			"package p\n",
+		);
+		fs.writeFileSync("repo/apps/cli/test/e2e-try/baz_test.go", "package p\n");
+		fs.writeFileSync("repo/apps/cli/internal/help/help.go", "package p\n");
+		git(["add", ...files.map((file) => `apps/cli/${file}`)]);
+	}
+
+	it("routes only ./test/e2e to GOOS=linux on Windows", () => {
+		setupCliStubs("windows");
+		stageCliFiles(["test/e2e/foo_test.go"]);
+		const res = runHook("go-lint");
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, [
+			"GOOS=linux golangci-lint run --fix --build-tags=e2e ./test/e2e",
+		]);
+	});
+
+	it("splits ./test/e2e from normal and native e2e packages on Windows", () => {
+		setupCliStubs("windows");
+		stageCliFiles([
+			"test/e2e/foo_test.go",
+			"test/e2e-native/bar_test.go",
+			"test/e2e-try/baz_test.go",
+			"internal/help/help.go",
+		]);
+		const res = runHook("go-lint");
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, [
+			"GOOS= golangci-lint run --fix --build-tags=e2e ./internal/help ./test/e2e-native ./test/e2e-try",
+			"GOOS=linux golangci-lint run --fix --build-tags=e2e ./test/e2e",
+		]);
+	});
+
+	it("runs only native lint when only normal packages are staged on Windows", () => {
+		setupCliStubs("windows");
+		stageCliFiles(["internal/help/help.go"]);
+		const res = runHook("go-lint");
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, [
+			"GOOS= golangci-lint run --fix --build-tags=e2e ./internal/help",
+		]);
+	});
+
+	it("normalizes package paths in a single pass on Linux", () => {
+		setupCliStubs("linux");
+		stageCliFiles(["test/e2e/foo_test.go", "internal/help/help.go"]);
+		const res = runHook("go-lint");
+		assert.equal(res.status, 0, res.stdout + res.stderr);
+		assert.deepEqual(res.calls, [
+			"GOOS= golangci-lint run --fix --build-tags=e2e ./internal/help ./test/e2e",
+		]);
+	});
+});
