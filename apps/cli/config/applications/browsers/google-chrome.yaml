@@ -33,16 +33,16 @@ install:
       packages: [google-chrome-stable]
       options:
         uninstall_command: google-chrome-stable
+  # Not official: Google offers only its own download, https://support.google.com/chrome/answer/95346
   - provider: brew
     platforms: [macos]
-    official: true
     brew:
       packages: [google-chrome]
       cask: true
   # Machine-only installer. DevEx fails without an elevated terminal.
+  # Not official: Google offers only its own download, https://support.google.com/chrome/answer/95346
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Google.Chrome]
       # winget's ID for a copy from Google's own installer.

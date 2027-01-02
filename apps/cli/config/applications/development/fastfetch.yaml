@@ -100,6 +100,6 @@ install:
     platforms: [windows]
     official: true
     winget:
-      packages: [fastfetch]
+      packages: [Fastfetch-cli.Fastfetch]
       options:
-        uninstall_command: fastfetch
+        uninstall_command: Fastfetch-cli.Fastfetch

@@ -24,10 +24,11 @@ install:
       installed_binary: opencode
       options:
         uninstall_command: rm -f "$HOME/.opencode/bin/opencode"
+  # opencode in the same tap stays at version 1: https://opencode.ai/docs/
   - provider: brew
     platforms: [macos]
     official: true
     brew:
-      packages: [anomalyco/tap/opencode]
+      packages: [anomalyco/tap/opencode-v2]
       tap:
         name: anomalyco/tap

@@ -6,9 +6,10 @@ default: false
 desktop_environments:
   - all
 install:
+  # Not official: Microsoft's page names only the newest Build Tools, and node-gyp needs 2022:
+  # https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc
   - provider: winget
     platforms: [windows]
-    official: true
     scope: system
     system_requirements:
       min_disk_space_mb: 10240

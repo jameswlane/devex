@@ -9,9 +9,9 @@ default: false
 desktop_environments:
   - graphical
 install:
+  # Not official: iTerm2 offers only its own download, https://iterm2.com/downloads.html
   - provider: brew
     platforms: [macos]
-    official: true
     self_updating: true
     brew:
       packages: [iterm2]

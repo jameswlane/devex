@@ -124,7 +124,7 @@ var _ = Describe("Setup failure regressions", func() {
 		Expect(aptOpt.UninstallCommand()).To(Equal("tealdeer"))
 		macOpt, ok := app.SelectedOptionForPlatform("darwin", platform.DetectionResult{OS: "darwin"})
 		Expect(ok).To(BeTrue())
-		Expect(macOpt.Packages()).To(Equal([]string{"tldr"}))
+		Expect(macOpt.Packages()).To(Equal([]string{"tlrc"}))
 		winOpt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows"})
 		Expect(ok).To(BeTrue())
 		Expect(winOpt.Packages()).To(Equal([]string{"tldr-pages.tlrc"}))

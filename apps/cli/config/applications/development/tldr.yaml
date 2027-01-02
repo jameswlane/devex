@@ -80,7 +80,8 @@ install:
     platforms: [macos]
     official: true
     brew:
-      packages: [tldr]
+      # Homebrew removed tldr and names this one, which tldr-pages also recommends.
+      packages: [tlrc]
   - provider: winget
     platforms: [windows]
     official: true

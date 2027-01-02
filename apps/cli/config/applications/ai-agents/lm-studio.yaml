@@ -23,15 +23,15 @@ install:
       gui: true
       options:
         uninstall_command: LM-Studio.AppImage
+  # Not official: LM Studio offers only its own download, https://lmstudio.ai/download
   - provider: brew
     platforms: [macos]
-    official: true
     brew:
       packages: [lm-studio]
       cask: true
+  # Not official: LM Studio offers only its own download, https://lmstudio.ai/download
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [ElementLabs.LMStudio]
       options:

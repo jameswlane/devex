@@ -25,12 +25,13 @@ install:
         - code code/add-microsoft-repo boolean false
       options:
         uninstall_command: code
+  # Not official: Microsoft offers only its own download, https://code.visualstudio.com/docs/setup/mac
   - provider: brew
     platforms: [macos]
-    official: true
     brew:
       packages: [visual-studio-code]
       cask: true
+  # Microsoft names this package: https://learn.microsoft.com/en-us/windows/dev-environment/python
   - provider: winget
     platforms: [windows]
     official: true

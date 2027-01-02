@@ -43,16 +43,16 @@ install:
             echo "Remove tailscale with your distribution's package manager." >&2
             exit 1
           fi
+  # Not official: Tailscale offers only its own download, https://tailscale.com/docs/install/mac
   - provider: brew
     platforms: [macos]
-    official: true
     brew:
       packages: [tailscale-app]
       cask: true
   # Machine-only installer. DevEx fails without an elevated terminal.
+  # Not official: Tailscale offers only its own download, https://tailscale.com/docs/install/windows
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Tailscale.Tailscale]
       options:

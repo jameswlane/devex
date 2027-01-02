@@ -35,9 +35,9 @@ install:
     brew:
       packages: [paseo]
       cask: true
+  # Not official: Paseo offers only its own download, https://paseo.sh/download
   - provider: winget
     platforms: [windows]
-    official: true
     self_updating: true
     winget:
       packages: [Paseo.Paseo]

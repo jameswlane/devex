@@ -249,7 +249,7 @@ var _ = Describe("AI Agent Harnesses catalog", func() {
 			Expect(hasMac).To(BeTrue())
 			Expect(macOpt.Provider).To(Equal("brew"))
 			Expect(macOpt.Config).To(HaveKeyWithValue("cask", true))
-			Expect(macOpt.Official).To(BeTrue())
+			Expect(macOpt.Official).To(Equal(name == "cmux"), "Conductor offers only its own download")
 
 			wantSkip := agentapi.UnsupportedOSSkipMessage(name, "linux", []string{"macOS"})
 
