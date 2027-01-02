@@ -93,7 +93,7 @@ Install providers come from plugin manifests (`provides`), alongside the built-i
 - `zypper` - Zypper package manager (openSUSE; repository packages and patterns only—use `rpm` for direct files)
 - `apk`, `emerge`, `eopkg`, `xbps` - Alpine, Gentoo, Solus, and Void package managers
 - `deb` - Direct Debian package files
-- `rpm` - Signed local RPM files or HTTPS downloads, verified with `rpmkeys --checksig` and any configured checks before installation
+- `rpm` - Signed local RPM files or HTTPS downloads (up to 4 GiB), verified with `rpmkeys --checksig -v` against the system RPM keyring and any configured checks before installation
 - `flatpak`, `snap`, `appimage` - Universal Linux desktop packages
 - `brew` - Homebrew on Linux
 - `nixpkgs`, `nixflake` - Nix packages and flakes
