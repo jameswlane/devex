@@ -69,7 +69,10 @@ launchctl)
   "print pid/"*) printf 'pid/1 = {\n\tasid = 100002\n}\n' ;;
   *) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
   esac ;;
-installer) [ ! -e "$CHOSEN" ] || cp -p "$CHOSEN" "$MAC/pinned"; ls -l "$CHOSEN" | awk '{print $2}' > "$MAC/names"; cat "$2" > "$MAC/receipt" ;;
+installer)
+  [ ! -e "$CHOSEN" ] || { cp -p "$CHOSEN" "$MAC/pinned"; ls -l "$CHOSEN" | awk '{print $2}' > "$MAC/names"; }
+  [ ! -e "$MAC/managed" ] || echo managed > "$CHOSEN"
+  cat "$2" > "$MAC/receipt" ;;
 esac
 `
 
@@ -591,6 +594,10 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
 			Expect(os.ReadFile(filepath.Join(state, "names"))).To(BeEquivalentTo("1\n"))
 			Expect(tool.AccountFile).NotTo(BeAnExistingFile())
+			flag("managed", "")
+			Expect(os.Remove(filepath.Join(state, "receipt"))).To(Succeed())
+			Expect(install()).To(Succeed())
+			Expect(os.ReadFile(tool.AccountFile)).To(BeEquivalentTo("managed\n"))
 		})
 
 		DescribeTable("stops before the download when nobody can be asked for an administrator", func(unattended, file, content, message string) {

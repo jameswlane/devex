@@ -416,7 +416,8 @@ if [ -n "$6" ]; then
 	trap '[ ! "$6" -ef "$stage/account" ] || rm -f "$6"; rm -rf "$stage"' EXIT
 	# Fails when another program made anything there just now, also a symlink.
 	link "$stage/account" "$6"
-	trap 'rm -rf "$stage"; rm -f "$6"' EXIT
+	# Keeps a file that an administrator put there while the installer ran.
+	trap 'rm -rf "$stage"; ! printf "%s" "$7" | cmp -s - "$6" || rm -f "$6"' EXIT
 	# Homebrew ignores a file that has a second name.
 	rm "$stage/account"
 fi
