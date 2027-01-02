@@ -72,7 +72,7 @@ func ValidateLocal(source string) error {
 	}
 	info, err := os.Stat(source)
 	if os.IsNotExist(err) {
-		return fmt.Errorf("RPM package file %q does not exist", source)
+		return fmt.Errorf("RPM package %q: %w", source, os.ErrNotExist)
 	}
 	if err != nil {
 		return err

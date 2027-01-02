@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	_ "embed"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -183,7 +185,9 @@ func (p *YumPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	if _, _, err := rpm.InstallPackages(items); err != nil {
+	// An installed package no longer needs its file. handleInstall checks the
+	// files of the missing ones again.
+	if _, _, err := rpm.InstallPackages(items); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	packages, err := collectPackages(items)
