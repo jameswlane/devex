@@ -28,6 +28,9 @@ type DnfItem struct {
 
 func (i DnfItem) effectivePackages() []string {
 	packages := i.Packages
+	if len(packages) == 0 && i.URL != "" {
+		return []string{i.URL}
+	}
 	if len(packages) == 0 && i.ID != "" {
 		packages = []string{i.ID}
 	}
@@ -39,18 +42,7 @@ func (i DnfItem) effectivePackages() []string {
 }
 
 func (i DnfItem) itemID() string {
-	if i.ID != "" {
-		return i.ID
-	}
-	if len(i.Packages) > 0 {
-		return i.Packages[0]
-	}
-	for _, s := range []string{i.URL, i.RepoID, i.Project, i.Key, i.Query} {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
+	return rpm.ItemID(i.ID, i.Packages, i.URL, i.RepoID, i.Project, i.Key, i.Query)
 }
 
 // DnfSettings holds provider-wide settings for DNF commands.
@@ -206,72 +198,18 @@ func collectPackages(items []DnfItem) ([]string, error) {
 	return packages, nil
 }
 
-// Resolve an installer's URL only for installation, leaving names available
-// for queries and removal. Bind checks before collectPackages deduplicates.
-func installPackages(items []DnfItem) ([]string, rpm.Files, error) {
-	files := rpm.Files{}
-	for i := range items {
-		item := &items[i]
-		if item.URL != "" {
-			if !strings.Contains(item.URL, "://") {
-				return nil, nil, fmt.Errorf("RPM downloads require an HTTPS URL")
-			}
-			item.Packages = []string{item.URL}
-		}
-		if err := files.Add(item.effectivePackages(), item.Verification, item.Options); err != nil {
-			return nil, nil, err
-		}
-	}
-	packages, err := collectPackages(items)
-	return packages, files, err
+func (i DnfItem) RPMItem() rpm.InstallItem {
+	return rpm.InstallItem{ID: i.itemID(), Packages: i.effectivePackages(), URL: i.URL, Verification: i.Verification, Options: i.Options}
 }
+
+func (p *DnfPlugin) backend() (string, error) { return "dnf", p.checkAvailable() }
 
 func (p *DnfPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	packages, files, err := installPackages(items)
-	if err != nil {
-		return nil, err
-	}
-	defer files.Close()
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: files.Changes(item.effectivePackages(), "install"),
-			})
-		}
-		return results, nil
-	}
-	if err := p.checkAvailable(); err != nil {
-		return nil, err
-	}
-
-	if err := files.Prepare(ctx, sdk.FetchOptionsFrom(cc)); err != nil {
-		return nil, err
-	}
-	packages = files.Paths(packages)
-	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 50)
-	fmt.Printf("Installing packages: %s\n", strings.Join(packages, ", "))
-
-	cmdArgs := append([]string{"install", "--assumeyes"}, packages...)
-	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", cmdArgs...); err != nil {
-		return nil, err
-	}
-
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: files.Changes(item.effectivePackages(), "installed"),
-		})
-	}
-	return results, nil
+	return rpm.Apply(ctx, cc, items, p.backend, sdk.CommandInstall)
 }
 
 func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
@@ -279,7 +217,10 @@ func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	packages, _, err := installPackages(items)
+	if _, _, err := rpm.InstallPackages(items); err != nil {
+		return nil, err
+	}
+	packages, err := collectPackages(items)
 	if err != nil {
 		return nil, err
 	}
@@ -469,41 +410,7 @@ func (p *DnfPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "dnf", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	packages, files, err := installPackages(items)
-	if err != nil {
-		return nil, err
-	}
-	defer files.Close()
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: files.Changes(item.effectivePackages(), "upgrade"),
-			})
-		}
-		return results, nil
-	}
-	if err := p.checkAvailable(); err != nil {
-		return nil, err
-	}
-	if err := files.Prepare(ctx, sdk.FetchOptionsFrom(cc)); err != nil {
-		return nil, err
-	}
-	packages = files.Paths(packages)
-	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", append([]string{"upgrade", "--assumeyes"}, packages...)...); err != nil {
-		return nil, err
-	}
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusUpgraded,
-			Changes: files.Changes(item.effectivePackages(), "upgraded"),
-		})
-	}
-	return results, nil
+	return rpm.Apply(ctx, cc, items, p.backend, sdk.CommandUpgrade)
 }
 
 // handleUpdate refreshes repository metadata with `dnf makecache --assumeyes`.
@@ -593,7 +500,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	}
 	switch targetCommand {
 	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
-		pkgs, files, err := installPackages(items)
+		pkgs, files, err := rpm.InstallPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -631,7 +538,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			})
 			return desc, nil
 		}
-		pkgs, files, err := installPackages(items)
+		pkgs, files, err := rpm.InstallPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}

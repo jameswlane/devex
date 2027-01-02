@@ -190,6 +190,16 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		Expect(resp.Results[0].Version).To(Equal("2.0"))
 	})
 
+	It("reports unattended authorization errors during removal", func() {
+		readOnly = true
+		install()
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+		flag("no-sudo", "")
+		_, err := send(plugin, sdk.CommandUninstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("this operation needs an administrator")))
+		onlyApp("Tool.app")
+	})
+
 	It("asks for an administrator once when the account can't write to Applications", func() {
 		readOnly = true
 		install()

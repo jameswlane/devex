@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -23,7 +24,7 @@ var _ = Describe("Direct RPM verification", func() {
 	var cache string
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "rpm", "rpmkeys")
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "tool.rpm: digests signatures OK\n"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
 		cache = GinkgoT().TempDir()
 		DeferCleanup(sdk.SetArtifactDirsForTesting(cache, GinkgoT().TempDir()))
 		files = sdktest.Artifacts{source: body}
@@ -59,10 +60,10 @@ var _ = Describe("Direct RPM verification", func() {
 		Entry("missing required metadata", func() { verification = sdk.ArtifactVerification{Policy: "required"} }, "required verification metadata"),
 		Entry("unsigned package with good digests", func() {
 			verification.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-			recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "tool.rpm: digests OK\n"})
+			recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header SHA256 digest: OK\n"})
 		}, "trusted RPM signature"),
 		Entry("damaged package", func() {
-			recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "tool.rpm: DIGESTS signatures NOT OK"})
+			recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: BAD"})
 		}, "RPM signature"))
 	It("checks RPM trust again on an offline cache hit", func() {
 		verification = sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}
@@ -71,7 +72,7 @@ var _ = Describe("Direct RPM verification", func() {
 		Expect(err).NotTo(HaveOccurred())
 		clear(files)
 		req.Options.Offline = true
-		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "NOKEY"})
+		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: NOKEY"})
 		_, err = sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("NOKEY")))
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(2))
@@ -110,3 +111,16 @@ var _ = Describe("Direct RPM verification", func() {
 		Expect(recorder.Calls("rpmkeys")).To(BeEmpty())
 	})
 })
+
+var _ = DescribeTable("Redacting offline errors", func(digest string) {
+	sdktest.NewRecorder(GinkgoT(), "rpm")
+	DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))
+	source := (&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "vendor.test", Path: "/tool.rpm", RawQuery: "token=private"}).String()
+	req := sdktest.NewRequest(sdk.CommandInstall).Item(map[string]any{"id": source, "verification": sdk.ArtifactVerification{SHA256: digest}}).Build()
+	req.Options.Offline = true
+	resp, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+	Expect(err).To(MatchError(ContainSubstring("offline")))
+	Expect(resp.Results[0].Error).To(ContainSubstring("https://vendor.test/tool.rpm"))
+	Expect(resp.Results[0].Error).NotTo(Or(ContainSubstring("password"), ContainSubstring("private")))
+	Expect(resp.Results[0].Item).To(Equal("https://vendor.test/tool.rpm"))
+}, Entry("unpinned", ""), Entry("missing cached copy", fmt.Sprintf("%064d", 1)))

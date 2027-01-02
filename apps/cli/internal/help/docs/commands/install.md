@@ -105,7 +105,7 @@ DevEx selects package managers through plugins based on your platform and channe
 - **zypper** (openSUSE) - `sudo zypper install`
 - **apk**, **emerge**, **eopkg**, **xbps** - Alpine, Gentoo, Solus, and Void package managers
 - **deb** - Direct Debian package files
-- **rpm** - Signed local files or HTTPS downloads. The rpm, dnf and yum plugins check direct RPMs with `rpmkeys --checksig` and apply any configured `verification` checks before installation. The signing key must already be trusted by RPM. Use the rpm plugin for direct files on openSUSE.
+- **rpm** - Signed local files or HTTPS downloads up to 4 GiB. The rpm, dnf and yum plugins check direct RPMs with `rpmkeys --checksig -v` and apply any configured `verification` checks before installation. The signing key must already be trusted by the system RPM keyring. Use the rpm plugin for direct files on openSUSE.
 - **flatpak**, **snap**, **appimage** - Universal Linux desktop packages
 - **brew**, **nixpkgs**, **nixflake** - Homebrew on Linux (offered when a chosen app needs it; asks first in a terminal) and Nix
 

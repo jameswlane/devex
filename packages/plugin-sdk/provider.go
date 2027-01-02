@@ -735,6 +735,9 @@ func emitMissingFailures(emitter *EventEmitter, req Request, errMsg string) {
 	for _, raw := range req.Items {
 		id := requestItemID(raw)
 		if !emitter.hasResult(id) {
+			if strings.Contains(id, "://") {
+				id = ShownURL(id)
+			}
 			_ = emitter.Result(Result{
 				Item:   id,
 				Status: StatusFailed,

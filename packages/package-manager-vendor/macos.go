@@ -508,7 +508,7 @@ func (m macOS) changeApp(ctx context.Context, item VendorItem, scope sdk.Operati
 func (m macOS) script(ctx context.Context, scope sdk.OperationScope, script string, args ...string) error {
 	err := run(ctx, scope, "/bin/sh", append([]string{"-c", script, "devex", m.path}, args...)...)
 	if _, denied := errors.AsType[*sdk.AuthorizationError](err); denied && sdk.IsUnattended(ctx) {
-		return sdk.NewAuthorizationRequiredError("this installation needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
+		return sdk.NewAuthorizationRequiredError("this operation needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
 	}
 	return err
 }

@@ -29,6 +29,18 @@ type RpmItem struct {
 	Verification         sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM"`
 }
 
+func (i RpmItem) uninstallNames() []string {
+	command, _ := i.Options["uninstall_command"].(string)
+	return strings.Fields(command)
+}
+
+func (i RpmItem) queryPackages() []string {
+	if names := i.uninstallNames(); len(names) > 0 {
+		return names
+	}
+	return i.effectivePackages()
+}
+
 func (i RpmItem) effectivePackages() []string {
 	if len(i.Packages) > 0 {
 		return i.Packages
@@ -40,13 +52,7 @@ func (i RpmItem) effectivePackages() []string {
 }
 
 func (i RpmItem) itemID() string {
-	if i.ID != "" {
-		return i.ID
-	}
-	if len(i.Packages) > 0 {
-		return i.Packages[0]
-	}
-	return sdk.ShownURL(i.URL)
+	return rpm.ItemID(i.ID, i.Packages, i.URL)
 }
 
 // RpmSettings holds provider-wide settings for RPM commands.
@@ -170,7 +176,7 @@ func collectRPMItems(items []RpmItem) ([]string, error) {
 	}
 	var all []string
 	for _, item := range items {
-		pkgs := item.effectivePackages()
+		pkgs := item.queryPackages()
 		if len(pkgs) == 0 {
 			return nil, fmt.Errorf("invalid package name: %q", "")
 		}
@@ -184,33 +190,18 @@ func collectRPMItems(items []RpmItem) ([]string, error) {
 	return all, nil
 }
 
-func (i RpmItem) sources() []string {
-	if i.URL != "" {
-		return []string{i.URL}
-	}
-	return i.effectivePackages()
+func (i RpmItem) RPMItem() rpm.InstallItem {
+	return rpm.InstallItem{ID: i.itemID(), Packages: i.effectivePackages(), URL: i.URL, Verification: i.Verification, Options: i.Options}
 }
 
 func installFiles(items []RpmItem) (rpm.Files, error) {
-	if len(items) == 0 {
-		return nil, fmt.Errorf("no packages specified")
+	sources, files, err := rpm.InstallPackages(items)
+	if err != nil {
+		return nil, err
 	}
-	files := rpm.Files{}
-	for _, item := range items {
-		sources := item.sources()
-		if item.URL != "" && !strings.Contains(item.URL, "://") {
-			return nil, fmt.Errorf("RPM downloads require an HTTPS URL")
-		}
-		if len(sources) == 0 {
-			return nil, fmt.Errorf("invalid package name: %q", item.ID)
-		}
-		if err := files.Add(sources, item.Verification, item.Options); err != nil {
-			return nil, err
-		}
-		for _, source := range sources {
-			if !rpm.IsFile(source) {
-				return nil, fmt.Errorf("%q is not an .rpm file; use dnf or zypper to install by name", source)
-			}
+	for _, source := range sources {
+		if !rpm.IsFile(source) {
+			return nil, fmt.Errorf("%q is not an .rpm file; use dnf or zypper to install by name", source)
 		}
 	}
 	return files, nil
@@ -242,11 +233,11 @@ func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	results := make([]sdk.Result, 0, len(items))
 	var paths []string
 	for _, item := range items {
-		sources := item.sources()
+		sources := item.RPMItem().Sources()
 		if !cc.Options.DryRun {
 			staged := files.Paths(sources)
 			if cc.Request.Command == sdk.CommandEnsureInstalled {
-				present, err := p.allInstalled(ctx, staged)
+				present, err := p.allInstalled(ctx, item, staged)
 				if err != nil {
 					return nil, err
 				}
@@ -271,26 +262,6 @@ func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 		return nil, err
 	}
 	return results, nil
-}
-
-func (p *RpmPlugin) allInstalled(ctx context.Context, files []string) (bool, error) {
-	for _, file := range files {
-		// These are verified private copies. Under sudo only this process's
-		// account can read them. Keep the database query at user scope.
-		output, _, err := sdk.RunQuery(ctx, "rpm", nameQuery(file)...)
-		if err != nil {
-			return false, err
-		}
-		name, err := parseName(file, output)
-		if err != nil {
-			return false, err
-		}
-		installed, err := p.checkSingleInstalled(ctx, name)
-		if err != nil || !installed {
-			return false, err
-		}
-	}
-	return true, nil
 }
 
 func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
@@ -319,7 +290,7 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		count := len(item.effectivePackages())
+		count := len(item.queryPackages())
 		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: packageChanges(packages[:count], action)})
 		packages = packages[count:]
 	}
@@ -371,7 +342,7 @@ func (p *RpmPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			action = "Upgrade"
 		}
 		for _, item := range items {
-			for _, source := range item.sources() {
+			for _, source := range item.RPMItem().Sources() {
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{Kind: sdk.ActionPackage, Target: source, Scope: sdk.ScopeSystem, Detail: action + " RPM " + source})
 			}
 		}
