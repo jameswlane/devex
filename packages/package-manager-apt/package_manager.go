@@ -124,7 +124,7 @@ func (a *APTInstaller) initProvider(info sdk.PluginInfo) {
 	p.Handle(sdk.CommandInstall, a.handleInstall)
 	p.Handle(sdk.CommandUninstall, a.handleUninstall)
 	p.Handle(sdk.CommandIsInstalled, a.handleIsInstalled)
-	p.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
+	p.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", handleRepositoryStatus)
 	p.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
 	p.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(packageInfo))
 	p.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getAptDependents))

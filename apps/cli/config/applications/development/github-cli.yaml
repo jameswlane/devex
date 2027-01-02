@@ -30,6 +30,7 @@ install:
         - scope: system
           shell: test -e /etc/yum.repos.d/gh-cli.repo || dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo
     dnf:
+      repo_id: gh-cli
       packages: [gh]
       options:
         uninstall_command: gh
@@ -44,6 +45,7 @@ install:
         - scope: system
           shell: dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
     dnf:
+      repo_id: gh-cli
       packages: [gh]
       options:
         uninstall_command: gh
@@ -57,6 +59,7 @@ install:
         - scope: system
           shell: yum-config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
     yum:
+      repo_id: gh-cli
       packages: [gh]
       options:
         uninstall_command: gh
@@ -68,6 +71,7 @@ install:
         - shell: zypper addrepo https://cli.github.com/packages/rpm/gh-cli.repo
         - shell: zypper ref
     zypper:
+      repo_id: gh-cli
       packages: [gh]
       options:
         uninstall_command: gh

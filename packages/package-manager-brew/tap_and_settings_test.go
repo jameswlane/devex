@@ -860,7 +860,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				Item(orcaItem).
 				Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled}}))
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled, Version: "1.0.0"}}))
 			Expect(harness.calls()).To(HaveLen(1))
 			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
 
@@ -875,7 +875,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				Item(unqualifiedItem).
 				Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled}}))
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusInstalled, Version: "1.0.0"}}))
 			Expect(harness.calls()).To(HaveLen(2))
 			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--formula", "stablyai/orca/orca"}))
 			Expect(harness.calls()[1].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
@@ -886,7 +886,7 @@ var _ = Describe("Brew taps, ownership, and plugin-wide settings", func() {
 				Item(orcaItem).
 				Build())
 			Expect(err).NotTo(HaveOccurred())
-			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusAlreadyInstalled}}))
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: "Orca", Status: sdk.StatusAlreadyInstalled, Version: "1.0.0"}}))
 			Expect(harness.calls()).To(HaveLen(1))
 			Expect(harness.calls()[0].Args).To(Equal([]string{"list", "--versions", "--cask", "orca"}))
 

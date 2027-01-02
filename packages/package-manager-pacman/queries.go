@@ -24,13 +24,18 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 // repositoryStatus says when the installed package is not in one of Arch
 // Linux's repositories. Pacman does not record where a package came from, so
 // this asks which repository has it now.
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
+func repositoryStatus(ctx context.Context, request string) ([]string, error) {
+	packageName := bareName(request)
+	var declared string
+	if repo, _, ok := strings.Cut(request, "/"); ok {
+		declared = repo
+	}
 	installed, _, err := sdk.RunQuery(ctx, "pacman", "-Qi", packageName)
 	if err != nil {
 		return nil, err
 	}
 	// The request can be something that the installed package provides.
-	name := cmp.Or(infoField(installed, "Name"), packageName)
+	name := cmp.Or(sdk.InfoField(installed, "Name"), packageName)
 	info, stderr, err := sdk.RunQuery(ctx, "pacman", "-Si", name)
 	// A missing package database gives the same message, after a warning.
 	if sdk.ExitStatus(err) == 1 && strings.TrimSpace(stderr) == fmt.Sprintf("error: package '%s' was not found", name) {
@@ -39,21 +44,14 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if repository := infoField(info, "Repository"); !officialRepository.MatchString(repository) {
-		return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, nil
-	}
-	return nil, nil
-}
-
-// infoField returns a field of the first package in "pacman -Qi" or "-Si"
-// output.
-func infoField(info, field string) string {
-	for line := range strings.Lines(info) {
-		if label, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(label) == field {
-			return strings.TrimSpace(value)
+	// -Si prints a separate block for every repository carrying this name.
+	for block := range strings.SplitSeq(info, "\n\n") {
+		repository := sdk.InfoField(block, "Repository")
+		if officialRepository.MatchString(repository) || (declared != "" && repository == declared) {
+			return nil, nil
 		}
 	}
-	return ""
+	return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, nil
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {
@@ -83,7 +81,7 @@ func getPacmanDependents(ctx context.Context, packageName string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	names := infoField(info, "Required By")
+	names := sdk.InfoField(info, "Required By")
 	if names == "None" {
 		return nil, nil
 	}

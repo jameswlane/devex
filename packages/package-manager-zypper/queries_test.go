@@ -13,6 +13,28 @@ import (
 )
 
 var _ = Describe("Provider package queries", func() {
+	DescribeTable("looks for the installed version in the declared Zypper repository (#1778)", func(alias string, code int, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "zypper", "rpm")
+		recorder.Script("rpm", []string{"-q", "--qf", `%{VENDOR}\n`, "--", "gh"}, sdktest.Response{Stdout: "(none)\n"})
+		repos := []string{"--non-interactive", "--no-refresh", "--xmlout", "repos"}
+		recorder.Script("zypper", repos, sdktest.Response{Stdout: `<stream><repo-list><repo alias="` + alias + `" name="gh-cli" enabled="1"/></repo-list></stream>`})
+		search := []string{"--non-interactive", "--no-refresh", "search", "--installed-only", "--details", "--match-exact", "--type", "package", "--repo", "gh-cli", "--", "gh"}
+		recorder.Script("zypper", search, sdktest.Response{ExitCode: code, Stdout: "S | Name | Type | Version | Arch | Repository\ni+ | gh | package | 1.0 | x86_64 | gh-cli\n"})
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(map[string]string{"id": "gh", "repo_id": "gh-cli"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring(expected))
+		calls := []sdktest.Call{{Args: repos}}
+		if alias == "gh-cli" {
+			calls = append(calls, sdktest.Call{Args: search})
+		}
+		Expect(recorder.Calls("zypper")).To(Equal(calls))
+	},
+		Entry("the repository alias matches", "gh-cli", 0, "[]"),
+		Entry("only the display name matches", "gh-cli-other", 0, "non-official"),
+		Entry("only a different version is available", "gh-cli", 104, "non-official"),
+		Entry("the repository was removed during the check", "gh-cli", 3, "non-official"),
+	)
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewZypperPlugin()
@@ -56,7 +78,7 @@ var _ = Describe("Provider package queries", func() {
 		Expect(result.Status).To(Equal(sdk.StatusPlanned))
 		Expect(string(result.Data)).To(ContainSubstring(expected))
 	},
-		Entry("zypper info git", sdk.CommandRepositoryStatus, "zypper", []string{"info", "git"}, "Repository : testing", "non-official"),
+		Entry("installed vendor", sdk.CommandRepositoryStatus, "rpm", []string{"-q", "--qf", `%{VENDOR}\n`, "--", "git"}, "testing", "non-official"),
 		Entry("rpm -qi git", sdk.CommandPackageInfo, "rpm", []string{"-qi", "git"}, "git 2.45", "git 2.45"),
 	)
 	It("keeps orphan cleanup explicit and elevated", func() {
@@ -190,7 +212,7 @@ i  | openSUSE-Leap-16.0-2277 | Security update for git | patch
 		resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "git"}).Build())
 		Expect(err).To(HaveOccurred())
 		reason := "exit status 7: System management is locked by another application."
-		if command == sdk.CommandPackageInfo {
+		if command == sdk.CommandPackageInfo || command == sdk.CommandRepositoryStatus {
 			reason = "exit status 1: error: rpmdb open failed"
 		}
 		Expect(resp.Results).To(HaveExactElements(And(HaveField("Status", sdk.StatusFailed), HaveField("Error", ContainSubstring(reason)))))
@@ -201,29 +223,27 @@ i  | openSUSE-Leap-16.0-2277 | Security update for git | patch
 		Entry("its dependents", sdk.CommandDependents),
 	)
 
-	DescribeTable("reads where a package comes from", func(response sdktest.Response, failure string, expected ...string) {
-		recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
-		recorder.Script("zypper", []string{"info", "git"}, response)
-		issues, err := repositoryStatus(context.Background(), kindPackage, "git")
-		if failure == "" {
-			Expect(err).NotTo(HaveOccurred())
+	DescribeTable("uses the installed vendor even when the candidate comes from openSUSE (#1778)", func(vendor, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "zypper", "rpm")
+		recorder.Fallback("zypper", sdktest.Response{Stdout: "Repository : repo-oss (16.0)\nVendor : openSUSE\n"})
+		recorder.Script("rpm", []string{"-q", "--qf", `%{VENDOR}\n`, "--", "git"}, sdktest.Response{Stdout: vendor})
+		issues, err := repositoryStatus(context.Background(), kindPackage, "git", "")
+		if vendor == "" {
+			Expect(err).To(MatchError(ContainSubstring("vendor")))
 		} else {
-			Expect(err).To(MatchError(ContainSubstring(failure)))
+			Expect(err).NotTo(HaveOccurred())
 		}
-		Expect(issues).To(HaveExactElements(expected))
+		Expect(recorder.Calls("zypper")).To(BeEmpty())
+		if expected == "" {
+			Expect(issues).To(BeEmpty())
+		} else {
+			Expect(issues).To(HaveExactElements(ContainSubstring(expected)))
+		}
 	},
-		Entry("Leap", sdktest.Response{Stdout: "Repository     : repo-oss (16.0)\nVendor         : SUSE LLC <https://www.suse.com/>\n"}, ""),
-		Entry("Tumbleweed", sdktest.Response{Stdout: "Repository     : openSUSE-Tumbleweed-Oss\nVendor         : openSUSE\n"}, ""),
-		Entry("a removed official repository", sdktest.Response{Stdout: "Repository     : @System\nVendor         : openSUSE\n"}, ""),
-		Entry("the Open Build Service, in output that names openSUSE", // Leap 16.0
-			sdktest.Response{Stdout: "Refreshing service 'openSUSE'.\nRepository     : third\nVendor         : obs://build.opensuse.org/devel:tools\n"}, "",
-			"Package git may be from non-official repository"),
-		Entry("no repository", sdktest.Response{ExitCode: 104, Stdout: "package 'git' not found.\n"}, "",
-			"Package git is not installed and not in an enabled repository"),
-		Entry("a third-party package, with another repository skipped",
-			sdktest.Response{ExitCode: 106, Stdout: "Repository     : third\nVendor         : obs://build.opensuse.org/devel:tools\n", Stderr: "Skipping repository 'x'\n"},
-			"Skipping repository 'x'", "Package git may be from non-official repository"),
-		Entry("an unknown repository, with one skipped", sdktest.Response{ExitCode: 106, Stdout: "Repository     : @System\n", Stderr: "Skipping repository 'x'\n"}, "Skipping repository 'x'"),
-		Entry("nothing found, with a repository skipped", sdktest.Response{ExitCode: 106, Stdout: "package 'git' not found.\n", Stderr: "Skipping repository 'x'\n"}, "Skipping repository 'x'"),
+		Entry("Leap", "SUSE LLC <https://www.suse.com/>\n", ""),
+		Entry("Tumbleweed", "openSUSE\n", ""),
+		Entry("a look-alike vendor", "openSUSE-tools\n", "non-official"),
+		Entry("an Open Build Service package", "obs://build.opensuse.org/devel:tools\n", "non-official"),
+		Entry("empty output", "", ""),
 	)
 })

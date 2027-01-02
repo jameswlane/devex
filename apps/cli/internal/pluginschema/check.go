@@ -160,7 +160,8 @@ func (c *Checker) CheckProviderSection(ctx context.Context, file, app, field, pr
 		return []Finding{unvalidated(plugin, file, app, field, fmt.Errorf("%w: plugin %s declares no item schema", ErrUnavailable, plugin))}
 	}
 	var findings []Finding
-	for _, issue := range ValidateShape(doc.Item, toAny(types.WithoutInstalledIDs(section))) {
+	item := types.WithoutInstalledIDs(section)
+	for _, issue := range ValidateShape(doc.Item, toAny(item)) {
 		findings = append(findings, Finding{
 			Plugin:  plugin,
 			File:    file,

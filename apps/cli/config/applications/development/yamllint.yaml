@@ -34,6 +34,7 @@ install:
         - scope: system
           shell: dnf install -y epel-release
     dnf:
+      repo_id: epel
       packages: [yamllint]
       options:
         uninstall_command: yamllint

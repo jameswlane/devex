@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
@@ -249,6 +250,196 @@ var _ = Describe("Operand and offline regressions", func() {
  *** 1:2.43.0-1ubuntu7.4 100
         100 /var/lib/dpkg/status
 `),
+		Entry("a look-alike Ubuntu host", `git:
+  Installed: 2.60
+  Candidate: 2.60
+  Version table:
+ *** 2.60 500
+        500 https://ubuntu.com.evil.example/ubuntu noble/main amd64 Packages
+        100 /var/lib/dpkg/status
+`, "Package git may be from non-official repository"),
+	)
+
+	DescribeTable("compares installed sources against declared repositories (#1714)", func(pkg, policy string, itemSources, settingsSources []APTSource, expected ...string) {
+		rec := sdktest.NewRecorder(GinkgoT(), "apt", "apt-cache")
+		rec.Script("apt-cache", []string{"policy", pkg}, sdktest.Response{Stdout: policy})
+		item := APTItem{
+			PackagesItem: sdk.PackagesItem{ID: pkg, Packages: []string{pkg}},
+			Sources:      itemSources,
+		}
+		builder := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(item)
+		if len(settingsSources) > 0 {
+			builder = builder.Settings(APTSettings{Sources: settingsSources})
+		}
+		resp, err := sdktest.RunProvider(context.Background(), NewAPTPlugin(), builder.Build())
+		Expect(err).NotTo(HaveOccurred())
+		res, ok := resp.ResultFor(pkg)
+		Expect(ok).To(BeTrue())
+		Expect(res.Status).To(Equal(sdk.StatusPlanned))
+		Expect(res.Data).NotTo(BeEmpty())
+		if len(expected) == 0 {
+			Expect(string(res.Data)).To(MatchJSON(`[]`))
+		} else {
+			Expect(string(res.Data)).To(ContainSubstring(expected[0]))
+		}
+	},
+		Entry("declared vendor source with trailing slash, http vs https, multiple suites and architectures",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 http://dl.google.com/linux/chrome/deb stable/main amd64 Packages
+        500 http://dl.google.com/linux/chrome/deb stable/main i386 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "google-chrome", URI: "https://dl.google.com/linux/chrome/deb/"}},
+			nil,
+		),
+		Entry("declared vendor source with signed-by option token and several suites",
+			"docker-ce",
+			`docker-ce:
+  Installed: 5:28.1.1-1~ubuntu.24.04~noble
+  Candidate: 5:28.1.1-1~ubuntu.24.04~noble
+  Version table:
+ *** 5:28.1.1-1~ubuntu.24.04~noble 500
+        500 [arch=amd64 signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu noble/stable amd64 Packages
+        500 https://download.docker.com/linux/ubuntu jammy/stable amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "docker", URI: "https://download.docker.com/linux/ubuntu"}},
+			nil,
+		),
+		Entry("declared vendor source from provider settings",
+			"slack-desktop",
+			`slack-desktop:
+  Installed: 4.41.97
+  Candidate: 4.41.97
+  Version table:
+ *** 4.41.97 500
+        500 https://packagecloud.io/slacktechnologies/slack/debian jessie/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			nil,
+			[]APTSource{{
+				Name:           "slack",
+				URI:            "https://packagecloud.io/slacktechnologies/slack/debian/",
+				Suites:         []string{"jessie"},
+				KeyFingerprint: strings.Repeat("a", 40),
+			}},
+		),
+		Entry("declared PPA matches launchpadcontent mirror host",
+			"ulauncher",
+			`ulauncher:
+  Installed: 5.15.7-0ubuntu1~jammy1
+  Candidate: 5.15.7-0ubuntu1~jammy1
+  Version table:
+ *** 5.15.7-0ubuntu1~jammy1 500
+        500 https://ppa.launchpadcontent.net/agornostal/ulauncher/ubuntu jammy/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "ulauncher-jammy", URI: "http://ppa.launchpad.net/agornostal/ulauncher/ubuntu"}},
+			nil,
+		),
+		Entry("undeclared third-party repository warns",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 https://packages.other.example/apt stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "google-chrome", URI: "https://dl.google.com/linux/chrome/deb/"}},
+			nil,
+			"Package google-chrome-stable may be from non-official repository",
+		),
+		Entry("undeclared path on same shared host warns",
+			"task",
+			`task:
+  Installed: 3.41.0
+  Candidate: 3.41.0
+  Version table:
+ *** 3.41.0 500
+        500 https://dl.cloudsmith.io/public/other-org/task/deb/ubuntu noble/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "task", URI: "https://dl.cloudsmith.io/public/task/task/deb/ubuntu"}},
+			nil,
+			"Package task may be from non-official repository",
+		),
+		Entry("undeclared PPA warns even when another source is declared",
+			"ulauncher",
+			`ulauncher:
+  Installed: 5.15.7
+  Candidate: 5.15.7
+  Version table:
+ *** 5.15.7 500
+        500 https://ppa.launchpadcontent.net/someone-else/ulauncher/ubuntu noble/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "ulauncher-jammy", URI: "http://ppa.launchpad.net/agornostal/ulauncher/ubuntu"}},
+			nil,
+			"Package ulauncher installed from PPA (third-party repository)",
+		),
+		Entry("look-alike host with vendor hostname as subdomain prefix warns",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 https://dl.google.com.evil.example/linux/chrome/deb stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "google-chrome", URI: "https://dl.google.com/linux/chrome/deb/"}},
+			nil,
+			"Package google-chrome-stable may be from non-official repository",
+		),
+		Entry("look-alike URL with vendor hostname in path warns",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 https://evil.example/dl.google.com/linux/chrome/deb stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "google-chrome", URI: "https://dl.google.com/linux/chrome/deb/"}},
+			nil,
+			"Package google-chrome-stable may be from non-official repository",
+		),
+		Entry("look-alike URL with vendor hostname as userinfo warns",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 https://dl.google.com@evil.example/linux/chrome/deb stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			[]APTSource{{Name: "google-chrome", URI: "https://dl.google.com/linux/chrome/deb/"}},
+			nil,
+			"Package google-chrome-stable may be from non-official repository",
+		),
+		Entry("released CLI request without declared sources keeps existing warning",
+			"google-chrome-stable",
+			`google-chrome-stable:
+  Installed: 134.0.6998.88-1
+  Candidate: 134.0.6998.88-1
+  Version table:
+ *** 134.0.6998.88-1 500
+        500 https://dl.google.com/linux/chrome/deb stable/main amd64 Packages
+        100 /var/lib/dpkg/status
+`,
+			nil,
+			nil,
+			"Package google-chrome-stable may be from non-official repository",
+		),
 	)
 
 	DescribeTable("refuses an explicit offline refresh", func(command string) {

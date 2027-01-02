@@ -18,8 +18,9 @@ const (
 // ZypperItem is the per-item payload accepted by the Zypper plugin.
 type ZypperItem struct {
 	sdk.PackagesItem
-	Type  string `json:"type,omitempty"`
-	Query string `json:"query,omitempty"`
+	RepoID string `json:"repo_id,omitempty" devex:"description=Expected repository alias for status checks"`
+	Type   string `json:"type,omitempty"`
+	Query  string `json:"query,omitempty"`
 }
 
 func (i ZypperItem) effectivePackages() []string {

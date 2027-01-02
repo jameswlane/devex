@@ -96,7 +96,7 @@ plugins:
 | `install` | `brew tap` (once when needed) + `brew tap NAME [URL]` + `brew install [--cask\|--formula] PACKAGE...` |
 | `ensure-installed` | `brew list --versions`, then `install` for missing items (ensuring `settings.taps`) |
 | `uninstall` | `brew list --versions` (skip absent packages) + `brew uninstall [--cask\|--formula] PACKAGE...`, then `brew untap NAME` for unused DevEx-owned item taps |
-| `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time (queries the bare Cask token for tap-qualified Casks) |
+| `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time (queries the bare Cask token for tap-qualified Casks; reports the installed version on single-package items) |
 | `update` | `brew update` (fails with `--offline`; dry runs still plan) |
 | `upgrade` | `brew upgrade [--cask\|--formula] [PACKAGE...]` |
 | `search` / `list` | `brew search TERM` / `brew list` |
@@ -133,4 +133,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, which runs `brew info --json=v2` (with `--cask` or `--formula` when set, otherwise letting Homebrew decide) and reads its `tap` field so only packages from taps other than `homebrew/core` and `homebrew/cask` are reported as third-party. The query fails, with Homebrew's own message, when `brew info` fails. A package that is in no tap is an answer, not a failure.
+Read-only package queries include `repository-status`, which runs `brew info --json=v2` with `HOMEBREW_NO_AUTO_UPDATE=1` (and honors `analytics: false` with `HOMEBREW_NO_ANALYTICS=1`), passing `--cask` or `--formula` when set and checking only the installed formula or Cask when a bare name matches both. It reads the `tap` field and accepts `homebrew/core`, `homebrew/cask`, and any tap declared in the item's `tap` or in `settings.taps`. When a declared tap also sets `url`, it verifies the tap's live remote via `brew tap-info --json` against that URL and reports a mismatch as a third-party tap. A package with no tap (such as a local formula) or not in an installed tap is reported as not in an installed tap, not as a failure. Any other failure returns Homebrew's own message.
