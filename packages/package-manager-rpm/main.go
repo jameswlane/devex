@@ -275,7 +275,13 @@ func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 
 func (p *RpmPlugin) allInstalled(ctx context.Context, files []string) (bool, error) {
 	for _, file := range files {
-		name, err := p.packageName(ctx, file)
+		// These are verified private copies. Under sudo only this process's
+		// account can read them. Keep the database query at user scope.
+		output, _, err := sdk.RunQuery(ctx, "rpm", nameQuery(file)...)
+		if err != nil {
+			return false, err
+		}
+		name, err := parseName(file, output)
 		if err != nil {
 			return false, err
 		}

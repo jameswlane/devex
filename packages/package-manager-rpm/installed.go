@@ -85,10 +85,18 @@ func (p *RpmPlugin) packageName(ctx context.Context, pkg string) (string, error)
 		return "", fmt.Errorf("%w; set uninstall_command to the package name", err)
 	}
 	var out bytes.Buffer
-	if err := p.runWithIO(ctx, sdk.CommandIsInstalled, &out, io.Discard, []string{"LC_ALL=C"}, "--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", pkg); err != nil {
+	if err := p.runWithIO(ctx, sdk.CommandIsInstalled, &out, io.Discard, []string{"LC_ALL=C"}, nameQuery(pkg)...); err != nil {
 		return "", fmt.Errorf("cannot read the RPM package name from %s: %w; set uninstall_command to the package name", pkg, err)
 	}
-	name := strings.TrimSpace(out.String())
+	return parseName(pkg, out.String())
+}
+
+func nameQuery(file string) []string {
+	return []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", file}
+}
+
+func parseName(pkg, output string) (string, error) {
+	name := strings.TrimSpace(output)
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n") {
 		return "", fmt.Errorf("invalid RPM NAME tag for %s", pkg)
 	}
