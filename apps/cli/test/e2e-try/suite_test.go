@@ -436,7 +436,12 @@ netns = "host"
 		"DEVEX_TRY_CANARY_PREFIX=" + canary,
 	}
 	if hostile {
+		// Podman pulls missing images in the client process. Keep the fake
+		// credentials in its environment for the leak checks, but don't
+		// route registry requests through the unreachable test proxy.
 		base = append(base,
+			"NO_PROXY=*",
+			"no_proxy=*",
 			"HTTP_PROXY=http://bob:"+canary+"-env-proxy@127.0.0.1:9",
 			"HTTPS_PROXY=http://bob:"+canary+"-env-proxy@127.0.0.1:9",
 			"http_proxy=http://bob:"+canary+"-env-proxy@127.0.0.1:9",

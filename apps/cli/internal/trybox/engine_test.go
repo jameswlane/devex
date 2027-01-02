@@ -278,6 +278,11 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Expect(strings.ToLower(err.Error())).NotTo(ContainSubstring("sudo"))
 	})
 
+	It("distinguishes a refused registry proxy from a stopped Podman service", func() {
+		const text = "pinging container registry: proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused"
+		Expect(explainEngineError("Podman", text, errors.New("exit status 125"))).To(Equal("cannot connect to the configured proxy"))
+	})
+
 	It("shows an engine error that isn't about the connection", func() {
 		const text = "Error: runc: runc create failed: mkdir /run/runc: permission denied: OCI permission denied"
 		Expect(explainEngineError("Podman", text+"\n", errors.New("exit status 126"))).To(Equal(text))

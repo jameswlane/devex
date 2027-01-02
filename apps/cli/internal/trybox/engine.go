@@ -259,6 +259,8 @@ func explainEngineError(engineName, stderr string, err error) string {
 	// needs. Only one that is about the connection gets the short explanation.
 	connecting := strings.Contains(lower, "connect") || strings.Contains(lower, "dial ")
 	switch {
+	case strings.Contains(lower, "proxyconnect tcp:"):
+		return "cannot connect to the configured proxy"
 	case connecting && strings.Contains(lower, "permission denied"):
 		return fmt.Sprintf("permission denied accessing %s (check your user's permissions for the container engine)", engineName)
 	case strings.Contains(lower, "cannot connect to the docker daemon"),
