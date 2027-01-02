@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
@@ -622,6 +623,150 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(parsedMany.Modules[0].Dependencies).To(Equal(psJSONList[string]{"B", "C"}))
 		Expect(parsedMany.Modules[1].Dependencies).To(BeEmpty())
 	})
+
+	DescribeTable("bounds discovery for local PowerShell previews (#1791)", func(action string) {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 10 * time.Millisecond
+		DeferCleanup(powershell.UseForTest(func(ctx context.Context) ([]powershell.Edition, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}))
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: action}).Build()
+		if action == "setup" {
+			req = sdktest.NewRequest("setup").Settings(map[string]any{"shell": "powershell"}).Build()
+		}
+		req.Options.AllowPartial = true
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ctx.Err()).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeTrue())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Args).To(ContainElement(Or(Equal(action), Equal(psSetupDescribeFlag))))
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("edition discovery did not finish in time"))))
+	}, Entry("remove", "remove"), Entry("empty apply", "apply"), Entry("profile", "setup"))
+
+	DescribeTable("gives source checks the full answer when discovery is slow (#1791)", func(command string, item ShellItem) {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 10 * time.Millisecond
+		DeferCleanup(powershell.UseForTest(func(ctx context.Context) ([]powershell.Edition, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+				return editions, nil
+			}
+		}))
+		req := sdktest.NewRequest(command).Item(item).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeFalse())
+		Expect(desc.Downloads).To(BeEmpty())
+	}, Entry("remove", psModulesCommand, ShellItem{ID: "remove"}), Entry("empty apply", psModulesCommand, ShellItem{ID: "apply"}), Entry("profile", "setup", ShellItem{ID: "powershell"}))
+
+	DescribeTable("keeps dependency outcomes distinct when the gallery stalls (#1791)", func(dep, detail string) {
+		editions = editions[:1]
+		env.gallery["appmod"] = []psFoundModule{{Name: "AppMod", Version: "1.0.0", Repository: "PSGallery", Dependencies: psJSONList[string]{dep}}}
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 50 * time.Millisecond
+		psRunScript = func(ctx context.Context, ed powershell.Edition, script string) ([]byte, error) {
+			if strings.Contains(script, "Find-Module") && extractQuotedAfter(script, "Name = ") == "SlowMod" {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return env.run(ctx, ed, script)
+		}
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).Settings(map[string]any{"powershell_modules": []any{"AppMod", "SlowMod"}}).Build()
+		req.Options.AllowPartial = true
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeTrue())
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring(detail))))
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("check PowerShell module SlowMod"))))
+	}, Entry("known refusal", "Unlisted", "dependency Unlisted is neither installed nor listed"), Entry("pending dependency", "SlowMod", "check PowerShell module AppMod"))
+
+	It("lists each unresolved module once across editions (#1791)", func() {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 50 * time.Millisecond
+		psRunScript = func(ctx context.Context, ed powershell.Edition, script string) ([]byte, error) {
+			if strings.Contains(script, "Find-Module") {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return env.run(ctx, ed, script)
+		}
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).Settings(map[string]any{"powershell_modules": []any{"SlowMod"}}).Build()
+		req.Options.AllowPartial = true
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Actions).To(HaveExactElements(HaveField("Detail", ContainSubstring("check PowerShell module SlowMod"))))
+	})
+
+	It("bounds edition discovery and refuses incomplete source checks (#1791)", func() {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 10 * time.Millisecond
+		DeferCleanup(powershell.UseForTest(func(ctx context.Context) ([]powershell.Edition, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).Settings(map[string]any{"powershell_modules": []any{"Terminal-Icons"}}).Build()
+		req.Options.AllowPartial = true
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeTrue())
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("PowerShell edition discovery"))))
+		req.Options.AllowPartial = false
+		_, err = sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("download sources")))
+	})
+
+	DescribeTable("when the gallery stalls (#1791)", func(partial bool) {
+		editions[1].Policy = "Restricted"
+		env.installed[psEditionCoreKey] = []psLocalModule{{Name: "OldMod", Version: "0.9.0", Location: env.userRoots[psEditionCoreKey] + `\OldMod\0.9.0`}}
+		Expect(savePSModuleState(&psModuleState{Version: psModuleStateVersion, Modules: []psModuleRecord{{Edition: psEditionCoreKey, Name: "OldMod", Version: "0.9.0", Status: psStateInstalled}}})).To(Succeed())
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 50 * time.Millisecond
+		var stalled bool
+		psRunScript = func(ctx context.Context, ed powershell.Edition, script string) ([]byte, error) {
+			if strings.Contains(script, "Find-Module") {
+				stalled = true
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return env.run(ctx, ed, script)
+		}
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).
+			Settings(map[string]any{"powershell_modules": []any{"Terminal-Icons", map[string]any{"name": "posh-git", "version": "1.1.0"}}}).Build()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		req.Options.AllowPartial = partial
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		if !partial {
+			Expect(err).To(MatchError(ContainSubstring("download sources")))
+			return
+		}
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stalled).To(BeTrue())
+		Expect(ctx.Err()).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Downloads).To(BeEmpty())
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("uninstall DevEx-managed PowerShell module OldMod"))))
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("Restricted"))))
+		for i, name := range []string{"Terminal-Icons", "posh-git"} {
+			Expect(desc.Actions[i].Detail).To(And(ContainSubstring("check PowerShell module "+name), ContainSubstring("PSGallery lookup did not finish in time"), Not(ContainSubstring("1.1.0"))))
+		}
+		Expect(desc.Partial).To(BeTrue())
+		Expect(env.installed[psEditionCoreKey]).To(HaveExactElements(HaveField("Name", "OldMod")))
+	}, Entry("fails closed for older callers and policy checks", false), Entry("keeps removals and refusals alongside pending modules", true))
 
 	It("lists downloads, actions, removals, and refusals in dry run and describe without writing files", func() {
 		editions = editions[:1]

@@ -1004,6 +1004,8 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 				return fmt.Errorf("preview %s hooks: %w", app.Name, err)
 			}
 			planned[i].refuse(reason, pre)
+			planned[i].UnknownEffects = changes.partial
+			planned[i].Changes = changes.actions
 			continue
 		}
 		steps := &hooks
@@ -1018,7 +1020,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return fmt.Errorf("preview %s hooks: %w", app.Name, hookErr)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		if err != nil && app.SelectedOption().IsVisualStudio() {
+		if errors.Is(err, installpreview.ErrTimeout) {
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, installpreview.TimeoutNote(installpreview.Timeout)))
+		} else if err != nil && app.SelectedOption().IsVisualStudio() {
 			// The effects stay unknown, as in the text preview, which shows this reason too.
 			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
 		}
@@ -1028,7 +1032,7 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			planned[i].Downloads = changes.downloads
 			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].Signatures = changes.signatures
-			planned[i].UnknownEffects = false
+			planned[i].UnknownEffects = changes.partial
 			planned[i].Privileges = string(sdk.ScopeUser)
 			if changes.system {
 				planned[i].Privileges = string(sdk.ScopeSystem)
@@ -1314,9 +1318,12 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 	for _, app := range tui.InstalledSubset(allApps, installed) {
 		fmt.Fprintf(out, "Already installed: %s\n", app.Name)
 		if opt := app.SelectedOption(); opt.IsVisualStudio() {
-			details, _ := describer.describe(ctx, app) // sideLines hold the reason of a failure
+			details, err := describer.describe(ctx, app)
 			if ctx.Err() != nil {
 				return ctx.Err()
+			}
+			if errors.Is(err, installpreview.ErrTimeout) {
+				fmt.Fprintln(out, installpreview.TimeoutNote(installpreview.Timeout))
 			}
 			printLines(out, details.sideLines)
 		}

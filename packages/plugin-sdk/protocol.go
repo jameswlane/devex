@@ -77,9 +77,11 @@ type Environment struct {
 
 // RequestOptions holds per-call execution options.
 type RequestOptions struct {
-	DryRun     bool   `json:"dry_run,omitempty"`
-	Unattended bool   `json:"unattended,omitempty"`
-	Scope      string `json:"scope,omitempty"`
+	// AllowPartial permits incomplete descriptions for display only. Source checks must leave it false.
+	AllowPartial bool   `json:"allow_partial,omitempty"`
+	DryRun       bool   `json:"dry_run,omitempty"`
+	Unattended   bool   `json:"unattended,omitempty"`
+	Scope        string `json:"scope,omitempty"`
 	// Offline installs artifacts only from the artifact cache (--offline).
 	Offline bool `json:"offline,omitempty"`
 	// NoCache bypasses the artifact cache (--no-cache).

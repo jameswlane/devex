@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -210,6 +211,19 @@ esac
 			Expect(string(calls)).To(ContainSubstring(`"command":"is-installed"`))
 			Expect(after).To(Equal(before))
 			Expect(installers.IsInstallerSupported(context.Background(), "apt")).To(BeFalse())
+		})
+
+		It("warns about a slow setup preview without refusing the app (#1791)", func() {
+			installFakeAptPlugin()
+			original := installpreview.WithTimeout
+			DeferCleanup(func() { installpreview.WithTimeout = original })
+			installpreview.WithTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(ctx, 0)
+			}
+			out := sdktest.CaptureStdout(GinkgoT(), func() {
+				Expect(previewRefusals(context.Background(), []types.CrossPlatformApp{aptApp("git", "git", true)}, nil, map[string]pluginPreview{})).To(BeEmpty())
+			})
+			Expect(out).To(ContainSubstring("git: the plugin did not answer within 30s. Try again"))
 		})
 
 		It("gives the plugin's reason for refusing an app, and fails (#1694)", func() {

@@ -45,6 +45,21 @@ var _ = Describe("URLs a plugin downloads only for some requests (#1540)", func(
 		}
 	})
 
+	It("defers missing module descriptions until the mandatory source check (#1791)", func() {
+		req := sdk.NewRequest("powershell-modules")
+		req.Options.AllowPartial = true
+		plugins.docs["tool-shell"] = &pluginschema.Doc{Item: map[string]any{sdk.AnnotationDescribedSources: []any{req.Command}}}
+		plugins.err = errors.New("incomplete lookup")
+		SetSchemaLoader(plugins)
+		DeferCleanup(func() { SetSchemaLoader(nil) })
+		for _, policy := range []*OrgPolicy{deny, allow} {
+			Expect(policy.CheckDescription(sdk.Description{Partial: true})).To(HaveOccurred())
+			Expect(policy.CheckPlannedDownloads(ctx, "tool-shell", req, sdk.PluginRunOptions{})).To(Succeed())
+			Expect(policy.CheckRequestDownloads(ctx, plugins, "tool-shell", req, sdk.PluginRunOptions{})).To(MatchError(ContainSubstring("incomplete lookup")))
+			Expect(plugins.described[0].Options.AllowPartial).To(BeFalse())
+		}
+	})
+
 	It("refuses a denied URL, and one outside the allow list", func() {
 		Expect(deny.CheckRequestDownloads(ctx, plugins, "described", install, sdk.PluginRunOptions{})).To(MatchError(And(
 			ContainSubstring("sources.deny"), ContainSubstring(installer))))

@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -36,10 +37,6 @@ type pluginStep struct {
 
 func (s pluginStep) key() string {
 	return strings.Join(append([]string{s.plugin + "@" + s.minVersion, s.command}, s.args...), "\x00")
-}
-
-func (s pluginStep) String() string {
-	return displayText(pluginschema.RedactLikelySecrets(s.commandLine()))
 }
 
 // commandLine is the command line the step runs.
@@ -74,6 +71,7 @@ var describePluginStep = func(ctx context.Context, plugins *bootstrap.PluginBoot
 	if err != nil {
 		return sdk.Description{}, err
 	}
+	req.Options.AllowPartial = true
 	return plugins.DescribePlugin(ctx, step.plugin, req)
 }
 
@@ -94,7 +92,14 @@ var ensurePreviewPlugin = func(ctx context.Context, plugins *bootstrap.PluginBoo
 
 // refreshPluginPreviews describes every plugin step in plan that will run.
 func (m *SetupModel) refreshPluginPreviews(ctx context.Context, plan []planItem) {
-	m.selections.pluginPreviews = computePluginPreviews(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.shellPreviewStep())
+	m.refreshWithPreviews(ctx, plan, nil)
+}
+
+func (m *SetupModel) refreshWithPreviews(ctx context.Context, plan []planItem, slow map[string]pluginPreview) {
+	m.selections.pluginPreviews = computePluginPreviewsWith(ctx, m.pluginBootstrap, m.settings.HomeDir, plan, m.selections.alreadyInstalled, m.shellPreviewStep(), slow)
+	if ctx.Err() != nil {
+		return
+	}
 	skip := skippedApps(m.selections.alreadyInstalled, m.installation.deferredApps, m.installation.refused)
 	m.selections.installedChanges = computeInstalledChanges(shellrc.WithShell(ctx, m.getSelectedShell()), m.repo, m.settings, plan, m.selections.alreadyInstalled, skip)
 }
@@ -138,8 +143,27 @@ func computeInstalledChanges(ctx context.Context, repo types.Repository, setting
 }
 
 func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, shellStep *pluginStep) map[string]pluginPreview {
+	return computePluginPreviewsWith(ctx, plugins, homeDir, plan, skip, shellStep, nil)
+}
+
+func computePluginPreviewsWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, plan []planItem, skip map[string]bool, shellStep *pluginStep, slow map[string]pluginPreview) map[string]pluginPreview {
 	previews := map[string]pluginPreview{}
 	for _, item := range plan {
+		if ctx.Err() != nil {
+			return previews
+		}
+		if prior, ok := slow[item.app.Name]; ok {
+			switch {
+			case item.app.SelectedOption().IsVisualStudio():
+				previews[wingetPreviewKey(item.app)] = prior
+			case item.app.SelectedOption().StatesItsChanges():
+				previews[statedPreviewKey(item.app)] = prior
+			case item.pluginStep != nil:
+				prior.display = displayCommandWith(ctx, plugins, *item.pluginStep)
+				previews[item.pluginStep.key()] = prior
+			}
+			continue
+		}
 		if item.channelErr == nil && item.app.SelectedOption().IsVisualStudio() && plugins != nil {
 			previews[wingetPreviewKey(item.app)] = previewWinget(ctx, plugins, item.app)
 			continue
@@ -157,7 +181,7 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 		}
 		previews[key] = previewPluginStepWith(ctx, plugins, homeDir, *item.pluginStep)
 	}
-	if shellStep != nil {
+	if shellStep != nil && ctx.Err() == nil {
 		preview := previewPluginStepWith(ctx, plugins, homeDir, *shellStep)
 		if shellStep.command == "setup" && preview.description == nil {
 			preview.reason += profileSummary(ctx)
@@ -188,14 +212,17 @@ func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + ap
 
 func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app types.CrossPlatformApp) pluginPreview {
 	// Leave room for the plugin's 20-second SDK catalog lookup.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {
 		return previewFailure("invalid winget item", err)
 	}
 	req.Options.Scope = app.SelectedOption().Scope
-	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
+	desc, err := installpreview.Run(ctx, installpreview.Timeout, func(ctx context.Context) (sdk.Description, error) {
+		return installers.DescribeVisualStudio(ctx, plugins, req)
+	})
+	if errors.Is(err, installpreview.ErrTimeout) {
+		return pluginPreview{reason: installpreview.TimeoutNote(installpreview.Timeout)}
+	}
 	if err != nil {
 		return previewFailure("winget preview unavailable", err)
 	}
@@ -215,19 +242,24 @@ var describeStated = func(ctx context.Context, plugins *bootstrap.PluginBootstra
 // needs an administrator and why, which only its plugin knows.
 func previewStated(ctx context.Context, plugins *bootstrap.PluginBootstrap, app types.CrossPlatformApp) pluginPreview {
 	plugin := "package-manager-" + app.SelectedOption().Provider
+	if ctx.Err() != nil {
+		return previewFailure("preview stopped", ctx.Err())
+	}
 	if !viper.GetBool("dry-run") {
 		if preview, failed := ensurePreviewPluginWith(ctx, plugins, pluginStep{plugin: plugin}); failed {
 			return preview
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
-	defer cancel()
+
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {
 		return previewFailure("invalid "+app.SelectedOption().Provider+" item", err)
 	}
 	req.Options.Scope = app.SelectedOption().Scope
-	description, err := describeStated(ctx, plugins, plugin, req)
+	description, err := installpreview.Run(ctx, pluginPreviewTimeout, func(ctx context.Context) (sdk.Description, error) { return describeStated(ctx, plugins, plugin, req) })
+	if errors.Is(err, installpreview.ErrTimeout) {
+		return pluginPreview{reason: installpreview.TimeoutNote(pluginPreviewTimeout)}
+	}
 	if err != nil {
 		return previewFailure("DevEx couldn't check whether this needs administrator rights", err)
 	}
@@ -250,7 +282,9 @@ func previewPluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstr
 		}
 	}
 	preview := describePluginStepWith(ctx, plugins, homeDir, step)
-	preview.display = displayCommandWith(ctx, plugins, step)
+	if ctx.Err() == nil {
+		preview.display = displayCommandWith(ctx, plugins, step)
+	}
 	return preview
 }
 
@@ -279,9 +313,13 @@ func ensurePreviewPluginWith(ctx context.Context, plugins *bootstrap.PluginBoots
 }
 
 func describePluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, step pluginStep) pluginPreview {
-	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
-	defer cancel()
-	description, err := describePluginStep(ctx, plugins, step)
+	limit := pluginPreviewTimeout
+	if step.plugin == "tool-shell" && step.command == "powershell-modules" {
+		limit = installpreview.Timeout
+	}
+
+	description, err := installpreview.Run(ctx, limit, func(ctx context.Context) (sdk.Description, error) { return describePluginStep(ctx, plugins, step) })
+
 	if err == nil {
 		err = checkPreviewPolicy(homeDir, description)
 	}
@@ -292,8 +330,8 @@ func describePluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootst
 		return pluginPreview{reason: "the plugin can't preview this step"}
 	case errors.Is(err, errPluginsNotReady):
 		return pluginPreview{reason: err.Error(), notReady: true}
-	case errors.Is(err, context.DeadlineExceeded):
-		return pluginPreview{reason: "the preview timed out"}
+	case errors.Is(err, installpreview.ErrTimeout):
+		return pluginPreview{reason: installpreview.TimeoutNote(limit)}
 	default:
 		return previewFailure("the preview failed", err)
 	}
@@ -337,10 +375,11 @@ func displayText(text string) string {
 // catalog entry, or one line saying the step was not previewed.
 func renderPluginPreview(step pluginStep, preview pluginPreview) []string {
 	// The preview carries the command with its secret values already
-	// replaced; a step that was never previewed falls back to its own text.
+	// replaced. A step whose preview was stopped has no such text, and its
+	// schema can't be asked here, so every flag value stays hidden.
 	shown := displayText(preview.display)
 	if preview.display == "" {
-		shown = step.String()
+		shown = displayText(pluginschema.RedactFlagValues(step.commandLine()))
 	}
 	description := preview.description
 	if description == nil {

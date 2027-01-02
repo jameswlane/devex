@@ -24,6 +24,34 @@ import (
 // Timeout bounds how long a dry run waits for one plugin.
 const Timeout = 30 * time.Second
 
+// WithTimeout starts the clock for a plugin preview. Tests can expire it immediately.
+var WithTimeout = context.WithTimeout
+
+// ErrTimeout means only the preview expired. The caller may still continue.
+var ErrTimeout = errors.New("plugin preview timed out")
+
+// Run distinguishes the preview deadline from parent cancellation and plugin errors.
+func Run(parent context.Context, limit time.Duration, describe func(context.Context) (sdk.Description, error)) (sdk.Description, error) {
+	if err := parent.Err(); err != nil {
+		return sdk.Description{}, err
+	}
+	ctx, cancel := WithTimeout(parent, limit)
+	defer cancel()
+	desc, err := describe(ctx)
+	if parent.Err() != nil {
+		return sdk.Description{}, parent.Err()
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded) {
+		return sdk.Description{}, ErrTimeout
+	}
+	return desc, err
+}
+
+// TimeoutNote explains why a dry run has no description.
+func TimeoutNote(limit time.Duration) string {
+	return fmt.Sprintf("the plugin did not answer within %s. Try again", limit)
+}
+
 // ErrOwnInstall marks an app that DevEx installs with its own script or hooks.
 var ErrOwnInstall = errors.New("no plugin installs this application")
 
@@ -93,21 +121,28 @@ func Describe(ctx context.Context, plugins *bootstrap.PreviewPlugins, app types.
 	if err != nil {
 		return sdk.Description{}, info, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
-	defer cancel()
-	var description sdk.Description
-	if opt.IsVisualStudio() {
-		description, err = installers.DescribeVisualStudio(ctx, plugins.Source(plugin), req)
-	} else {
+	description, err := Run(ctx, Timeout, func(ctx context.Context) (sdk.Description, error) {
+		if ctx.Err() != nil {
+			return sdk.Description{}, ctx.Err()
+		}
+		if opt.IsVisualStudio() {
+			return installers.DescribeVisualStudio(ctx, plugins.Source(plugin), req)
+		}
 		var opts sdk.PluginRunOptions
 		if len(opt.Hooks.PreInstall) > 0 {
-			// A hook can still change the files that a refusal would be about.
+			// A hook may still change files that a refusal would be about.
 			opts.Env = []string{"DEVEX_PRE_INSTALL_HOOKS=1"}
 		}
-		description, err = plugins.Source(plugin).DescribePluginWithOptions(ctx, plugin, req, opts)
-	}
+		req.Options.AllowPartial = true
+		return plugins.Source(plugin).DescribePluginWithOptions(ctx, plugin, req, opts)
+	})
 	if err != nil {
 		return sdk.Description{}, info, Refusal(err, redact, app.Name)
+	}
+	if description.Partial {
+		if err := plugins.CheckPartial(description); err != nil {
+			return description, info, &RefusedError{err.Error()}
+		}
 	}
 	if reason := NotedRefusals(description, redact, app.Name)[app.Name]; reason != "" {
 		return sdk.Description{}, info, &RefusedError{reason}

@@ -184,6 +184,7 @@ func (p *OrgPolicy) CheckRequestDownloads(ctx context.Context, plugins RequestDe
 	if !slices.Contains(texts(doc.Item[sdk.AnnotationDescribedSources]), req.Command) {
 		return nil
 	}
+	req.Options.AllowPartial = false
 	description, err := plugins.DescribePlugin(ctx, plugin, req, opts)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -222,6 +223,9 @@ func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, re
 func (p *OrgPolicy) CheckDescription(description sdk.Description) error {
 	if p == nil {
 		return nil
+	}
+	if description.Partial && p.HasSourceRules() {
+		return fmt.Errorf("organization policy %s cannot verify download sources from a partial preview", p.DisplayName())
 	}
 	for _, download := range description.Downloads {
 		for _, url := range []string{download.URL, download.Verification.ChecksumURL, download.Verification.SignatureURL} {

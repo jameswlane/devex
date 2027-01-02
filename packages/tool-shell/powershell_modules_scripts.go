@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 )
 
@@ -34,7 +35,11 @@ var psRunScript = func(ctx context.Context, ed powershell.Edition, script string
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	stopped := sdk.TrackCancellation(cmd)
 	if err := cmd.Run(); err != nil {
+		if stopped() {
+			return nil, ctx.Err()
+		}
 		detail := strings.TrimSpace(stderr.String())
 		if detail == "" {
 			detail = strings.TrimSpace(stdout.String())

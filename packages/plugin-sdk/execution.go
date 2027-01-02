@@ -3,6 +3,7 @@ package sdk
 import (
 	"context"
 	"os/exec"
+	"sync/atomic"
 )
 
 // NewCommandContext constructs all subprocesses launched by the SDK. It defaults
@@ -15,4 +16,20 @@ var NewCommandContext = func(ctx context.Context, name string, args ...string) *
 	cmd := exec.CommandContext(ctx, name, args...)
 	configureCancellation(cmd)
 	return cmd
+}
+
+// TrackCancellation wraps a context command before it starts. The returned
+// function reports whether cancellation actually signalled the process.
+func TrackCancellation(cmd *exec.Cmd) func() bool {
+	var stopped atomic.Bool
+	if cancel := cmd.Cancel; cancel != nil {
+		cmd.Cancel = func() error {
+			err := cancel()
+			if err == nil {
+				stopped.Store(true)
+			}
+			return err
+		}
+	}
+	return stopped.Load
 }

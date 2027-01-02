@@ -59,6 +59,8 @@ type PlannedDownload struct {
 // Description is what a command would change. AlreadySatisfied means the
 // command would change nothing.
 type Description struct {
+	// Partial means some changes or downloads could not be determined.
+	Partial          bool            `json:"partial,omitempty"`
 	SchemaVersion    int             `json:"schema_version"`
 	Plugin           string          `json:"plugin"`
 	Command          string          `json:"command"`
@@ -229,14 +231,14 @@ func (em *ExecutableManager) DescribePluginWithOptions(ctx context.Context, plug
 	describeReq.Options.Unattended = true
 
 	resp, err := RunBinary(WithUnattended(ctx), plugin.Path, describeReq, nil, PluginRunOptions{Env: opts.Env, Dir: opts.Dir})
-	if ctx.Err() != nil {
-		return Description{}, ctx.Err()
-	}
 	if err != nil {
 		if ExitStatus(err) == DescribeUnsupportedExitCode {
 			return Description{}, ErrDescribeUnsupported
 		}
 		return Description{}, fmt.Errorf("%s describe %s failed: %w", pluginName, target, err)
+	}
+	if ctx.Err() != nil {
+		return Description{}, ctx.Err()
 	}
 	return ExtractDescription(pluginName, target, resp)
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -90,6 +91,17 @@ var _ = Describe("Visual Studio install preview", func() {
 		Expect(planned[0].UnknownEffects).To(BeTrue())
 		Expect(planned[0].Changes).To(BeEmpty())
 		Expect(snapshot.Plan.Warnings).To(ContainElement(And(ContainSubstring("preview IDE: "), ContainSubstring("devex plugin update package-manager-winget"))))
+
+		By("showing the preview deadline even for an installed product (#1791)")
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Present: []string{"IDE"}}
+		}
+		expirePluginPreview()
+		var out bytes.Buffer
+		Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("Already installed: IDE"), ContainSubstring("did not answer within 30s")))
 
 		By("refusing a channel switch that the old plugin would accept")
 		previews, err := bootstrap.NewPreviewPlugins(false)
@@ -268,6 +280,7 @@ case "$request" in
 esac
 notes=
 case "$request" in
+*'"tool":"node"'*) if [ -e "$HOME/.partial" ]; then notes=',"partial":true'; fi;;
 *'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
 *'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
 *'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","verification":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"detail":"must have a signature from ABCDE12345"}]';;
@@ -593,6 +606,21 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(plan.Digest).NotTo(BeEmpty())
 	})
 
+	It("keeps partial effects unknown in JSON (#1791)", func() {
+		Expect(os.WriteFile(filepath.Join(home, ".partial"), nil, 0o600)).To(Succeed())
+		_, apps := runJSON("js")
+		Expect(apps["js"].UnknownEffects).To(BeTrue())
+		Expect(apps["js"].Changes).NotTo(BeEmpty())
+	})
+
+	It("reports a slow install preview without refusing the app (#1791)", func() {
+		expirePluginPreview()
+		Expect(run("js")).To(ContainSubstring("the plugin did not answer within 30s. Try again"))
+		plan, apps := runJSON("js")
+		Expect(apps["js"].UnknownEffects).To(BeTrue())
+		Expect(plan.Warnings).To(ContainElement("preview js: the plugin did not answer within 30s. Try again"))
+	})
+
 	It("keeps the note for a plugin that crashes instead of answering", func() {
 		Expect(run("crashed")).To(MatchRegexp(`Would install crashed .*; its plugin can't describe its work\)`))
 	})
@@ -716,3 +744,11 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(ready.Digest).To(Equal(plan.Digest))
 	})
 })
+
+func expirePluginPreview() {
+	original := installpreview.WithTimeout
+	DeferCleanup(func() { installpreview.WithTimeout = original })
+	installpreview.WithTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 0)
+	}
+}
