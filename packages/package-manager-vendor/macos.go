@@ -408,9 +408,13 @@ if [ -n "$6" ] && { [ -e "$6" ] || [ -L "$6" ] || [ "$(stat -f %Su /dev/console)
 	exit 1
 fi
 if [ -n "$6" ]; then
-	# Fails when another program made the file just now.
-	(umask 077; set -C; printf '%s' "$7" >"$6")
+	(umask 077; printf '%s' "$7" >"$stage/account")
+	trap '[ ! "$6" -ef "$stage/account" ] || rm -f "$6"; rm -rf "$stage"' EXIT
+	# Fails when another program made anything there just now, also a symlink.
+	link "$stage/account" "$6"
 	trap 'rm -rf "$stage"; rm -f "$6"' EXIT
+	# Homebrew ignores a file that has a second name.
+	rm "$stage/account"
 fi
 installer -pkg "$stage/download.pkg" -target /`
 

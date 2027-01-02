@@ -62,14 +62,14 @@ xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" >
 shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
-stat) cat "$MAC/screen" ;;
+stat) [ ! -e "$MAC/races" ] || ln -s "$(cat "$MAC/races")" "$CHOSEN"; cat "$MAC/screen" ;;
 launchctl)
   case "$1 $2" in
   "print gui/"*) [ -e "$MAC/gui" ] || exit 113; printf 'gui/501 = {\n\tasid = %s\n}\n' "$(cat "$MAC/gui")" ;;
   "print pid/"*) printf 'pid/1 = {\n\tasid = 100002\n}\n' ;;
   *) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
   esac ;;
-installer) [ ! -e "$CHOSEN" ] || cp -p "$CHOSEN" "$MAC/pinned"; cat "$2" > "$MAC/receipt" ;;
+installer) [ ! -e "$CHOSEN" ] || cp -p "$CHOSEN" "$MAC/pinned"; ls -l "$CHOSEN" | awk '{print $2}' > "$MAC/names"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
 
@@ -574,6 +574,14 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(err).To(MatchError(ContainSubstring("already chooses an account")))
 			Expect(site.requested).To(HaveLen(requested), "before the download")
 			Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			for _, target := range []string{"/dev/null", state} {
+				flag("races", target)
+				Expect(install()).NotTo(Succeed(), "a link that another program made after the check")
+				Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+				Expect(os.Readlink(tool.AccountFile)).To(Equal(target))
+				Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			}
+			Expect(os.Remove(filepath.Join(state, "races"))).To(Succeed())
 			Expect(install()).To(Succeed())
 			Expect(log()).To(ContainSubstring("installer -pkg /"))
 			pinned := filepath.Join(state, "pinned")
@@ -581,6 +589,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			info, err := os.Stat(pinned)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+			Expect(os.ReadFile(filepath.Join(state, "names"))).To(BeEquivalentTo("1\n"))
 			Expect(tool.AccountFile).NotTo(BeAnExistingFile())
 		})
 
