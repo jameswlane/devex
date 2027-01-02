@@ -6,7 +6,7 @@ default: false
 desktop_environments:
   - all
 install:
-  # Not official: Microsoft's page names only the newest Build Tools, and node-gyp needs 2022:
+  # Not official: Microsoft's page names only the newest Build Tools. DevEx keeps 2022 for older node-gyp versions:
   # https://learn.microsoft.com/en-us/cpp/overview/acquire-msvc
   - provider: winget
     platforms: [windows]
@@ -344,9 +344,10 @@ install:
         - postgresql
       options:
         uninstall_command: gcc gnumake cmake pkg-config autoconf bison clang rustc openssl readline zlib libyaml ncurses libffi gdbm jemalloc vips imagemagick mupdf redis sqlite mysql80 postgresql
+  # Not official: Apple documents only the Command Line Tools, which the hook installs:
+  # https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/
   - provider: brew
     platforms: [macos]
-    official: true
     hooks:
       pre_install:
         - shell: xcode-select --install || true

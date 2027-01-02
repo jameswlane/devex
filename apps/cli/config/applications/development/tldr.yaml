@@ -5,6 +5,9 @@ role: system-packages
 default: true
 desktop_environments:
   - all
+# A Mac with the old tldr has the command, and Homebrew can't link both.
+verify:
+  binary: tldr
 install:
   - provider: apt
     platforms: [debian, ubuntu]
