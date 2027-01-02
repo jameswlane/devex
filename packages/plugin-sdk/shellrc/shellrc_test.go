@@ -94,10 +94,26 @@ var _ = Describe("Managed shell rc", func() {
 		}
 	})
 	It("compares uncertain quoted spacing exactly", func() {
-		for _, line := range []string{`echo   'unfinished`, `echo   "unfinished`, `echo   trailing\`, `echo   "$(echo "a  b")"`} {
+		for _, line := range []string{`echo   'unfinished`, `echo   "unfinished`, `echo   trailing\`, `echo   "$(echo "a  b")"`,
+			`export   A="${B:-"a  b"}"`, `export   A=${B:-a  b}`, `export   A="${B:-${C:-a  b}}"`} {
 			Expect(rc.Key(line)).To(Equal(line))
 		}
+		subexpression := `Write-Host   "$("a  b")"`
+		Expect(rc.ForPath("profile.ps1").Key(subexpression)).To(Equal(subexpression))
 	})
+	DescribeTable("ignores spacing outside quotes that it can follow", func(file, line string) {
+		key := rc.ForPath(file).Key
+		Expect(key(line)).To(Equal(strings.Replace(line, "   ", " ", 1)))
+	},
+		Entry("plain variables", ".bashrc", `export   A="${A}/a  b"`),
+		Entry("# after an escaped space", ".bashrc", `echo a\ #b   c`),
+		Entry("# after an escaped delimiter", ".bashrc", `echo a\;#b   c`),
+		Entry("the process ID before a quote", ".bashrc", `echo $$'end\'   "a  b"`),
+		Entry("a backtick in fish", "config.fish", "echo \"`\"   done"),
+		Entry("a PowerShell comment with an apostrophe", "profile.ps1", `Write-Host   'ok' # don't`),
+		Entry("a PowerShell comment after a block", "profile.ps1", `if ($a) {   b }# don't`),
+		Entry("a simple PowerShell subexpression", "profile.ps1", `Write-Host   "$(Join-Path C:\a b)"`),
+	)
 
 	It("lets the user's own alias or abbreviation win by its name", func() {
 		for own, entry := range map[string]string{

@@ -28,9 +28,11 @@ func (d Dialect) squeeze(line string) (string, bool) {
 	var out strings.Builder
 	var state quoteState
 	var space bool
+	wordStart := true
 	for i, r := range line {
-		if state.outside() && unicode.IsSpace(r) {
-			space = true
+		outside := state.outside()
+		if outside && unicode.IsSpace(r) {
+			space, wordStart = true, true
 			state.dollar = false
 			continue
 		}
@@ -38,14 +40,15 @@ func (d Dialect) squeeze(line string) (string, bool) {
 			out.WriteByte(' ')
 			space = false
 		}
-		if !d.ps && state.outside() && startsComment(line, i) {
-			return out.String() + line[i:], true
+		if outside && wordStart && r == '#' {
+			return out.String() + line[i:], true // a comment
 		}
-		if !d.ps && !state.escaped && uncertainQuote(line[i:], state.quote) {
+		if !state.escaped && d.uncertain(line[i:], state.quote) {
 			return "", false
 		}
 		out.WriteRune(r)
 		state.advance(d, r)
+		wordStart = outside && d.endsWord(r)
 	}
 	return out.String(), state.outside()
 }
@@ -66,7 +69,7 @@ func (s *quoteState) advance(d Dialect, r rune) {
 	case s.quote == 0:
 		s.quote = d.quote(r)
 		s.ansi = s.dollar && s.quote == '\''
-		s.dollar = r == '$'
+		s.dollar = r == '$' && !s.dollar // $$ is the process ID
 		return
 	case s.quote == d.quote(r):
 		s.quote = 0
@@ -74,8 +77,9 @@ func (s *quoteState) advance(d Dialect, r rune) {
 	s.dollar = false
 }
 
-func startsComment(line string, i int) bool {
-	return line[i] == '#' && (i == 0 || strings.IndexByte(" \t;()|&", line[i-1]) >= 0)
+// endsWord reports whether a # right after r starts a comment.
+func (d Dialect) endsWord(r rune) bool {
+	return strings.ContainsRune(";()|&", r) || d.ps && strings.ContainsRune("{}", r)
 }
 
 func (d Dialect) quote(r rune) rune {
@@ -97,18 +101,26 @@ func (d Dialect) escapes(r, quote rune, ansi bool) bool {
 	return r == '\\' && (quote != '\'' || d.fish || ansi)
 }
 
-// Command substitutions can start their own quoted strings. Only follow
-// simple cases like eval "$(starship init bash)" inside double quotes.
-func uncertainQuote(rest string, quote rune) bool {
+// uncertain reports whether rest starts a substitution that can hold quoted
+// strings of its own. We follow only simple ones, such as ${HOME} and
+// eval "$(starship init bash)". A default as in ${A:-a  b} keeps its spaces.
+func (d Dialect) uncertain(rest string, quote rune) bool {
 	if quote == '\'' {
 		return false
 	}
 	if rest[0] == '`' {
-		return true
+		return !d.ps && !d.fish
 	}
-	if quote != '"' || !strings.HasPrefix(rest, "$(") {
+	if after, ok := strings.CutPrefix(rest, "${"); ok && !d.fish {
+		name, _, closed := strings.Cut(after, "}")
+		return !closed || strings.ContainsAny(name, " \t{\"'\\")
+	}
+	after, ok := strings.CutPrefix(rest, "$(")
+	if !ok || quote != '"' {
 		return false
 	}
-	command, _, closed := strings.Cut(rest[2:], ")")
-	return !closed || strings.ContainsAny(command, "(\"'\\")
+	command, _, closed := strings.Cut(after, ")")
+	return !closed || strings.ContainsFunc(command, func(r rune) bool {
+		return r == '(' || d.quote(r) != 0 || d.escapes(r, 0, false)
+	})
 }
