@@ -47,7 +47,8 @@ tags:
   - windows
 # Offline catalog parsing and planning
 catalog:
-  values: ["--scope"]
+  values: ["--scope", "--source"]
+  short: {"-s": "--source"}
   choices: {"--scope": ["user", "machine", "system"]}
   scope_option: "--scope"
   maintenance: ["update", "upgrade"]
