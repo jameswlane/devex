@@ -229,9 +229,11 @@ install:
 ```
 
 The rpm, dnf and yum plugins check private copies before passing them to
-an elevated installer. They require `rpmkeys --checksig` to succeed and report
-a signature trusted by RPM, even when no extra metadata was supplied. Digests
-alone cannot satisfy that check. DevEx imports no signing keys automatically.
+an elevated installer. HTTPS downloads are limited to 4 GiB. A single `url`
+can have at most one package name. The plugins require `rpmkeys --checksig -v`
+to succeed and report a signature trusted by the system RPM keyring, even
+when no extra metadata was supplied. User RPM macros and digests alone cannot
+establish trust. DevEx imports no signing keys automatically.
 Repository packages keep the distribution's signature policy. The zypper
 plugin accepts repository selections. Use rpm for direct files on openSUSE.
 

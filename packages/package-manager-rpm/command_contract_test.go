@@ -24,7 +24,7 @@ import (
 func rpmRecorder() *sdktest.Recorder {
 	GinkgoHelper()
 	recorder := sdktest.NewRecorder(GinkgoT(), "rpm", "rpmkeys")
-	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "git.rpm: digests signatures OK\n"})
+	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
 	GinkgoT().Chdir(GinkgoT().TempDir())
 	Expect(os.Mkdir("testdata", 0o700)).To(Succeed())
 	Expect(os.WriteFile("testdata/git.rpm", []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(Succeed())

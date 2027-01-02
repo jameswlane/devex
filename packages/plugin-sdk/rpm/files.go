@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -95,7 +96,11 @@ func (files Files) Prepare(ctx context.Context, options sdk.ArtifactFetchOptions
 }
 
 func (f *packageFile) prepare(ctx context.Context, source string, options sdk.ArtifactFetchOptions) error {
-	dir, err := os.MkdirTemp("", "devex-rpm-")
+	tmp, err := filepath.Abs(os.TempDir())
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(tmp, "devex-rpm-")
 	if err != nil {
 		return err
 	}
@@ -137,16 +142,56 @@ func checkSignature(ctx context.Context, dir, name string) error {
 	if _, err := io.ReadFull(file, magic[:]); err != nil || string(magic[:]) != "\xed\xab\xee\xdb" {
 		return errors.New("invalid RPM file header")
 	}
-	output, _, err := sdk.RunQuery(ctx, "rpmkeys", "--checksig", file.Name())
-	if err != nil {
-		return fmt.Errorf("RPM signature or digest check failed: %w", err)
+	// Keep the platform's own configuration and keyring. In particular, a
+	// caller's ~/.rpmmacros, XDG configuration or RPM_* settings can change
+	// the database used to decide whether a signer is trusted.
+	cmd := sdk.NewCommandContext(ctx, "rpmkeys", "--checksig", "-v", file.Name())
+	cmd.Env = []string{"LC_ALL=C", "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null"}
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
-	// An unsigned package can exit successfully with just "digests OK".
-	if !strings.HasSuffix(strings.TrimSpace(output), " signatures OK") {
-		return errors.New("missing a trusted RPM signature")
+	return signatureResult(string(output), err)
+}
+
+// RPM 4 reports a key ID. RPM 6 reports a fingerprint for known keys and
+// an ID for unknown ones. Digests alone can still give a zero exit status.
+var signerLine = regexp.MustCompile(`(?im)^[ \t]*(?:(?:Header|Legacy) )?(?:OpenPGP )?V[0-9]+ \S+ signature, key (?:ID |fingerprint: )([[:xdigit:]]+): (OK|NOKEY|BAD|NOTTRUSTED)$`)
+var failedCheck = regexp.MustCompile(`: (BAD|NOKEY|NOTTRUSTED)\b`)
+
+func signatureResult(output string, err error) error {
+	var signer, missing string
+	for _, match := range signerLine.FindAllStringSubmatch(output, -1) {
+		switch match[2] {
+		case "NOKEY":
+			missing = match[1]
+		case "OK":
+			signer = match[1]
+		case "BAD", "NOTTRUSTED":
+			return fmt.Errorf("RPM signature from key %s failed verification, do not install this file", match[1])
+		}
+	}
+	if missing != "" {
+		return fmt.Errorf("RPM signing key %s is missing (NOKEY). Check the fingerprint of the vendor's key before importing it with sudo rpmkeys --import <file>", missing)
+	}
+	if failedCheck.MatchString(output) {
+		return errors.New("RPM signature or digest check failed, do not install this file")
+	}
+	if signer == "" && (err == nil || strings.Contains(output, "signature: NOTFOUND")) {
+		return errors.New("unsigned RPM: DevEx requires a trusted RPM signature. Obtain a signed copy from the vendor")
+	}
+	if err != nil {
+		return fmt.Errorf("RPM signature check failed, do not install this file: %w", err)
+	}
+	if strings.Contains(output, ": NOTFOUND") {
+		return errors.New("RPM signature or digest missing, do not install this file")
 	}
 	return nil
 }
+
+const maxDownloadSize int64 = 4 << 30
+
+var errTooLarge = errors.New("RPM download exceeds 4 GiB")
 
 func download(ctx context.Context, source, destination string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
@@ -162,13 +207,19 @@ func download(ctx context.Context, source, destination string) error {
 	resp, err := client.Do(req)
 	if err != nil {
 		if e, ok := errors.AsType[*url.Error](err); ok {
-			return e.Err
+			err = e.Err
+		}
+		if strings.Contains(err.Error(), "Location header") {
+			return errors.New("the server sent an invalid redirect")
 		}
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download failed: HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > maxDownloadSize {
+		return errTooLarge
 	}
 	root, err := os.OpenRoot(filepath.Dir(destination))
 	if err != nil {
@@ -179,8 +230,15 @@ func download(ctx context.Context, source, destination string) error {
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(file, resp.Body)
-	return errors.Join(err, file.Close())
+	return errors.Join(copyDownload(file, resp.Body, maxDownloadSize), file.Close())
+}
+
+func copyDownload(dst io.Writer, src io.Reader, limit int64) error {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if n > limit {
+		return errTooLarge
+	}
+	return err
 }
 
 // Paths substitutes only verified files for their original operands.

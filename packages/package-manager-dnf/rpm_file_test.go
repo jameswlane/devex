@@ -15,7 +15,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "rpmkeys")
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "tree.rpm: digests signatures OK"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
 		sdktest.Artifacts{treeURL: "\xed\xab\xee\xdbfixture"}.Serve(GinkgoT())
 	})
 	run := func(command, file string) (sdk.Response, error) {
@@ -55,7 +55,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 		_, err = run(sdk.CommandEnsureInstalled, treeURL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
-		file := recorder.Calls("rpmkeys")[0].Args[1]
+		file := recorder.Calls("rpmkeys")[0].Args[2]
 		Expect(file).NotTo(Equal(treeURL))
 		Expect(file).NotTo(BeAnExistingFile())
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"install", "--assumeyes", file}, ElevationRequested: true}))
