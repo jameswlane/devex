@@ -31,7 +31,8 @@ apps/cli/
 │   └── system.go          
 ├── internal/              # Private application code
 │   ├── cli/               # CLI-specific logic
-│   └── config/            # Configuration management
+│   ├── config/            # Configuration management
+│   └── help/docs/         # Authored Markdown embedded for `devex help`
 ├── pkg/                   # Public packages
 │   ├── commands/          # Command implementations
 │   ├── installers/        # Platform-specific installers
@@ -39,7 +40,7 @@ apps/cli/
 │   └── config/            # Viper configuration
 ├── config/                # Default YAML configurations
 ├── migrations/            # Database schema migrations
-└── docs/                  # Auto-generated CLI documentation
+└── docs/                  # Authored CLI design and configuration notes
 ```
 
 ### Command Design Patterns
@@ -153,8 +154,9 @@ cobra-cli add [command]               # Generate new command
 cobra-cli add [child] -p [parent]     # Generate child command  
 cobra-cli add config --config         # Add config command
 
-# Documentation generation
-go run ./internal/tools/docgen -out ./docs/cli -format markdown
+# Documentation checks (CLI help and website reference are authored, not generated)
+go test ./internal/help
+ginkgo run --focus="Documentation" ./internal/commands
 ```
 
 ### Configuration System
@@ -335,33 +337,23 @@ func executeShellCommand(ctx context.Context, command string) error {
 }
 ```
 
-### Auto-Generated Documentation
+### CLI Documentation
 
-**CLI Documentation Generation**:
-```go
-// internal/tools/docgen/main.go
-package main
+CLI documentation is authored directly; there is no `internal/tools/docgen` generator or `apps/cli/docs/cli/` tree.
 
-import (
-    "github.com/spf13/cobra/doc"
-    "example.com/devex/cmd"
-)
+- **Authored embedded help**: `apps/cli/internal/help/docs/` (`*.md` and `commands/*.md`), embedded into the CLI binary via `//go:embed` in `apps/cli/internal/help/help.go`.
+- **Authored CLI notes**: `apps/cli/docs/` (design and configuration Markdown notes).
+- **Authored website CLI reference**: `apps/docs/content/docs/cli-reference/` (Fumadocs MDX pages).
+- **Generated files** (do not hand-edit): `apps/web/app/generated` (regenerated with `pnpm generate` from `apps/cli/config/applications/**/*.yaml`) and plugin `.goreleaser.yml` files (regenerated with `pnpm release:generate` and checked with `pnpm release:check`).
 
-func main() {
-    root := cmd.Root()
-    root.DisableAutoGenTag = true // Stable, reproducible files
-    
-    // Generate Markdown docs (LLM-friendly)
-    err := doc.GenMarkdownTree(root, "./docs/cli")
-    if err != nil {
-        log.Fatal(err)
-    }
-}
-```
-
-Run documentation generation:
+Verify authored CLI documentation from `apps/cli` and the repository root:
 ```bash
-go run ./internal/tools/docgen -out ./docs/cli -format markdown
+# In apps/cli
+go test ./internal/help
+ginkgo run --focus="Documentation" ./internal/commands
+
+# From the repository root
+pnpm --filter @devex/docs build
 ```
 
 ### Flag Management Best Practices
@@ -783,6 +775,6 @@ Before deploying registry changes:
 - **Follow 12-Factor configuration patterns** - flags > env > config > defaults  
 - **Always use RunE for commands** - proper error handling and exit codes
 - **Implement context propagation** - use `cmd.Context()` throughout
-- **Generate documentation automatically** - keep CLI docs in sync
+- **Keep CLI docs in sync** - update authored help in `apps/cli/internal/help/docs/` and `apps/docs/content/docs/cli-reference/` when commands or flags change
 - **Never skip quality gates** - pre-commit hooks are mandatory
 - **Design for cross-platform** - Linux first, but plan for macOS/Windows
