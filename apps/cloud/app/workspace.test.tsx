@@ -158,7 +158,7 @@ it("saves edits, reloads the browser and copies the selected YAML", async () => 
 	expect(text).toBe(toYaml(restore(localStorage.getItem(storageKey) ?? "")[0]));
 });
 
-it("downloads config.yaml and explains where to save it and how to install", async () => {
+it("downloads config.yaml and explains how to install it without changing the default install", async () => {
 	const user = userEvent.setup();
 	const createObjectURL = vi
 		.spyOn(URL, "createObjectURL")
@@ -172,15 +172,14 @@ it("downloads config.yaml and explains where to save it and how to install", asy
 	});
 	render(<Page />);
 	expect(screen.getByRole("heading", { name: "config.yaml" })).toBeTruthy();
-	expect(
-		screen.getAllByText("~/.config/devex/config.yaml").length,
-	).toBeGreaterThan(0);
-	expect(screen.getByText("devex install --dry-run")).toBeTruthy();
-	expect(screen.getAllByText("devex install").length).toBeGreaterThan(0);
-	expect(
-		screen.getByText(/replaces DevEx's default app list rather than adding/),
-	).toBeTruthy();
-	expect(screen.getByText("devex install --config ./config.yaml")).toBeTruthy();
+	const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
+	expect(steps).toContain(
+		"Preview with devex install --config ./config.yaml --dry-run.",
+	);
+	expect(steps).toContain("Install with devex install --config ./config.yaml.");
+	expect(steps.join()).not.toContain("~/.config/devex/config.yaml");
+	expect(screen.getByText(/the default install stay as they are/)).toBeTruthy();
+	expect(screen.getByText("~/.config/devex/config.yaml")).toBeTruthy();
 	await user.click(button("Download config.yaml"));
 	expect(createObjectURL).toHaveBeenCalledTimes(1);
 	expect(clicks).toEqual(["config.yaml"]);

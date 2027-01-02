@@ -24,21 +24,16 @@ The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a `config.ya
 
 Signing in is optional; the editor works the same without an account. Sign-in and sign-up are at `/sign-in` and `/sign-up`, handled by Clerk, using an email address on [cloud.devex.sh](https://cloud.devex.sh). Signing in does not sync, upload, or share setups. Setups stay in the current browser's `localStorage`, and clearing site data removes them, so keep a JSON backup. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
 
-To use the exported file with a plain `devex install`, create the folder if needed (`mkdir -p "${DEVEX_CONFIG_DIR:-$HOME/.config/devex}"`) and save it to `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`). Saving there overwrites any existing `config.yaml` at that path. Preview first, then install:
-
-```bash
-devex install --dry-run
-devex install
-```
-
-Because `config.yaml` sets an `applications:` list, `devex install` installs only the apps in that list (plus any dependencies they need, such as `mise` for Go, Python, or Rust). It replaces DevEx's default application list rather than adding to it, without modifying the built-in catalog. Remove the `applications:` key or delete `config.yaml` to return to the catalog defaults.
-
-To run an exported setup without changing your existing `config.yaml` or defaults, save the file anywhere and pass `--config`:
+Save the exported file anywhere, open a terminal in that folder, and pass it with `--config`. Preview first, then install:
 
 ```bash
 devex install --config ./config.yaml --dry-run
 devex install --config ./config.yaml
 ```
+
+DevEx installs the listed apps plus any dependencies they need, such as `mise` for Go, Python, or Rust. That run reads the exported file instead of your own `config.yaml`, and neither your `config.yaml` nor the default install changes.
+
+To make the list your default, save the file as `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`). A plain `devex install` then installs only the apps in that list and their dependencies, instead of DevEx's default applications. If you already have a `config.yaml`, copy the `applications:` list into it, because saving over the file removes your other settings. Remove the `applications:` key to return to the catalog defaults.
 
 `devex config validate` validates the exported `config.yaml` with no deprecation warnings.
 

@@ -187,22 +187,27 @@ function Preview({ yaml }: { yaml: string }) {
 						<h3>How to use this file</h3>
 						<ol>
 							<li>
-								Save as <code>~/.config/devex/config.yaml</code> (run{" "}
-								<code>mkdir -p ~/.config/devex</code> first if needed).
+								Download the file and open a terminal in the folder it is in.
 							</li>
 							<li>
-								Run <code>devex install --dry-run</code> to preview, then{" "}
-								<code>devex install</code>.
+								Preview with{" "}
+								<code>devex install --config ./config.yaml --dry-run</code>.
+							</li>
+							<li>
+								Install with <code>devex install --config ./config.yaml</code>.
 							</li>
 						</ol>
 						<p>
-							Uses DevEx&apos;s built-in catalog on Ubuntu and Debian so you get
-							each app&apos;s official install and hooks. This file replaces
-							DevEx&apos;s default app list rather than adding to it (installing
-							only the apps above and tools they need, like <code>mise</code>),
-							and saving it overwrites any existing <code>config.yaml</code>. To
-							run it without changing your config or defaults, save it anywhere
-							and run <code>devex install --config ./config.yaml</code>.
+							This installs the apps above and any tools they need, like{" "}
+							<code>mise</code>, with DevEx&apos;s built-in catalog. Your own
+							config and the default install stay as they are.
+						</p>
+						<p>
+							To make this list your default, save it as{" "}
+							<code>~/.config/devex/config.yaml</code>. A plain{" "}
+							<code>devex install</code> then installs these apps instead of
+							DevEx&apos;s default apps. If you already have that file, copy the{" "}
+							<code>applications</code> list into it instead of replacing it.
 						</p>
 					</div>
 				</>
