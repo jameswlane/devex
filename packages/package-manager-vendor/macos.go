@@ -185,11 +185,8 @@ func canAsk(ctx context.Context, item VendorItem, scope sdk.OperationScope) erro
 		return nil
 	}
 	if sdk.IsUnattended(ctx) {
-		err := run(ctx, scope, "/bin/sh", "-c", ":")
-		if err != nil && ctx.Err() == nil {
-			return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
-		}
-		return ctx.Err()
+		// Do not probe sudo by running a root shell before verification.
+		return nil
 	}
 	if !onScreen(ctx) {
 		return sdk.NewAuthorizationRequiredError(item.name()+" needs an administrator, and macOS can't ask for one in this session, such as one over ssh; run the command in Terminal on the Mac itself", nil)
@@ -509,7 +506,11 @@ func (m macOS) changeApp(ctx context.Context, item VendorItem, scope sdk.Operati
 }
 
 func (m macOS) script(ctx context.Context, scope sdk.OperationScope, script string, args ...string) error {
-	return run(ctx, scope, "/bin/sh", append([]string{"-c", script, "devex", m.path}, args...)...)
+	err := run(ctx, scope, "/bin/sh", append([]string{"-c", script, "devex", m.path}, args...)...)
+	if _, denied := errors.AsType[*sdk.AuthorizationError](err); denied && sdk.IsUnattended(ctx) {
+		return sdk.NewAuthorizationRequiredError("this installation needs an administrator, and this run can't ask for one; run the command in Terminal on the Mac itself", err)
+	}
+	return err
 }
 
 // run runs a command that changes the system and keeps its error text.
