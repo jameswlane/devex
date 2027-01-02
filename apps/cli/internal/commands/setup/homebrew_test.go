@@ -107,6 +107,18 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		names()
 		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
 	})
+	It("has no conflict with an application that a no leaves out", func() {
+		other := app("Other", "mas", map[string]any{"packages": []any{"3"}})
+		other.Conflicts = []string{"Finder"}
+		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, other)
+		names()
+		Expect(model.validatePlanChannels()).To(MatchError(ContainSubstring("Other")))
+		press()
+		Expect(model.validatePlanChannels()).To(MatchError(ContainSubstring("Other")))
+		press()
+		Expect(names()).To(Equal([]string{"Store", "Other"}))
+		Expect(model.validatePlanChannels()).To(Succeed())
+	})
 	It("leaves the Git host alone when its program was left out, and else finds it", func() {
 		model.settings.ApplicationOverrides = append(model.settings.ApplicationOverrides, app("GitHub CLI", "brew", map[string]any{"packages": []any{"gh"}}))
 		model.settings.ApplicationOverrides[4].Default = false
