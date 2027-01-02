@@ -24,6 +24,7 @@ var fakeHResults = map[int]uint32{
 	0x14: 0x8A150014, // NO_APPLICATIONS_FOUND
 	0x19: 0x8A150019, // COMMAND_REQUIRES_ADMIN
 	0x2B: 0x8A15002B, // UPDATE_NOT_APPLICABLE
+	0x5E: 0x8A15005E, // source certificate mismatch
 	0x56: 0x8A150056, // INSTALLER_PROHIBITS_ELEVATION
 	0x61: 0x8A150061, // PACKAGE_ALREADY_INSTALLED
 	0x0C: 0x8A15010C, // INSTALL_CANCELLED_BY_USER
@@ -82,20 +83,20 @@ type operationContract struct {
 
 var contracts = []operationContract{
 	{name: "install", command: sdk.CommandInstall, items: pkgItems("Git.Git"), nativeArgv: [][]string{
-		argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade"}),
+		argv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--no-upgrade"}),
 	}},
 	{name: "install of several packages", command: sdk.CommandInstall, items: pkgItems("Git.Git", "sharkdp.bat"), nativeArgv: [][]string{
-		argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade"}),
-		argv([]string{"install", "--id", "sharkdp.bat", "--exact"}, change, []string{"--no-upgrade"}),
+		argv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--no-upgrade"}),
+		argv([]string{"install", "--id", "sharkdp.bat", "--exact", "--source", "winget"}, change, []string{"--no-upgrade"}),
 	}},
 	{name: "user-scope install", command: sdk.CommandInstall, scope: "user", items: pkgItems("Git.Git"), nativeArgv: [][]string{
-		argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade", "--scope", "user"}),
+		argv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--no-upgrade", "--scope", "user"}),
 	}},
 	{name: "machine-scope install", command: sdk.CommandInstall, scope: "machine", items: pkgItems("Docker.DockerDesktop"), elevated: true, nativeArgv: [][]string{
-		argv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
+		argv([]string{"install", "--id", "Docker.DockerDesktop", "--exact", "--source", "winget"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
 	}},
 	{name: "Store install", command: sdk.CommandInstall, items: pkgItems("9NBLGGH4NNS1"), nativeArgv: [][]string{
-		argv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact"}, change, []string{"--no-upgrade"}),
+		argv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact", "--source", "msstore"}, change, []string{"--no-upgrade"}),
 	}},
 	{name: "uninstall", command: sdk.CommandUninstall, items: pkgItems("Git.Git"), nativeArgv: [][]string{
 		argv([]string{"uninstall", "--id", "Git.Git", "--exact"}, removal),
@@ -104,10 +105,10 @@ var contracts = []operationContract{
 		argv([]string{"uninstall", "--id", "Git.Git", "--exact"}, removal, []string{"--scope", "machine"}),
 	}},
 	{name: "upgrade", command: sdk.CommandUpgrade, items: pkgItems("Git.Git"), nativeArgv: [][]string{
-		argv([]string{"upgrade", "--id", "Git.Git", "--exact"}, change),
+		argv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, change),
 	}},
 	{name: "machine-scope upgrade", command: sdk.CommandUpgrade, scope: "machine", items: pkgItems("Git.Git"), elevated: true, nativeArgv: [][]string{
-		argv([]string{"upgrade", "--id", "Git.Git", "--exact"}, change, []string{"--scope", "machine"}),
+		argv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--scope", "machine"}),
 	}},
 	{name: "update", command: "update", nativeArgv: [][]string{{"source", "update", "--disable-interactivity"}}},
 	{name: "search", command: "search", items: pkgItems("visual", "studio"), nativeArgv: [][]string{
@@ -289,8 +290,8 @@ var _ = Describe("winget command contracts", func() {
 	})
 
 	Context("when winget reports a result code", func() {
-		install := argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade"})
-		upgrade := argv([]string{"upgrade", "--id", "Git.Git", "--exact"}, change)
+		install := argv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--no-upgrade"})
+		upgrade := argv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, change)
 		remove := argv([]string{"uninstall", "--id", "Git.Git", "--exact"}, removal)
 
 		It("treats an already installed package as already_installed and keeps going", func() {
@@ -354,12 +355,13 @@ var _ = Describe("winget command contracts", func() {
 			Entry("absent package on upgrade", sdk.CommandUpgrade, upgrade, exitNotFound, "Git.Git is not installed"),
 			Entry("a cancelled installer", sdk.CommandInstall, install, 0x0C, "possibly by a declined UAC prompt"),
 			Entry("a command that needs administrator rights", sdk.CommandUninstall, remove, 0x19, "requires administrator rights"),
+			Entry("source certificate mismatch", sdk.CommandInstall, install, 0x5E, "update App Installer"),
 			Entry("an installer that refuses elevation", sdk.CommandInstall, install, 0x56, "cannot run from an elevated terminal"),
 			Entry("no installer for the system", sdk.CommandInstall, install, 0x10, "has no installer for this system"),
 		)
 
 		It("names the requested scope when no installer matches it", func() {
-			native := argv([]string{"install", "--id", "Git.Git", "--exact"}, change, []string{"--no-upgrade", "--scope", "user"})
+			native := argv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, change, []string{"--no-upgrade", "--scope", "user"})
 			recorder.Script("winget", native, sdktest.Response{ExitCode: 0x10})
 			_, err := sdktest.RunProvider(context.Background(), plugin, buildReq(sdk.CommandInstall, "user", pkgItems("Git.Git")...))
 			Expect(err).To(MatchError(ContainSubstring("has no installer for user scope")))

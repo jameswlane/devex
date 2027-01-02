@@ -98,8 +98,9 @@ func (g *Git) Install(ctx context.Context, out io.Writer, _ bool) error {
 		return fmt.Errorf("winget is missing: %w", err)
 	}
 	_, _ = fmt.Fprintln(out, "Installing Git for Windows. If Windows asks for administrator rights, approve it to go on.")
-	_, err = utils.RunNative(ctx, winget, "install", "--id", gitForWindows.WingetID, "--exact", "--source", "winget", "--no-upgrade",
+	cmd := sdk.NewCommandContext(ctx, winget, "install", "--id", gitForWindows.WingetID, "--exact", "--source", "winget", "--no-upgrade",
 		"--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity")
+	err = runGitInstaller(cmd, out)
 	if ctx.Err() != nil {
 		return fmt.Errorf("DevEx stopped waiting for winget, so Git may not be installed yet: %w", ctx.Err())
 	}
@@ -123,5 +124,5 @@ func installResult(err error) error {
 			reason = "the install of Git for Windows was cancelled, or the request for administrator rights was declined"
 		}
 	}
-	return fmt.Errorf("%s; run the command again, or install Git from %s: %w", reason, gitDownload, err)
+	return fmt.Errorf("%s. Run the command again, or install Git from %s.\nwinget: %w", reason, gitDownload, err)
 }

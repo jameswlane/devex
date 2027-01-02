@@ -810,7 +810,7 @@ func (e PluginStepExecutor) ExecuteStep(ctx context.Context, step templates.Plan
 			}
 		}
 		if structured {
-			raw, buildErr := installers.BuildProviderItem(step.App.Name, step.App.ProviderConfig)
+			raw, buildErr := installers.BuildOptionItem(step.App.Name, types.InstallOption{Provider: step.App.InstallMethod, Config: step.App.ProviderConfig})
 			if buildErr != nil {
 				return nil, fmt.Errorf("build %s request item for %s: %w", step.Request.Command, step.App.Name, buildErr)
 			}
