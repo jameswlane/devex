@@ -64,8 +64,8 @@ it("turns Clerk on with both keys, except for the health check", async () => {
 	keys("public-value", "private-value");
 	expect(await visit("/")).toBe(true);
 	expect(await visit("/api/health")).toBe(false);
-	const html = await page();
-	expect(html).toContain('id="clerk"');
-	expect(html).not.toContain("private-value");
+	const rendered = await page();
+	expect(rendered).toContain('id="clerk"');
+	expect(rendered).not.toContain("private-value");
 	expect(await authPage()).toContain("form");
 });
