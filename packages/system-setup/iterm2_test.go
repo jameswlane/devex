@@ -18,7 +18,6 @@ import (
 var _ = Describe("iTerm2 profiles", func() {
 	var (
 		plugin   *SystemSetupPlugin
-		adapter  *recordingPrivilegeAdapter
 		home     string
 		folder   string
 		settings map[string]any // iTerm2's own settings
@@ -27,7 +26,11 @@ var _ = Describe("iTerm2 profiles", func() {
 
 	BeforeEach(func() {
 		testhost.SkipOnWindows(GinkgoT(), "the iTerm2 configuration uses POSIX paths")
+		var adapter *recordingPrivilegeAdapter
 		home, adapter = useMacHome()
+		DeferCleanup(func() {
+			Expect(adapter.plans).To(BeEmpty(), "nothing else is run")
+		})
 		folder = filepath.Join(home, "Library", "Application Support", "iTerm2", "DynamicProfiles")
 		settings = map[string]any{"New Bookmarks": []any{map[string]any{"Name": "Mine", "Guid": "MINE-1"}}}
 		readErr = nil
@@ -40,9 +43,6 @@ var _ = Describe("iTerm2 profiles", func() {
 			}
 			return plist.Marshal(settings, plist.XMLFormat)
 		}
-	})
-	AfterEach(func() {
-		Expect(adapter.plans).To(BeEmpty(), "nothing else is run")
 	})
 
 	write := func(path, content string) string {
