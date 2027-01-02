@@ -208,11 +208,14 @@ func rejectPodmanServer(components string) string {
 }
 
 // rejectOtherMachine refuses a service that a local socket forwards to another
-// computer. Docker Desktop runs in its own virtual machine on this one.
+// computer. Docker Desktop has a virtual machine of its own, so nothing tells
+// whether that one is here.
 func (d engineDeps) rejectOtherMachine(info string) string {
-	fields := strings.SplitN(strings.TrimSpace(info), "\n", 3)
+	name, rest, _ := strings.Cut(info, "\n")
+	release, system, _ := strings.Cut(rest, "\n")
 	host, kernel := d.machine()
-	if len(fields) == 3 && (fields[2] == "Docker Desktop" || fields[0] == host && fields[1] == kernel) {
+	here := host != "" && kernel != "" && name == host && release == kernel
+	if here || strings.TrimSpace(system) == "Docker Desktop" {
 		return ""
 	}
 	return "the service behind the local socket isn't on this computer; devex try only uses a local engine"

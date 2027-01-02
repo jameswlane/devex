@@ -171,6 +171,7 @@ var _ = Describe("The devex try command", Label("command"), func() {
 			var exit *exec.ExitError
 			Expect(errors.As(err, &exit)).To(BeTrue(), out.String())
 			Expect(exit.ExitCode()).To(Equal(3), out.String())
+			Expect(strings.ToLower(out.String())).To(ContainSubstring("engine: " + engine + "\n"))
 			Expect(outcomes(home)["Tailscale"]).To(And(
 				HaveField("Status", "not tried"),
 				HaveField("Detail", ContainSubstring("service: no systemd in a container")),

@@ -327,6 +327,10 @@ func runKillStageHelper(ctx context.Context) int {
 
 	if stage == "close" {
 		fmt.Println("STAGE_CLOSE_READY")
+		if os.Getenv("DEVEX_TRY_KILL_SIGNAL") == syscall.SIGINT.String() {
+			// Close must work although everything else was canceled.
+			<-ctx.Done()
+		}
 		if err := box.Close(); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "Close: %v\n", err)
 			return 1
@@ -357,7 +361,7 @@ func availableEngines() []string {
 		if verErr == nil && !strings.Contains(strings.ToLower(string(out)), "podman") {
 			// The docker command may be connected to Podman, which is tested on its own.
 			server, infoErr := exec.Command(path, "version", "--format", "{{range .Server.Components}}{{.Name}} {{end}}").Output()
-			if infoErr == nil && !strings.Contains(strings.ToLower(string(server)), "podman") {
+			if infoErr == nil && !strings.Contains(strings.ToLower(string(server)), "podman") && strings.HasPrefix(dockerEndpoint(), "unix://") {
 				found = append(found, "docker")
 			}
 		}

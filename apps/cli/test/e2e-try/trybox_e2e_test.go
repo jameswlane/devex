@@ -3,12 +3,10 @@
 package e2etry_test
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -206,44 +204,26 @@ var _ = Describe("Real-engine trybox isolation and cleanup", Label("engine"), fu
 					env := append(engineIsolatedEnv(engine, fakeHome, "kill-"+randomHex(4), false),
 						helperModeEnv+"=kill-stage",
 						"DEVEX_TRY_KILL_STAGE="+kc.stage,
+						"DEVEX_TRY_KILL_SIGNAL="+kc.signal.String(),
 						"DEVEX_TRY_PULL_IMAGE="+kc.pullImage,
 					)
 					cmd := exec.Command(exe)
 					cmd.Env = env
-					stdoutPipe, pipeErr := cmd.StdoutPipe()
-					Expect(pipeErr).NotTo(HaveOccurred())
-					var stderr bytes.Buffer
-					cmd.Stderr = &stderr
-
+					stdout, stderr := &lockedBuffer{}, &lockedBuffer{}
+					cmd.Stdout, cmd.Stderr = stdout, stderr
 					Expect(cmd.Start()).To(Succeed())
+					done := make(chan error, 1)
+					go func() { done <- cmd.Wait() }()
 
-					markerSeen := make(chan bool, 1)
-					go func() {
-						scanner := bufio.NewScanner(stdoutPipe)
-						seen := false
-						for scanner.Scan() {
-							if !seen && strings.Contains(scanner.Text(), kc.marker) {
-								seen = true
-								markerSeen <- true
-							}
-						}
-						if !seen {
-							markerSeen <- false
-						}
-						_, _ = io.Copy(io.Discard, stdoutPipe)
-					}()
-
-					var reached bool
-					Eventually(markerSeen, 90*time.Second).Should(Receive(&reached), "%s helper timed out waiting for %q\nstderr:\n%s", engine, kc.marker, stderr.String())
-					Expect(reached).To(BeTrue(), "%s helper exited before reaching %q\nstderr:\n%s", engine, kc.marker, stderr.String())
+					Eventually(stdout.String, 90*time.Second, time.Millisecond).Should(ContainSubstring(kc.marker), func() string {
+						return engine + " helper did not reach the stage\nstderr:\n" + stderr.String()
+					})
 					if kc.stage == "prepare" {
 						// Let apt-get start inside the container before killing.
 						time.Sleep(500 * time.Millisecond)
 					}
 
 					Expect(cmd.Process.Signal(kc.signal)).To(Succeed())
-					done := make(chan error, 1)
-					go func() { done <- cmd.Wait() }()
 					Eventually(done, 15*time.Second).Should(Receive(), "%s helper did not exit after %s during %s", engine, kc.signal, kc.stage)
 
 					// The signal ended the stage, and the stage didn't end before it.
@@ -253,6 +233,10 @@ var _ = Describe("Real-engine trybox isolation and cleanup", Label("engine"), fu
 						Expect(status.Signaled()).To(BeTrue(), "%s ended before %s\nstderr:\n%s", kc.stage, kc.signal, stderr.String())
 					} else {
 						Expect(status.ExitStatus()).To(Equal(130), "%s with %s\nstderr:\n%s", kc.stage, kc.signal, stderr.String())
+					}
+
+					if kc.stage == "pull" {
+						Expect(stdout.String()).NotTo(ContainSubstring("Preparing "))
 					}
 
 					// Container must disappear promptly on both SIGKILL (stdin pipe EOF + --rm)

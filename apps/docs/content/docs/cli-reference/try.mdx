@@ -102,7 +102,9 @@ These items cannot be tried inside a container:
 
 ## Isolation and limits
 
-DevEx checks local Docker first, then local Podman. It never installs or starts an engine, never runs `sudo` to reach the engine, and refuses remote engines (such as a non-`unix://` `DOCKER_HOST`, a remote Docker context, `CONTAINER_HOST`, `CONTAINER_CONNECTION`, a remote Podman service, or a local Docker socket that is forwarded to another computer). When the `docker` command is connected to Podman, DevEx uses the local `podman` command instead.
+DevEx checks local Docker first, then local Podman. It never installs or starts an engine, never runs `sudo` to reach the engine, and refuses remote engines (such as a non-`unix://` `DOCKER_HOST`, a remote Docker context, `CONTAINER_HOST`, `CONTAINER_CONNECTION`, a remote Podman service, or a local Docker socket that is forwarded to another computer). When the `docker` command is connected to a Podman socket, DevEx uses the local `podman` command instead.
+
+DevEx recognizes Docker Engine on this computer by its host name and kernel release. Docker in another local virtual machine, such as Colima or Rancher Desktop, is refused. Docker Desktop is accepted, but DevEx can't tell whether a forwarded socket leads to Docker Desktop on another computer.
 
 What goes into the container:
 

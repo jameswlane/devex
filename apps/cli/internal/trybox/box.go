@@ -250,13 +250,15 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 		if ok {
 			return true, nil
 		}
+		b.endMainProcess()
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
 		text := ""
 		select {
 		case <-stderrDone:
 			text = stderrBuf.String()
-		case <-time.After(mainExitGrace):
-		case <-ctx.Done():
-			return true, ctx.Err()
+		default:
 		}
 		return true, fmt.Errorf("container exited before becoming ready: %s", explainEngineError(b.engine.Name(), text, errors.New("container exited")))
 	case <-ctx.Done():
@@ -273,13 +275,15 @@ func (b *Box) endMainProcess() {
 	if b.mainProc == nil {
 		return
 	}
+	proc := b.mainProc
+	b.mainProc = nil
 	_ = b.stdin.Close()
 	select {
 	case <-b.waitDone:
 		return
 	case <-time.After(mainExitGrace):
 	}
-	_ = b.mainProc.Kill()
+	_ = proc.Kill()
 	select {
 	case <-b.waitDone:
 	case <-time.After(killedExitWait):

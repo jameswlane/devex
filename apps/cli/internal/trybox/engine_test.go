@@ -243,6 +243,7 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Entry("Podman", "Podman Engine\nConmon\nEngine\n", "laptop\n7.3.0\nubuntu\n", "connected to Podman"),
 		Entry("another computer", "Engine\n", "server\n7.3.0\nUbuntu 26.04\n", "isn't on this computer"),
 		Entry("another computer with the same name", "Engine\n", "laptop\n6.8.0\nUbuntu 24.04\n", "isn't on this computer"),
+		Entry("Docker without a system name", "Engine\n", "laptop\n7.3.0\n\n", ""),
 		Entry("no answer", "Engine\n", "\n", "isn't on this computer"),
 	)
 

@@ -75,7 +75,7 @@ func isSafeRunID(id string) bool {
 	return true
 }
 
-func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
+func (e *Engine) removeLeftovers(ctx context.Context) (removed int, err error) {
 	stateDir, err := e.deps.stateDir()
 	if err != nil {
 		return 0, fmt.Errorf("resolve DevEx state directory: %w", err)
@@ -89,67 +89,108 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 	}
 	defer cfg.cleanup()
 
+	// Runs that hold no lock are dead. Finding them before the containers means
+	// that the list has every container they left.
+	locks := takeDeadLocks(lockDir, e.scope())
+	defer func() { locks.release(err == nil) }()
+
 	ids, err := e.listOwnedContainers(ctx, cfg, owner)
 	if err != nil {
 		return 0, err
 	}
-
-	var removed int
-	var errs []error
 	if len(ids) > 0 {
-		if mkErr := os.MkdirAll(lockDir, 0o700); mkErr != nil {
-			return 0, fmt.Errorf("prepare try lock directory: %w", mkErr)
+		if err := os.MkdirAll(lockDir, 0o700); err != nil {
+			return 0, fmt.Errorf("prepare try lock directory: %w", err)
 		}
-		for _, id := range ids {
-			if ctx.Err() != nil {
-				return removed, ctx.Err()
-			}
-			ctr, exists, inspectErr := e.inspectContainer(ctx, cfg, id)
-			if inspectErr != nil {
-				errs = append(errs, inspectErr)
-				continue
-			}
-			if !exists {
-				continue
-			}
-			labels := ctr.Config.Labels
-			if labels[labelOwner] != owner {
-				continue
-			}
-			runID, scope := labels[labelRun], labels[labelScope]
-			if !isSafeRunID(runID) || !isSafeRunID(scope) {
-				continue
-			}
-			lockPath := filepath.Join(lockDir, lockName(runID, scope))
-			take := filelock.Try
-			if labels[labelKeep] == "true" {
-				// A finished run removes its lock file. One that is still there
-				// belongs to a run that was killed, so nobody was told about the
-				// container.
-				take = filelock.TryExisting
-			}
-			release, lockErr := take(lockPath)
-			if errors.Is(lockErr, filelock.ErrHeld) || errors.Is(lockErr, fs.ErrNotExist) {
-				continue
-			}
-			if lockErr != nil {
-				errs = append(errs, fmt.Errorf("check lock for leftover run %s: %w", runID, lockErr))
-				continue
-			}
-			rmErr := e.removeContainerByID(ctx, cfg, ctr.ID)
-			release()
-			if rmErr != nil {
-				errs = append(errs, rmErr)
-				continue
-			}
+	}
+	var errs []error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return removed, ctx.Err()
+		}
+		ok, rmErr := e.removeLeftover(ctx, cfg, id, owner, locks)
+		if ok {
 			removed++
 		}
-	}
-
-	if len(errs) == 0 {
-		cleanStaleLocks(lockDir, e.scope())
+		errs = append(errs, rmErr)
 	}
 	return removed, errors.Join(errs...)
+}
+
+// removeLeftover removes one container, unless its run is active or finished
+// with Options.Keep.
+func (e *Engine) removeLeftover(ctx context.Context, cfg *engineConfig, id, owner string, locks deadLocks) (bool, error) {
+	ctr, exists, err := e.inspectContainer(ctx, cfg, id)
+	if err != nil || !exists {
+		return false, err
+	}
+	labels := ctr.Config.Labels
+	runID, scope := labels[labelRun], labels[labelScope]
+	if labels[labelOwner] != owner || !isSafeRunID(runID) || !isSafeRunID(scope) {
+		return false, nil
+	}
+	dead, err := locks.take(lockName(runID, scope), labels[labelKeep] == "true")
+	if err != nil {
+		return false, fmt.Errorf("check lock for leftover run %s: %w", runID, err)
+	}
+	if !dead {
+		return false, nil
+	}
+	if err := e.removeContainerByID(ctx, cfg, ctr.ID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// deadLocks holds the locks of runs that were killed.
+type deadLocks struct {
+	dir  string
+	held map[string]func()
+}
+
+// takeDeadLocks takes only locks of the engine in scope. Another lock may mark
+// a container that this engine can't see.
+func takeDeadLocks(dir, scope string) deadLocks {
+	locks := deadLocks{dir: dir, held: map[string]func(){}}
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), lockName("", scope)) {
+			_, _ = locks.take(entry.Name(), true)
+		}
+	}
+	return locks
+}
+
+// take reports whether the run of the lock is dead. A finished run removes its
+// lock file, so a kept container without one is there on purpose.
+func (l deadLocks) take(name string, kept bool) (bool, error) {
+	if l.held[name] != nil {
+		return true, nil
+	}
+	try := filelock.Try
+	if kept {
+		try = filelock.TryExisting
+	}
+	release, err := try(filepath.Join(l.dir, name))
+	if errors.Is(err, filelock.ErrHeld) || errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	l.held[name] = release
+	return true, nil
+}
+
+// release removes the lock files. After an error they stay for the next run,
+// because a container may be left.
+func (l deadLocks) release(clean bool) {
+	for name, release := range l.held {
+		release()
+		if !clean {
+			_ = os.WriteFile(filepath.Join(l.dir, name), nil, 0o600)
+		}
+	}
 }
 
 func (e *Engine) listOwnedContainers(ctx context.Context, cfg *engineConfig, owner string) ([]string, error) {
@@ -202,25 +243,6 @@ func (e *Engine) removeContainerByID(ctx context.Context, cfg *engineConfig, id 
 		return ctx.Err()
 	}
 	return fmt.Errorf("remove leftover container %s (%s): %s", id, e.removeCommandText(id), explainEngineError(e.Name(), stderr.String(), err))
-}
-
-// cleanStaleLocks leaves the locks of other engines alone: one may mark a
-// container that only its own engine can find.
-func cleanStaleLocks(lockDir, scope string) {
-	entries, err := os.ReadDir(lockDir)
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), lockName("", scope)) {
-			continue
-		}
-		release, lockErr := filelock.TryExisting(filepath.Join(lockDir, entry.Name()))
-		if lockErr == nil {
-			// release removes the lock file before unlocking.
-			release()
-		}
-	}
 }
 
 func isAlreadyGoneError(stderr string) bool {

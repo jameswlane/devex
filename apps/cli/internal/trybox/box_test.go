@@ -119,6 +119,7 @@ type engineFixture struct {
 	vanishedID      string
 	containers      []containerInspect
 	removedIDs      []string
+	afterPs         func()
 	customRunOutput string
 	customRunCode   int
 	customReadData  []byte
@@ -350,6 +351,9 @@ func (f *engineFixture) Run(ctx context.Context, spec commandSpec) (int, error) 
 		return 0, nil
 	case "ps":
 		f.recordStage("ps")
+		if f.afterPs != nil {
+			f.afterPs()
+		}
 		f.mu.Lock()
 		var ids []string
 		for _, c := range f.containers {
@@ -944,9 +948,7 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 			} else {
 				Expect(fx.stages).NotTo(ContainElement("rm"))
 			}
-			lockPath := filepath.Join(tryLocksDir(stateDir), fx.runID+".lock")
-			_, statErr := os.Stat(lockPath)
-			Expect(os.IsNotExist(statErr)).To(BeTrue(), "lock file must be released on failure")
+			Expect(os.ReadDir(tryLocksDir(stateDir))).To(BeEmpty(), "lock file must be released on failure")
 		},
 		Entry("image pull failure", "pull", false),
 		Entry("launch start failure", "launch-start", false),
@@ -1212,6 +1214,37 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		})
 		Expect(err).To(MatchError(ContainSubstring("not a regular file")))
 		Expect(fx.calls).To(BeEmpty())
+	})
+
+	It("finds a killed kept container again after it could not be removed", func() {
+		stateDir := GinkgoT().TempDir()
+		Expect(os.MkdirAll(tryLocksDir(stateDir), 0o700)).To(Succeed())
+		fx := newEngineFixture(engineDocker, stateDir)
+		scope := fx.engine().scope()
+		Expect(os.WriteFile(filepath.Join(tryLocksDir(stateDir), lockName("killed01", scope)), nil, 0o600)).To(Succeed())
+		ctr := containerInspect{ID: "ctr-killed"}
+		ctr.Config.Labels = map[string]string{labelRun: "killed01", labelScope: scope, labelOwner: ownerID(stateDir), labelKeep: "true"}
+		fx.containers = []containerInspect{ctr}
+
+		fx.rmFail = true
+		removed, err := fx.engine().RemoveLeftovers(context.Background())
+		Expect(err).To(HaveOccurred())
+		Expect(removed).To(BeZero())
+
+		fx.rmFail = false
+		Expect(fx.engine().RemoveLeftovers(context.Background())).To(Equal(1))
+		Expect(os.ReadDir(tryLocksDir(stateDir))).To(BeEmpty())
+	})
+
+	It("looks for dead runs before it lists the containers", func() {
+		stateDir := GinkgoT().TempDir()
+		fx := newEngineFixture(engineDocker, stateDir)
+		lock := filepath.Join(tryLocksDir(stateDir), lockName("late01", fx.engine().scope()))
+		Expect(os.MkdirAll(tryLocksDir(stateDir), 0o700)).To(Succeed())
+		// Another run starts a container and dies after this one listed them.
+		fx.afterPs = func() { Expect(os.WriteFile(lock, nil, 0o600)).To(Succeed()) }
+		Expect(fx.engine().RemoveLeftovers(context.Background())).To(BeZero())
+		Expect(lock).To(BeAnExistingFile())
 	})
 
 	It("skips a leftover that vanished and removes a kept one whose run was killed", func() {
