@@ -96,7 +96,7 @@ plugins:
 | `install` | `brew tap` (once when needed) + `brew tap NAME [URL]` + `brew install [--cask\|--formula] PACKAGE...` |
 | `ensure-installed` | `brew list --versions`, then `install` for missing items (ensuring `settings.taps`) |
 | `uninstall` | `brew list --versions` (skip absent packages) + `brew uninstall [--cask\|--formula] PACKAGE...`, then `brew untap NAME` for unused DevEx-owned item taps |
-| `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time (queries the bare Cask token for tap-qualified Casks) |
+| `is-installed` | `brew list --versions --formula\|--cask PACKAGE`, one package at a time (queries the bare Cask token for tap-qualified Casks; reports the installed version on single-package items) |
 | `update` | `brew update` (fails with `--offline`; dry runs still plan) |
 | `upgrade` | `brew upgrade [--cask\|--formula] [PACKAGE...]` |
 | `search` / `list` | `brew search TERM` / `brew list` |

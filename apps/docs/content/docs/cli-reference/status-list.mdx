@@ -100,6 +100,10 @@ Status checks each application with its package-manager plugin and never downloa
 On Windows, the Issues column says `Restart Windows` when an application waits for
 a restart.
 
+The `VERSION` column shows the version reported by the provider plugin (for example from Homebrew, APT, or a vendor download), falling back to the installed binary when the plugin does not report one. Long version strings are truncated in the table so the `ISSUES` column still fits in 80 columns; `--format json` always includes the full version.
+
+When an issue names a next step for you—such as opening Docker Desktop, fixing SSH permissions, switching channels, or running a command—the table prints it on an indented line under the row without needing `--verbose`. Issues that need no action stay as a count until you pass `--verbose`.
+
 ### Status Categories
 
 <Cards>
@@ -146,7 +150,7 @@ When an installed application's recorded channel differs from the channel your `
 
 When a per-application `channels:` entry overrides the recorded channel, the message says `your channels config now chooses "<channel>"` instead of `your stack config`.
 
-Unlike other issue details (which require `--verbose`), channel drift lines are always printed under the application in table output, because only you can switch the channel. With `--format json` or `--format yaml` (without `--fix`), the drift message is in the application's `issues` list next to its recorded `channel`. If an application's recorded channel can no longer be resolved, `devex status` reports the issue `Recorded install channel cannot be resolved: <reason>` instead of checking drift; in table output that detail is shown with `--verbose`.
+Channel drift lines and other issues that name a next step are printed under the application in table output without `--verbose`. With `--format json` or `--format yaml` (without `--fix`), the drift message is in the application's `issues` list next to its recorded `channel`. If an application's recorded channel can no longer be resolved, `devex status` reports the issue `Recorded install channel cannot be resolved: <reason>` instead of checking drift; in table output that detail is shown with `--verbose`.
 
 ### Configuration Drift
 

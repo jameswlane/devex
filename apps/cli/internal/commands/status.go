@@ -10,9 +10,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
@@ -30,6 +33,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -108,7 +112,15 @@ Warnings go to stderr, so --format json|yaml output on stdout stays parseable.`,
 				return fmt.Errorf("load application catalog: %w", err)
 			}
 			if !fix {
-				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnostics(repo, verbose)}, statusProbe)
+				versions := map[string]string{}
+				probe := func(ctx context.Context, app types.AppConfig) (bool, error) {
+					installed, version, probeErr := statusProbeWithVersion(ctx, app)
+					if installed && version != "" {
+						versions[app.Name] = version
+					}
+					return installed, probeErr
+				}
+				results, err := agentapi.Status(ctx, settings, repo, agentapi.StatusRequest{Names: apps, Category: category, Diagnose: statusDiagnosticsWithVersions(repo, verbose, versions)}, probe)
 				if format == "json" {
 					if len(results) == 0 && err != nil && agentapi.APIError(err).Category != "not_found" {
 						return writeAPIJSON(cmd, nil, err)
@@ -390,45 +402,74 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 	return resolved
 }
 
+type providerItemVersionQuerier interface {
+	IsInstalledItemVersion(appName string, providerConfig map[string]any) (bool, string, error)
+}
+
+type packageVersionQuerier interface {
+	IsInstalledWithVersion(command string) (bool, string, error)
+}
+
 // statusProbe asks an application's provider plugin whether it is installed,
 // then looks where its installer recorded putting it, which the plugin does
 // not know about.
 func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
-	if homebrew.IsApp(app.Name) {
-		return homebrew.Present(), nil // also when its own script or another program installed it
-	}
-	installed, err := probeAppInstalled(ctx, app)
-	if installed || err != nil {
-		return installed, err
-	}
-	return presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}), nil
+	installed, _, err := statusProbeWithVersion(ctx, app)
+	return installed, err
 }
 
-// probeAppInstalled distinguishes an unsupported item from a failed probe.
-func probeAppInstalled(ctx context.Context, app types.AppConfig) (bool, error) {
+func statusProbeWithVersion(ctx context.Context, app types.AppConfig) (bool, string, error) {
+	if homebrew.IsApp(app.Name) {
+		if homebrew.Present() {
+			return true, homebrew.Version(ctx), nil
+		}
+		return false, "", nil
+	}
+	installed, version, err := probeAppInstalledWithVersion(ctx, app)
+	if installed || err != nil {
+		return installed, version, err
+	}
+	return presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}), "", nil
+}
+
+// probeAppInstalledWithVersion distinguishes an unsupported item from a failed
+// probe and returns any version reported by the provider plugin.
+func probeAppInstalledWithVersion(ctx context.Context, app types.AppConfig) (bool, string, error) {
 	supported, err := installers.HasInstalledQuery(ctx, app.InstallMethod, app.ProviderConfig)
 	if err != nil {
-		return false, &agentapi.Error{Category: "plugin_unavailable", Message: err.Error()}
+		return false, "", &agentapi.Error{Category: "plugin_unavailable", Message: err.Error()}
 	}
 	if !supported {
-		return false, &agentapi.Error{Category: "unsupported", Message: noInstalledCheckMessage(app.InstallMethod)}
+		return false, "", &agentapi.Error{Category: "unsupported", Message: noInstalledCheckMessage(app.InstallMethod)}
 	}
 	installer := nativeInstaller(installers.WithItemScope(ctx, app.InstallScope), app.InstallMethod)
 	if installer == nil {
-		return false, &agentapi.Error{Category: "plugin_unavailable", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
+		return false, "", &agentapi.Error{Category: "plugin_unavailable", Message: fmt.Sprintf("No installer available for install method %q; check that its package-manager plugin is installed", app.InstallMethod)}
 	}
 	if installers.UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
+		if querier, ok := installer.(providerItemVersionQuerier); ok {
+			return querier.IsInstalledItemVersion(app.Name, app.ProviderConfig)
+		}
 		if querier, ok := installer.(providerItemQuerier); ok {
-			return querier.IsInstalledItem(app.Name, app.ProviderConfig)
+			installed, err := querier.IsInstalledItem(app.Name, app.ProviderConfig)
+			return installed, "", err
 		}
 	}
-	return packagesOrCopyInstalled(ctx, installer, app)
+	return packagesOrCopyInstalledWithVersion(ctx, installer, app)
 }
 
-// packagesOrCopyInstalled reports whether app's packages are installed, or a
-// copy under one of its installed_ids.
-func packagesOrCopyInstalled(ctx context.Context, installer types.BaseInstaller, app types.AppConfig) (bool, error) {
-	installed, err := installer.IsInstalled(app.PackageQueryCommand())
+// packagesOrCopyInstalledWithVersion reports whether app's packages are
+// installed, or a copy under one of its installed_ids, along with any version
+// reported by the provider plugin.
+func packagesOrCopyInstalledWithVersion(ctx context.Context, installer types.BaseInstaller, app types.AppConfig) (bool, string, error) {
+	query := func(inst types.BaseInstaller, command string) (bool, string, error) {
+		if querier, ok := inst.(packageVersionQuerier); ok {
+			return querier.IsInstalledWithVersion(command)
+		}
+		installed, err := inst.IsInstalled(command)
+		return installed, "", err
+	}
+	installed, version, err := query(installer, app.PackageQueryCommand())
 	for i, id := range (types.InstallOption{Config: app.ProviderConfig}).InstalledIDs() {
 		if installed || err != nil {
 			break
@@ -437,13 +478,13 @@ func packagesOrCopyInstalled(ctx context.Context, installer types.BaseInstaller,
 		if i == 0 && app.InstallScope != "" {
 			installer = nativeInstaller(ctx, app.InstallMethod)
 			if installer == nil {
-				return false, fmt.Errorf("no installer for %s", app.InstallMethod)
+				return false, "", fmt.Errorf("no installer for %s", app.InstallMethod)
 			}
 		}
 		other := types.AppConfig{InstallMethod: app.InstallMethod, Packages: []string{id}}
-		installed, err = installer.IsInstalled(other.PackageQueryCommand())
+		installed, version, err = query(installer, other.PackageQueryCommand())
 	}
-	return installed, err
+	return installed, version, err
 }
 
 // pluginUnavailableIssue starts the issue --fix reports when a check cannot
@@ -521,7 +562,14 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 		return appStatus
 	}
 
-	installed, err := agentapi.ProbeInstalled(ctx, repo, *app, statusProbe)
+	var pluginVersion string
+	installed, err := agentapi.ProbeInstalled(ctx, repo, *app, func(ctx context.Context, probed types.AppConfig) (bool, error) {
+		ok, version, probeErr := statusProbeWithVersion(ctx, probed)
+		if ok && version != "" {
+			pluginVersion = version
+		}
+		return ok, probeErr
+	})
 	var unchecked *agentapi.Error
 	if errors.As(err, &unchecked) && unchecked.Category == "unsupported" {
 		appStatus.Status = "unknown"
@@ -541,6 +589,9 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 	}
 
 	appStatus.Installed = installed
+	if pluginVersion != "" {
+		appStatus.Version = pluginVersion
+	}
 
 	if !appStatus.Installed {
 		appStatus.Status = "not_installed"
@@ -562,14 +613,18 @@ func checkAppStatus(ctx context.Context, app *types.AppConfig, repo types.Reposi
 	return appStatus
 }
 
-// statusDiagnostics runs the checks --fix reports for an installed application
-// on plain status too, without repairing anything. Issues found here set the
-// result to warning or error; an earlier note such as channel drift does not.
-func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagnose {
+// statusDiagnosticsWithVersions runs the checks --fix reports for an installed
+// application on plain status too, without repairing anything. Issues found
+// here set the result to warning or error; an earlier note such as channel
+// drift does not.
+func statusDiagnosticsWithVersions(repo types.Repository, verbose bool, versions map[string]string) agentapi.StatusDiagnose {
 	return func(ctx context.Context, settings config.CrossPlatformSettings, app types.AppConfig, appStatus *status.AppStatus) {
 		if !appStatus.Installed { // it can't be checked, but its units can
 			addUserUnitStatus(ctx, appStatus)
 			return
+		}
+		if v := strings.TrimSpace(versions[app.Name]); v != "" {
+			appStatus.Version = v
 		}
 		before := len(appStatus.Issues)
 		diagnoseInstalledApp(ctx, &app, repo, settings, verbose, appStatus)
@@ -590,7 +645,9 @@ var desktopState = dockerdesktop.State
 // checks look for Docker Engine's socket, services and groups on Linux.
 func diagnoseDockerDesktop(ctx context.Context, app *types.AppConfig, appStatus *status.AppStatus) {
 	state := desktopState(ctx)
-	appStatus.Version = getAppVersion(ctx, app)
+	if strings.TrimSpace(appStatus.Version) == "" {
+		appStatus.Version = getAppVersion(ctx, app)
+	}
 	appStatus.PathStatus = checkInPath(app.Name)
 	appStatus.HealthCheckResult = "healthy"
 	appStatus.ConfigStatus = true
@@ -617,7 +674,7 @@ func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.
 		appStatus.Issues = append(appStatus.Issues, "Restart Windows to finish")
 	}
 	// Get version information
-	if !configures {
+	if !configures && strings.TrimSpace(appStatus.Version) == "" {
 		appStatus.Version = getAppVersion(ctx, app)
 	}
 	if verbose && !configures {
@@ -778,6 +835,91 @@ func duplicatesDrift(result status.AppStatus, issue string) bool {
 	})
 }
 
+const (
+	statusTableWidth          = 80
+	maxStatusTableVersionCol  = 20
+	minStatusTableIssuesWidth = 10 // len("1 issue(s)")
+	maxStatusTableBulletRunes = 200
+)
+
+var ansiEscapePattern = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+// needsUserAction reports whether issue is a DevEx-generated next step for
+// the user, so the table prints it without requiring --verbose. Arbitrary
+// service or log lines are excluded even when they contain command phrases.
+func needsUserAction(result status.AppStatus, issue string) bool {
+	if result.RestartRequired && issue == "Restart Windows to finish" {
+		return false
+	}
+	if channels.IsDriftNote(issue) || dockerdesktop.IsActionable(issue) {
+		return true
+	}
+	switch {
+	case issue == "Restart Windows to finish":
+		return true
+	case issue == "User not in docker group - requires 'sudo usermod -aG docker $USER'":
+		return true
+	case issue == "SSH directory permissions incorrect (should be 700)":
+		return true
+	case strings.HasPrefix(issue, "SSH key ") && strings.HasSuffix(issue, " permissions incorrect (should be 600)"):
+		return true
+	case strings.HasPrefix(issue, "Its last install did not finish; run 'devex install ") &&
+		strings.HasSuffix(issue, "' to apply the configuration"):
+		return true
+	case strings.HasPrefix(issue, pluginUnavailableIssue) &&
+		(strings.Contains(issue, "run 'devex plugin ") || strings.Contains(issue, "install it with 'devex plugin ")):
+		return true
+	case strings.HasPrefix(issue, "Recorded install channel cannot be resolved: ") &&
+		strings.Contains(issue, "run 'devex "):
+		return true
+	case strings.Contains(issue, " is not installed; install it with 'devex plugin install "):
+		return true
+	default:
+		return false
+	}
+}
+
+// sanitizeTableText turns plugin or diagnostic text into one safe, redacted,
+// bounded line before printing it in the status table.
+func sanitizeTableText(text string, maxRunes int, redactText func(string) string) string {
+	if text == "" {
+		return ""
+	}
+	cleaned := ansiEscapePattern.ReplaceAllString(text, "")
+	if idx := strings.IndexAny(cleaned, "\r\n\u2028\u2029"); idx >= 0 {
+		cleaned = cleaned[:idx]
+	}
+	cleaned = strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, cleaned)
+	if redactText != nil {
+		cleaned = redactText(cleaned)
+	}
+	cleaned = strings.TrimSpace(cleaned)
+	if maxRunes <= 0 || utf8.RuneCountInString(cleaned) <= maxRunes {
+		return cleaned
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	runes := []rune(cleaned)
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func padColumn(text string, width int) string {
+	n := utf8.RuneCountInString(text)
+	if n >= width {
+		return text
+	}
+	return text + strings.Repeat(" ", width-n)
+}
+
 func outputTable(results []status.AppStatus, verbose bool) {
 	if len(results) == 0 {
 		fmt.Println("No applications found")
@@ -788,12 +930,38 @@ func outputTable(results []status.AppStatus, verbose bool) {
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	red := color.New(color.FgRed).SprintFunc()
+	redactText := state.AuditRedactor(nil)
+
+	nameWidth, statusWidth, methodWidth := 20, 15, 10
+	cleanVersions := make([]string, len(results))
+	for i, result := range results {
+		nameWidth = max(nameWidth, utf8.RuneCountInString(result.Name)+1)
+		statusWidth = max(statusWidth, utf8.RuneCountInString(result.Status)+1)
+		methodWidth = max(methodWidth, utf8.RuneCountInString(result.InstallMethod)+1)
+		cleanVersions[i] = sanitizeTableText(result.Version, 0, redactText)
+	}
+
+	// Cap the version column so the ISSUES column still fits within 80 columns.
+	availableVersionCol := statusTableWidth - (nameWidth + 1 + statusWidth + 1 + 1 + methodWidth + 1 + minStatusTableIssuesWidth)
+	versionCap := max(10, min(maxStatusTableVersionCol, availableVersionCol))
+	versionWidth := 10
+	for _, v := range cleanVersions {
+		versionWidth = max(versionWidth, utf8.RuneCountInString(v)+1)
+	}
+	versionWidth = min(versionWidth, versionCap)
 
 	// Header
-	fmt.Printf("%-20s %-15s %-10s %-10s %s\n", "APPLICATION", "STATUS", "VERSION", "METHOD", "ISSUES")
-	fmt.Println(strings.Repeat("─", 80))
+	fmt.Printf("%s %s %s %s %s\n",
+		padColumn("APPLICATION", nameWidth),
+		padColumn("STATUS", statusWidth),
+		padColumn("VERSION", versionWidth),
+		padColumn("METHOD", methodWidth),
+		"ISSUES",
+	)
+	sepWidth := max(statusTableWidth, nameWidth+1+statusWidth+1+versionWidth+1+methodWidth+1+len("ISSUES"))
+	fmt.Println(strings.Repeat("─", sepWidth))
 
-	for _, result := range results {
+	for i, result := range results {
 		statusColor := green
 		switch result.Status {
 		case "warning", "unknown":
@@ -811,19 +979,27 @@ func outputTable(results []status.AppStatus, verbose bool) {
 			issueStr = "Restart Windows"
 		}
 
-		fmt.Printf("%-20s %-15s %-10s %-10s %s\n",
-			result.Name,
+		versionCell := sanitizeTableText(cleanVersions[i], versionWidth-1, nil)
+		statusPadding := strings.Repeat(" ", max(0, statusWidth-utf8.RuneCountInString(result.Status)))
+		fmt.Printf("%s %s%s %s %s %s\n",
+			padColumn(result.Name, nameWidth),
 			statusColor(result.Status),
-			result.Version,
-			result.InstallMethod,
+			statusPadding,
+			padColumn(versionCell, versionWidth),
+			padColumn(result.InstallMethod, methodWidth),
 			issueStr,
 		)
 
-		// Show details in verbose mode; a channel the config no longer
-		// chooses is shown either way, since only the user can act on it.
+		// Show details in verbose mode; issues that name a next step for the
+		// user are shown either way, without repeating them in verbose mode.
 		for _, issue := range result.Issues {
-			if (verbose || channels.IsDriftNote(issue)) && !duplicatesDrift(result, issue) {
-				fmt.Printf("  • %s\n", issue)
+			if result.RestartRequired && issue == "Restart Windows to finish" {
+				continue
+			}
+			if (verbose || needsUserAction(result, issue)) && !duplicatesDrift(result, issue) {
+				if bullet := sanitizeTableText(issue, maxStatusTableBulletRunes, redactText); bullet != "" {
+					fmt.Printf("  • %s\n", bullet)
+				}
 			}
 		}
 
