@@ -318,14 +318,23 @@ var _ = Describe("container inputs", func() {
 		}
 		GinkgoT().Setenv("HTTP_PROXY", "http://corp:3128")
 		GinkgoT().Setenv("https_proxy", "https://u:p@corp")
-		GinkgoT().Setenv("NO_PROXY", "registry.corp,10.0.0.0/8")
-		GinkgoT().Setenv("no_proxy", "u:p@corp")
 		GinkgoT().Setenv("DEVEX_INPUT_PASSWORD", "no")
+		// Windows treats NO_PROXY and no_proxy as the same variable.
+		const exclusions = "registry.corp,10.0.0.0/8"
+		GinkgoT().Setenv("NO_PROXY", exclusions)
+		GinkgoT().Setenv("no_proxy", exclusions)
 		env, err := environment("https://example.org")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(env).To(HaveKeyWithValue("HTTP_PROXY", "http://corp:3128"))
-		Expect(env).To(HaveKeyWithValue("NO_PROXY", "registry.corp,10.0.0.0/8"))
-		Expect(env).NotTo(Or(HaveKey("https_proxy"), HaveKey("no_proxy")))
+		Expect(env).To(HaveKeyWithValue("NO_PROXY", exclusions))
+		Expect(env).To(HaveKeyWithValue("no_proxy", exclusions))
+		Expect(env).NotTo(HaveKey("https_proxy"))
 		Expect(env).NotTo(HaveKey("DEVEX_INPUT_PASSWORD"))
+
+		GinkgoT().Setenv("NO_PROXY", "u:p@corp")
+		GinkgoT().Setenv("no_proxy", "u:p@corp")
+		env, err = environment("https://example.org")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(env).NotTo(Or(HaveKey("NO_PROXY"), HaveKey("no_proxy")))
 	})
 })
