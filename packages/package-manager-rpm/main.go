@@ -188,7 +188,7 @@ func collectRPMItems(items []RpmItem) ([]string, error) {
 		}
 		for _, pkg := range pkgs {
 			if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-				return nil, fmt.Errorf("invalid package name: %q", pkg)
+				return nil, fmt.Errorf("invalid package name: %q", sdk.ShownOperand(pkg))
 			}
 			all = append(all, pkg)
 		}
@@ -326,8 +326,9 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	status, action := sdk.StatusPlanned, "remove"
 	if !cc.Options.DryRun {
-		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
-		fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
+		message := rpm.RemovalMessage(packages)
+		cc.Progress("", message, 50)
+		fmt.Println(message)
 
 		if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
 			return nil, err
@@ -337,7 +338,7 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		count := len(item.queryPackages())
-		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: packageChanges(packages[:count], action)})
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: rpm.Files(nil).Changes(packages[:count], action)})
 		packages = packages[count:]
 	}
 	return results, nil
@@ -400,6 +401,7 @@ func (p *RpmPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			return sdk.Description{}, err
 		}
 		for _, pkg := range pkgs {
+			pkg = sdk.ShownOperand(pkg)
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
@@ -432,18 +434,6 @@ func (p *RpmPlugin) runWithIO(ctx context.Context, operation string, stdout, std
 		return ctx.Err()
 	}
 	return err
-}
-
-func packageChanges(packages []string, action string) []sdk.Change {
-	changes := make([]sdk.Change, 0, len(packages))
-	for _, pkg := range packages {
-		changes = append(changes, sdk.Change{
-			Kind:   "package",
-			Action: action,
-			Name:   pkg,
-		})
-	}
-	return changes
 }
 
 func main() {

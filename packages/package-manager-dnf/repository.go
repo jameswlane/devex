@@ -80,7 +80,7 @@ func validateRepoArg(command, value string) error {
 	switch command {
 	case "enable-copr":
 		if !coprProject.MatchString(value) {
-			return fmt.Errorf("invalid COPR project %q: expected owner/project", value)
+			return fmt.Errorf("invalid COPR project %q: expected owner/project", sdk.ShownOperand(value))
 		}
 	case "import-key":
 		if !validHTTPS(value) && (!path.IsAbs(value) || path.Clean(value) != value || strings.ContainsAny(value, "\r\n\x00")) {
@@ -93,7 +93,7 @@ func validateRepoArg(command, value string) error {
 		}
 	case "enable-repository":
 		if !repositoryID.MatchString(value) {
-			return fmt.Errorf("invalid repository ID %q", value)
+			return fmt.Errorf("invalid repository ID %q", sdk.ShownOperand(value))
 		}
 	}
 	return nil
@@ -140,7 +140,7 @@ func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext
 		return nil, err
 	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: value, Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusPlanned}}, nil
 	}
 	if err := p.checkAvailable(); err != nil {
 		return nil, err
@@ -151,12 +151,12 @@ func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext
 		if err := sdk.ExecCommandWithContext(ctx, true, "dnf", "copr", "enable", "-y", value); err != nil {
 			return nil, err
 		}
-		return []sdk.Result{{Item: value, Status: sdk.StatusInstalled}}, nil
+		return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusInstalled}}, nil
 	case "import-key":
 		if err := sdk.ExecCommandWithContext(ctx, true, "rpm", "--import", value); err != nil {
 			return nil, err
 		}
-		return []sdk.Result{{Item: value, Status: sdk.StatusInstalled}}, nil
+		return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusInstalled}}, nil
 	}
 
 	// Probe the actual dnf executable, which may be a DNF5 symlink. Do not
@@ -179,5 +179,5 @@ func (p *DnfPlugin) handleRepository(ctx context.Context, cc *sdk.CommandContext
 	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", native...); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: value, Status: sdk.StatusInstalled}}, nil
+	return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusInstalled}}, nil
 }

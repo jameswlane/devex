@@ -40,7 +40,7 @@ func (files Files) Add(packages []string, metadata sdk.ArtifactVerification, opt
 	}
 	for _, source := range packages {
 		if strings.HasPrefix(source, "-") || strings.TrimSpace(source) == "" {
-			return fmt.Errorf("invalid package name: %q", source)
+			return fmt.Errorf("invalid package name: %q", sdk.ShownOperand(source))
 		}
 		if !IsFile(source) {
 			continue
@@ -288,8 +288,12 @@ func (files Files) Describe(desc *sdk.Description) {
 	for i, action := range desc.Actions {
 		if f := files[action.Target]; f != nil {
 			if f.remote {
-				desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{URL: action.Target, Verification: f.verification, Detail: "must have " + signatureCheck})
-				desc.Actions[i].Target = sdk.ShownURL(action.Target)
+				shown := sdk.ShownURL(action.Target)
+				checks := f.verification
+				checks.ChecksumURL = sdk.ShownOperand(checks.ChecksumURL)
+				checks.SignatureURL = sdk.ShownOperand(checks.SignatureURL)
+				desc.Downloads = append(desc.Downloads, sdk.PlannedDownload{URL: shown, Verification: checks, Detail: "must have " + signatureCheck})
+				desc.Actions[i].Target = shown
 			}
 			desc.Actions[i].Detail = "verify " + f.verification.Checks(signatureCheck) + " for " + desc.Actions[i].Target
 		}
@@ -300,11 +304,8 @@ func (files Files) Describe(desc *sdk.Description) {
 func (files Files) Changes(packages []string, action string) []sdk.Change {
 	changes := make([]sdk.Change, 0, len(packages))
 	for _, pkg := range packages {
-		change := sdk.Change{Kind: "package", Action: action, Name: pkg}
+		change := sdk.Change{Kind: "package", Action: action, Name: sdk.ShownOperand(pkg)}
 		if f := files[pkg]; f != nil {
-			if f.remote {
-				change.Name = sdk.ShownURL(pkg)
-			}
 			change.Detail = f.result.Detail()
 			if f.path == "" {
 				change.Detail = map[string]any{"verification": f.verification.Checks(signatureCheck)}

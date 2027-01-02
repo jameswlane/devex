@@ -71,7 +71,7 @@ func (p *RpmPlugin) allInstalled(ctx context.Context, item RpmItem, staged []str
 	}
 	for _, pkg := range packages {
 		if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-			return false, fmt.Errorf("invalid package name: %q", pkg)
+			return false, fmt.Errorf("invalid package name: %q", sdk.ShownOperand(pkg))
 		}
 		name, err := resolve(ctx, pkg)
 		if err != nil {
