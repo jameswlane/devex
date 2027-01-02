@@ -12,6 +12,19 @@
 	--value: light-dark(#904900, #ffc580);
 	--danger: light-dark(#a72e35, #ffacae);
 	--mono: "IBM Plex Mono", monospace;
+	/* Clerk sets its own --accent, so an appearance value of var(--accent) would refer to itself. */
+	--clerk-color-primary: var(--accent);
+	--clerk-color-primary-foreground: var(--bg);
+	--clerk-color-background: var(--surface);
+	--clerk-color-foreground: var(--text);
+	--clerk-color-neutral: var(--text);
+	--clerk-color-muted: var(--bg);
+	--clerk-color-muted-foreground: var(--soft);
+	--clerk-color-input: var(--bg);
+	--clerk-color-input-foreground: var(--text);
+	--clerk-color-border: var(--control);
+	--clerk-color-danger: var(--danger);
+	--clerk-border-radius: 7px;
 }
 :root[data-theme="light"] {
 	color-scheme: light;

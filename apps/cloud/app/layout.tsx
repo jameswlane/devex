@@ -30,22 +30,6 @@ export default function Layout({ children }: { children: ReactNode }) {
 						signInFallbackRedirectUrl="/"
 						signUpFallbackRedirectUrl="/"
 						afterSignOutUrl="/"
-						appearance={{
-							variables: {
-								colorPrimary: "var(--accent)",
-								colorPrimaryForeground: "var(--bg)",
-								colorBackground: "var(--surface)",
-								colorForeground: "var(--text)",
-								colorNeutral: "var(--text)",
-								colorMuted: "var(--bg)",
-								colorMutedForeground: "var(--soft)",
-								colorInput: "var(--bg)",
-								colorInputForeground: "var(--text)",
-								colorBorder: "var(--line)",
-								colorDanger: "var(--danger)",
-								borderRadius: "7px",
-							},
-						}}
 					>
 						<AuthEnabled value={true}>{children}</AuthEnabled>
 					</ClerkProvider>
