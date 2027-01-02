@@ -217,6 +217,15 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		Expect(model.cycleFrom(app(dep), "apt")).To(BeFalse())
 	})
 
+	It("offers the only channel that can be saved when the current provider is missing (#1752)", func() {
+		snap, _ := providers.Lookup("snap")
+		DeferCleanup(providers.PinForTesting(snap))
+		Expect(planApps(model.confirmationRows(model.installPlan()))).To(ContainElement(HaveField("Name", dep)))
+		Expect(model.cycleFrom(app(dep), "apt")).To(BeTrue())
+		Expect(model.selections.selectedChannels).To(HaveKeyWithValue(dep, "snap"))
+		Expect(model.cycleFrom(app(dep), "snap")).To(BeFalse())
+	})
+
 	It("saves and reloads a channel without an unrelated catalog provider (#1752)", func(ctx SpecContext) {
 		apt, _ := providers.Lookup("apt")
 		snap, _ := providers.Lookup("snap")

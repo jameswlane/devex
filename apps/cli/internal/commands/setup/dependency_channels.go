@@ -7,7 +7,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/viper"
 
-	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -46,13 +45,7 @@ func (m *SetupModel) switchableDependency(item planItem) bool {
 	if item.group != planDependency || m.selections.alreadyInstalled[name] && !m.selections.dependencyChannels[name] {
 		return false
 	}
-	count := 0
-	for _, ch := range item.app.Channels() {
-		if ch.Available && channels.CanSaveChannel(ch.InstallMethod) {
-			count++
-		}
-	}
-	return count > 1
+	return len(switchableChannels(item.app, item.app.SelectedChannel())) > 0
 }
 
 func (m *SetupModel) confirmationRow(plan []planItem) planItem {

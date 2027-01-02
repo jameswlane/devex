@@ -144,7 +144,9 @@ func (m *SetupModel) cycleAppChannel(app types.CrossPlatformApp) bool {
 	return m.cycleFrom(app, m.appWithSelectedChannel(app).SelectedChannel())
 }
 
-func (m *SetupModel) cycleFrom(app types.CrossPlatformApp, current string) bool {
+// switchableChannels lists the channels that can be saved, or none when the
+// current one is the only choice. The current provider can itself be missing.
+func switchableChannels(app types.CrossPlatformApp, current string) []types.ChannelInfo {
 	all := app.Channels()
 	available := make([]types.ChannelInfo, 0, len(all))
 	for _, ch := range all {
@@ -152,7 +154,15 @@ func (m *SetupModel) cycleFrom(app types.CrossPlatformApp, current string) bool 
 			available = append(available, ch)
 		}
 	}
-	if len(available) <= 1 {
+	if len(available) == 1 && strings.EqualFold(available[0].Name, current) {
+		return nil
+	}
+	return available
+}
+
+func (m *SetupModel) cycleFrom(app types.CrossPlatformApp, current string) bool {
+	available := switchableChannels(app, current)
+	if len(available) == 0 {
 		return false
 	}
 	nextIdx := 0
