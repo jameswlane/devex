@@ -487,7 +487,9 @@ URLs in `plugins.package-manager-mise.settings` (such as `node.mirror_url`) are
 marked as `url` and checked too.
 
 Some downloads are built into a plugin and happen only in some cases: the mise
-installer when mise is missing on Linux and macOS (`https://mise.run`), Docker's own
+installer when mise is missing on Linux and macOS
+(`https://github.com/jdx/mise/releases/latest/download/install.sh` and
+`install.sh.sig`), Docker's own
 repository on Fedora and RHEL when Docker Engine is missing
 (`https://download.docker.com/`), Scoop buckets added on `install` or
 `ensure-installed`, the already-present bucket a Scoop package comes from, and
@@ -498,12 +500,15 @@ non-`http(s)` bucket remotes, and Scoop's own repository refreshed by
 `scoop update` are not covered), GNOME extensions without a local `archive`
 (`https://extensions.gnome.org/`) and Oh My Zsh
 (`https://github.com/ohmyzsh/ohmyzsh.git`). On Windows, the `mise` catalog entry
-downloads `https://mise.run/powershell` through `curlpipe` and verifies it
+downloads `https://github.com/jdx/mise/releases/latest/download/install.ps1`
+through `curlpipe` and verifies it
 against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`
 with the same built-in key (the verified script then checks the mise zip against
 `SHASUMS256.txt` fetched from GitHub Releases), and organization `sources` rules
-check both URLs directly from the catalog option. A `sources` allow list that
-names only `https://mise.run/` needs `https://github.com/jdx/mise/` too. A plugin lists the commands
+check both URLs directly from the catalog option. Both the script and its
+signature now come from `https://github.com/jdx/mise/`, so a `sources` allow
+list needs `https://github.com/jdx/mise/` to install mise; an allow rule that
+names only `https://mise.run/` no longer permits it. A plugin lists the commands
 that can do this under `x-devex-described-sources`. For those commands, DevEx
 asks the plugin what this request would download, and checks those URLs right
 before the request runs. A request that downloads nothing passes any allow list.

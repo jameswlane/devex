@@ -410,7 +410,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 	si.postInstallMutex.Unlock()
 	defer si.finishStartupCleanup(ctx, settings)
 	skipped := map[string]bool{}
-	lanesErr := runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
+	lanesErr := runInstallLanes(ctx, apps, prepare, si.handsOverTerminal, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
 		if si.batch.has(si.batch.preinstalled, app.Name) {
 			finishMutex.Lock()
 			skipped[app.Name] = true
@@ -825,6 +825,12 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
 		return batchErr
 	}
+	return si.withInstallTerminal(ctx, opt.Provider, func(ctx context.Context) error {
+		return si.runInstallCommand(ctx, app, opt)
+	})
+}
+
+func (si *StreamingInstaller) runInstallCommand(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	// Hook-driven curlpipe definitions install through their own hooks.
 	if opt.IsHookDrivenCurlpipe() {
 		si.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))

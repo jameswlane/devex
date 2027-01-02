@@ -37,6 +37,7 @@ var packageManagerPlatforms = map[string][]string{
 
 	"appimage":        {"linux"},
 	"flatpak":         {"linux"},
+	"config":          {"linux", "macos", "windows"},
 	"curlpipe":        {"linux", "macos", "windows"},
 	"docker":          {"linux", "macos", "windows"},
 	"mise":            {"linux", "macos", "windows"},

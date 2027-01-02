@@ -773,6 +773,23 @@ func InstalledDefinition(repo RecordReader, app types.CrossPlatformApp) (types.C
 	return types.CrossPlatformApp{}, fmt.Errorf("%s is installed through channel %q, which the catalog no longer offers and no saved definition describes; run 'devex uninstall --app %q' or remove it manually", app.Name, label, app.Name)
 }
 
+// An installed definition can predate a command declaration. Borrow only
+// the diagnostic name, never the presence check or removal instructions.
+func withStatusCommand(saved, catalog types.CrossPlatformApp) types.CrossPlatformApp {
+	opt := saved.SelectedOption()
+	if opt.StatusCommand() != "" || len(opt.Packages()) == 0 {
+		return saved
+	}
+	catalog.SelectedOptionID = opt.OptionID()
+	current := catalog.SelectedOption()
+	if current.Provider == opt.Provider && samePackages(current, opt.Packages()) {
+		if command := current.StatusCommand(); command != "" {
+			saved.Verify.StatusCommands = map[string]string{opt.OptionID(): command}
+		}
+	}
+	return saved
+}
+
 // StatusDefinition returns the definition status should inspect for name.
 // A saved installed definition that agrees with the recorded channel wins,
 // so a package renamed inside one channel is still checked by its installed
@@ -793,6 +810,9 @@ func StatusDefinition(repo RecordReader, catalog types.CrossPlatformApp, inCatal
 	if saved.Name != "" {
 		label := InstalledChannelForApp(repo, saved)
 		if label == "" || strings.EqualFold(label, saved.SelectedChannel()) {
+			if inCatalog {
+				saved = withStatusCommand(saved, catalog)
+			}
 			return saved, true, nil
 		}
 	}

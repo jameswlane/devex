@@ -12,14 +12,17 @@ plugin.
 ## What it does
 
 - **Installs mise.** On Linux and macOS, `ensure-installed` runs mise's signed
-  [mise.run installer](https://mise.jdx.dev/installing-mise.html) into
-  `~/.local/bin` and sets up bash, zsh and fish activation. `install` runs the
-  same step first when mise is missing, so one call can install mise and then
-  the tools. On Windows, DevEx installs mise through `package-manager-curlpipe`
-  using `https://mise.run/powershell`, verified against `install.ps1.sig` with
-  the same built-in key (the verified script then checks the mise zip against
-  `SHASUMS256.txt` fetched from GitHub Releases), with `winget` (`jdx.mise`) as
-  the alternative channel.
+  [GitHub Releases installer](https://mise.jdx.dev/installing-mise.html)
+  (`https://github.com/jdx/mise/releases/latest/download/install.sh`, verified
+  against `install.sh.sig` from the same address) into `~/.local/bin` and sets
+  up bash, zsh and fish activation. `install` runs the same step first when
+  mise is missing, so one call can install mise and then the tools. On Windows,
+  DevEx installs mise through `package-manager-curlpipe` using
+  `https://github.com/jdx/mise/releases/latest/download/install.ps1`, verified
+  against `install.ps1.sig` from the same address with the same built-in key
+  (the verified script then checks the mise zip against `SHASUMS256.txt`
+  fetched from GitHub Releases), with `winget` (`jdx.mise`) as the alternative
+  channel.
 - **Batches tools.** Declares `batch-install` in `--plugin-info`; one `install` call runs one `mise use` per config scope for every
   item in the request. Uninstall, is-installed and upgrade also handle the whole request
   together instead of one mise run per tool.
@@ -134,14 +137,18 @@ repository (`github:`, `ubi:`, `aqua:`, `go:`, unknown backends, and `npm:`,
 Plain tools (`node@24`) and registry packages (`npm:prettier`,
 `npm:@scope/pkg`) are not checked. URLs in `plugins.package-manager-mise.settings`
 (such as `node.mirror_url`) are checked as `url` sources. When mise itself is
-missing, `install` and `ensure-installed` download `https://mise.run`, so an allow
-list must include it; once mise is installed, they pass without it.
+missing, `install` and `ensure-installed` download
+`https://github.com/jdx/mise/releases/latest/download/install.sh` and
+`install.sh.sig`, so an allow list must include `https://github.com/jdx/mise/`
+(an allow rule for only `https://mise.run/` no longer permits installing mise);
+once mise is installed, they pass without it.
 
 ## Platform support
 
-Linux and macOS for installing mise itself (because `https://mise.run` is a
-POSIX shell script) and managing tools. On Windows, DevEx installs mise through
-`package-manager-curlpipe` (signed `https://mise.run/powershell`, with
+Linux and macOS for installing mise itself (because `install.sh` is a POSIX
+shell script) and managing tools. On Windows, DevEx installs mise through
+`package-manager-curlpipe` (signed
+`https://github.com/jdx/mise/releases/latest/download/install.ps1`, with
 `winget` `jdx.mise` as the alternative channel) and this plugin manages mise
 tools once mise is installed.
 

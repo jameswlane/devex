@@ -7,7 +7,8 @@
 import { text } from "node:stream/consumers";
 import { fileURLToPath } from "node:url";
 
-export const MISE_INSTALL_URL = "https://mise.run";
+export const MISE_INSTALL_URL =
+	"https://github.com/jdx/mise/releases/latest/download/install.sh";
 
 // Needed for every mise install. The mise archive is left out: the installer
 // itself retries it and falls back to another host.

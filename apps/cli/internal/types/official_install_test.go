@@ -1,9 +1,11 @@
 package types_test
 
 import (
-	"os"
-	"path/filepath"
+	"io/fs"
+	"path"
+	"strings"
 
+	shipconfig "github.com/jameswlane/devex/apps/cli/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -14,7 +16,7 @@ import (
 // Each distro selects the method the app's upstream project documents for it.
 var _ = Describe("Shipped catalog official Linux install methods", func() {
 	load := func(name string) types.CrossPlatformApp {
-		data, err := os.ReadFile(filepath.Join("../../config/applications/development", name+".yaml"))
+		data, err := fs.ReadFile(shipconfig.Files, path.Join("applications/development", name+".yaml"))
 		Expect(err).NotTo(HaveOccurred())
 		var app types.CrossPlatformApp
 		Expect(yaml.Unmarshal(data, &app)).To(Succeed())
@@ -52,6 +54,95 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 		Entry("curl on Linux Mint", "curl", "linuxmint", "22", "apt", "ubuntu", "debian"),
 	)
 
+	DescribeTable("uses the package source for each Enterprise Linux release (#1784)", func(distro, version string) {
+		host := platform.DetectionResult{Distribution: distro, Version: version, Architecture: "amd64", DistributionLike: []string{"fedora"}}
+		for _, name := range []string{"bat", "fd-find", "fzf", "ripgrep", "tldr", "btop", "eza", "zoxide", "../optional/gnome-tweaks"} {
+			opt, ok := load(name).SelectedOptionForPlatform("linux", host)
+			Expect(ok).To(BeTrue(), name)
+			if (name == "eza" && distro != "fedora") || (name == "zoxide" && strings.HasPrefix(version, "10")) {
+				Expect(opt.Provider).To(Equal("curlpipe"))
+				Expect(opt.InstalledBinary()).To(Equal(name))
+				Expect(opt.UninstallCommand()).To(ContainSubstring("rm -f /usr/local/bin/" + name))
+				continue
+			}
+			Expect(opt.Provider).To(Equal("dnf"), name)
+			Expect(opt.Packages()).To(Equal([]string{path.Base(name)}))
+			if distro == "fedora" || (name == "../optional/gnome-tweaks" && !strings.HasPrefix(version, "10")) {
+				Expect(opt.DependsOn).To(BeEmpty(), name)
+				Expect(opt.Config).NotTo(HaveKey("repo_id"))
+				continue
+			}
+			Expect(opt.DependsOn).To(Equal([]string{"EPEL"}), name)
+			Expect(opt.Config).To(HaveKeyWithValue("repo_id", "epel"))
+		}
+	},
+		Entry("RHEL 8", "rhel", "8.10"),
+		Entry("CentOS Stream 9", "centos", "9"),
+		Entry("CentOS Stream 10", "centos", "10"),
+		Entry("RHEL 10", "rhel", "10.1"),
+		Entry("Fedora stays on the distribution repositories", "fedora", "44"),
+	)
+
+	It("uses one EPEL dependency and leaves RHEL repository setup to the administrator (#1784)", func() {
+		app := load("epel")
+		Expect(app.Name).To(Equal("EPEL"))
+		for _, distro := range []string{"centos", "almalinux", "rocky", "rhel"} {
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distro, Version: "9"})
+			Expect(ok).To(BeTrue())
+			if distro != "rhel" {
+				Expect(opt.Packages()).To(Equal([]string{"epel-release"}))
+				Expect(opt.Hooks.PreInstall).To(BeEmpty())
+				continue
+			}
+			Expect(opt.Provider).To(Equal(types.InstallMethodConfig))
+			Expect(opt.Packages()).To(BeEmpty())
+			Expect(opt.UninstallCommand()).To(BeEmpty())
+			Expect(opt.Hooks.PreInstall).To(HaveLen(1))
+			hook := opt.Hooks.PreInstall[0]
+			Expect(hook.Scope).To(Equal("user"))
+			Expect(hook.Shell).To(And(ContainSubstring("repolist --enabled"), ContainSubstring("Enable CodeReady Builder and EPEL"), Not(ContainSubstring(".rpm"))))
+		}
+	})
+
+	It("offers the yum channel for the EPEL release package on EL derivatives", func() {
+		app := load("epel")
+		app.SelectedOptionID = "yum"
+		for _, distro := range []string{"centos", "rocky", "almalinux"} {
+			opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: distro, Version: "9"})
+			Expect(ok).To(BeTrue())
+			Expect(opt.Provider).To(Equal("yum"))
+			Expect(opt.Packages()).To(Equal([]string{"epel-release"}))
+		}
+	})
+
+	It("limits the EPEL channels to supported releases", func() {
+		for _, host := range []platform.DetectionResult{
+			{Distribution: "amzn", Version: "2", DistributionLike: []string{"rhel", "fedora"}},
+			{Distribution: "rhel", Version: "7", DistributionLike: []string{"fedora"}},
+		} {
+			for _, name := range []string{"btop", "eza"} {
+				opt, _ := load(name).SelectedOptionForPlatform("linux", host)
+				Expect(opt.Provider).NotTo(Equal("dnf"), name)
+			}
+		}
+		for name, version := range map[string]string{"7zip": "9", "shellcheck": "9", "yamllint": "9", "syncthing": "10"} {
+			opt, ok := load(name).SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "rhel", Version: version, Architecture: "amd64"})
+			Expect(ok).To(BeTrue(), name)
+			Expect(opt.DependsOn).To(ContainElement("EPEL"), name)
+		}
+	})
+
+	It("pins both Eza archives on EL 8 through 10", func() {
+		for arch, target := range map[string]string{"amd64": "x86_64", "arm64": "aarch64"} {
+			for _, version := range []string{"8.10", "9", "10.1"} {
+				opt, ok := load("eza").SelectedOptionForPlatform("linux", platform.DetectionResult{Distribution: "rhel", Version: version, Architecture: arch})
+				Expect(ok).To(BeTrue())
+				Expect(opt.DownloadURL()).To(ContainSubstring("eza_" + target + "-unknown-linux-gnu.tar.gz"))
+				Expect(opt.Config["verification"]).To(HaveKeyWithValue("sha256", MatchRegexp("^[0-9a-f]{64}$")))
+			}
+		}
+	})
+
 	DescribeTable("installs Neovim and its Python provider from the matching EPEL release (#1777)", func(distro, version, channel string) {
 		app := load("neovim")
 		if channel == "yum" {
@@ -64,14 +155,7 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 		Expect(opt.Provider).To(Equal(channel))
 		Expect(opt.Packages()).To(Equal([]string{"neovim", "python3-neovim"}))
 		Expect(opt.UninstallCommand()).To(Equal("neovim python3-neovim"))
-		Expect(opt.Hooks.PreInstall).To(HaveLen(1))
-		hook := opt.Hooks.PreInstall[0]
-		Expect(hook.Scope).To(Equal("system"))
-		if distro == "rhel" {
-			Expect(hook.Shell).To(And(ContainSubstring("repolist --enabled"), ContainSubstring("Enable CodeReady Builder and EPEL"), Not(ContainSubstring(".rpm"))))
-		} else {
-			Expect(hook.Shell).To(Equal("dnf install -y epel-release"))
-		}
+		Expect(opt.DependsOn).To(ContainElement("EPEL"))
 		Expect(opt.Config).To(HaveKeyWithValue("repo_id", "epel"))
 	},
 		Entry("CentOS Stream 9", "centos", "9", "dnf"),
