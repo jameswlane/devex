@@ -28,8 +28,10 @@ The install command handles:
 - **Optional applications** (browsers, communication tools, etc.)
 - **Package repository configuration** and GPG keys
 - **Dependency resolution** and conflict handling
-- **Post-installation configuration** and shell setup
+- **Post-installation configuration** and shell startup lines
 - **Theme application** and desktop environment setup
+
+`devex install` never changes your login shell, even when installing `zsh`. To change your login shell on Linux or macOS, run `devex shell <shell>` (which runs `chsh` and may ask for your account password).
 
 ## Installation Categories
 

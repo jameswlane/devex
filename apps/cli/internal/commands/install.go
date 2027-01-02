@@ -637,8 +637,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
 	}
 
-	// This run includes the channel switches in prepare. It ends before
-	// switchToZsh, which can wait for a password.
+	// This run includes the channel switches in prepare.
 	ctx, release := keepawake.NewRun(ctx)
 	var initErr error
 	initialize := func() error {
@@ -668,18 +667,6 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "Installation failed")
 		return fmt.Errorf("installation failed: %w", err)
-	}
-
-	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome.Installed() }) {
-		return nil
-	}
-	// Switch to zsh as the final step (after all installations are complete)
-	log.Info("Switching to zsh shell as final step")
-	// TODO: Update switchToZsh to accept context parameter
-	if err := switchToZsh(); err != nil { //nolint:contextcheck
-		reportZshSwitchFailure(runtime.GOOS, err)
-	} else {
-		log.Info("Successfully switched to zsh shell. Please restart your terminal or run 'exec zsh' to use the new shell.")
 	}
 
 	span.SetStatus(codes.Ok, "Installation completed successfully")
@@ -1376,28 +1363,6 @@ func formatDryRunChannelDetail(app types.CrossPlatformApp) string {
 		return fmt.Sprintf(" via channel %s (channels: %s)", selected, offered)
 	}
 	return fmt.Sprintf(" via channel %s", selected)
-}
-
-// switchToZsh attempts to switch the user's shell to zsh
-func switchToZsh() error {
-	if runtime.GOOS == "windows" {
-		return utils.ChangeUserShell("zsh") // says what to do instead, with or without zsh
-	}
-	// Get the full path to zsh
-	zshPath, err := utils.GetShellPath("zsh")
-	if err != nil {
-		return err
-	}
-
-	// Change the user's shell to zsh
-	return utils.ChangeUserShell(zshPath)
-}
-
-func reportZshSwitchFailure(goos string, err error) {
-	log.Warn("Failed to switch to zsh shell", "error", err)
-	if goos != "windows" {
-		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
-	}
 }
 
 // Bind the installed apps' host-specific changes to the same digest for the

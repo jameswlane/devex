@@ -13,7 +13,7 @@ For Visual Studio on Windows, `restart needed <name>: restart Windows to finish`
 devex install --non-interactive --config ./devex.yaml
 ```
 
-DevEx continues after individual installation failures, then exits unsuccessfully and names the failed applications. Successful installations are recorded for `devex list installed`. Non-interactive installation does not change your login shell, and `--dry-run` still previews the operation without installing packages.
+DevEx continues after individual installation failures, then exits unsuccessfully and names the failed applications. Successful installations are recorded for `devex list installed`. `devex install` never changes your login shell, and `--dry-run` still previews the operation without installing packages.
 
 ## Application lists
 
