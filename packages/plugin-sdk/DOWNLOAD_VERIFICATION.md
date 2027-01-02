@@ -79,9 +79,13 @@ The install stops before anything is changed when:
 - the file is larger than 1 MiB, or can't be fetched
 - `sha256` is also set and either one doesn't match
 
-The checksum file is fetched before the download. It can't be fetched with
-`--offline`, so an item with `checksum_url` needs a connection even when the
-artifact is in the cache.
+The checksum file is fetched before the download on every install. When it
+lists a SHA256 digest and that file is already in the cache, DevEx reuses the
+cached copy and checks it again instead of downloading it, unless `--no-cache`
+is set (which downloads again). A SHA-512 checksum file (such as
+`latest-linux.yml`) does not use the cache on its own. The checksum file can't
+be fetched with `--offline`, so an item with `checksum_url` needs a connection
+even when the artifact is in the cache.
 
 `devex upgrade` fetches the checksum file again and compares it with the
 checksum recorded at install. When they match, it downloads and changes nothing.
@@ -245,11 +249,15 @@ before caching and to private copies of cache hits before use.
 ## Artifact cache and upgrade pins
 
 Plugins download artifacts with `sdk.FetchArtifact`, which verifies the exact
-downloaded file and caches SHA256-pinned artifacts under `<cache>/artifacts`
-(or `/var/cache/devex/artifacts` when running as root, which `sudo devex cache clear` clears without touching other files, folders, or `/var/lib/devex/artifacts`). `FetchArtifact` honours
-`--offline` (requires a cached SHA256-pinned artifact; signature checks and
+downloaded file and caches verified downloads that have a configured or
+published SHA256 under `<cache>/artifacts`
+(or `/var/cache/devex/artifacts` when running as root, which `sudo devex cache clear` clears without touching other files, folders, or `/var/lib/devex/artifacts`).
+With `checksum_url`, `FetchArtifact` still fetches the vendor's checksum file
+each time, reuses a cached file that matches its SHA256, and verifies that copy
+again (including any signature). `FetchArtifact` honours
+`--offline` (requires a cached artifact pinned by configured `sha256`; signature checks and
 checksum files cannot be used offline, and `--offline` with `--no-cache` is an error) and `--no-cache`
-(skips the cache).
+(skips the cache and downloads again).
 
 Plugins record the pin an item was installed from (`url`, `sha256`,
 `signature_url` and the checksum that the file in `checksum_url` listed) with `sdk.RecordArtifactPin` under `<state>/artifacts` (or
