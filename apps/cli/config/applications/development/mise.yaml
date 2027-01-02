@@ -11,37 +11,37 @@ verify:
   binary: mise
 install:
   # On Linux and macOS the mise plugin installs mise: `ensure-installed` runs mise's signed
-  # mise.run installer (https://mise.jdx.dev/installing-mise.html) into
-  # ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
+  # GitHub Releases installer (install.sh, verified against install.sh.sig from the same
+  # release) into ~/.local/bin as the user and sets up bash, zsh and fish activation. The mise
   # plugin's manifest `requires: [mise]`, so every plan that installs a tool
   # through mise installs this entry first.
   #
   # The channel is named curlpipe because that is the channel earlier DevEx
-  # versions recorded when setup ran the same mise.run script directly; the
+  # versions recorded when setup ran mise's install script directly; the
   # same name keeps those installs from reading as a channel switch.
   - id: curlpipe
     provider: plugin
     platforms: [linux, macos]
     official: true
     self_updating: true
-    # mise.run's installer script needs curl on Linux; macOS ships curl and skips this entry.
+    # mise's install.sh script needs curl on Linux; macOS ships curl and skips this entry.
     depends_on: [curl]
     plugin:
       packages: [package-manager-mise, ensure-installed]
-  # On Windows, mise's recommended installer is its PowerShell script
-  # (https://mise.run/powershell). DevEx verifies the script's OpenPGP
-  # signature (install.ps1.sig) against mise's built-in release key before
-  # running it. The verified script then checks the mise zip against
-  # SHASUMS256.txt from GitHub Releases, installs mise.exe and
-  # mise-shim.exe into ~\.local\bin, and adds that directory to the user PATH.
-  # Uninstall removes only those binaries and that PATH entry; do not run
-  # `mise implode`, because it also deletes the user's installed tools.
+  # On Windows, mise's recommended installer is its PowerShell script from
+  # GitHub Releases (install.ps1), paired with install.ps1.sig from the same
+  # release. DevEx verifies the script's OpenPGP signature against mise's
+  # built-in release key before running it. The verified script then checks
+  # the mise zip against SHASUMS256.txt from GitHub Releases, installs
+  # mise.exe and mise-shim.exe into ~\.local\bin, and adds that directory to
+  # the user PATH. Uninstall removes only those binaries and that PATH entry;
+  # do not run `mise implode`, because it also deletes the user's installed tools.
   - provider: curlpipe
     platforms: [windows]
     official: true
     scope: user
     curlpipe:
-      url: https://mise.run/powershell
+      url: https://github.com/jdx/mise/releases/latest/download/install.ps1
       latest: true
       verification:
         policy: required
