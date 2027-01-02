@@ -328,6 +328,16 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 		}
 		return current
 	}
+	if selected.Provider == types.InstallMethodVendor && types.CatalogOS() == "windows" {
+		// The installer that is newer now still updates the copy that is there.
+		current.Install = slices.Clone(current.Install)
+		for i := range current.Install {
+			if strings.EqualFold(current.Install[i].ChannelName(), selected.ChannelName()) {
+				current.Install[i] = current.Install[i].KeepingScope(selected.Scope)
+			}
+		}
+		return current
+	}
 	if selected.Provider == types.InstallMethodPlugin || providers.Policy(selected.Provider).RefreshPin {
 		return current
 	}

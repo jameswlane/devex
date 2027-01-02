@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -26,6 +27,9 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 	}
 	for i, row := range m.selections.conflicts.rows {
 		rows = append(rows, planItem{group: planConflict, conflictIndex: i, app: types.CrossPlatformApp{Name: row.conflict.Title()}})
+	}
+	if m.selections.backend.asked {
+		rows = append(rows, planItem{group: planBackend, app: types.CrossPlatformApp{Name: dockerdesktop.BackendQuestion}})
 	}
 	return rows
 }
@@ -84,6 +88,9 @@ func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 	row := m.confirmationRow(m.installPlan())
 	if row.group == planConflict {
 		return m.cycleConflict(row)
+	}
+	if row.group == planBackend {
+		return m.cycleBackend(row)
 	}
 	if row.app.Name == "" {
 		return nil

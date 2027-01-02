@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
@@ -134,6 +135,13 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 	opt := app.SelectedOption()
 	if opt.Provider == types.InstallMethodConfig {
 		return tui.Configured(repo, app)
+	}
+	if opt.Provider == types.InstallMethodWindowsFeature {
+		// Windows has a wsl.exe on PATH before WSL is installed.
+		if opt.InstallsWSL() {
+			return dockerdesktop.WSLPresent(ctx)
+		}
+		return dockerdesktop.FeaturesOn(ctx, opt.WindowsFeatures())
 	}
 	if installers.IsLinuxDockerOption(opt) {
 		// On Linux, Docker counts as present only when the plugin reports the

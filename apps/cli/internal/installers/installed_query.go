@@ -125,7 +125,11 @@ func installedOnHostWithExecutor(ctx context.Context, exec installedPluginQueryE
 				return sdk.Response{}, err
 			}
 		}
-		return runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
+		resp, err := runInstalledPlugin(ctx, exec, pluginName, req, quietPluginIO())
+		if err == nil && notesRestarts(pluginName) {
+			NoteStudioCheck(appName, resp)
+		}
+		return resp, err
 	})
 }
 

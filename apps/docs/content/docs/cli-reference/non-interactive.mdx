@@ -80,6 +80,8 @@ In non-interactive mode (or without a terminal, or with a non-YAML `--config` fi
 
 In those same runs, and with `--dry-run`, `--format json`, or `--expect-plan`, DevEx never prompts for application or file conflicts. An unresolved application conflict stops the command and prints the `conflict_choices:` or `channels:` YAML to add to your config file, including when two conflicting applications are named on the command line. A file conflict keeps the last copy and prints a warning. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
 
+On Windows, runs without prompts also never ask for a Docker Desktop backend and never install WSL or turn on Windows features by themselves. DevEx uses `backends:` in `config.yaml` (or [a WSL 2 that is ready](/platforms/windows#when-devex-asks)); otherwise Docker Desktop is not installed, and DevEx lists the backends that work on this PC and how to set `backends:` (see [How Docker Desktop runs containers](/platforms/windows#how-docker-desktop-runs-containers)).
+
 `devex help` prints the command list or the topic in non-interactive mode instead of opening the help browser. It reads `non-interactive` from the same configuration file as other commands, and still works when that file is broken or missing. The same goes for `--help-context`.
 
 `devex init` never prompts in non-interactive mode (including `--interactive=false`): pass `--profile <name>` (other than `custom`), `--import <file>`, `--export`, or `--validate`, or it fails before writing configuration.

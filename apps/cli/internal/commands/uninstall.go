@@ -806,9 +806,11 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		} else if !noPlugin && (installed || target.structured || app.HasProviderSources()) {
 			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
-		restart := false
+		var restart bool
 		if target.visualStudio() {
 			restart, err = installers.StudioChange(uninstallResp, app.Name, err)
+		} else {
+			restart = installers.AsksForRestart(app.InstallMethod, uninstallResp)
 		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {
@@ -831,11 +833,26 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 		installed = target.removed(installed, uninstallResp)
+		kept := leftInPlace(uninstallResp)
+		if kept != "" {
+			// It was there before DevEx, which still undoes its own files below.
+			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(kept))
+			installed = false
+		}
+		if restart {
+			// Also for a Windows feature that is off already, but not finished.
+			fmt.Fprintln(out, tui.RestartMessage(app.Name))
+			if opts.restartNeeded != nil {
+				opts.restartNeeded(app.Name)
+			}
+		}
 		unitErr := undoUserUnits(ctx, app.Name, removed, keepConfig, false, out)
 		if !installed && keepConfig && keepData && unitErr == nil {
-			if uninstallResponseRemovedNonPackage(uninstallResp) {
+			switch {
+			case kept != "": // said above
+			case uninstallResponseRemovedNonPackage(uninstallResp):
 				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))
-			} else {
+			default:
 				fmt.Fprintf(out, "  %s Not installed (skipping)\n", yellow("⚠️"))
 			}
 			skipped++
@@ -868,19 +885,17 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		removed[strings.ToLower(app.Name)] = true
 		if installed {
 			success++
-			if restart {
-				fmt.Fprintln(out, tui.RestartMessage(app.Name))
-				if opts.restartNeeded != nil {
-					opts.restartNeeded(app.Name)
-				}
-			} else {
+			if !restart {
 				fmt.Printf("  %s Successfully uninstalled\n", green("✅"))
 			}
 		} else {
 			skipped++
-			if target.configures() {
+			switch {
+			case kept != "":
+				fmt.Fprintln(out, "  Cleaning up what DevEx added")
+			case target.configures():
 				fmt.Fprintln(out, "  Not installed; retrying requested cleanup")
-			} else {
+			default:
 				fmt.Fprintln(out, "  Package already absent; retrying requested cleanup")
 			}
 		}
@@ -1510,6 +1525,20 @@ func handleOrphanRemoval(ctx context.Context) {
 		return
 	}
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
+}
+
+// leftInPlace returns why a plugin removed nothing although the item is there,
+// such as a Windows feature that was on before DevEx.
+func leftInPlace(resp sdk.Response) string {
+	for _, result := range resp.Results {
+		if result.Status != sdk.StatusSkipped || result.Error == "" {
+			return ""
+		}
+	}
+	if len(resp.Results) == 0 {
+		return ""
+	}
+	return resp.Results[0].Error
 }
 
 // desktopData names the data that removing app deletes as well, if any.

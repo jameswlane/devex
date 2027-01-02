@@ -133,7 +133,7 @@ func UpdateInstalled(ctx context.Context, repo types.Repository, settings config
 			c.Err = c.finish(ctx, repo, resolve, preview, dry)
 		}
 		results[i] = c.InstalledUpdate
-		if !dry && apps[i].SelectedOption().IsVisualStudio() {
+		if !dry {
 			results[i].Restart = installers.TakeRestartRequired(c.Name)
 		}
 	}
@@ -494,9 +494,7 @@ func UnchangedInstall(ctx context.Context, repo types.Repository, settings confi
 	}
 	if allPresent(ctx, repo, apps, tracked) {
 		for i, app := range apps {
-			if app.SelectedOption().IsVisualStudio() {
-				results[i].Restart = installers.TakeRestartRequired(app.Name)
-			}
+			results[i].Restart = installers.TakeRestartRequired(app.Name)
 		}
 		return results
 	}

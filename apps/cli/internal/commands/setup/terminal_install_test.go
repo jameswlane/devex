@@ -113,7 +113,7 @@ var _ = Describe("Setup terminal handoff", func() {
 		It("shows missing Docker prerequisites and deferred containers on confirmation", func() {
 			original := checkDesktop
 			DeferCleanup(func() { checkDesktop = original })
-			checkDesktop = func(context.Context, string) []dockerdesktop.Check {
+			checkDesktop = func(context.Context, string, string) []dockerdesktop.Check {
 				return []dockerdesktop.Check{{Name: "WSL 2", Outcome: dockerdesktop.Failed, Message: "Run wsl --update."}}
 			}
 			desktop := winApp("Docker", "winget")

@@ -13,9 +13,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -211,5 +213,30 @@ var _ = Describe("Service status", func() {
 			Expect(containsCriticalIssue(result.Issues)).To(BeTrue())
 			Expect(fix(inDocker("Redis"), result)).To(BeEmpty())
 		})
+	})
+
+	DescribeTable("says only what Docker Desktop waits for", func(system string, state dockerdesktop.Status, want, issue string) {
+		DeferCleanup(types.PinCatalogOSForTesting(system))
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		old := desktopState
+		DeferCleanup(func() { desktopState = old })
+		desktopState = func(context.Context) dockerdesktop.Status { return state }
+		result := status.AppStatus{Installed: true, Status: "healthy"}
+		statusDiagnostics(nil, false)(context.Background(), config.CrossPlatformSettings{}, types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodVendor}, &result)
+		Expect(strings.Join(result.Issues, "\n")).To(Equal(issue))
+		Expect(result.Status).To(Equal(want))
+		Expect(result.RestartRequired).To(Equal(state == dockerdesktop.NeedsRestart))
+		Expect(result.Services).To(BeEmpty())
+	},
+		Entry("a restart", "windows", dockerdesktop.NeedsRestart, "warning", "Restart Windows, then open Docker Desktop."),
+		Entry("its first start", "darwin", dockerdesktop.FirstStart, "warning", "Open Docker Desktop and accept its terms if asked."),
+		Entry("nothing", "windows", dockerdesktop.Ready, "healthy", ""))
+	It("still checks the files of a Docker that DevEx only configures", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := desktopState
+		DeferCleanup(func() { desktopState = old })
+		desktopState = func(context.Context) dockerdesktop.Status { Fail("asked about Docker Desktop"); return "" }
+		result := status.AppStatus{Installed: true, Status: "healthy"}
+		statusDiagnostics(mocks.NewMockRepository(), false)(context.Background(), config.CrossPlatformSettings{}, types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodConfig}, &result)
 	})
 })

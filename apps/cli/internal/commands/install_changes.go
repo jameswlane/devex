@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -86,6 +87,8 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	description, plugin, err := installpreview.Describe(ctx, d.plugins, app, d.settings, d.switching[app.Name])
 	changes.plugin = plugin
+	changes.notes = dockerdesktop.InstallNotes(app)
+	changes.sideLines = slices.Clone(changes.notes)
 	if err != nil {
 		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" {
 			changes.sideLines = []string{terminalText(err.Error())}
@@ -97,7 +100,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		return action.Kind == sdk.ActionPackage && action.Scope == sdk.ScopeUser
 	})
 	redact := installpreview.Redactor(app.SelectedOption(), d.settings)
-	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.Provider == types.InstallMethodVendor {
+	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.StatesItsChanges() {
 		for _, note := range description.Notes {
 			note = terminalText(redact(note))
 			changes.notes = append(changes.notes, note)
@@ -136,7 +139,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	actions, refusal := moduleRefusal(description, redact)
 	for _, action := range actions {
-		if action.Kind == sdk.ActionPackage && app.SelectedOption().Provider == types.InstallMethodVendor {
+		if app.SelectedOption().StatesItsChanges() && (changes.scope == "" || action.Scope == sdk.ScopeSystem) {
 			changes.scope = action.Scope
 		}
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem
@@ -151,7 +154,11 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 		action.Detail = redact(action.Detail)
 		changes.actions = append(changes.actions, action)
-		if line := sideChangeLine(description.Command, action, installsForUser); line != "" {
+		line := sideChangeLine(description.Command, action, installsForUser)
+		if app.SelectedOption().Provider == types.InstallMethodWindowsFeature {
+			line = "Would " + terminalText(action.Detail) + ": " + terminalText(action.Target)
+		}
+		if line != "" {
 			changes.sideLines = append(changes.sideLines, line)
 		}
 	}

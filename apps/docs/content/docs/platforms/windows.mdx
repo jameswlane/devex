@@ -406,7 +406,7 @@ scope together with its `pre_install` and `post_install` `shell` hooks:
   `scope: system` in an elevated terminal, remove the shell hook, or add `bash`
   to `PATH`.
 
-DevEx also never runs `sudo` on Windows in `devex status`, `devex uninstall`, `devex shell` or the Docker plugin: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker's configuration check fails, and `devex shell` refuses (including with `--dry-run`) because Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
+DevEx also never runs `sudo` on Windows in `devex status`, `devex uninstall`, `devex shell` or the Docker plugin: `devex status --fix` prints Docker Desktop and `net localgroup docker-users <user> /add` guidance when Docker Desktop refuses your account, and `devex shell` refuses (including with `--dry-run`) because Windows has no login shell to change with `chsh` (pick your default shell in Windows Terminal under **Settings > Startup > Default profile**).
 
 Only `shell` hooks depend on the terminal. `copy`, `sleep`, `shell_init`, `alias`, and
 `path` hooks work in both regular and elevated terminals without `bash`. In an
@@ -725,6 +725,13 @@ install:
 Use `wsl: true` instead of `features` to install WSL. DevEx never installs a
 Linux distribution, and leaves a WSL that is there alone.
 
+The catalog includes `WSL` as its own application (`devex install wsl`,
+`devex status`) and `Windows Hypervisor Platform`.
+Installing `WSL` sets up Windows Subsystem for Linux without Ubuntu or another
+Linux distribution, and leaves an existing WSL and its distributions alone. To
+add a distribution afterwards, run `wsl --list --online`, then
+`wsl --install <name>`.
+
 - **Administrator rights.** Changes need an administrator. From a regular
   terminal, Windows asks once per application. An unattended run without these
   rights stops before it changes anything. Checks and previews need no rights.
@@ -732,7 +739,9 @@ Linux distribution, and leaves a WSL that is there alone.
   needed and reports `restart_required`.
 - **Uninstall.** DevEx turns off only the features it turned on. It never
   removes WSL, because every account on the PC uses the same one. To remove it
-  yourself, run `wsl --uninstall`.
+  yourself, run `wsl --uninstall`. An older Windows 10 with the built-in WSL
+  doesn't have that command: turn off **Windows Subsystem for Linux** in **Turn
+  Windows features on or off** there.
 
 See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
@@ -746,18 +755,22 @@ download through the `vendor` provider:
 - x64: `https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe`
 - Arm64: `https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe`
 
-DevEx runs the per-user install (Docker's recommended mode, in
-`%LOCALAPPDATA%\Programs\DockerDesktop`) with the WSL 2 backend, from a regular
-terminal, without administrator rights. Linux installs Docker Engine (see the
+With Docker VMM or WSL 2, DevEx runs Docker's per-user install (in
+`%LOCALAPPDATA%\Programs\DockerDesktop`) from a regular terminal. Turning on
+Windows features or installing WSL still needs one administrator prompt. With
+Hyper-V or `--channel winget`, Docker Desktop installs for all users and Windows
+asks for administrator approval. Linux installs Docker Engine (see the
 [Linux guide](/platforms/linux)).
 
 The download always carries the newest release. Before installing, DevEx checks
 the file against Docker's `checksums.txt` beside it and the Windows Authenticode
 signature for organization `Docker Inc`. A mismatch installs nothing.
 
-In a dry run (`devex install docker --dry-run`), DevEx prints
-`Would download <address>, which must have <signer>` and, when administrator
-rights are needed, `<app> needs administrator rights: <reason>.`.
+In a dry run (`devex install docker --dry-run`), DevEx prints the chosen backend
+(and `"backend"` in `--format json`), each extra plan item (`Windows Hypervisor
+Platform` or `WSL`), `Would download <address>, which must have <signer>`, and
+when administrator rights are needed, `<app> needs administrator rights:
+<reason>.`, all before any administrator prompt.
 
 Before installing Docker Desktop, DevEx checks these prerequisites:
 
@@ -765,28 +778,39 @@ Before installing Docker Desktop, DevEx checks these prerequisites:
   (build 22631) or later. Windows Server is not supported.
 - **Architecture:** 64-bit x64 or Arm64 (Docker Desktop for Windows on Arm is in
   early access).
-- **WSL 2:** version 2.1.5 or later (`wsl.exe --version`).
-- **Virtual Machine Platform:** enabled in Windows Features (checked unless WSL
-  itself is missing).
+- **Backend:** a backend that works on this PC must be chosen, unless WSL 2 is
+  already [ready](#when-devex-asks) or Docker Desktop is already installed. See
+  [How Docker Desktop runs containers](#how-docker-desktop-runs-containers).
+- **WSL 2 and Virtual Machine Platform** (when using `wsl-2`): if WSL is
+  missing, DevEx warns and installs `WSL` first
+  (`WSL isn't installed yet. DevEx installs it first, and it works after a restart.`).
+  If an older WSL is installed (below 2.1.5), DevEx stops and asks you to run
+  `wsl --update`. When WSL 2.1.5 or later is already installed, DevEx also
+  checks that Virtual Machine Platform is on in Windows Features.
 - **CPU virtualization:** hypervisor active or firmware virtualization enabled.
 
-If any prerequisite is missing, DevEx stops the Docker install and prints how to
-turn it on, without changing Windows settings itself. A pending Windows restart
+If a required prerequisite fails, DevEx stops the Docker install and prints what
+to change. It never turns on a Windows feature or installs WSL unless you chose
+a backend that needs it. A pending Windows restart
 (`Windows has a restart pending. Docker Desktop may not start until you restart it.`)
 or a check that cannot run (`Could not check <name>.`) only warns and does not
 block installation.
 
 The winget package (`Docker.DockerDesktop`) is selectable with `--channel winget`
 or under `channels:` in your configuration. It repackages the same download, is
-not marked official, and is never chosen by default. Only with the `winget`
-channel does DevEx warn beforehand that Windows asks for administrator approval
-during the install.
+not marked official, and is never chosen by default. With `--channel winget`,
+Docker Desktop installs for all users and Windows asks for administrator
+approval; Docker's installer then turns on the required Windows features itself
+and also turns on Hyper-V where Windows has it, whichever backend you choose.
 
 An existing Docker Desktop installation, or any existing `docker` command, is
-left alone. A Docker Desktop installed with winget keeps the `winget` channel
-for upgrade and uninstall. `devex upgrade` upgrades only a Docker Desktop that
-DevEx installed from Docker's download, and never installs an older version than
-the app updated itself to.
+left alone and keeps its backend. An upgrade never switches the backend, because
+images, containers and volumes do not move between backends. A Docker Desktop
+installed with winget keeps the `winget` channel for upgrade and uninstall.
+`devex upgrade` upgrades only a Docker Desktop that DevEx installed from
+Docker's download, and never installs an older version than the app updated
+itself to. To switch the backend of an installed Docker Desktop, change it in
+Docker Desktop's own settings; its images and containers stay with the old one.
 
 Docker Desktop's uninstaller also deletes its images, containers and volumes.
 When DevEx finds such data, `devex uninstall --app Docker` stops and names the
@@ -796,8 +820,15 @@ For the same reason, DevEx never removes Docker Desktop to switch its channel on
 Windows. `devex install` stops and keeps the installed copy. To keep it for good,
 set `docker: <its channel>` under `channels:`. To switch, uninstall it first.
 
-DevEx never accepts Docker's terms and never opens Docker Desktop. After
-installation, open Docker Desktop once and accept its terms if asked
+DevEx never restarts Windows; it tells you when a restart is needed. DevEx never
+accepts Docker's terms and never opens Docker Desktop. Docker's installer makes
+Docker Desktop open each time you sign in to Windows, and the plan says so; you
+can turn that off in Docker Desktop's settings. When it installs for all users,
+the plan also says that it turns on Hyper-V and adds the account that approves
+the installation to the `docker-users` group. When that isn't your own account, an
+administrator must add yours with `net localgroup docker-users <user> /add` before
+you can use the Hyper-V backend. After installation, open
+Docker Desktop once and accept its terms if asked
 (`Open Docker Desktop and accept its terms if asked.`). If you install container
 applications while Docker Desktop is starting, DevEx prints
 `Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
@@ -809,6 +840,119 @@ and DevEx exits `3` when every other attempted install succeeds.
 With `--rollback-on-failure`, DevEx refuses a batch with container applications
 until Docker is ready, and installs nothing. Install Docker Desktop first, then
 run the batch.
+
+### How Docker Desktop runs containers
+
+Docker containers run Linux programs. Windows cannot run Linux containers on its
+own, so Docker Desktop needs a **backend**: a lightweight virtual machine (a
+separate computer running inside Windows) that runs Linux for your containers.
+Docker supports three backends on Windows. DevEx checks your PC and offers only
+the ones that work on it.
+
+| Backend (`backends:` value) | What it is | What changes on your PC | Restart | Where it works |
+| --- | --- | --- | --- | --- |
+| **Docker VMM** (`docker-vmm`) | Docker's own virtual machine, without WSL. Recommended when WSL 2 is not installed. | DevEx turns on two Windows features (Virtual Machine Platform and Windows Hypervisor Platform) as the plan item `Windows Hypervisor Platform` (one administrator prompt). Docker Desktop installs for your account. | May need a restart. | 64-bit Intel and AMD PCs (not Windows on Arm). |
+| **WSL 2** (`wsl-2`) | Docker's default. Uses Windows Subsystem for Linux (WSL), a Microsoft layer that runs Linux on Windows. Recommended on Arm. | DevEx installs WSL and turns on Virtual Machine Platform as the plan item `WSL` (one administrator prompt), without Ubuntu or another Linux distribution. Docker Desktop installs for your account. | Needs a restart. | Windows x64 and Arm64. Not offered when an organization policy turns WSL off. |
+| **Hyper-V** (`hyper-v`) | Windows' own virtual machines. | Docker offers Hyper-V only for all users. Windows asks for administrator approval, Docker's installer turns on Hyper-V, installs Docker Desktop for all users, and adds the account that approves the installation to the `docker-users` group (which lets it use Hyper-V through Docker). | Needs a restart. | 64-bit Intel and AMD PCs on Windows Pro, Enterprise, or Education (not Windows Home or Arm). |
+
+With `--channel winget`, Docker Desktop installs for all users. Docker's
+installer then turns on the features itself and also turns on Hyper-V where
+Windows has it, whichever backend you choose.
+
+#### When DevEx asks
+
+If Docker Desktop is already installed, it keeps its backend and DevEx does not
+ask. If `backends:` is not set in `config.yaml` and WSL 2 is ready, DevEx uses
+`wsl-2` and does not ask. WSL 2 is ready when all of these are true:
+
+- WSL 2.1.5 or later is installed.
+- Virtual Machine Platform is turned on in Windows Features.
+- No organization policy turns WSL off.
+- With `--channel winget`, Hyper-V is already turned on, or your Windows doesn't
+  have it (such as Windows Home). Docker's installer would turn it on otherwise,
+  so DevEx asks first.
+
+DevEx doesn't offer `wsl-2` when WSL is installed but can't be used, because
+it is too old or Virtual Machine Platform is off. Update WSL with `wsl --update`
+or turn on the feature to use it.
+
+Otherwise, `devex install docker` (or installing anything that needs Docker,
+such as a database container) asks in a terminal before changing anything:
+
+```text
+Docker Desktop runs Linux containers, so it needs one of these on this PC:
+
+  1. Docker VMM  Recommended. Docker's own virtual machine. No WSL. Turns on
+                 two Windows features, Virtual Machine Platform and Windows
+                 Hypervisor Platform. May need a restart.
+  2. WSL 2       Docker's default. Installs Windows Subsystem for Linux,
+                 without Ubuntu or another distribution, and turns on Virtual
+                 Machine Platform. Needs a restart.
+  3. Hyper-V     Windows' own virtual machines. Turns on Hyper-V, installs
+                 Docker Desktop for all users and adds the account that
+                 approves the installation to the docker-users group. Needs a
+                 restart.
+
+  n. Don't install Docker
+
+Which one? [1/2/3/n, q to cancel]
+```
+
+- Type a number (`1`, `2`, or `3`) to pick a backend. DevEx then prints the full
+  plan (including `Windows Hypervisor Platform` or `WSL` when needed) and asks
+  `Install this plan? [y/N]` before saving your choice or changing your PC.
+- Type `n` for "Don't install Docker". Other applications still install,
+  container applications wait, and DevEx prints `devex install docker` for
+  later. "Don't install Docker" is not saved.
+- Type `q` to cancel everything without changing your PC.
+
+The `devex setup` wizard asks the same question on its Confirmation screen.
+Highlight it and press `Space` or `c` to cycle through the options. Setup cannot
+start until you answer.
+
+#### Saving the choice in `config.yaml`
+
+When you pick a backend, DevEx saves it under `backends:` beside `channels:` in
+`$DEVEX_CONFIG_DIR/config.yaml` (or the YAML file passed with `--config`). You
+can write it yourself beforehand so DevEx does not ask:
+
+```yaml
+# ~/.config/devex/config.yaml
+backends:
+  Docker: docker-vmm
+```
+
+Valid values are `docker-vmm`, `wsl-2`, and `hyper-v`.
+
+#### Unattended runs
+
+Without prompts (`--non-interactive`, CI, or no terminal), DevEx uses the
+backend configured under `backends:`, or `wsl-2` if WSL 2 is
+[ready](#when-devex-asks). Otherwise, Docker is not installed: DevEx lists the backends
+that work on this PC and shows how to set `backends:`. It never installs WSL or
+turns on a Windows feature by itself. Setting `wsl-2` or `docker-vmm` under
+`backends:` counts as asking DevEx to install WSL or turn on those features.
+
+#### How to undo
+
+- **Docker Desktop:** run `devex uninstall --app Docker`. Docker Desktop's
+  uninstaller also deletes its images, containers and volumes. When DevEx finds
+  such data, it stops and names the folder. Back up what you need, then add
+  `--remove-docker-data`.
+- **Windows Hypervisor Platform:** run
+  `devex uninstall --app "Windows Hypervisor Platform"`. DevEx turns off only
+  the features it turned on. WSL 2 also needs Virtual Machine Platform, so leave
+  it on if you use WSL.
+- **WSL:** run `wsl --uninstall`. DevEx doesn't remove WSL itself, because every
+  account on the PC uses the same one, and the files in a Linux distribution can
+  go away with it.
+- **Hyper-V:** DevEx does not turn off Hyper-V or remove the `docker-users`
+  group. Turn off **Hyper-V** in Windows under **Turn Windows features on or
+  off**, and remove the group from an administrator terminal:
+
+  ```powershell
+  net localgroup docker-users /delete
+  ```
 
 ## PowerShell profiles and modules
 
@@ -967,6 +1111,14 @@ track additional native work. Native validation is deferred; no Windows release
 compatibility or delivery date is promised.
 
 ## WSL
+
+On Windows, `WSL` is its own catalog application (`devex install wsl`,
+`devex status`). It installs Windows Subsystem for
+Linux without Ubuntu or another distribution, and leaves an existing WSL and its
+distributions alone. To add a distribution afterwards, run
+`wsl --list --online`, then `wsl --install <name>`. See
+[Windows features and WSL](#windows-features-and-wsl-experimental) and
+[How Docker Desktop runs containers](#how-docker-desktop-runs-containers).
 
 DevEx running inside WSL uses the Linux distribution's tools and support level.
 Debian/Ubuntu APT support does not imply support for Windows host applications,

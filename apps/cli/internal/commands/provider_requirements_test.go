@@ -16,6 +16,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
@@ -30,6 +31,7 @@ var _ = Describe("Provider requirements (#862)", func() {
 	var settings config.CrossPlatformSettings
 
 	pin := func(goos string, detected platform.DetectionResult) {
+		DeferCleanup(channels.SetWindowsForTesting(false, false)) // a test machine can have WSL
 		DeferCleanup(types.PinCatalogOSForTesting(goos))
 		DeferCleanup(types.PinCatalogArchForTesting(detected.Architecture))
 		DeferCleanup(types.PinCatalogPlatformForTesting(detected))

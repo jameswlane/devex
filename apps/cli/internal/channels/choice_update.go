@@ -15,6 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/jameswlane/devex/apps/cli/internal/undo"
 )
 
@@ -25,7 +26,9 @@ type Candidate struct {
 }
 
 type ChoiceUpdate struct {
-	Conflicts      []ConflictChoice
+	Conflicts []ConflictChoice
+	// Backends holds the applications whose backend was chosen.
+	Backends       []types.CrossPlatformApp
 	Validate       func(Candidate) error
 	Backup         func(string)
 	AddDefinitions func() error

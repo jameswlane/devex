@@ -89,7 +89,19 @@ func answer(cmd *exec.Cmd) ([]byte, error) {
 }
 
 // Installed also finds a new installation before this terminal's PATH changes.
-func Installed() bool {
+func Installed() bool { return installed() }
+
+var installed = findDesktop
+
+// SetInstalledForTesting replaces the search for Docker Desktop and returns a
+// restore function.
+func SetInstalledForTesting(found bool) func() {
+	previous := installed
+	installed = func() bool { return found }
+	return func() { installed = previous }
+}
+
+func findDesktop() bool {
 	home, _ := utils.GetHomeDir()
 	switch types.CatalogOS() {
 	case "windows":

@@ -8,6 +8,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 // Update handles Bubble Tea messages and state updates
@@ -125,6 +126,12 @@ func (m *SetupModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.installation.failedRequirements = msg.failedRequirements
 		m.selections.pluginPreviews = msg.pluginPreviews
 		m.selections.installedChanges = msg.installedChanges
+		m.selections.backend.options, m.selections.backend.reason = msg.backends, msg.noBackend
+		if m.backendUnanswered() && len(msg.backends) == 0 {
+			// Nothing works on this PC, so there is nothing to choose.
+			m.selections.backend.answer = types.BackendNone
+			return m, m.refreshAt(row)
+		}
 		m.installation.refused = msg.terminalPlan.Refused
 		m.installation.deferredApps = msg.terminalPlan.DeferredApps()
 		m.installation.deferredReasons = deferredReasons(msg.terminalPlan)

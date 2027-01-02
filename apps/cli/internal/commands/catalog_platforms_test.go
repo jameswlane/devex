@@ -34,16 +34,17 @@ var packageManagerPlatforms = map[string][]string{
 	"snap":   {"linux:glibc"},          // no musl distribution packages snapd
 	"winget": {"windows"},
 
-	"appimage": {"linux"},
-	"flatpak":  {"linux"},
-	"curlpipe": {"linux", "macos", "windows"},
-	"docker":   {"linux", "macos", "windows"},
-	"mise":     {"linux", "macos", "windows"},
-	"npm":      {"linux", "macos", "windows"},
-	"pip":      {"linux", "macos", "windows"},
-	"plugin":   {"linux", "macos", "windows"},
-	"pnpm":     {"linux", "macos", "windows"},
-	"vendor":   {"macos", "windows"},
+	"appimage":        {"linux"},
+	"flatpak":         {"linux"},
+	"curlpipe":        {"linux", "macos", "windows"},
+	"docker":          {"linux", "macos", "windows"},
+	"mise":            {"linux", "macos", "windows"},
+	"npm":             {"linux", "macos", "windows"},
+	"pip":             {"linux", "macos", "windows"},
+	"plugin":          {"linux", "macos", "windows"},
+	"pnpm":            {"linux", "macos", "windows"},
+	"vendor":          {"macos", "windows"},
+	"windows-feature": {"windows"},
 }
 
 // packageManagerExistsOn reports whether every host that claimed matches has

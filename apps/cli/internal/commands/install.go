@@ -660,6 +660,7 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 	outcomes := tui.NewOutcomeRecorder()
 	err := startInteractiveInstall(tui.WithOutcomeRecorder(ctx, outcomes), appsToInstall, repo, settings, out, initialize, prepare)
 	release()
+	reportInstalled(out, outcomes)
 	if err != nil {
 		if initErr != nil || errors.Is(err, tui.ErrPendingInstalls) {
 			return err
@@ -683,6 +684,22 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 
 	span.SetStatus(codes.Ok, "Installation completed successfully")
 	return nil
+}
+
+// reportInstalled repeats the results that disappear with the full-screen view.
+func reportInstalled(out io.Writer, outcomes *tui.OutcomeRecorder) {
+	for _, result := range outcomes.Results() {
+		switch result.Outcome {
+		case tui.OutcomeInstalled:
+			fmt.Fprintf(out, "installed %s\n", result.Name)
+		case tui.OutcomeUpdated:
+			fmt.Fprintf(out, "updated %s\n", result.Name)
+		case tui.OutcomeSkipped:
+			fmt.Fprintf(out, "skipped %s (already installed)\n", result.Name)
+		case tui.OutcomeRestartNeeded:
+			fmt.Fprintln(out, tui.RestartMessage(result.Name))
+		}
+	}
 }
 
 type templateInstallOptions struct {
@@ -961,6 +978,14 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			planned[i].refuse(dependencyRefusal(dependency), nil)
 			continue
 		}
+		if requirements := app.SelectedOption().SystemRequirements; requirements.DockerDesktop {
+			// The warnings already have the other checks.
+			if err := system.CheckApplicationRequirements(ctx, app.Name, requirements, func(string) {}); err != nil {
+				refused = append(refused, app.Name)
+				planned[i].refuse(err.Error(), nil)
+				continue
+			}
+		}
 		changes, err := describer.describe(ctx, app)
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -991,9 +1016,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			// The effects stay unknown, as in the text preview, which shows this reason too.
 			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
 		}
+		planned[i].Notes = changes.notes
 		if err == nil {
 			planned[i].Changes = changes.actions
-			planned[i].Notes = changes.notes
 			planned[i].Downloads = changes.downloads
 			planned[i].ChecksumFiles = changes.checksumFiles
 			planned[i].Signatures = changes.signatures
@@ -1226,6 +1251,9 @@ func previewInstallationWithSettings(ctx context.Context, apps []types.CrossPlat
 		switch {
 		case opt.Provider == types.InstallMethodConfig:
 			fmt.Fprintf(out, "Would configure %s%s (installs no package)\n", app.Name, channelDetail)
+		case types.CatalogOS() == "windows" && opt.SystemRequirements.DockerDesktop && opt.Provider != types.InstallMethodVendor:
+			// DevEx runs without these rights and Docker's installer asks for them.
+			fmt.Fprintf(out, "Would install %s%s (scope: system; Docker's installer asks for administrator rights%s)\n", app.Name, channelDetail, note)
 		case privilege == nil && changes.scope != "":
 			fmt.Fprintf(out, "Would install %s%s (scope: %s)\n", app.Name, channelDetail, changes.scope)
 		case privilege == nil:
@@ -1412,6 +1440,7 @@ func resolveInstallExecution(ctx context.Context, settings config.CrossPlatformS
 
 func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapshot, terminal tui.TerminalPlan, installed map[string]bool) {
 	showReport := len(terminal.Waiting) > 0
+	refused := map[string]bool{}
 	for _, app := range snapshot.Roots {
 		req := app.SelectedOption().SystemRequirements
 		showReport = showReport || req.DockerDesktop
@@ -1419,12 +1448,17 @@ func desktopPlanWarnings(ctx context.Context, snapshot *agentapi.ExecutionSnapsh
 			if err := system.CheckApplicationRequirements(ctx, app.Name, req, func(message string) {
 				snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, message)
 			}); err != nil {
+				refused[app.Name] = true
 				terminal.RefuseDesktop()
 			}
 		}
 	}
 	for i := range snapshot.Plan.Apps {
 		app := &snapshot.Plan.Apps[i]
+		if refused[app.Name] {
+			app.Effects = []string{"Nothing: this computer doesn't meet its requirements"}
+			app.UnknownEffects = false
+		}
 		if slices.Contains(terminal.Waiting, app.Name) {
 			app.AlreadyInstalled = false
 			app.Effects = append([]string{"Waiting for Docker: " + terminal.WaitReason}, app.Effects...)

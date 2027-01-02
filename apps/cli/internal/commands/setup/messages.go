@@ -2,6 +2,7 @@ package setup
 
 import (
 	"fmt"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 )
@@ -16,6 +17,8 @@ type ConfirmationPlanMsg struct {
 	pluginPreviews     map[string]pluginPreview
 	installedChanges   map[string][]string
 	terminalPlan       tui.TerminalPlan
+	backends           []dockerdesktop.Backend
+	noBackend          string
 }
 
 // InstallProgressMsg Installation process and progress tracking

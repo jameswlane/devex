@@ -121,23 +121,43 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	})
 
 	It("says why a vendor's installer needs an administrator", func() {
-		original := describeVendor
-		DeferCleanup(func() { describeVendor = original })
+		original := describeStated
+		DeferCleanup(func() { describeStated = original })
 		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error { return nil }
 		DeferCleanup(types.PinCatalogOSForTesting("macos"))
 		app := types.CrossPlatformApp{Name: "Docker", Install: []types.InstallOption{{Provider: types.InstallMethodVendor, Scope: "user", Config: map[string]any{"url": "https://vendor.test/Docker.dmg", "publisher": "9BNSXJN65R"}}}}
 		item := planItem{app: app}
-		describeVendor = func(_ context.Context, _ *bootstrap.PluginBootstrap, req sdk.Request) (sdk.Description, error) {
+		describeStated = func(_ context.Context, _ *bootstrap.PluginBootstrap, _ string, req sdk.Request) (sdk.Description, error) {
 			Expect(req.Options.Scope).To(Equal("user"))
 			return sdk.Description{Notes: []string{"Docker needs administrator rights: you can't write to /Applications."}}, nil
 		}
 		model.selections.pluginPreviews = computePluginPreviews(context.Background(), &bootstrap.PluginBootstrap{}, "", []planItem{item}, nil, nil)
 		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("you can't write to /Applications")))
-		describeVendor = func(context.Context, *bootstrap.PluginBootstrap, sdk.Request) (sdk.Description, error) {
+		describeStated = func(context.Context, *bootstrap.PluginBootstrap, string, sdk.Request) (sdk.Description, error) {
 			return sdk.Description{}, errors.New("no answer")
 		}
 		model.selections.pluginPreviews = computePluginPreviews(context.Background(), &bootstrap.PluginBootstrap{}, "", []planItem{item}, nil, nil)
 		Expect(model.planItemDetails(item)).To(ContainElement(ContainSubstring("couldn't check whether this needs administrator rights: no answer")))
+	})
+
+	It("says in words which Windows features change", func() {
+		original := describeStated
+		DeferCleanup(func() { describeStated = original })
+		ensurePreviewPlugin = func(context.Context, *bootstrap.PluginBootstrap, pluginStep) error { return nil }
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		app := types.CrossPlatformApp{Name: "WSL", Description: "Installs no distribution.", Install: []types.InstallOption{{Provider: types.InstallMethodWindowsFeature, Config: map[string]any{"wsl": true}}}}
+		item := planItem{app: app}
+		Expect(model.planItemDetails(item)).To(Equal([]string{"      Installs no distribution."}))
+		describeStated = func(_ context.Context, _ *bootstrap.PluginBootstrap, plugin string, _ sdk.Request) (sdk.Description, error) {
+			Expect(plugin).To(Equal("package-manager-windows-feature"))
+			return sdk.Description{
+				Actions: []sdk.PlannedAction{{Target: "VirtualMachinePlatform", Detail: "turn on this Windows feature"}},
+				Notes:   []string{"This needs administrator rights."},
+			}, nil
+		}
+		model.selections.pluginPreviews = computePluginPreviews(context.Background(), &bootstrap.PluginBootstrap{}, "", []planItem{item}, nil, nil)
+		Expect(model.planItemDetails(item)).To(Equal([]string{
+			"      VirtualMachinePlatform: turn on this Windows feature", "      Note: This needs administrator rights."}))
 	})
 
 	It("blocks malformed plugin commands at setup preflight", func() {

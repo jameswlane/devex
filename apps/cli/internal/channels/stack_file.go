@@ -93,7 +93,7 @@ func ChoicesPath(homeDir string) (path string, readNext bool) {
 // SaveChoices writes stack, unless it is nil, and the selected channel of each
 // app to the config file at path, in one step.
 func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformApp, update ChoiceUpdate) error {
-	if stack == nil && len(apps) == 0 && len(update.Conflicts) == 0 {
+	if stack == nil && len(apps) == 0 && len(update.Conflicts) == 0 && len(update.Backends) == 0 {
 		return nil
 	}
 	if stack != nil {
@@ -113,6 +113,11 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 		if stack != nil {
 			setStack(root, *stack)
 		}
+		if len(update.Backends) > 0 {
+			if err := setForApps(root, path, BackendKey, update.Backends, func(app types.CrossPlatformApp) string { return app.Backend }); err != nil {
+				return err
+			}
+		}
 		if len(apps) == 0 {
 			return nil
 		}
@@ -125,7 +130,12 @@ func setStack(root *yaml.Node, stack Stack) {
 }
 
 func setChannels(root *yaml.Node, path string, apps []types.CrossPlatformApp) error {
-	entries := configSection(root, "channels")
+	return setForApps(root, path, "channels", apps, types.CrossPlatformApp.SelectedChannel)
+}
+
+// setForApps saves one value for each application in a section of the file.
+func setForApps(root *yaml.Node, path, section string, apps []types.CrossPlatformApp, value func(types.CrossPlatformApp) string) error {
+	entries := configSection(root, section)
 	if entries.Kind == 0 || entries.ShortTag() == "!!null" {
 		entries.Kind, entries.Tag, entries.Value = yaml.MappingNode, "!!map", ""
 		// A block mapping has no scalar line on which to emit the old comment.
@@ -135,13 +145,13 @@ func setChannels(root *yaml.Node, path string, apps []types.CrossPlatformApp) er
 		}
 	}
 	if entries.Kind != yaml.MappingNode {
-		return fmt.Errorf("channels in %s must be a YAML mapping", path)
+		return fmt.Errorf("%s in %s must be a YAML mapping", section, path)
 	}
 	for _, app := range apps {
-		channel := app.SelectedChannel()
+		chosen := value(app)
 		// Match the command that lookupAppChannel sees before resolution.
 		app.SelectedOptionID = ""
-		setChannel(root, entries, app, channel)
+		setChannel(root, entries, app, chosen)
 	}
 	return nil
 }
