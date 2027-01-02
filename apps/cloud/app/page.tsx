@@ -199,8 +199,9 @@ function Preview({ yaml }: { yaml: string }) {
 						</ol>
 						<p>
 							This installs the apps above and any tools they need, like{" "}
-							<code>mise</code>, with DevEx&apos;s built-in catalog. Your own
-							config and the default install stay as they are.
+							<code>mise</code>, from the DevEx catalog. If you changed one of
+							these apps in your own config, your version is used. Your config
+							and the default install stay as they are.
 						</p>
 						<p>
 							To make this list your default, save it as{" "}

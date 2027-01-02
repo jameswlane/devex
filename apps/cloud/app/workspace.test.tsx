@@ -75,7 +75,6 @@ it("keeps every editor app name and provider in step with the CLI catalog", () =
 		[
 			"../../cli/config/applications/**/*.yaml",
 			"../../cli/config/environments/programming-languages/**/*.yaml",
-			"../../cli/config/environments/shell/**/*.yaml",
 		],
 		{ eager: true, import: "default", query: "?raw" },
 	);

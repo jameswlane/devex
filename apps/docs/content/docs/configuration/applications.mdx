@@ -20,7 +20,7 @@ Personal overrides use the same tree under `$DEVEX_CONFIG_DIR/config/application
 
 ## Browser setup editor
 
-The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a `config.yaml` file in the browser from ten catalog applications for Ubuntu and Debian. The exported file lists only the catalog names of your chosen applications under `applications:`. DevEx resolves each name from its built-in catalog, so you get the official install channel and hooks on Ubuntu and Debian without redefining applications.
+The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a `config.yaml` file in the browser from ten catalog applications for Ubuntu and Debian. The exported file lists only the catalog names of your chosen applications under `applications:`. DevEx looks up each name as usual: your own [override](#overrides) if you have one, otherwise the built-in catalog with its default install channel and hooks.
 
 Signing in is optional; the editor works the same without an account. Sign-in and sign-up are at `/sign-in` and `/sign-up`, handled by Clerk, using an email address on [cloud.devex.sh](https://cloud.devex.sh). Signing in does not sync, upload, or share setups. Setups stay in the current browser's `localStorage`, and clearing site data removes them, so keep a JSON backup. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
 
