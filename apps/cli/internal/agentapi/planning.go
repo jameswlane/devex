@@ -256,7 +256,7 @@ func selectExpanded(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 		filtered = slices.DeleteFunc(filtered, func(app types.CrossPlatformApp) bool { return omit[normalizeInstallLookup(app.Name)] })
 	}
 	homebrewIndex := slices.IndexFunc(filtered, func(app types.CrossPlatformApp) bool { return homebrew.IsApp(app.Name) })
-	if homebrewIndex >= 0 && !r.SkipChannels && !homebrew.Present() {
+	if homebrewIndex >= 0 && !r.SkipChannels && (r.FreshSystem || !homebrew.Present()) {
 		if reason := homebrew.Problem(); reason != "" {
 			return SelectionResult{Settings: s}, &Error{Category: "invalid_request", Message: "DevEx can't install Homebrew here: " + reason}
 		}
