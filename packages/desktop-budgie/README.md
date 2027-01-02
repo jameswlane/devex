@@ -21,7 +21,7 @@ This plugin applies default Budgie desktop and panel settings, sets wallpapers a
 
 ## Installation
 
-`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
+`devex setup` installs this plugin when it detects Budgie on a supported distribution (`ubuntu`, `debian`, `solus`, `arch`, or `fedora`, including derivatives). To install it yourself:
 
 ```bash
 devex plugin install desktop-budgie

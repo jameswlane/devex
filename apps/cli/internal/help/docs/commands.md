@@ -25,7 +25,7 @@ All commands support these global flags:
 
 ### `devex setup`
 
-Interactive guided setup for programming languages, databases, coding agents, tools, shell, and themes.
+Interactive guided setup for programming languages, databases, coding agents, tools, shell, and optional application themes.
 
 ```bash
 devex setup [flags]

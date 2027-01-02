@@ -21,7 +21,7 @@ This plugin applies default Pantheon desktop, Plank dock, and Wingpanel settings
 
 ## Installation
 
-`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
+`devex setup` installs this plugin when it detects Pantheon on a supported distribution (`elementary`, `ubuntu`, or `debian`, including derivatives). To install it yourself:
 
 ```bash
 devex plugin install desktop-pantheon

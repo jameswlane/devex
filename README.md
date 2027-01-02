@@ -72,7 +72,7 @@ Each plugin owns its own configuration schema — see
 ### Desktop Environment Plugins
 - **GNOME**, **KDE Plasma**, **XFCE**, **MATE**, **Cinnamon**
 - **LXQt**, **Budgie**, **Pantheon**, **COSMIC**
-- **Themes & Fonts**: Centralized theming and font management
+- `devex setup` selects a matching Linux desktop plugin from plugin manifests when supported on your distribution, and offers application themes only when selected applications supply theme files
 
 ### System Plugins
 - **Git configuration** uses `tool-git` to manage your global Git identity,

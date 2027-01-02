@@ -21,7 +21,7 @@ This plugin applies default MATE desktop and panel settings, sets wallpapers and
 
 ## Installation
 
-`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
+`devex setup` installs this plugin when it detects MATE on a supported distribution (`ubuntu`, `debian`, `fedora`, `arch`, or `mint`, including derivatives). To install it yourself:
 
 ```bash
 devex plugin install desktop-mate
