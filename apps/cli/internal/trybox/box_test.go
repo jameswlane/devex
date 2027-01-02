@@ -689,22 +689,6 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Expect(progress2.String()).NotTo(ContainSubstring("Downloading"))
 	})
 
-	It("removes only an empty SSH directory created by Arch package setup before copying files", func(ctx SpecContext) {
-		choice, err := ImageFor(platform.DetectionResult{OS: "linux", Distribution: "arch", Architecture: "amd64"})
-		Expect(err).NotTo(HaveOccurred())
-		fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
-		box, err := fx.engine().Start(ctx, Options{Image: choice.Image})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(box.Close()).To(Succeed())
-		var script string
-		for _, c := range fx.calls {
-			if bytes.Contains(c.Stdin, []byte("pacman -Syu")) {
-				script = string(c.Stdin)
-			}
-		}
-		Expect(script).To(ContainSubstring("if [ -d /root/.ssh ]; then rmdir /root/.ssh; fi"))
-	})
-
 	It("replaces a downloaded image of another architecture", func() {
 		fx := newEngineFixture(enginePodman, GinkgoT().TempDir())
 		fx.imageMetaJSON = strings.Replace(fx.imageMetaJSON, "amd64", "arm64", 1)

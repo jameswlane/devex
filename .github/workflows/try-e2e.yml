@@ -89,6 +89,7 @@ jobs:
         env:
           LABELS: ${{ matrix.image == '' && '!system' || 'system' }}
           DEVEX_E2E_ENGINES: docker podman
+          DEVEX_E2E_IMAGE: ${{ matrix.image }}
         run: |
           tar -xzf try.tar.gz
           cd try

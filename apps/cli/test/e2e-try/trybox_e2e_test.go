@@ -241,14 +241,19 @@ var _ = Describe("Real-engine trybox isolation and cleanup", Label("engine"), fu
 						time.Sleep(500 * time.Millisecond)
 					}
 
-					// Process may already have exited if a stage finished fast; ignore ESRCH.
-					if sigErr := cmd.Process.Signal(kc.signal); sigErr != nil && !strings.Contains(sigErr.Error(), "process already finished") {
-						Expect(sigErr).NotTo(HaveOccurred())
-					}
-
+					Expect(cmd.Process.Signal(kc.signal)).To(Succeed())
 					done := make(chan error, 1)
 					go func() { done <- cmd.Wait() }()
 					Eventually(done, 15*time.Second).Should(Receive(), "%s helper did not exit after %s during %s", engine, kc.signal, kc.stage)
+
+					// The signal ended the stage, and the stage didn't end before it.
+					status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+					Expect(ok).To(BeTrue())
+					if kc.signal == syscall.SIGKILL {
+						Expect(status.Signaled()).To(BeTrue(), "%s ended before %s\nstderr:\n%s", kc.stage, kc.signal, stderr.String())
+					} else {
+						Expect(status.ExitStatus()).To(Equal(130), "%s with %s\nstderr:\n%s", kc.stage, kc.signal, stderr.String())
+					}
 
 					// Container must disappear promptly on both SIGKILL (stdin pipe EOF + --rm)
 					// and SIGINT (clean Close).

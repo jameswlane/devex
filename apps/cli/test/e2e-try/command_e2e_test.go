@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -93,6 +94,10 @@ var _ = Describe("The devex try command", Label("command"), func() {
 			Expect(errors.As(err, &exit)).To(BeTrue(), "one step fails: %v\n%s", err, out)
 			Expect(exit.ExitCode()).To(Equal(1), out.String())
 
+			Expect(strings.ToLower(out.String())).To(ContainSubstring("engine: " + engine + "\n"))
+			if image := os.Getenv("DEVEX_E2E_IMAGE"); image != "" {
+				Expect(out.String()).To(MatchRegexp(`Image: (docker\.io/)?(library/)?%s \(`, regexp.QuoteMeta(image)))
+			}
 			results := outcomes(home)
 			for name, want := range map[string][2]string{
 				"try-works":        {"worked", "installed with"},

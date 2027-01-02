@@ -56,18 +56,24 @@ func runHelper(mode string) int {
 	}
 }
 
-func runIsolationHelper(ctx context.Context) int {
+// expectedEngine fails when DevEx picks another engine than the one under test.
+func expectedEngine(ctx context.Context) (*trybox.Engine, error) {
 	eng, err := trybox.FindEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if want := os.Getenv("DEVEX_TRY_EXPECT_ENGINE"); !strings.EqualFold(eng.Name(), want) {
+		return nil, fmt.Errorf("expected engine %s, got %s", want, eng.Name())
+	}
+	return eng, nil
+}
+
+func runIsolationHelper(ctx context.Context) int {
+	eng, err := expectedEngine(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "FindEngine: %v\n", err)
 		return 1
 	}
-	wantEngine := os.Getenv("DEVEX_TRY_EXPECT_ENGINE")
-	if wantEngine != "" && !strings.EqualFold(eng.Name(), wantEngine) {
-		_, _ = fmt.Fprintf(os.Stderr, "expected engine %s, got %s\n", wantEngine, eng.Name())
-		return 1
-	}
-
 	choice, err := trybox.ImageFor(platform.DetectionResult{
 		OS: "linux", Distribution: "ubuntu", Version: "24.04", Architecture: runtime.GOARCH,
 	})
@@ -176,7 +182,7 @@ echo "ISOLATION_VERIFIED"
 }
 
 func runFedoraSudoHelper(ctx context.Context) int {
-	eng, err := trybox.FindEngine(ctx)
+	eng, err := expectedEngine(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "FindEngine: %v\n", err)
 		return 1
@@ -214,7 +220,7 @@ func runFedoraSudoHelper(ctx context.Context) int {
 }
 
 func runKeepHelper(ctx context.Context) int {
-	eng, err := trybox.FindEngine(ctx)
+	eng, err := expectedEngine(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "FindEngine: %v\n", err)
 		return 1
@@ -259,7 +265,7 @@ func runKeepHelper(ctx context.Context) int {
 
 func runKillStageHelper(ctx context.Context) int {
 	stage := os.Getenv("DEVEX_TRY_KILL_STAGE")
-	eng, err := trybox.FindEngine(ctx)
+	eng, err := expectedEngine(ctx)
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "FindEngine: %v\n", err)
 		return 1
@@ -325,8 +331,11 @@ func runKillStageHelper(ctx context.Context) int {
 			_, _ = fmt.Fprintf(os.Stderr, "Close: %v\n", err)
 			return 1
 		}
-		fmt.Println("STAGE_CLOSE_DONE")
-		return 0
+		if ctx.Err() == nil {
+			_, _ = fmt.Fprintln(os.Stderr, "Close ended before the signal arrived")
+			return 1
+		}
+		return 130
 	}
 	return 0
 }
@@ -346,7 +355,9 @@ func availableEngines() []string {
 	if path, err := exec.LookPath("docker"); err == nil {
 		out, verErr := exec.Command(path, "--version").CombinedOutput()
 		if verErr == nil && !strings.Contains(strings.ToLower(string(out)), "podman") {
-			if infoErr := exec.Command(path, "info", "--format", "{{.ID}}").Run(); infoErr == nil {
+			// The docker command may be connected to Podman, which is tested on its own.
+			server, infoErr := exec.Command(path, "version", "--format", "{{range .Server.Components}}{{.Name}} {{end}}").Output()
+			if infoErr == nil && !strings.Contains(strings.ToLower(string(server)), "podman") {
 				found = append(found, "docker")
 			}
 		}
@@ -435,6 +446,9 @@ netns = "host"
 		"DEVEX_TRY_EXPECT_ENGINE=" + engine,
 		"DEVEX_TRY_CANARY_PREFIX=" + canary,
 	}
+	if engine == "docker" {
+		base = append(base, "DOCKER_HOST="+dockerEndpoint())
+	}
 	if hostile {
 		// Podman pulls missing images in the client process. Keep the fake
 		// credentials in its environment for the leak checks, but don't
@@ -454,6 +468,18 @@ netns = "host"
 		base = append(base, "XDG_RUNTIME_DIR="+xdgRuntime)
 	}
 	return base
+}
+
+// dockerEndpoint is the service that the tests themselves use. The context that
+// names it is in the real home folder, which the command under test can't see.
+func dockerEndpoint() string {
+	GinkgoHelper()
+	if host := os.Getenv("DOCKER_HOST"); host != "" {
+		return host
+	}
+	out, err := exec.Command("docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}").Output()
+	Expect(err).NotTo(HaveOccurred())
+	return strings.TrimSpace(string(out))
 }
 
 func makeExecutable(path string) error {

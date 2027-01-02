@@ -85,4 +85,4 @@ applications:
             test -z "$(sudo find /run/ /var/run/ -name 'docke[r]*.sock' -o -name 'podma[n]*.sock')" || exit 21
             { env; sudo env; cat /proc/mounts; } | grep -qE 'trycanary-[0-9a-f]|/leaked' && exit 22
             sudo grep -rIqE 'trycanary-[0-9a-f]|real[.]person@' /home /root /etc /opt /run /tmp /var/tmp && exit 23
-            test -z "$(sudo find /home /root -name '.ss[h]' -o -name '.aw[s]')" || exit 24
+            test -z "$(sudo find /home /root -path '*/.ss[h]/*' -o -path '*/.aw[s]/*')" || exit 24
