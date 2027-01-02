@@ -2,6 +2,7 @@ package setup
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,103 +12,18 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// getAvailableThemeNames returns a list of unique theme names from application configurations
-func getAvailableThemeNames(settings config.CrossPlatformSettings) []string {
-	log.Debug("Loading available themes from application configurations")
-
-	// Get all applications from all categories in settings
-	var allApps []interface{}
-
-	// Collect applications from all categories using GetAllApps
-	allConfigApps := settings.GetAllApps()
-	appCategories := [][]types.CrossPlatformApp{
-		allConfigApps, // Use the unified list from GetAllApps
-	}
-
-	// Convert CrossPlatformApp slice to interface{} slice for GetAvailableThemes
-	for _, category := range appCategories {
-		for _, app := range category {
-			// Get themes from the selected install option
-			opt := app.SelectedOption()
-			if len(opt.Themes) > 0 {
-				appWithThemes := map[string]interface{}{
-					"name":   app.Name,
-					"themes": convertThemesToInterface(opt.Themes),
-				}
-				allApps = append(allApps, appWithThemes)
+// Only files on a selected install option can apply a theme.
+func availableThemes(apps []types.CrossPlatformApp, plat platform.DetectionResult) []string {
+	var names []string
+	for _, app := range apps {
+		opt, _ := app.SelectedOptionForPlatform(plat.OS, plat)
+		for _, theme := range opt.Themes {
+			if theme.Name != "" && len(theme.Files) != 0 && !slices.Contains(names, theme.Name) {
+				names = append(names, theme.Name)
 			}
 		}
 	}
-
-	// Get unique themes from all applications
-	// TODO: Use desktop-themes plugin for theme management
-	var themeNames []string
-	themeSet := make(map[string]bool)
-
-	// Extract theme names from collected apps
-	for _, appInterface := range allApps {
-		appMap, ok := appInterface.(map[string]interface{})
-		if !ok {
-			continue
-		}
-
-		themesInterface, exists := appMap["themes"]
-		if !exists {
-			continue
-		}
-
-		themes, ok := themesInterface.([]interface{})
-		if !ok {
-			continue
-		}
-
-		for _, themeInterface := range themes {
-			themeMap, ok := themeInterface.(map[string]interface{})
-			if !ok {
-				continue
-			}
-
-			themeName, exists := themeMap["name"]
-			if !exists {
-				continue
-			}
-
-			name, ok := themeName.(string)
-			if !ok || themeSet[name] {
-				continue
-			}
-
-			themeNames = append(themeNames, name)
-			themeSet[name] = true
-		}
-	}
-
-	log.Debug("Loaded themes from configurations", "count", len(themeNames), "themes", themeNames)
-
-	// Fallback to default themes if none found in configurations
-	// This fallback is used when:
-	// - Configuration files are missing or corrupted
-	// - No desktop environment themes are defined
-	// - Theme loading from config files fails
-	if len(themeNames) == 0 {
-		log.Warn("No themes found in application configurations, using fallback themes")
-		return FallbackThemes
-	}
-
-	return themeNames
-}
-
-// convertThemesToInterface converts []types.Theme to []interface{} for GetAvailableThemes
-func convertThemesToInterface(themes []types.Theme) []interface{} {
-	result := make([]interface{}, len(themes))
-	for i, theme := range themes {
-		result[i] = map[string]interface{}{
-			"name":             theme.Name,
-			"theme_color":      theme.ThemeColor,
-			"theme_background": theme.ThemeBackground,
-		}
-	}
-	return result
+	return names
 }
 
 // getProgrammingLanguageNames returns the names of the programming languages

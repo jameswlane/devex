@@ -21,7 +21,7 @@ This plugin applies default Cinnamon desktop and panel settings, sets wallpapers
 
 ## Installation
 
-`devex setup` selects only the GNOME, KDE and XFCE plugins by itself, so install this one before you use its commands:
+`devex setup` installs this plugin when it detects Cinnamon on a supported distribution (`mint`, `debian`, `ubuntu`, `fedora`, or `arch`, including derivatives). To install it yourself:
 
 ```bash
 devex plugin install desktop-cinnamon

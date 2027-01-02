@@ -8,10 +8,21 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
+
+// CanSaveChannel checks the actual provider rather than the option ID,
+// which may be a user-defined name.
+func CanSaveChannel(method string) bool {
+	if config.IsBuiltinInstallMethod(method) {
+		return true
+	}
+	_, ok := providers.Lookup(method)
+	return ok
+}
 
 // Preferences holds channel selection preferences in descending priority:
 //  1. Channel (--channel flag or DEVEX_CHANNEL)

@@ -399,7 +399,7 @@ func (m *SetupModel) statedNotes(app types.CrossPlatformApp) []string {
 
 // planItemDetails lists what installing a plan item changes: the plugin's own
 // description for plugin steps, or the catalog entry's packages, commands,
-// hooks and files.
+// and files. The installed check previews hooks in execution order.
 func (m *SetupModel) planItemDetails(item planItem) []string {
 	if item.pluginStep != nil {
 		return renderPluginPreview(*item.pluginStep, m.selections.pluginPreviews[item.pluginStep.key()])
@@ -441,20 +441,6 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.
 		lines = append(lines, fmt.Sprintf("      %s: %s", opt.Provider, providerSection(opt.Config)))
-	}
-	for _, hooks := range [][]types.InstallCommand{opt.Hooks.PreInstall, opt.Hooks.PostInstall} {
-		for _, hook := range hooks {
-			// Show only the selected shell, matching shellrc.ApplyHook.
-			if hook.ShellInit != nil {
-				init := map[string]string{}
-				if line := hook.ShellInit[m.getSelectedShell()]; line != "" {
-					init[m.getSelectedShell()] = line
-				}
-				hook.ShellInit = init
-			}
-			data, _ := json.Marshal(hook)
-			lines = append(lines, "      Hook: "+string(data))
-		}
 	}
 	configFileLine := func(kind string, file types.ConfigFile) string {
 		line := fmt.Sprintf("      %s: %s → %s", kind, file.Source, file.Destination)

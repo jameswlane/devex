@@ -210,6 +210,10 @@ func (d *Detector) detectWindowsVersionViaShell(parent context.Context, platform
 }
 
 func (d *Detector) detectDesktopEnvironmentContext(parent context.Context, platform *Platform) {
+	if desktop := sessionDesktop(); desktop != "" {
+		platform.DesktopEnv = desktop
+		return
+	}
 	// Check common environment variables
 	envVars := []string{
 		"XDG_CURRENT_DESKTOP",
@@ -344,6 +348,17 @@ func isValidCommandName(cmd string) bool {
 	return matched && len(cmd) > 0 && len(cmd) < 64 && !strings.Contains(cmd, "/") && !strings.Contains(cmd, "\\")
 }
 
+// DesktopPlugin is shared by setup and the plugin downloader.
+func (p Platform) DesktopPlugin() string {
+	if p.DesktopEnv == "" || p.DesktopEnv == "unknown" || p.DesktopEnv == "none" || p.DesktopEnv == "headless" {
+		return ""
+	}
+	if desktop, ok := providers.Desktop(p.DesktopEnv); ok && p.supportsProvider(desktop) {
+		return desktop.Plugin
+	}
+	return ""
+}
+
 // GetRequiredPlugins returns the list of plugins needed for this platform
 func (p *Platform) GetRequiredPlugins() []string {
 	var plugins []string
@@ -352,32 +367,8 @@ func (p *Platform) GetRequiredPlugins() []string {
 		plugins = append(plugins, provider.Plugin)
 	}
 
-	// Add OS-specific plugins (only if they exist)
-	switch p.OS {
-	case "linux":
-		// TODO: Add system-setup when it exists in registry
-		// plugins = append(plugins, "system-setup")
-
-		// Skip distro-specific plugins for now - they don't exist yet
-		// TODO: Add distro plugins when they're implemented
-		// if p.Distribution != "unknown" && p.Distribution != "" {
-		//     plugins = append(plugins, fmt.Sprintf("distro-%s", p.Distribution))
-		// }
-
-		// Add desktop environment plugin if detected (these do exist)
-		if p.DesktopEnv != "unknown" && p.DesktopEnv != "" {
-			plugins = append(plugins, fmt.Sprintf("desktop-%s", p.DesktopEnv))
-		}
-	case "darwin":
-		// TODO: Add system-setup for macOS when it exists in registry
-		// plugins = append(plugins, "system-setup")
-		// TODO: Add macOS desktop plugins when implemented
-		// plugins = append(plugins, "desktop-macos")
-	case "windows":
-		// TODO: Add system-setup for Windows when it exists in registry
-		// plugins = append(plugins, "system-setup")
-		// TODO: Add Windows desktop plugins when implemented
-		// plugins = append(plugins, "desktop-windows")
+	if plugin := p.DesktopPlugin(); plugin != "" {
+		plugins = append(plugins, plugin)
 	}
 
 	// Add essential tool plugins

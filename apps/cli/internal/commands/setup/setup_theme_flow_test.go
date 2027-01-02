@@ -8,6 +8,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var _ = Describe("Theme Selection Flow", func() {
@@ -80,7 +81,7 @@ var _ = Describe("Theme Selection Flow", func() {
 			Entry("SystemOverview to PluginInstall", "SystemOverview to PluginInstall", StepSystemOverview, StepPluginInstall),
 			Entry("Languages to Databases", "Languages to Databases", StepLanguages, StepDatabases),
 			Entry("Databases to Shell", "Databases to Shell", StepDatabases, StepShell),
-			Entry("Shell to Theme", "Shell to Theme", StepShell, StepTheme),
+			Entry("Shell without themed applications", "Shell to Git", StepShell, StepGitConfig),
 		)
 	})
 
@@ -240,6 +241,20 @@ var _ = Describe("Theme Step Navigation", func() {
 		})
 	})
 
+	DescribeTable("skips unavailable themes in both directions", func(os, desktop string) {
+		DeferCleanup(types.PinCatalogOSForTesting(os))
+		model := NewSetupModel(mocks.NewMockRepository(), config.CrossPlatformSettings{}, platform.DetectionResult{OS: os, DesktopEnv: desktop, Distribution: "debian"})
+		model.step = StepShell
+		model.system.shells = []string{"bash"}
+		model.selections.selectedShell = 0
+		model.nextStep()
+		Expect(model.step).To(Equal(StepGitConfig))
+		Expect(model.getSelectedTheme()).To(BeEmpty())
+		Expect(model.renderInstallPlan()).NotTo(ContainSubstring("Theme preference"))
+		model.prevStep()
+		Expect(model.step).To(Equal(StepShell))
+	}, Entry("Mac", "darwin", "darwin"), Entry("Windows", "windows", "windows"), Entry("Linux without plugin", "linux", "awesome"), Entry("Linux without theme files", "linux", "gnome"))
+
 	Context("when handling Windows platform", func() {
 		It("offers PowerShell on Windows without asking about Oh My Zsh", func() {
 			model := &SetupModel{
@@ -257,7 +272,7 @@ var _ = Describe("Theme Step Navigation", func() {
 			Expect(model.View().Content).To(ContainSubstring("powershell"))
 			model.selections.selectedShell = len(model.system.shells) - 1
 			model.nextStep()
-			Expect(model.step).To(Equal(StepTheme))
+			Expect(model.step).To(Equal(StepGitConfig))
 			model.prevStep()
 			Expect(model.step).To(Equal(StepShell))
 			Expect(model.cursor).To(Equal(model.selections.selectedShell))
@@ -287,8 +302,7 @@ var _ = Describe("Theme Step Navigation", func() {
 				StepLanguages,     // From DesktopApps
 				StepDatabases,     // From Languages
 				StepShell,         // From Databases
-				StepTheme,         // From Shell
-				StepGitConfig,     // From Theme
+				StepGitConfig,     // From Shell without any themes
 			}
 
 			for i, expectedStep := range expectedSequence {
@@ -324,8 +338,7 @@ var _ = Describe("Theme Step Navigation", func() {
 			// Test the reverse progression through steps
 			expectedReverseSequence := []int{
 				StepGitConfig,      // From Confirmation
-				StepTheme,          // From GitConfig
-				StepShell,          // From Theme
+				StepShell,          // From GitConfig without any themes
 				StepDatabases,      // From Shell
 				StepLanguages,      // From Databases
 				StepDesktopApps,    // From Languages

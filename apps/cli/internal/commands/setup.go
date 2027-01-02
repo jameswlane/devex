@@ -41,7 +41,7 @@ The setup process includes:
   • Database installation (PostgreSQL, MySQL, MongoDB, etc.)
   • Optional AI coding agents and permission presets
   • Essential development tools and applications
-  • Shell and theme customization
+  • Shell customization and optional themes for selected applications
   • Automated plugin installation
 
 On Confirmation, use Space or c on a conflict to choose a resolution.
@@ -158,6 +158,11 @@ Run 'devex setup' to begin the guided installation process.`,
 				return fmt.Errorf("setup.ai_agents.apps/--ai-agents cannot be combined with an applications list; add the agents to applications and run 'devex agent apply --init --agents <ids>'")
 			}
 
+			if interactive && setupConfig == nil {
+				if err := agentapi.CheckChoiceSave(ctx, settings); err != nil {
+					return err
+				}
+			}
 			prerequisites, err := winprereq.ParseSelection(viper.GetStringSlice("setup.windows.prerequisites"))
 			if err != nil {
 				return err

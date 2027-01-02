@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -70,21 +71,49 @@ func replaceChoice(list *yaml.Node, choice ConflictChoice, value *yaml.Node) boo
 	return false
 }
 
+// CheckChoicesFile does the read and decode parts of SaveChoices without
+// changing the file or creating a backup.
+func CheckChoicesFile(home, path string) error {
+	return editConfig(path, func(*yaml.Node) error { return nil }, func(_ string, data []byte) error {
+		return (ChoiceUpdate{}).check(home, path, data)
+	})
+}
+
+func checkAppSettings(v *viper.Viper, section string) error {
+	raw := v.Get(section)
+	if raw == nil {
+		return nil
+	}
+	entries, ok := toStringKeyedMap(raw)
+	if !ok {
+		return fmt.Errorf("%s must be a YAML mapping", section)
+	}
+	for key, entry := range entries {
+		value, ok := entry.(string)
+		if !ok || strings.TrimSpace(value) == "" {
+			return fmt.Errorf("%s.%s must be a non-empty string", section, key)
+		}
+	}
+	return nil
+}
+
 func (u ChoiceUpdate) check(home, path string, data []byte) error {
 	v := viper.New()
 	v.SetConfigType("yaml")
 	if err := v.ReadConfig(bytes.NewReader(data)); err != nil {
 		return err
 	}
+	for _, section := range []string{"channels", BackendKey} {
+		if err := checkAppSettings(v, section); err != nil {
+			return err
+		}
+	}
 	choices, err := ConflictChoices(v)
 	if err != nil {
 		return err
 	}
-	stack, err := ParseStack(v.Get("stack"))
-	if err != nil {
-		return err
-	}
-	if err := stack.Validate(); err != nil {
+	// SaveChoices checks provider roles for a new stack before editing.
+	if _, err := ParseStack(v.Get("stack")); err != nil {
 		return err
 	}
 	if u.Validate == nil {

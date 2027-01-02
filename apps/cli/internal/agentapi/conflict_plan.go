@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -90,6 +91,28 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 	return plan, ctx.Err()
 }
 
+// ValidateChoiceSettings also checks inline applications in the active file.
+// Setup may not have resolved the list before the wizard starts.
+func ValidateChoiceSettings(ctx context.Context, settings config.CrossPlatformSettings) error {
+	if _, _, present, err := ConfiguredApplications(ctx, settings); present || err != nil {
+		return err
+	}
+	return config.RequireValidUserConfig(ctx, settings)
+}
+
+// CheckChoiceSave catches an unusable file before a question. Saving checks
+// the edited document again under the configuration lock.
+func CheckChoiceSave(ctx context.Context, settings config.CrossPlatformSettings) error {
+	path, _ := channels.ChoicesPath(settings.HomeDir)
+	if err := channels.CheckChoicesFile(settings.HomeDir, path); err != nil {
+		return fmt.Errorf("cannot save choices to %s: %w", path, err)
+	}
+	if err := ValidateChoiceSettings(ctx, settings); err != nil {
+		return fmt.Errorf("cannot save choices to %s: %w", path, err)
+	}
+	return nil
+}
+
 // ValidateCandidate replays the original request without any prompt overrides.
 // An equal plan also has the same conflicts, so they need no second check.
 func ValidateCandidate(ctx context.Context, plan SelectionResult, r PlanRequest, candidate channels.Candidate) error {
@@ -99,7 +122,7 @@ func ValidateCandidate(ctx context.Context, plan SelectionResult, r PlanRequest,
 	r.Backends = maps.Clone(r.Backends)
 	maps.DeleteFunc(r.Backends, func(_, backend string) bool { return backend != types.BackendNone })
 	r.Choices = nil
-	if err := config.RequireValidConfig(ctx, plan.Settings); err != nil {
+	if err := config.RequireValidUserConfig(ctx, plan.Settings); err != nil {
 		return err
 	}
 	next, err := selectResolved(ctx, plan.Settings, r)

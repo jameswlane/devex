@@ -494,13 +494,13 @@ var _ = Describe("Oh My Zsh through the tool-shell plugin", func() {
 		model.handleSpace()
 		Expect(model.selections.ohMyZsh.enabled).To(BeTrue())
 		model.nextStep()
-		Expect(model.step).To(Equal(StepTheme))
+		Expect(model.step).To(Equal(StepGitConfig))
 
 		for _, shell := range []string{"bash", "fish"} {
 			model = newOhMyZshTestModel(home, shell, false)
 			model.step = StepShell
 			model.nextStep()
-			Expect(model.step).To(Equal(StepTheme))
+			Expect(model.step).To(Equal(StepGitConfig))
 		}
 	})
 

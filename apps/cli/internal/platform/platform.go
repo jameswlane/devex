@@ -134,6 +134,9 @@ func (pd *PlatformDetector) detectDesktopEnvironment() string {
 		return pd.runtime.GOOS() // "darwin" or "windows"
 	}
 
+	if desktop := sessionDesktop(); desktop != "" {
+		return desktop
+	}
 	// Check environment variables for desktop environment
 	if os.Getenv("GNOME_DESKTOP_SESSION_ID") != "" ||
 		strings.Contains(os.Getenv("XDG_CURRENT_DESKTOP"), "GNOME") {
@@ -153,11 +156,28 @@ func (pd *PlatformDetector) detectDesktopEnvironment() string {
 		return "unity"
 	}
 
-	if os.Getenv("DESKTOP_SESSION") == "cinnamon" {
-		return "cinnamon"
-	}
-
 	return "unknown"
+}
+
+// Prefer the first recognized session in e.g. Budgie:GNOME. Names can have a
+// suffix, such as plasmawayland or budgie-desktop. Display-manager session IDs
+// such as "default" don't count.
+// Platform detection runs before the plugin index is available.
+func sessionDesktop() string {
+	for _, key := range []string{"XDG_CURRENT_DESKTOP", "DESKTOP_SESSION"} {
+		for value := range strings.SplitSeq(strings.ToLower(os.Getenv(key)), ":") {
+			name := strings.TrimPrefix(value, "x-")
+			if strings.HasPrefix(name, "plasma") {
+				return "kde"
+			}
+			for _, desktop := range []string{"budgie", "cinnamon", "cosmic", "gnome", "kde", "lxde", "lxqt", "mate", "pantheon", "unity", "xfce"} {
+				if strings.HasPrefix(name, desktop) {
+					return desktop
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // detectDistribution detects the Linux distribution

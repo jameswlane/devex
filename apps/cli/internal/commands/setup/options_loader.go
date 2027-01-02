@@ -111,7 +111,7 @@ func (ol *OptionsLoader) getLanguageOptions() []types.QuestionOption {
 // getThemeOptions returns available theme options
 func (ol *OptionsLoader) getThemeOptions() []types.QuestionOption {
 	// Extract theme names from settings
-	themes := getAvailableThemeNames(ol.settings)
+	themes := availableThemes(ol.settings.GetAllApps(), ol.platform)
 
 	options := make([]types.QuestionOption, len(themes))
 	for i, theme := range themes {

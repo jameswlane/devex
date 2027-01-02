@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -96,11 +97,6 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 	if stack == nil && len(apps) == 0 && len(update.Conflicts) == 0 && len(update.Backends) == 0 {
 		return nil
 	}
-	if stack != nil {
-		if err := stack.Validate(); err != nil {
-			return err
-		}
-	}
 	release, err := version.LockConfiguration(devexpaths.ForHome(homeDir).Config, time.Minute)
 	if err != nil {
 		return err
@@ -111,6 +107,9 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 			return err
 		}
 		if stack != nil {
+			if err := validateStackChanges(root, *stack); err != nil {
+				return err
+			}
 			setStack(root, *stack)
 		}
 		if len(update.Backends) > 0 {
@@ -125,11 +124,34 @@ func SaveChoices(homeDir, path string, stack *Stack, apps []types.CrossPlatformA
 	}, update.commit(homeDir, path))
 }
 
+// A saved role may refer to a plugin absent from this machine's index.
+// Compare with the locked file, since the wizard updates Viper as it goes.
+func validateStackChanges(root *yaml.Node, stack Stack) error {
+	var raw any
+	if node := configSection(root, "stack"); node.Kind != 0 {
+		if err := node.Decode(&raw); err != nil {
+			return err
+		}
+	}
+	old, err := ParseStack(raw)
+	if err != nil {
+		return err
+	}
+	stack.Roles = maps.Clone(stack.Roles)
+	maps.DeleteFunc(stack.Roles, func(role, provider string) bool { return old.Roles[role] == provider })
+	return stack.Validate()
+}
+
 func setStack(root *yaml.Node, stack Stack) {
 	*configSection(root, "stack") = *stack.node()
 }
 
 func setChannels(root *yaml.Node, path string, apps []types.CrossPlatformApp) error {
+	for _, app := range apps {
+		if method := app.SelectedOption().Provider; !CanSaveChannel(method) {
+			return fmt.Errorf("channels.%s: unknown provider %q", app.Name, method)
+		}
+	}
 	return setForApps(root, path, "channels", apps, types.CrossPlatformApp.SelectedChannel)
 }
 
@@ -149,6 +171,9 @@ func setForApps(root *yaml.Node, path, section string, apps []types.CrossPlatfor
 	}
 	for _, app := range apps {
 		chosen := value(app)
+		if chosen == "" || (section == BackendKey && !slices.Contains(types.DockerBackends, chosen)) {
+			return fmt.Errorf("invalid choice %q for %s.%s", chosen, section, app.Name)
+		}
 		// Match the command that lookupAppChannel sees before resolution.
 		app.SelectedOptionID = ""
 		setChannel(root, entries, app, chosen)

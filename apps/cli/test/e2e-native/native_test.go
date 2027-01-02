@@ -129,6 +129,7 @@ var _ = Describe("Configuration on the real machine", func() {
 					fmt.Sprintf("Copy %s -> %s (create parent directories)", filepath.Join("native", "existing.conf"), existing),
 					fmt.Sprintf("Post-install shell_init: add %s to %s", startupEntry, startup),
 					fmt.Sprintf("Post-install PATH: add %s to %s", pathEntry, startup),
+					`| case ":$PATH:" in *":$HOME/.local/share/native-e2e/bin:"*) ;; *) export PATH="$HOME/.local/share/native-e2e/bin:$PATH" ;; esac`,
 					"Would install native-pastel via channel "+method,
 				)
 				// Leave out the scope details and setup's list of Windows prerequisites.

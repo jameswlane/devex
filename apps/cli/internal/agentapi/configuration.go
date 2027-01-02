@@ -29,7 +29,11 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 	if len(errs) > 0 {
 		return nil, settings, true, errs[0]
 	}
-	known := settings.GetAllApps()
+	// Keep catalog entries separate from user-defined applications so they
+	// do not become overrides when the caller saves an installation choice.
+	configured := settings
+	configured.Catalog = nil
+	known := configured.GetAllApps()
 	requested := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if entry.definition == nil {
@@ -49,16 +53,12 @@ func ConfiguredApplications(ctx context.Context, settings config.CrossPlatformSe
 		}
 		requested = append(requested, app.Name)
 	}
-	// Flatten a copy so every selection path uses the same merged lookup, without
-	// mutating the caller's settings slices.
-	merged := config.CrossPlatformSettings{Terminal: config.TerminalApplicationsConfig{Utilities: known}}
-	resolved, _, err := resolveAppsByName(merged, requested, readApplicationsList)
+	settings.ApplicationOverrides = known
+	resolved, _, err := resolveAppsByName(settings, requested, readApplicationsList)
 	if err != nil {
 		return nil, settings, true, err
 	}
-	// Keep runtime and non-application settings for the installers.
-	settings.ApplicationOverrides = known
-	if err := config.RequireValidConfig(ctx, settings); err != nil {
+	if err := config.RequireValidUserConfig(ctx, settings); err != nil {
 		return nil, settings, true, ConfigError(err)
 	}
 	return resolved, settings, true, nil

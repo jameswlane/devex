@@ -120,13 +120,17 @@ type PlanChannel struct {
 }
 
 func availablePlanChannels(app types.CrossPlatformApp) []PlanChannel {
+	return planChannels(app, false)
+}
+
+func planChannels(app types.CrossPlatformApp, forChoice bool) []PlanChannel {
 	all := app.Channels()
 	if len(all) == 0 {
 		return nil
 	}
 	out := make([]PlanChannel, 0, len(all))
 	for _, ch := range all {
-		if !ch.Available {
+		if !ch.Available || (forChoice && !channels.CanSaveChannel(ch.InstallMethod)) {
 			continue
 		}
 		out = append(out, PlanChannel{

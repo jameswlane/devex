@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 )
 
 var _ = Describe("Plugin Installation", func() {
@@ -83,7 +85,7 @@ var _ = Describe("Plugin Installation", func() {
 				plat := platform.DetectionResult{
 					OS:           "darwin",
 					Distribution: "",
-					DesktopEnv:   "none",
+					DesktopEnv:   "darwin",
 					Architecture: "arm64",
 				}
 
@@ -98,7 +100,7 @@ var _ = Describe("Plugin Installation", func() {
 				plat := platform.DetectionResult{
 					OS:           "windows",
 					Distribution: "",
-					DesktopEnv:   "none",
+					DesktopEnv:   "windows",
 					Architecture: "x86_64",
 				}
 
@@ -108,19 +110,42 @@ var _ = Describe("Plugin Installation", func() {
 				Expect(plugins).To(ContainElement("tool-shell"))
 			})
 
-			It("should add fallback desktop themes plugin for unknown desktop environments", func() {
-				plat := platform.DetectionResult{
-					OS:           "linux",
-					Distribution: "debian",
-					DesktopEnv:   "awesome", // Unknown desktop environment
-					Architecture: "x86_64",
+			DescribeTable("plans only supported desktop plugins", func(os, distro, desktop, expected string) {
+				plat := platform.DetectionResult{OS: os, Distribution: distro, DesktopEnv: desktop}
+				var desktops []string
+				for _, name := range DetectRequiredPlugins(plat) {
+					if strings.HasPrefix(name, "desktop-") {
+						desktops = append(desktops, name)
+					}
 				}
+				if expected == "" {
+					Expect(desktops).To(BeEmpty())
+				} else {
+					Expect(desktops).To(Equal([]string{expected}))
+				}
+			},
+				Entry("macOS", "darwin", "", "darwin", ""),
+				Entry("Windows", "windows", "", "windows", ""),
+				Entry("without a plugin", "linux", "debian", "awesome", ""),
+				Entry("unsupported distro", "linux", "fedora", "pantheon", ""),
+				Entry("wrong OS", "windows", "", "gnome", ""),
+				Entry("Budgie", "linux", "debian", "budgie", "desktop-budgie"),
+				Entry("Cinnamon", "linux", "debian", "cinnamon", "desktop-cinnamon"),
+				Entry("COSMIC", "linux", "debian", "cosmic", "desktop-cosmic"),
+				Entry("LXQt", "linux", "debian", "lxqt", "desktop-lxqt"),
+				Entry("MATE", "linux", "debian", "mate", "desktop-mate"),
+				Entry("Pantheon", "linux", "debian", "pantheon", "desktop-pantheon"),
+			)
 
-				plugins := DetectRequiredPlugins(plat)
+			It("leaves out even a familiar desktop when its manifest is missing", func() {
+				DeferCleanup(providers.PinForTesting())
+				Expect(DetectRequiredPlugins(platform.DetectionResult{OS: "linux", Distribution: "debian", DesktopEnv: "gnome"})).To(BeEmpty())
+			})
 
-				Expect(plugins).To(ContainElement("package-manager-apt"))
-				Expect(plugins).To(ContainElement("tool-shell"))
-				Expect(plugins).To(ContainElement("desktop-themes"))
+			It("keeps a failed planned desktop plugin in the setup result", func() {
+				m := &SetupModel{step: StepPluginInstall}
+				m.Update(PluginInstallCompleteMsg{Errors: []error{fmt.Errorf("desktop-gnome failed")}, TotalCount: 1})
+				Expect(m.HasErrors()).To(BeTrue())
 			})
 
 			It("should not include desktop plugins when desktop environment is none", func() {

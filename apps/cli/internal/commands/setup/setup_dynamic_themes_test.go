@@ -1,220 +1,59 @@
 package setup
 
 import (
-	"testing"
-
-	"github.com/stretchr/testify/assert"
-
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 )
 
-func TestGetAvailableThemeNames(t *testing.T) {
-	// The fixtures model Linux catalog entries.
-	defer types.PinCatalogOSForTesting("linux")()
-	t.Run("should extract themes from application configurations", func(t *testing.T) {
-		// Create test settings with apps that have themes
-		settings := config.CrossPlatformSettings{
-			Terminal: config.TerminalApplicationsConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name: "neovim",
-						Install: []types.InstallOption{{
-							Provider:  "apt",
-							Platforms: []string{"linux"},
-							Themes: []types.Theme{
-								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"},
-								{Name: "Kanagawa", ThemeColor: "#16161D", ThemeBackground: "dark"},
-							},
-						}},
-					},
-					{
-						Name: "vscode",
-						Install: []types.InstallOption{{
-							Provider:  "apt",
-							Platforms: []string{"linux"},
-							Themes: []types.Theme{
-								{Name: "Dark Theme", ThemeColor: "#1E1E1E", ThemeBackground: "dark"},
-							},
-						}},
-					},
-				},
-			},
-			TerminalOptional: config.TerminalOptionalConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name: "typora",
-						Install: []types.InstallOption{{
-							Provider: "curlpipe",
-							Themes: []types.Theme{
-								{Name: "Standard Theme", ThemeColor: "", ThemeBackground: "light"},
-							},
-						}},
-					},
-				},
-			},
-		}
+var _ = Describe("Application themes", func() {
+	BeforeEach(func() { DeferCleanup(types.PinCatalogOSForTesting("linux")) })
 
-		themeNames := getAvailableThemeNames(settings)
+	themedApp := func(name string) types.CrossPlatformApp {
+		file := types.ConfigFile{Source: "theme.lua", Destination: "~/.config/example/theme.lua"}
+		return types.CrossPlatformApp{Name: name, Default: true, Install: []types.InstallOption{
+			{Provider: "apt", Config: types.ProviderConfig([]string{name}, nil), Platforms: []string{"linux"}, Themes: []types.Theme{{Name: "Empty"}, {Name: "Night", Files: []types.ConfigFile{file}}}},
+			{Provider: "brew", Platforms: []string{"macos"}, Themes: []types.Theme{{Name: "Other", Files: []types.ConfigFile{file}}}},
+		}}
+	}
 
-		// Should extract all unique theme names
-		assert.Contains(t, themeNames, "Tokyo Night")
-		assert.Contains(t, themeNames, "Kanagawa")
-		assert.Contains(t, themeNames, "Dark Theme")
-		assert.Contains(t, themeNames, "Standard Theme")
-
-		// Should have 4 unique themes
-		assert.Len(t, themeNames, 4)
+	It("offers only distinct applicable themes for the chosen apps and supports going back", func() {
+		model := &SetupModel{step: StepShell, system: SystemInfo{shells: []string{"bash"}, detectedPlatform: platform.DetectionResult{OS: "linux", DesktopEnv: "gnome", Distribution: "debian"}},
+			settings: config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{themedApp("one"), themedApp("two")}}}
+		model.nextStep()
+		Expect(model.step).To(Equal(StepTheme))
+		Expect(model.system.themes).To(Equal([]string{"Night"}))
+		Expect(model.getSelectedTheme()).To(BeEmpty())
+		model.handleSpace()
+		Expect(model.getSelectedTheme()).To(Equal("Night"))
+		model.nextStep()
+		model.prevStep()
+		Expect(model.step).To(Equal(StepTheme))
+		model.prevStep()
+		model.selections.skipDefaultApps = true
+		model.nextStep()
+		Expect(model.step).To(Equal(StepGitConfig))
+		Expect(model.getSelectedTheme()).To(BeEmpty())
 	})
 
-	t.Run("should deduplicate theme names", func(t *testing.T) {
-		// Create test settings with duplicate theme names
-		settings := config.CrossPlatformSettings{
-			Terminal: config.TerminalApplicationsConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name: "app1",
-						Install: []types.InstallOption{{
-							Provider:  "apt",
-							Platforms: []string{"linux"},
-							Themes: []types.Theme{
-								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"},
-							},
-						}},
-					},
-					{
-						Name: "app2",
-						Install: []types.InstallOption{{
-							Provider:  "apt",
-							Platforms: []string{"linux"},
-							Themes: []types.Theme{
-								{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"}, // Duplicate
-								{Name: "Kanagawa", ThemeColor: "#16161D", ThemeBackground: "dark"},
-							},
-						}},
-					},
-				},
-			},
-		}
-
-		themeNames := getAvailableThemeNames(settings)
-
-		// Should deduplicate themes
-		assert.Contains(t, themeNames, "Tokyo Night")
-		assert.Contains(t, themeNames, "Kanagawa")
-		assert.Len(t, themeNames, 2) // Should have only 2 unique themes
+	It("offers application theme files without a desktop plugin or platforms filter", func() {
+		app := themedApp("editor")
+		app.Themes = app.Install[0].Themes
+		app.Install = []types.InstallOption{{Provider: "config"}}
+		loader := NewOptionsLoader(config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{app}}, platform.DetectionResult{OS: "linux", DesktopEnv: "awesome"})
+		Expect(loader.getThemeOptions()).To(Equal([]types.QuestionOption{{Label: "Night", Value: "Night"}}))
 	})
 
-	t.Run("should fallback to default themes when no themes found", func(t *testing.T) {
-		// Create test settings with no themes
-		settings := config.CrossPlatformSettings{
-			Terminal: config.TerminalApplicationsConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name:    "git",
-						Install: []types.InstallOption{{Provider: "apt", Platforms: []string{"linux"}}},
-					},
-				},
-			},
-		}
-
-		themeNames := getAvailableThemeNames(settings)
-
-		// Should fallback to default themes (1.0 release themes only)
-		assert.Contains(t, themeNames, "Tokyo Night")
-		assert.Contains(t, themeNames, "Synthwave 84")
-		assert.Len(t, themeNames, 2)
+	It("skips a theme question with no applicable files", func() {
+		loader := NewOptionsLoader(config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{themedApp("one")}}, platform.DetectionResult{OS: "windows"})
+		Expect(loader.getThemeOptions()).To(BeEmpty())
+		flow := &types.SetupConfig{Steps: []types.SetupStep{
+			{ID: "theme", Type: types.StepTypeQuestion, Question: &types.Question{OptionsSource: &types.OptionsSource{Type: types.SourceTypeConfig, Transform: "get_theme_names"}}},
+			{ID: "finish", Type: types.StepTypeInfo},
+		}}
+		executor := NewSetupExecutor(flow, loader.settings, nil, loader.platform)
+		Expect(executor.GetCurrentStep().ID).To(Equal("finish"))
 	})
-
-	t.Run("should handle apps with cross-platform install options", func(t *testing.T) {
-		// Test apps with omitted platforms (like mise tools)
-		settings := config.CrossPlatformSettings{
-			Terminal: config.TerminalApplicationsConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name: "mise-tool",
-						Install: []types.InstallOption{{
-							Provider: "mise",
-							Themes: []types.Theme{
-								{Name: "Universal Theme", ThemeColor: "#000000", ThemeBackground: "dark"},
-							},
-						}},
-					},
-				},
-			},
-		}
-
-		themeNames := getAvailableThemeNames(settings)
-
-		assert.Contains(t, themeNames, "Universal Theme")
-		assert.Len(t, themeNames, 1)
-	})
-
-	t.Run("should handle mixed OS-specific and cross-platform themes", func(t *testing.T) {
-		// Test mix of OS-specific and cross-platform themes
-		settings := config.CrossPlatformSettings{
-			Terminal: config.TerminalApplicationsConfig{
-				Development: []types.CrossPlatformApp{
-					{
-						Name: "linux-app",
-						Install: []types.InstallOption{{
-							Provider:  "apt",
-							Platforms: []string{"linux"},
-							Themes: []types.Theme{
-								{Name: "Linux Theme", ThemeColor: "#FF0000", ThemeBackground: "dark"},
-							},
-						}},
-					},
-					{
-						Name: "cross-platform-app",
-						Install: []types.InstallOption{{
-							Provider: "curlpipe",
-							Themes: []types.Theme{
-								{Name: "Cross Platform Theme", ThemeColor: "#00FF00", ThemeBackground: "light"},
-							},
-						}},
-					},
-				},
-			},
-		}
-
-		themeNames := getAvailableThemeNames(settings)
-
-		assert.Contains(t, themeNames, "Linux Theme")
-		assert.Contains(t, themeNames, "Cross Platform Theme")
-		assert.Len(t, themeNames, 2)
-	})
-}
-
-func TestConvertThemesToInterface(t *testing.T) {
-	t.Run("should convert themes to interface{} format", func(t *testing.T) {
-		themes := []types.Theme{
-			{Name: "Tokyo Night", ThemeColor: "#1A1B26", ThemeBackground: "dark"},
-			{Name: "Light Theme", ThemeColor: "#FFFFFF", ThemeBackground: "light"},
-		}
-
-		result := convertThemesToInterface(themes)
-
-		assert.Len(t, result, 2)
-
-		// Check first theme
-		theme1, ok := result[0].(map[string]interface{})
-		assert.True(t, ok)
-		assert.Equal(t, "Tokyo Night", theme1["name"])
-		assert.Equal(t, "#1A1B26", theme1["theme_color"])
-		assert.Equal(t, "dark", theme1["theme_background"])
-
-		// Check second theme
-		theme2, ok := result[1].(map[string]interface{})
-		assert.True(t, ok)
-		assert.Equal(t, "Light Theme", theme2["name"])
-		assert.Equal(t, "#FFFFFF", theme2["theme_color"])
-		assert.Equal(t, "light", theme2["theme_background"])
-	})
-
-	t.Run("should handle empty themes list", func(t *testing.T) {
-		themes := []types.Theme{}
-		result := convertThemesToInterface(themes)
-		assert.Len(t, result, 0)
-	})
-}
+})

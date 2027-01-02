@@ -19,7 +19,7 @@ DevEx automates the installation and configuration of:
 <Cards>
   <Card title="Development Tools" description="Git, VS Code, Docker, terminal tools" />
   <Card title="Programming Languages" description="Node.js, Python, Go, Java via mise" />
-  <Card title="Desktop Themes" description="GNOME, KDE, macOS appearance settings" />
+  <Card title="Desktop & App Themes" description="Supported Linux desktop plugins and application theme files" />
   <Card title="System Configuration" description="Git settings, SSH keys, shell setup" />
 </Cards>
 
@@ -387,9 +387,9 @@ install:
       packages: [my-tool]
 ```
 
-### Desktop Themes
+### Desktop Settings and Themes
 
-Desktop themes are applied during `devex setup` or through your desktop environment plugin (see [Desktop Configuration](/docs/configuration/desktop)):
+`devex setup` offers application themes only when a selected application supplies theme files, and offers opt-in desktop settings on Linux when the detected desktop plugin supplies a preview. To apply a desktop theme directly, run your Linux desktop plugin (see [Desktop Configuration](/docs/configuration/desktop)):
 
 ```bash
 # Install the GNOME plugin and list available themes

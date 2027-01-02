@@ -53,7 +53,8 @@ var _ = Describe("Implicit dependency execution contract", func() {
 	}
 
 	Context("Docker for database selections", func() {
-		It("plans Docker via apt on Ubuntu when a database requires it, and shows its packages and group hook", func() {
+		It("plans Docker via apt on Ubuntu when a database requires it, and shows its packages and group hook", func(ctx SpecContext) {
+			DeferCleanup(types.PinCatalogOSForTesting("linux"))
 			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return false }))
 			model := databaseModel(catalogDocker, catalogPostgreSQL)
 			plan := model.installPlan()
@@ -65,6 +66,7 @@ var _ = Describe("Implicit dependency execution contract", func() {
 			Expect(plan[1].app.Name).To(Equal("PostgreSQL"))
 			Expect(plan[1].app.SelectedOption().DependsOn).To(ConsistOf("docker"))
 
+			model.refreshPluginPreviews(ctx, plan)
 			view := model.renderInstallPlan()
 			Expect(view).To(ContainSubstring("apt: docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"))
 			Expect(view).To(ContainSubstring("Update package lists once"))

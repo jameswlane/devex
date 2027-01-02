@@ -3,6 +3,8 @@ package setup
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -18,6 +20,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
 
 var _ = Describe("Install plan and Confirmation screen", func() {
@@ -297,7 +300,52 @@ var _ = Describe("Consent hook preview", func() {
 	// The fixtures model Linux catalog entries; pin them so macOS hosts agree with CI.
 	BeforeEach(func() { DeferCleanup(types.PinCatalogOSForTesting("linux")) })
 
-	It("shows commands and conditional config destinations but only selected-shell initialization", func() {
+	It("describes redacted hooks on Confirmation and in the automated plan (#1757)", func(ctx SpecContext) {
+		app := types.CrossPlatformApp{Name: "example", Default: true, Install: []types.InstallOption{{
+			Provider: "apt", Platforms: []string{"linux"}, Config: types.ProviderConfig([]string{"example"}, nil),
+			Hooks: types.Hooks{
+				PreInstall: []types.InstallCommand{{Shell: "echo private-value"}, {Sleep: 2}},
+				PostInstall: []types.InstallCommand{
+					{ShellInit: map[string]string{"bash": "omit this", "zsh": "source <(fzf --zsh)"}, Alias: map[string]string{"ll": "ls -l"}, Path: []string{"~/.demo/bin"}},
+					{Copy: &types.CopyCommand{Source: "from", Destination: "to"}},
+					{Path: []string{"~/.demo/bin"}},
+					{SystemdUser: &types.SystemdUserUnit{Unit: "demo.service", Source: "~/missing.service"}},
+				},
+			},
+		}}}
+		model := &SetupModel{step: StepConfirmation, system: SystemInfo{shells: []string{"zsh"}}, repo: mocks.NewMockRepository(),
+			settings: config.CrossPlatformSettings{ApplicationOverrides: []types.CrossPlatformApp{app}, Plugins: map[string]map[string]any{"tool-shell": {"token": "private-value"}}}}
+		model.refreshPluginPreviews(ctx, model.installPlan())
+		home, err := os.UserHomeDir()
+		Expect(err).NotTo(HaveOccurred())
+		rc := filepath.Join(home, ".zshrc")
+		for _, view := range []string{model.renderInstallPlan(), sdktest.CaptureStdout(GinkgoT(), func() { printAutomatedSetupPlan(model) })} {
+			Expect(view).NotTo(Or(ContainSubstring("Hook: {"), ContainSubstring("ShellInit"), ContainSubstring("private-value"), ContainSubstring("omit this")))
+			for _, line := range []string{
+				"Pre-install hook: echo [REDACTED]",
+				"Pre-install wait: 2s",
+				"Post-install shell_init: add source <(fzf --zsh) to " + rc,
+				"Post-install alias: add alias ll='ls -l' to " + rc,
+				"Post-install PATH: add ~/.demo/bin to " + rc,
+				`| case ":$PATH:" in *":$HOME/.demo/bin:"*) ;; *) export PATH="$HOME/.demo/bin:$PATH" ;; esac`,
+				"Post-install PATH: ~/.demo/bin is already set up in " + rc,
+				"Post-install copy: from -> to",
+				"Post-install systemd_user demo.service would fail:",
+			} {
+				Expect(strings.Count(view, line)).To(Equal(1), view)
+			}
+		}
+		Expect(rc).NotTo(BeAnExistingFile())
+	})
+
+	It("shows a redacted reason when a hook cannot be previewed", func(ctx SpecContext) {
+		app := types.CrossPlatformApp{Name: "example", Install: []types.InstallOption{{Provider: "apt", Hooks: types.Hooks{PreInstall: []types.InstallCommand{{Shell: "echo valid", Scope: "token=hunter2"}}}}}}
+		changes := computeInstalledChanges(ctx, nil, config.CrossPlatformSettings{}, []planItem{{app: app}}, nil, nil)
+		Expect(changes[app.Name]).To(ContainElement(ContainSubstring("Cannot preview hooks:")))
+		Expect(changes[app.Name]).NotTo(ContainElement(ContainSubstring("hunter2")))
+	})
+
+	It("shows commands and conditional config destinations but only selected-shell initialization", func(ctx SpecContext) {
 		model := &SetupModel{step: StepConfirmation,
 			system:     SystemInfo{shells: []string{"bash"}, themes: []string{"Tokyo Night"}},
 			selections: UISelections{selectedTheme: 0},
@@ -316,6 +364,7 @@ var _ = Describe("Consent hook preview", func() {
 				}},
 			}}},
 		}
+		model.refreshPluginPreviews(ctx, model.installPlan())
 		view := model.renderInstallPlan()
 		for _, expected := range []string{"[x] example", "apt: example", "example init bash", "/opt/example/bin", "~/.config/example/config", "~/.config/example/init.lua", "~/.config/example/theme.lua", "~/.config/example/lazy-lock.json"} {
 			Expect(view).To(ContainSubstring(expected))
@@ -340,6 +389,7 @@ var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func
 				Platforms: []string{"ubuntu"},
 				Official:  true,
 				Config:    map[string]any{"packages": []string{"docker-ce", "docker-ce-cli"}},
+				Hooks:     types.Hooks{PostInstall: []types.InstallCommand{{Shell: "usermod -aG docker demo"}}},
 			}},
 		}
 		postgres := types.CrossPlatformApp{
@@ -409,7 +459,7 @@ var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func
 		Expect(view).To(ContainSubstring("plugin: package-manager-docker ensure-installed --add-user"))
 		Expect(view).To(ContainSubstring("Service: docker — enable and start (system, needs sudo)"))
 		Expect(view).To(ContainSubstring("Group: docker — add you to the group (system, needs sudo)"))
-		Expect(view).NotTo(ContainSubstring("docker-ce"))
+		Expect(view).NotTo(Or(ContainSubstring("docker-ce"), ContainSubstring("usermod")))
 	})
 
 	It("keeps showing 'already installed, will skip' when Docker is satisfied even if dockerd exists", func() {

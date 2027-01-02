@@ -14,7 +14,6 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
-	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -271,5 +270,5 @@ func (m *SetupModel) validateChoices(plan []planItem, save []types.CrossPlatform
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return config.RequireValidConfig(ctx, m.settings)
+	return agentapi.ValidateChoiceSettings(ctx, m.settings)
 }

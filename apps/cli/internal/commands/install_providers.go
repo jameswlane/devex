@@ -54,11 +54,23 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 		}
 		return selection, err == nil, err
 	}
+	checkedSave := false
 	homebrewAgreed := false
 	for {
 		selection, conflicts, err := agentapi.PendingSelection(ctx, settings, request)
 		if err != nil {
 			return selection, false, err
+		}
+		var choices []agentapi.ProviderChoice
+		if len(conflicts) == 0 {
+			choices = agentapi.OpenProviderChoices(ctx, withoutDeclined(selection), request)
+		}
+		app, open := agentapi.OpenBackend(selection.Apps)
+		if !checkedSave && (len(conflicts) > 0 || len(choices) > 0 || open) {
+			if err := agentapi.CheckChoiceSave(ctx, settings); err != nil {
+				return selection, false, err
+			}
+			checkedSave = true
 		}
 		if len(conflicts) > 0 {
 			var ok bool
@@ -69,7 +81,6 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			continue
 		}
 		// The channel comes first, because it decides what a backend changes.
-		choices := agentapi.OpenProviderChoices(ctx, withoutDeclined(selection), request)
 		if err := ctx.Err(); err != nil {
 			return selection, false, err
 		}
@@ -84,7 +95,7 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			request.AppChannels[choices[0].Name] = answer
 			continue
 		}
-		if app, open := agentapi.OpenBackend(selection.Apps); open {
+		if open {
 			backend, err := askBackend(ctx, cmd, app)
 			if err != nil || backend == "" {
 				return selection, false, providerCancellation(cmd, err)

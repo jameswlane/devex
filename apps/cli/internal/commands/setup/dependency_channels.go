@@ -45,13 +45,7 @@ func (m *SetupModel) switchableDependency(item planItem) bool {
 	if item.group != planDependency || m.selections.alreadyInstalled[name] && !m.selections.dependencyChannels[name] {
 		return false
 	}
-	count := 0
-	for _, ch := range item.app.Channels() {
-		if ch.Available {
-			count++
-		}
-	}
-	return count > 1
+	return len(switchableChannels(item.app, item.app.SelectedChannel())) > 0
 }
 
 func (m *SetupModel) confirmationRow(plan []planItem) planItem {

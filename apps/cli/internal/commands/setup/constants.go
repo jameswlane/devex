@@ -13,13 +13,3 @@ const (
 	MaxErrorMessages = 100 // Maximum number of error messages to collect to prevent unbounded memory growth during installation failures
 
 )
-
-// FallbackThemes provides default themes when configuration loading fails
-// These are the themes available for the 1.0 release and are used when:
-// - Configuration files cannot be loaded
-// - Network issues prevent theme discovery
-// - User is in offline mode during setup
-var FallbackThemes = []string{
-	"Tokyo Night",  // Popular dark theme with blue/purple accents
-	"Synthwave 84", // Retro cyberpunk theme with neon colors
-}

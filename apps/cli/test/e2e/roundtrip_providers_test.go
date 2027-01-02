@@ -257,7 +257,10 @@ func (r *providerRun) install() {
 		}
 	}
 	Expect(signature).To(BeTrue(), "the dry run must name the signature of mise's installer:\n%s", plan)
-	Expect(hooks).To(Equal([]string{"Post-install PATH: add " + rgDir + " to " + r.home + "/.bashrc"}))
+	Expect(hooks).To(Equal([]string{
+		"Post-install PATH: add " + rgDir + " to " + r.home + "/.bashrc",
+		`| case ":$PATH:" in *":/opt/e2e-ripgrep:"*) ;; *) export PATH="/opt/e2e-ripgrep:$PATH" ;; esac`,
+	}))
 
 	By("matching the plan to the real install and checking provider files")
 	out, stderr, err := r.run("install")

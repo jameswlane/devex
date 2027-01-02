@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
@@ -109,6 +110,33 @@ var _ = Describe("Saving dependency channels (#178)", func() {
 		Expect(save()).To(HaveOccurred())
 		Expect(read()).To(Equal(input))
 	}, Entry("scalar", "channels: broken\n"), Entry("sequence", "channels: [apt]\n"), Entry("duplicate keys", "foo: 1\nfoo: 2\n"), Entry("extra document", "a: b\n---\nc: d\n"))
+	It("refuses to save a channel that the application does not offer (#1752)", func() {
+		selected[0].SelectedOptionID = "missing"
+		Expect(save()).To(HaveOccurred())
+		Expect(path).NotTo(BeAnExistingFile())
+	})
+	It("rejects a selected channel with an unknown provider (#1752)", func() {
+		selected[0].Install[1].ID = "snap"
+		selected[0].Install[1].Provider = "bogus"
+		Expect(save()).To(MatchError(ContainSubstring(`unknown provider "bogus"`)))
+		Expect(path).NotTo(BeAnExistingFile())
+	})
+	It("validates only changed stack roles with a partial provider index (#1752)", func() {
+		apt, _ := providers.Lookup("apt")
+		DeferCleanup(providers.PinForTesting(apt))
+		Expect(os.WriteFile(path, []byte("stack: {runtimes: mise}\n"), 0o600)).To(Succeed())
+		stack := channels.Stack{Roles: map[string]string{"runtimes": "mise", "system-packages": "apt"}}
+		Expect(channels.SaveChoices(home, path, &stack, nil, channels.ChoiceUpdate{})).To(Succeed())
+		Expect(read()).To(MatchYAML("stack: {runtimes: mise, system-packages: apt}"))
+		stack.Roles["runtimes"] = "bogus"
+		Expect(channels.SaveChoices(home, path, &stack, nil, channels.ChoiceUpdate{})).To(MatchError(ContainSubstring("stack.runtimes")))
+		Expect(read()).To(MatchYAML("stack: {runtimes: mise, system-packages: apt}"))
+	})
+	It("refuses to save an unknown backend (#1752)", func() {
+		update := channels.ChoiceUpdate{Backends: []types.CrossPlatformApp{{Name: "Docker", Backend: "invalid"}}}
+		Expect(channels.SaveChoices(home, path, nil, nil, update)).To(HaveOccurred())
+		Expect(path).NotTo(BeAnExistingFile())
+	})
 	It("treats null as empty", func() {
 		Expect(os.WriteFile(path, []byte("channels: null # keep\n"), 0o600)).To(Succeed())
 		Expect(save()).To(Succeed())

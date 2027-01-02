@@ -312,11 +312,12 @@ var _ = Describe("Install provider questions (#178)", func() {
 		Expect(command("2\ny\n").ExecuteContext(ctx)).To(MatchError(context.Canceled))
 		beforeInstall()
 	})
-	It("stops before installation if the save fails", func() {
+	It("stops before the channel question if the save cannot work", func() {
 		folder := filepath.Join(home, "folder.yaml")
 		Expect(os.Mkdir(folder, 0o750)).To(Succeed())
 		viper.SetConfigFile(folder)
-		Expect(run("2\ny\n")).To(MatchError(ContainSubstring("save dependency channels")))
+		Expect(run("2\ny\n")).To(MatchError(ContainSubstring("cannot save choices")))
+		Expect(out.String()).NotTo(ContainSubstring(prompt))
 		beforeInstall()
 	})
 	It("stops before saving or confirming a plan the policy rejects", func() {

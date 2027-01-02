@@ -144,6 +144,7 @@ var _ = Describe("Install dry run parity", func() {
 		Expect(text).To(MatchRegexp(`Pre-install hook \(scope=system, elevation required=(true|false)\): DEMO_TOKEN=\[REDACTED\] true`))
 		Expect(text).To(ContainSubstring("  Post-install shell_init: add export DEMO=1 to " + bashrc + "\n"))
 		Expect(text).To(ContainSubstring("  Post-install PATH: add ~/.demo/bin to " + bashrc + "\n"))
+		Expect(text).To(ContainSubstring(`| case ":$PATH:" in *":$HOME/.demo/bin:"*) ;; *) export PATH="$HOME/.demo/bin:$PATH" ;; esac`))
 		Expect(text).To(ContainSubstring("  Post-install copy: " + home + "/from -> " + home + "/to\n"))
 		Expect(text).NotTo(Or(ContainSubstring("hunter2"), ContainSubstring("DEMO=zsh")))
 		Expect(bashrc).NotTo(BeAnExistingFile())

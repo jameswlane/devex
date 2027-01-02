@@ -237,7 +237,7 @@ func (c Conflict) candidates(apps []types.CrossPlatformApp) []Resolution {
 		if !slices.Contains(c.Apps, app.Name) {
 			continue
 		}
-		for _, ch := range availablePlanChannels(app) {
+		for _, ch := range planChannels(app, true) {
 			if ch.Name != app.SelectedChannel() {
 				answers = append(answers, Resolution{App: app.Name, Channel: ch.Name})
 			}

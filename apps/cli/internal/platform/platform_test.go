@@ -49,7 +49,28 @@ func (m *mockFileInfo) ModTime() time.Time { return time.Time{} }
 func (m *mockFileInfo) IsDir() bool        { return false }
 func (m *mockFileInfo) Sys() interface{}   { return nil }
 
+// linuxSession is a DetectPlatform entry with one variable set and no os-release file.
+func linuxSession(name, key, value, desktop string) TableEntry {
+	return Entry(name, "linux", "amd64", func() {
+		os.Clearenv()
+		os.Setenv(key, value)
+	}, "", DetectionResult{OS: "linux", DesktopEnv: desktop, Distribution: "unknown", Version: "unknown", Architecture: "amd64"})
+}
+
 var _ = Describe("Platform Detection", func() {
+	DescribeTable("checks session names before falling back to process detection", func(ctx SpecContext, xdg, session, expected string) {
+		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", xdg)
+		GinkgoT().Setenv("DESKTOP_SESSION", session)
+		GinkgoT().Setenv("GDMSESSION", "")
+		GinkgoT().Setenv("KDE_SESSION_VERSION", "")
+		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
+		host := &Platform{OS: "linux"}
+		NewDetector().detectDesktopEnvironmentContext(ctx, host)
+		Expect(host.DesktopEnv).To(Equal(expected))
+	}, Entry("generic", "", "default", "unknown"), Entry("lightdm", "", "lightdm-xsession", "unknown"),
+		Entry("ubuntu", "", "ubuntu", "unknown"), Entry("xsession", "", "xsession", "unknown"),
+		Entry("Budgie", "Budgie:GNOME", "", "budgie"))
+
 	Describe("DetectPlatform", func() {
 		DescribeTable("platform detection scenarios",
 			func(mockOS, mockArch string, setupEnv func(), osRelease string, expected DetectionResult) {
@@ -88,6 +109,12 @@ var _ = Describe("Platform Detection", func() {
 
 				Expect(result).To(Equal(expected))
 			},
+			linuxSession("Linux with a generic session", "DESKTOP_SESSION", "default", "unknown"),
+			linuxSession("Linux with Budgie before GNOME", "XDG_CURRENT_DESKTOP", "Budgie:GNOME", "budgie"),
+			linuxSession("Linux with an LXQt session", "XDG_CURRENT_DESKTOP", "LXQt", "lxqt"),
+			linuxSession("Linux with a distribution name before GNOME", "DESKTOP_SESSION", "ubuntu:GNOME", "gnome"),
+			linuxSession("Linux with a Plasma Wayland session", "DESKTOP_SESSION", "plasmawayland", "kde"),
+			linuxSession("Linux with a Budgie session", "DESKTOP_SESSION", "budgie-desktop", "budgie"),
 			Entry("Linux with GNOME",
 				"linux", "amd64",
 				func() {
