@@ -149,6 +149,23 @@ var _ = Describe("Typed package installation", func() {
 		Entry("winget machine scope", "winget", "", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"}, []string{"Docker.DockerDesktop"}, map[string]any{"scope": "machine"}, "machine"),
 	)
 
+	DescribeTable("passes one winget source for plain and structured installs", func(flags []string) {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		packages := []string{"Docker.DockerDesktop"}
+		req, err := PackageInstallRequest("winget", "", packages, flags)
+		Expect(err).NotTo(HaveOccurred())
+		want := map[string]any{"source": "Private Apps"}
+		Expect(decodePackagesItems(req)[0].Options).To(Equal(want))
+		config := types.ProviderConfig(packages, map[string]any{"flags": flags})
+		config["leave_terms"] = true
+		app := types.CrossPlatformApp{Name: "Docker", Install: []types.InstallOption{{Provider: "winget", Config: config}}}
+		req, err = BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"options":{"source":"Private Apps"},"leave_terms":true}`))
+	}, Entry("long", []string{"--source", "Private Apps"}), Entry("inline", []string{"--source=Private Apps"}),
+		Entry("short", []string{"-s", "Private Apps"}), Entry("short inline", []string{"-s=Private Apps"}),
+		Entry("mixed case", []string{"--Source=Private Apps"}))
+
 	DescribeTable("rejects malformed requests before execution", func(command string, packages, options []string) {
 		executor := &recordingPluginExecutor{}
 		installer := &PluginBasedInstaller{method: "snap", pluginBootstrap: executor}

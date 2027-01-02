@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -332,12 +333,27 @@ func BuildProviderItem(appName string, providerConfig map[string]any) (json.RawM
 	return sdk.MarshalItem(item)
 }
 
+// BuildInstallItem normalizes winget flags for whole items (such as Docker
+// Desktop) just as PackageInstallRequest does for plain package lists.
+func BuildInstallItem(appName string, opt types.InstallOption) (json.RawMessage, error) {
+	if opt.Provider == "winget" && !opt.IsVisualStudio() && len(opt.Flags()) > 0 {
+		packages, err := opt.ResolvePackages()
+		if err != nil {
+			return nil, err
+		}
+		options, _, _ := sdk.ParseFlagArgs(packages.Options)
+		opt.Config = maps.Clone(opt.Config)
+		opt.Config["options"] = options
+	}
+	return BuildProviderItem(appName, opt.Config)
+}
+
 // BuildProviderRequest builds a protocol v2 Request carrying one item per app,
-// marshalling each app's selected option's provider section as-is.
+// marshalling the provider section of each selected install option.
 func BuildProviderRequest(command string, apps []types.CrossPlatformApp) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
 	for _, app := range apps {
-		raw, err := BuildProviderItem(app.Name, app.SelectedOption().Config)
+		raw, err := BuildInstallItem(app.Name, app.SelectedOption())
 		if err != nil {
 			return sdk.Request{}, fmt.Errorf("build %s request item for %s: %w", command, app.Name, err)
 		}
@@ -811,7 +827,7 @@ func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, 
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
-	raw, err := BuildProviderItem(appName, providerConfig)
+	raw, err := BuildInstallItem(appName, types.InstallOption{Provider: p.method, Config: providerConfig})
 	if err != nil {
 		return err
 	}

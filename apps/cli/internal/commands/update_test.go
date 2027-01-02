@@ -196,10 +196,10 @@ var _ = Describe("Package maintenance commands", func() {
 		preview, err := target.previewRemoval(context.Background(), nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(preview).To(Equal("remove Git.Git jqlang.jq"))
-		packages, scope, err := maintenancePackages(types.InstallOption{Provider: "winget", Config: cfg})
+		packages, key, err := maintenancePackages(types.InstallOption{Provider: "winget", Config: cfg})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(packages).To(Equal([]string{"Git.Git", "jqlang.jq"}))
-		Expect(scope).To(Equal("--scope=user"))
+		Expect(key.scope).To(Equal("--scope=user"))
 	})
 	It("asks winget which instance a dry-run removal would change", func() {
 		ctx := context.Background()
@@ -531,6 +531,20 @@ func main() {
 		Entry("with a recorded scope", nil, "system", "system"),
 		Entry("with a flag over the recorded scope", []string{"--scope", "user"}, "system", "user"),
 	)
+	It("keeps the winget source alongside Docker Desktop terms on upgrade", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--source", "Private"})
+		current := app("Docker", "winget", "Docker.DockerDesktop")
+		current.Install[0].SystemRequirements.DockerDesktop = true
+		current.Install[0].Config["leave_terms"] = true
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{currentDownloadPin(current, old)})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		req, err := maintenanceRequest(ops[0])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true,"options":{"source":"Private"}}`))
+		Expect(current.Install[0].Config).NotTo(HaveKey("options"))
+	})
 	It("keeps the cask name of an older Docker receipt", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("darwin"))
 		current := app("Docker", "brew", "docker-desktop")
@@ -555,6 +569,28 @@ func main() {
 		Expect(out.String()).To(ContainSubstring(`"upgrade" "--scope=system" "Google.Chrome"`))
 		Expect(out.String()).To(ContainSubstring(`"upgrade" "--scope=user" "Microsoft.VisualStudioCode"`))
 	})
+	It("keeps an explicit winget source on upgrades without applying it to other apps", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		ops, _, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{
+			appWithFlags("Editor", "winget", []string{"Example.Editor"}, []string{"-s", "Private Apps", "--scope=user"}),
+			appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--scope=user"}),
+		})
+		Expect(failures).To(BeEmpty())
+		Expect(ops).To(HaveLen(2))
+		Expect(ops[0].args).To(Equal([]string{"upgrade", "--scope=user", "Git.Git"}))
+		Expect(ops[1].args).To(Equal([]string{"upgrade", "--scope=user", "--source=Private Apps", "Example.Editor"}))
+		req, err := maintenanceRequest(ops[1])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"Example.Editor","packages":["Example.Editor"],"options":{"scope":"user","source":"Private Apps"}}`))
+	})
+
+	It("rejects competing winget sources on an upgrade", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		app := appWithFlags("Git", "winget", []string{"Git.Git"}, []string{"--source=a", "-s", "b"})
+		_, _, err := maintenancePackages(app.SelectedOption())
+		Expect(err).To(MatchError(ContainSubstring("only one winget --source")))
+	})
+
 	It("groups winget upgrades separately by scope", func() {
 		machine := appWithFlags("Docker", "winget", []string{"Docker.DockerDesktop"}, []string{"--scope=machine"})
 		user := appWithFlags("JQ", "winget", []string{"jqlang.jq"}, []string{"--scope=user"})
