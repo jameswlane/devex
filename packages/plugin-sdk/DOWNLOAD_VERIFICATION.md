@@ -141,20 +141,22 @@ local key:
 
 On Linux and macOS, the mise bootstrap (`devex setup` and the mise plugin's
 `ensure-installed`) uses this key with `required` policy: it downloads
-`https://mise.run`, verifies it against the release's `install.sh.sig`, and only
-then runs it. The verified script checks the mise binary against the checksums
-it embeds, or against the release's `SHASUMS256.txt` when it installs another
-version than its own.
+`https://github.com/jdx/mise/releases/latest/download/install.sh`, verifies it
+against `https://github.com/jdx/mise/releases/latest/download/install.sh.sig`
+from the same GitHub release, and only then runs it. The verified script checks
+the mise binary against the checksums it embeds, or against the release's
+`SHASUMS256.txt` when it installs another version than its own.
 
 On Windows, the shipped `mise` catalog entry (`curlpipe`) uses the same built-in
-key with `required` policy: it downloads `https://mise.run/powershell`, verifies
-it against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`,
-and only then runs PowerShell. The verified script then checks the mise zip
-against `SHASUMS256.txt` fetched from GitHub Releases.
+key with `required` policy: it downloads
+`https://github.com/jdx/mise/releases/latest/download/install.ps1`, verifies it
+against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`
+from the same GitHub release, and only then runs PowerShell. The verified script
+then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases.
 
-For up to an hour after a mise release, `mise.run` can still serve the previous
-script, which the new signature doesn't match. The script then doesn't run: try
-again later, or on Windows install with `--channel winget`.
+Both files come from the same GitHub release. If a new release is published
+between the two downloads, `sdk.FetchArtifact` downloads both files once more
+and verifies again; if verification still fails, nothing runs.
 
 ## How plugins receive the metadata
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -47,17 +48,21 @@ var _ = Describe("plugin install method in the catalog (#757)", func() {
 			Expect(opt.InstallCommand()).To(Equal("package-manager-mise ensure-installed"))
 			Expect(opt.Verify.Binary).To(Equal("mise"))
 		}
+		Expect(sdk.MiseInstallScriptURL).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.sh"))
+		Expect(sdk.MiseInstallSignatureURL).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.sh.sig"))
+		Expect(path.Dir(sdk.MiseInstallScriptURL)).To(Equal(path.Dir(sdk.MiseInstallSignatureURL)))
 		win, ok := mise.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
 		Expect(win.Provider).To(Equal("curlpipe"))
 		Expect(win.Official).To(BeTrue())
 		Expect(win.Scope).To(Equal("user"))
-		Expect(win.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(win.DownloadURL()).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.ps1"))
 		Expect(win.Config["latest"]).To(BeTrue(), "without latest, upgrade would treat the signature as a pin and skip mise")
 		verification, ok := win.Config["verification"].(map[string]any)
 		Expect(ok).To(BeTrue(), "Windows mise option must declare verification")
 		Expect(verification["policy"]).To(Equal("required"))
 		Expect(verification["signature_url"]).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.ps1.sig"))
+		Expect(path.Dir(win.DownloadURL())).To(Equal(path.Dir(verification["signature_url"].(string))))
 		Expect(verification["fingerprint"]).To(Equal(sdk.MiseReleaseKeyFingerprint))
 		Expect(win.InstalledBinary()).To(Equal("mise"))
 		Expect(win.Verify.Binary).To(Equal("mise"))

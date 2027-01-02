@@ -459,7 +459,7 @@ In `options.command`, write `docker run [options] IMAGE [COMMAND...]`. The words
 
 ### Plugin steps
 
-`provider: plugin` is a built-in install method (like `script` and [`config`](#configuration-without-a-package)) that installs an app by running a named plugin's own command; `devex add --custom` rejects all three (write them in the YAML directly), and `devex status` reports `unknown` for `plugin` and `script` steps because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://mise.run/powershell`, user scope) verified against `install.ps1.sig` with mise's built-in OpenPGP release key, with `winget` (`jdx.mise`) as the alternative channel:
+`provider: plugin` is a built-in install method (like `script` and [`config`](#configuration-without-a-package)) that installs an app by running a named plugin's own command; `devex add --custom` rejects all three (write them in the YAML directly), and `devex status` reports `unknown` for `plugin` and `script` steps because they have no provider-level installed query (not `plugin_unavailable` or an error). `plugin.packages` holds the plugin name followed by the command and its arguments. The shipped `mise` entry uses it on Linux and macOS, while Windows uses `curlpipe` (`https://github.com/jdx/mise/releases/latest/download/install.ps1`, user scope) verified against `install.ps1.sig` from the same GitHub release with mise's built-in OpenPGP release key, with `winget` (`jdx.mise`) as the alternative channel:
 
 ```yaml
 verify:
@@ -477,7 +477,7 @@ install:
     official: true
     scope: user
     curlpipe:
-      url: https://mise.run/powershell
+      url: https://github.com/jdx/mise/releases/latest/download/install.ps1
       latest: true
       verification:
         policy: required

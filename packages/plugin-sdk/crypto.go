@@ -15,6 +15,7 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	openpgperrors "github.com/ProtonMail/go-crypto/openpgp/errors"
 	"github.com/ProtonMail/go-crypto/openpgp/packet"
 )
 
@@ -25,6 +26,11 @@ var (
 
 	// ErrSignerMismatch is returned when the signature was made by a key other than the expected signer fingerprint.
 	ErrSignerMismatch = errors.New("signature signer does not match expected fingerprint")
+
+	// ErrSignatureMismatch is returned when a signature from a trusted key does
+	// not match the downloaded artifact bytes (for example, when a vendor
+	// publishes a new release between downloading the artifact and its signature).
+	ErrSignatureMismatch = errors.New("signature does not match the artifact")
 )
 
 // GPGVerifier handles GPG signature verification for plugins
@@ -119,9 +125,15 @@ func (v *GPGVerifier) VerifySignature(filePath, signaturePath string) error {
 		var messageErr error
 		signer, messageErr = v.checkSignedMessage(filePath, sigData)
 		if errors.Is(messageErr, errNotSignedMessage) {
+			if _, ok := errors.AsType[openpgperrors.SignatureError](err); ok {
+				return fmt.Errorf("signature verification failed: %w: %w", ErrSignatureMismatch, err)
+			}
 			return fmt.Errorf("signature verification failed: %w", err)
 		}
 		if messageErr != nil {
+			if errors.Is(messageErr, ErrSignerMismatch) {
+				return messageErr
+			}
 			return fmt.Errorf("signature verification failed: %w", messageErr)
 		}
 	}
@@ -129,6 +141,10 @@ func (v *GPGVerifier) VerifySignature(filePath, signaturePath string) error {
 		return fmt.Errorf("signature verification failed: no signer found")
 	}
 
+	return v.checkSignerFingerprint(signer)
+}
+
+func (v *GPGVerifier) checkSignerFingerprint(signer *openpgp.Entity) error {
 	if v.expectedFingerprint != "" {
 		signerFP := strings.ToUpper(fmt.Sprintf("%X", signer.PrimaryKey.Fingerprint))
 		expectedFP := strings.ToUpper(strings.ReplaceAll(v.expectedFingerprint, " ", ""))
@@ -136,7 +152,6 @@ func (v *GPGVerifier) VerifySignature(filePath, signaturePath string) error {
 			return fmt.Errorf("%w: expected %s, got %s", ErrSignerMismatch, expectedFP, signerFP)
 		}
 	}
-
 	return nil
 }
 
@@ -170,12 +185,15 @@ func (v *GPGVerifier) checkSignedMessage(filePath string, sigData []byte) (*open
 	if message.SignedBy == nil || message.SignedBy.Entity == nil {
 		return nil, errors.New("signed message has no trusted signer")
 	}
+	if err := v.checkSignerFingerprint(message.SignedBy.Entity); err != nil {
+		return nil, err
+	}
 	artifact, err := os.ReadFile(filePath)
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(content, artifact) {
-		return nil, errors.New("signed content does not match the artifact")
+		return nil, fmt.Errorf("%w: signed content does not match the artifact", ErrSignatureMismatch)
 	}
 	return message.SignedBy.Entity, nil
 }

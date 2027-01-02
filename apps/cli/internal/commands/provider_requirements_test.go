@@ -180,7 +180,7 @@ var _ = Describe("Provider requirements (#862)", func() {
 		Expect(opt.Official).To(BeTrue())
 		Expect(opt.Scope).To(Equal("user"))
 		Expect(opt.Hooks.IsEmpty()).To(BeTrue())
-		Expect(opt.DownloadURL()).To(Equal("https://mise.run/powershell"))
+		Expect(opt.DownloadURL()).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.ps1"))
 		Expect(opt.InstalledBinary()).To(Equal("mise"))
 		Expect(opt.UninstallCommand()).To(And(
 			ContainSubstring(`$HOME\.local\bin\mise.exe`),
