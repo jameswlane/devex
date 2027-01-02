@@ -107,6 +107,17 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		names()
 		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
 	})
+	It("asks for an application from elsewhere that names Homebrew as its dependency", func() {
+		model.settings.ApplicationOverrides[3].Install[0].DependsOn = []string{"homebrew"}
+		model.selections.excludedDefaults = map[string]bool{"Fd": true, "Finder": true}
+		Expect(names()).To(Equal([]string{"Homebrew", "Store"}))
+		Expect(model.renderInstallPlan()).To(ContainSubstring(homebrewQuestion + " These need it: Store"))
+		Expect(model.validatePlanChannels()).To(MatchError(errChooseHomebrew))
+		press()
+		Expect(names()).To(Equal([]string{"Homebrew", "Store"}))
+		press()
+		Expect(names()).To(BeEmpty())
+	})
 	It("has no conflict with an application that a no leaves out", func() {
 		other := app("Other", "mas", map[string]any{"packages": []any{"3"}})
 		other.Conflicts = []string{"Finder"}

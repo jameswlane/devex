@@ -159,6 +159,24 @@ var _ = Describe("Homebrew question (#1731)", func() {
 		Expect(out.String()).To(ContainSubstring("Not installed without Homebrew: Rg."))
 		Expect(installed).To(Equal([]string{"Fd", "Finder"}))
 	})
+	It("asks for an application from elsewhere that names Homebrew as its dependency", func() {
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides,
+			app("Taps", "mise", map[string]any{"tools": []any{map[string]any{"tool": "taps"}}}, "homebrew"))
+		Expect(run("y\n", "Taps", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("These need it: Taps."))
+		Expect(installed).To(Equal([]string{"Homebrew", "Taps", "Editor"}))
+
+		Expect(run("n\n", "Taps", "Editor")).To(Succeed())
+		Expect(out.String()).To(ContainSubstring("Not installed without Homebrew: Taps."))
+		Expect(installed).To(Equal([]string{"Editor"}))
+
+		Expect(run("", "--non-interactive", "Taps")).To(MatchError(ContainSubstring("needs it for Taps, so nothing was changed")))
+		Expect(installed).To(BeEmpty())
+
+		DeferCleanup(homebrew.SetForTesting("", "Homebrew is only for macOS and Linux"))
+		Expect(run("", "Taps", "Editor")).To(Succeed())
+		Expect(installed).To(Equal([]string{"Taps", "Editor"}))
+	})
 	It("leaves out a sandbox prerequisite that only a dropped application needed", func() {
 		settings.ApplicationOverrides[1].Install[0].SandboxPrerequisites = []string{"Box"}
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, app("Box", "mise", map[string]any{"tools": []any{map[string]any{"tool": "box"}}}))
