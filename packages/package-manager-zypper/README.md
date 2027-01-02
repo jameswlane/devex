@@ -54,7 +54,7 @@ openSUSE commands. Mutating operations pass the global `--non-interactive` optio
 
 `install`, `uninstall`, `is-installed` and `repository-status` take `--type=package` (the default) or `--type=pattern`; flag values must be inline. One type applies to every name in a request. Removing a pattern removes only the pattern, not the packages it installed.
 
-Names are checked before any native command runs. Package names may carry a version relation such as `git>=2.40` for `install`, `uninstall` and `is-installed`, and zypper compares the versions; pattern names must be exact.
+Names are checked before any native command runs. Package names may carry a version relation such as `git>=2.40` for `install`, `uninstall` and `is-installed`, and zypper compares the versions; pattern names must be exact. Direct `.rpm` files and URLs are refused on `install`, `ensure-installed`, `upgrade`, and `describe`; use `package-manager-rpm` to verify and install direct RPMs on openSUSE.
 
 `is-installed` reads only the local system, with no repository metadata or network. It reports per-item `installed` or `not_installed` results (when zypper finds no match with exit status 104); `devex plugin run` exits nonzero when any item is absent. Any other zypper failure is reported as a failed query with zypper's message and exit status.
 
