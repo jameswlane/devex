@@ -291,7 +291,7 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		cmdArgs = append(cmdArgs, bareName(spec))
 	}
 	if err := sdk.ExecCommandWithContext(ctx, true, backend, cmdArgs...); err != nil {
-		return nil, err
+		return nil, rpm.CommandError("remove", specs, err)
 	}
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {

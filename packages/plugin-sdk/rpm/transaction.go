@@ -25,11 +25,21 @@ func ItemID(id string, packages []string, fallback ...string) string {
 
 // RemovalMessage gives progress events and terminal output the same safe text.
 func RemovalMessage(specs []string) string {
+	return "Removing packages: " + shownList(specs)
+}
+
+// CommandError names the packages of a failed command. The item's own name is
+// often the application's, and the command only returns its exit status.
+func CommandError(command string, packages []string, err error) error {
+	return fmt.Errorf("%s %s: %w", command, shownList(packages), err)
+}
+
+func shownList(specs []string) string {
 	shown := make([]string, len(specs))
 	for i, spec := range specs {
 		shown[i] = sdk.ShownOperand(spec)
 	}
-	return "Removing packages: " + strings.Join(shown, ", ")
+	return strings.Join(shown, ", ")
 }
 
 // InstallItem separates package names used in database queries from the URL
@@ -110,7 +120,7 @@ func Apply[T interface{ RPMItem() InstallItem }](ctx context.Context, cc *sdk.Co
 			action, status = "upgraded", sdk.StatusUpgraded
 		}
 		if err := sdk.ExecCommandWithContext(ctx, true, name, append([]string{command, "--assumeyes"}, paths...)...); err != nil {
-			return nil, err
+			return nil, CommandError(command, packages, err)
 		}
 	}
 	results := make([]sdk.Result, 0, len(items))
