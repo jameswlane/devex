@@ -183,11 +183,21 @@ func (p *PluginBasedInstaller) UninstallCommand(command string) (sdk.Response, e
 
 // IsInstalled checks if a package is installed using the plugin
 func (p *PluginBasedInstaller) IsInstalled(command string) (bool, error) {
-	missing, err := p.MissingPackages(command)
+	installed, _, err := p.IsInstalledWithVersion(command)
+	return installed, err
+}
+
+// IsInstalledWithVersion checks if a package is installed using the plugin and
+// returns the version reported by the plugin, if any.
+func (p *PluginBasedInstaller) IsInstalledWithVersion(command string) (bool, string, error) {
+	missing, version, err := p.checkInstalledPackages(command)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
-	return len(missing) == 0, nil
+	if len(missing) > 0 {
+		return false, "", nil
+	}
+	return true, version, nil
 }
 
 // MissingPackages returns the packages in command that the plugin's installed
@@ -200,25 +210,39 @@ func (p *PluginBasedInstaller) IsInstalled(command string) (bool, error) {
 // This is not proof of presence: status checks HasInstalledQuery first and
 // reports these methods by installed_binary or as unknown.
 func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error) {
+	missing, _, err := p.checkInstalledPackages(command)
+	return missing, err
+}
+
+func installedResultVersion(resp sdk.Response) string {
+	for _, res := range resp.Results {
+		if v := strings.TrimSpace(res.Version); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func (p *PluginBasedInstaller) checkInstalledPackages(command string) ([]string, string, error) {
 	if p.pluginBootstrap == nil {
-		return nil, fmt.Errorf("plugin bootstrap not initialized")
+		return nil, "", fmt.Errorf("plugin bootstrap not initialized")
 	}
 	supported, err := hasInstalledQuery(p.context(), p.pluginBootstrap, p.method, nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !supported {
-		return nil, nil
+		return nil, "", nil
 	}
 
 	pluginName := "package-manager-" + p.method
 	packages, options, err := p.resolveOperationPackages(command)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	req, err := buildPackageRequest(sdk.CommandIsInstalled, packages, options)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if req.Options.Scope == "" {
 		req.Options.Scope = itemScope(p.context())
@@ -232,11 +256,15 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 	})
 	if err != nil {
 		if errors.Is(err, ErrInstalledCheckTimeout) {
-			return nil, err
+			return nil, "", err
 		}
-		return nil, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
+		return nil, "", fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
-	return resp.MissingItems(), nil
+	missing := resp.MissingItems()
+	if len(missing) > 0 {
+		return missing, "", nil
+	}
+	return nil, installedResultVersion(resp), nil
 }
 
 // WithoutPackages returns command with the packages that probe found absent
@@ -887,12 +915,20 @@ func (p *PluginBasedInstaller) UninstallItem(ctx context.Context, appName string
 
 // IsInstalledItem sends a single provider-section item to the plugin's is-installed command.
 func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig map[string]any) (bool, error) {
+	installed, _, err := p.IsInstalledItemVersion(appName, providerConfig)
+	return installed, err
+}
+
+// IsInstalledItemVersion sends a single provider-section item to the plugin's
+// is-installed command and returns whether it is installed along with any
+// version reported by the plugin.
+func (p *PluginBasedInstaller) IsInstalledItemVersion(appName string, providerConfig map[string]any) (bool, string, error) {
 	if p.pluginBootstrap == nil {
-		return false, fmt.Errorf("plugin bootstrap not initialized")
+		return false, "", fmt.Errorf("plugin bootstrap not initialized")
 	}
 	raw, err := BuildProviderItem(appName, providerConfig)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	req := sdk.NewRequest(sdk.CommandIsInstalled)
 	req.Items = []json.RawMessage{raw}
@@ -906,14 +942,17 @@ func (p *PluginBasedInstaller) IsInstalledItem(appName string, providerConfig ma
 	})
 	if err != nil {
 		if errors.Is(err, ErrInstalledCheckTimeout) {
-			return false, err
+			return false, "", err
 		}
-		return false, fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
+		return false, "", fmt.Errorf("plugin %s installation check failed: %w", pluginName, err)
 	}
 	if notesRestarts(pluginName) || (types.InstallOption{Provider: p.method, Config: providerConfig}).IsVisualStudio() {
 		NoteStudioCheck(appName, resp)
 	}
-	return len(resp.MissingItems()) == 0, nil
+	if len(resp.MissingItems()) > 0 {
+		return false, "", nil
+	}
+	return true, installedResultVersion(resp), nil
 }
 
 // PackageInstallRequest resolves a catalog install command, or packages with

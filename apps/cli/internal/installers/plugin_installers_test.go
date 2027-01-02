@@ -402,6 +402,25 @@ var _ = Describe("Plugin installation discovery", func() {
 		Expect(installed).To(BeTrue())
 		Expect(executor.req.Command).To(Equal(sdk.CommandIsInstalled))
 
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "GitHub CLI", Status: sdk.StatusInstalled, Version: "2.65.0"}}}
+		installed, version, err := installer.IsInstalledItemVersion("GitHub CLI", providerSection)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeTrue())
+		Expect(version).To(Equal("2.65.0"))
+
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "gh", Status: sdk.StatusInstalled, Version: "2.65.0-1"}}}
+		installed, version, err = installer.IsInstalledWithVersion("gh")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeTrue())
+		Expect(version).To(Equal("2.65.0-1"))
+
+		executor.resp = sdk.Response{Results: []sdk.Result{{Item: "gh", Status: sdk.StatusNotInstalled, Version: "2.65.0-1"}}}
+		installed, version, err = installer.IsInstalledWithVersion("gh")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeFalse())
+		Expect(version).To(BeEmpty())
+		executor.resp = sdk.Response{}
+
 		_, err = installer.UninstallItem(context.Background(), "GitHub CLI", providerSection)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
