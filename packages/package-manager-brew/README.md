@@ -111,6 +111,8 @@ The plugin looks for `brew` on `PATH`, then in `/opt/homebrew/bin/brew` (Apple S
 
 Through the CLI, DevEx offers Homebrew as its own item when a chosen application needs it and `brew` is missing, asks before installing it in a terminal, and stops without changing anything when there is no terminal. See [Installing Homebrew](../../apps/docs/content/docs/platforms/macos.mdx#installing-homebrew).
 
+During interactive `devex install` and `devex setup` runs, the CLI pauses its full-screen progress screen for each Homebrew install transaction, prints `Installing with Homebrew. If prompted, enter your password or press Ctrl+C to cancel.`, and streams Homebrew's output directly to the terminal so Cask `sudo` prompts receive input cleanly and `Ctrl+C` cancels the install. The progress screen resumes when Homebrew finishes.
+
 ## Testing
 
 ```bash
