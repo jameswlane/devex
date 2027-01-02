@@ -89,7 +89,12 @@ mise run lint:repo
 
 Replace the example plugin name with the affected workspace. In `apps/cli`,
 `task` runs lint and Ginkgo tests, `task build:local` builds the CLI, and
-`task test` runs Ginkgo recursively while excluding `test/e2e`. mise provides
+`task test` runs Ginkgo recursively while excluding `test/e2e`. `task lint`
+(and `task lint:fix`) runs `golangci-lint run --build-tags=e2e` on Linux and
+macOS; on Windows it runs native `golangci-lint run`, native
+`golangci-lint run --build-tags=e2e ./test/e2e-native ./test/e2e-try`, and
+`GOOS=linux golangci-lint run --build-tags=e2e` because `test/e2e` uses Unix
+system calls. mise provides
 `task` and the Ginkgo CLI. When you change the Ginkgo version in the `go.mod`
 files, change `ginkgo` in `.mise.toml` too.
 
@@ -144,8 +149,19 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
   `.github/arbitre.yaml`. The default profile adds security and policy rules
   that the workflows don't pass yet.
 - Generated outputs to never hand-edit: `apps/web/app/generated` (via
-  `pnpm generate`), plugin `.goreleaser.yml` (via `pnpm release:generate`),
-  and CLI docs under `apps/cli/docs` (via the docgen tool).
+  `pnpm generate`) and plugin `.goreleaser.yml` files (via
+  `pnpm release:generate`, verified by `pnpm release:check`).
+- Authored CLI documentation (edit directly; there is no `docgen` tool or
+  `apps/cli/docs/cli` tree): embedded help lives in
+  `apps/cli/internal/help/docs/` (`*.md` and `commands/*.md`, embedded via
+  `//go:embed` in `apps/cli/internal/help/help.go`), authored CLI design and
+  configuration notes live in `apps/cli/docs/`, and the documentation site's
+  CLI reference lives in `apps/docs/content/docs/cli-reference/`. From
+  `apps/cli`, `go test ./internal/help` checks application YAML examples in the
+  embedded help and `SKILL.md` (along with help rendering and ordering), and
+  `ginkgo run --focus="Documentation" ./internal/commands` checks CLI commands,
+  flags, and links across embedded help and `apps/docs/content/docs/`. Check
+  the site build with `pnpm --filter @devex/docs build`.
 - Environment variables use the `DEVEX_` prefix with `.`/`-` mapped to `_`.
   Configuration precedence is flags > environment > config file > defaults.
 
