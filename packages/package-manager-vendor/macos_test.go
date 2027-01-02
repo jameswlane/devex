@@ -190,11 +190,31 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		Expect(resp.Results[0].Version).To(Equal("2.0"))
 	})
 
+	It("reports unattended authorization errors during removal", func() {
+		readOnly = true
+		install()
+		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
+		flag("no-sudo", "")
+		_, err := send(plugin, sdk.CommandUninstall, "", tool)
+		Expect(err).To(MatchError(ContainSubstring("this operation needs an administrator")))
+		onlyApp("Tool.app")
+	})
+
 	It("asks for an administrator once when the account can't write to Applications", func() {
 		readOnly = true
 		install()
-		Expect(strings.Count(log(), "sudo ") - strings.Count(log(), "/bin/sh -c :\n")).To(Equal(1))
+		Expect(strings.Count(log(), "sudo ")).To(Equal(1))
 		onlyApp("Tool.app")
+	})
+
+	It("does not cache an image without notarization", func() {
+		site.publish(image, "Tool.app 2.0 "+team+" no\n")
+		for range 2 {
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("notarized")))
+		}
+		Expect(site.requested).To(Equal([]string{sums, image, sums, image}))
+		onlyApp()
 	})
 
 	DescribeTable("installs nothing that the vendor didn't publish", func(message string, prepare func()) {
@@ -371,14 +391,17 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		})
 
 		It("tries again later when it can't compare the versions", func() {
+			site.publish(image, "Tool.app next "+team+" yes\n")
+			site.requested = nil
 			for range 2 {
-				site.publish(image, "Tool.app next "+team+" yes\n")
-				site.requested = nil
+				opened := strings.Count(log(), "hdiutil attach")
 				resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
-				Expect(site.requested).To(ContainElement(image))
+				Expect(strings.Count(log(), "hdiutil attach")).To(Equal(opened + 1))
 			}
+			Expect(site.requested).To(ContainElements(sums, sums))
+			Expect(strings.Count(strings.Join(site.requested, "\n"), image)).To(Equal(1))
 			Expect(installed()).To(Equal("2.0"))
 		})
 
@@ -525,6 +548,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			flag("signature", signed)
 		})
 
+		It("rejects an unsigned package before requesting elevation", func() {
+			flag("signature", "Status: no signature")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("not signed")))
+			Expect(log()).NotTo(ContainSubstring("sudo "))
+		})
+
 		It("runs Apple's installer as an administrator and reads its receipt", func() {
 			resp, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).NotTo(HaveOccurred())
@@ -603,13 +633,15 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(os.ReadFile(tool.AccountFile)).To(BeEquivalentTo("managed\n"))
 		})
 
-		DescribeTable("stops before the download when nobody can be asked for an administrator", func(unattended, file, content, message string) {
+		DescribeTable("stops when nobody can be asked for an administrator", func(unattended, file, content, message string) {
 			GinkgoT().Setenv("DEVEX_UNATTENDED", unattended)
 			GinkgoT().Setenv("CI", "")
 			flag(file, content)
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring(message)))
-			Expect(site.requested).To(BeEmpty())
+			if unattended == "" {
+				Expect(site.requested).To(BeEmpty())
+			}
 		},
 			Entry("over ssh", "", "session", "Background\n", "can't ask for one in this session"),
 			Entry("unattended, when sudo needs a password", "1", "no-sudo", "", "this run can't ask for one"),

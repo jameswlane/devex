@@ -58,8 +58,9 @@ folder. So a Git that you install while a terminal is open works there at once.
 
 When Git is missing:
 
-- **In a terminal**, DevEx asks first. After `y`, it runs winget, waits for the
-  result, checks that the new Git runs, and only then goes on.
+- **In a terminal**, DevEx asks first. After `y`, it runs winget and shows its
+  progress. While winget is silent, DevEx prints a line every 15 seconds to say
+  that it still waits. It checks that the new Git runs and only then goes on.
 - **Without prompts** (`--non-interactive`, CI, piped input, JSON output), DevEx
   stops with an error that names this command:
 
@@ -68,7 +69,8 @@ When Git is missing:
   ```
 
   With `--install-git`, `DEVEX_INSTALL_GIT=1` or `install-git: true` in
-  `config.yaml`, DevEx runs the install without asking.
+  `config.yaml`, DevEx runs the install without asking. Windows can still prompt
+  for administrator rights.
 - **In a dry run**, DevEx says what it would do and changes nothing. A preview
   that itself runs Git, such as `dotfiles sync --dry-run`, still stops.
 - **Without winget**, DevEx can't install Git. Install **App Installer** from the
@@ -84,14 +86,15 @@ names the command.
 
 The Git installer can ask for administrator rights. That needs a person, so start
 runs without prompts from a terminal opened with **Run as administrator**. If you
-decline the request or the install fails, DevEx shows winget's own error and exit
-code and stops. Run the command again, or install Git by hand and then run the
-command again.
+decline the request or the install fails, DevEx prints the reason, winget's exit
+code and the next step, and stops. Run the command again, or install Git by hand
+and then run the command again.
 
 The catalog has no `git` application for Windows. DevEx couldn't tell there that a
 Git from Scoop or a portable one is already in use, and would add a second one that
 Windows finds first. DevEx therefore still skips `git` in a configuration or
-template on Windows. To update Git for Windows, run `winget upgrade --id Git.Git`.
+template on Windows. To update Git for Windows, run
+`winget upgrade --id Git.Git --exact --source winget`.
 
 ### Prerequisite checks in `devex setup`
 
@@ -180,7 +183,7 @@ pwsh -NoProfile -File scripts/windows/tests/setup-dev.ps1
 ```
 
 - Turbo needs the Microsoft Visual C++ runtime. If it is missing, install it with
-  `winget install --id Microsoft.VCRedist.2015+.x64`.
+  `winget install --id Microsoft.VCRedist.2015+.x64 --exact --source winget`.
 - Specs that create symbolic links are skipped unless Developer Mode is on or the
   shell is elevated.
 - Specs for Linux-only and macOS-only behavior are skipped.
@@ -194,9 +197,24 @@ pwsh -NoProfile -File scripts/windows/tests/setup-dev.ps1
 ## winget
 
 The `package-manager-winget` plugin installs, checks, upgrades and removes
-packages by exact winget identifier (`winget install --id <id> --exact`).
-`devex update` runs `winget source update`, which only refreshes metadata;
-`devex upgrade` upgrades only the selected packages.
+packages by exact winget identifier
+(`winget install --id <id> --exact --source <source>`). For install and upgrade,
+DevEx selects `--source winget` for community repository IDs (2 to 8
+dot-separated segments of up to 32 characters, such as `Git.Git`) and
+`--source msstore` for Microsoft Store IDs (12-character uppercase IDs starting
+with `9`, such as `9NBLGGH4NNS1`, or 14-character uppercase IDs starting with
+`XP`, such as `XP89DCGQ3K6VLD`). Naming the source keeps community installs from
+failing on fresh Windows machines whose older App Installer rejects the
+Microsoft Store certificate (`0x8A15005E`).
+
+To use another source for install and upgrade, pass one `--source` (or `-s`) in
+`winget.options.flags`, such as `flags: [--source, Private]` or
+`flags: [--source=Private]`. Installed checks (`winget list`), removals
+(`winget uninstall`), and `search` omit `--source`, so they still find
+applications installed outside `winget` and search all sources. `devex update`
+runs `winget source update`, which only refreshes metadata; `devex upgrade`
+upgrades only the selected packages and groups them by scope and configured
+source.
 
 DevEx does not elevate on Windows. Run it from a regular terminal for the
 default and `--scope=user` installs; in interactive sessions, winget shows a
@@ -259,7 +277,9 @@ once per application and keeps the application in the plan.
 For every winget package, winget's "restart required" and "restart initiated"
 results (`0x8A150109`, `0x8A15010B`) count as success and print a restart
 notice. A "restart required before installation" result (`0x8A15010A`) still
-fails without installing anything and tells you to restart Windows first. The
+fails without installing anything and tells you to restart Windows first. A
+source certificate mismatch (`0x8A15005E`) fails and tells you to update App
+Installer from the Microsoft Store and retry. The
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-winget)
 lists every native command, the winget result codes DevEx interprets, and the
 opt-in smoke test that installs and removes a real package.
@@ -673,11 +693,12 @@ install:
         checksum_url: https://downloads.example.com/win/SHA256SUMS
 ```
 
-- **Checksum and signature checks.** DevEx checks the vendor's checksum when
-  `verification` is set, and always checks that the download has a valid
+- **Checksum and signature checks.** DevEx checks any configured `verification`
+  checksum or OpenPGP signature, and always checks that the download has a valid
   Authenticode signature whose certificate organization (`O=`) matches
-  `publisher`. It locks the downloaded file until the installer exits. A
-  mismatch installs nothing.
+  `publisher` before caching or installing. Cache hits are checked again. It
+  locks the downloaded file until the installer exits. A mismatch installs
+  nothing and leaves nothing in the cache.
 - **Administrator rights.** The default `scope: user` installs for your account
   without a prompt and refuses an administrator terminal. With `scope: system`,
   an administrator terminal runs without a prompt, an interactive regular
@@ -1095,7 +1116,7 @@ Common workstation apps with native Windows options:
 
 | Application | Default channel | Scope | Notes |
 | --- | --- | --- | --- |
-| `mise` | `curlpipe` (`https://mise.run/powershell`) | User | Verifies the PowerShell script against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig` using mise's built-in OpenPGP release key (`24853EC9F655CE80B48E6C3A8B81C9D17413A06D`) before running it. The verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases and installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. For up to an hour after a mise release, `mise.run` can still serve the previous script, which the new signature doesn't match. The script then doesn't run: try again later, or install with `--channel winget` (`jdx.mise`). `devex upgrade` re-runs the verified script to pick up new releases. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; earlier installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` in winget's own folders even if the terminal opened before that install. |
+| `mise` | `curlpipe` (`https://github.com/jdx/mise/releases/latest/download/install.ps1`) | User | Verifies the PowerShell script against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig` from mise's latest GitHub release using mise's built-in OpenPGP release key (`24853EC9F655CE80B48E6C3A8B81C9D17413A06D`) before running it. If a new release is published between the two downloads, DevEx downloads both files once more and verifies again; a script that fails verification never runs. The verified script then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases and installs `mise.exe` and `mise-shim.exe` to `~\.local\bin`. `devex upgrade` re-runs the verified script to pick up new releases. `devex uninstall --app mise` removes those binaries and takes `~\.local\bin` off the user `PATH` only when mise's installer added it (recorded in state; earlier installs have no record, so the entry stays) and nothing else is left in the folder. Mise tools such as `Node.js` plan `mise` first. DevEx also finds a `mise` installed through `winget` in winget's own folders even if the terminal opened before that install. `--channel winget` (`jdx.mise`) is available as an alternative. |
 | Build Essential | `winget` (`Microsoft.VisualStudio.2022.BuildTools`) | Machine | Installs Visual Studio 2022 Build Tools with the C++ build tools workload (`Microsoft.VisualStudio.Workload.VCTools`), the x64/x86 compiler, the Windows 11 SDK, and CMake (using Visual Studio 2022 for `node-gyp` compatibility). Requires an elevated terminal (**Run as administrator**) and several GB of disk space (`min_disk_space_mb: 10240`). Does not include `make` or the ARM64 compiler. Requires a Visual Studio license except to build open source C++ dependencies. |
 | Visual Studio | `winget` (`Microsoft.VisualStudio.Community`) | Machine | Opt-in (`default: false`). Installs Visual Studio Community 2026 by default with the .NET desktop workload (`Microsoft.VisualStudio.Workload.ManagedDesktop`) and Windows SDK `10.0.26100`. Other channels (`--channel`): `professional`, `enterprise`, `community-2022`, `professional-2022`, `enterprise-2022`. Requires an elevated terminal (**Run as administrator**) and at least 20 GB of disk space (`min_disk_space_mb: 20480`). See [Visual Studio workloads and components](#visual-studio-workloads-and-components) for license terms. |
 | Antigravity | `winget` (`Google.AntigravityIDE`) | User | Runs from a regular terminal. |

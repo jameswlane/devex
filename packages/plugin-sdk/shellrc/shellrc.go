@@ -180,15 +180,8 @@ func Read(path string) (exists bool, entries []string, err error) {
 	return true, entries, nil
 }
 
-// Key is equal for lines that the block treats as the same entry. Spacing and
-// the spelling of HOME don't matter, except in an alias: there they can be part
-// of its value.
-func Key(line string) string {
-	if line = strings.TrimSpace(line); aliasName(line) != "" {
-		return line
-	}
-	return normalize(line)
-}
+// Key compares bash and zsh startup lines. Use ForPath for fish and PowerShell.
+func Key(line string) string { return Dialect{}.Key(line) }
 
 // aliasName returns the name that line defines as an alias, or "".
 func aliasName(line string) string {
@@ -198,10 +191,9 @@ func aliasName(line string) string {
 	return ""
 }
 
-func normalize(line string) string {
+func normalizeHome(line string) string {
 	line = strings.ReplaceAll(line, "${HOME}", "$HOME")
-	line = strings.ReplaceAll(line, "~/", "$HOME/")
-	return strings.Join(strings.Fields(line), " ")
+	return strings.ReplaceAll(line, "~/", "$HOME/")
 }
 
 func split(content string, known []string) (string, []string, error) {
@@ -251,7 +243,11 @@ func split(content string, known []string) (string, []string, error) {
 
 // Conflicts reports an equivalent line or a user definition of the same setting.
 func Conflicts(outside, entry string) bool {
-	entry = normalize(entry)
+	return Dialect{}.conflicts(outside, entry)
+}
+
+func (d Dialect) conflicts(outside, entry string) bool {
+	entry = d.Key(entry)
 	if after, ok := strings.CutPrefix(entry, `case ":$PATH:" in *":`); ok {
 		if dir, _, found := strings.Cut(after, `:"*)`); found && HasPath(outside, dir) {
 			return true
@@ -264,7 +260,7 @@ func Conflicts(outside, entry string) bool {
 	}
 	setting, name := assignment.FindStringSubmatch(entry), aliasName(entry)
 	for _, line := range strings.Split(outside, "\n") {
-		line = normalize(line)
+		line = d.Key(line)
 		if line == entry {
 			return true
 		}
@@ -484,9 +480,9 @@ func HasPath(content, dir string) bool {
 	if err != nil {
 		return false
 	}
-	dir = strings.TrimSuffix(normalize(dir), "/")
+	dir = strings.TrimSuffix(normalizeHome(dir), "/")
 	for _, line := range strings.Split(outside, "\n") {
-		line = normalize(line)
+		line = normalizeHome(strings.TrimSpace(line))
 		if strings.HasPrefix(line, "#") || !strings.Contains(line, "PATH") {
 			continue
 		}

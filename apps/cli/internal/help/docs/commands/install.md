@@ -104,7 +104,8 @@ DevEx selects package managers through plugins based on your platform and channe
 - **pacman** / **yay** (Arch Linux) - `sudo pacman -S` / `yay -S`
 - **zypper** (openSUSE) - `sudo zypper install`
 - **apk**, **emerge**, **eopkg**, **xbps** - Alpine, Gentoo, Solus, and Void package managers
-- **deb**, **rpm** - Direct package files
+- **deb** - Direct Debian package files
+- **rpm** - Signed local files or HTTPS downloads up to 4 GiB. The rpm, dnf and yum plugins check direct RPMs with `rpmkeys --checksig -v` and apply any configured `verification` checks before installation. The signing key must already be trusted by the system RPM keyring. Use the rpm plugin for direct files on openSUSE.
 - **flatpak**, **snap**, **appimage** - Universal Linux desktop packages
 - **brew**, **nixpkgs**, **nixflake** - Homebrew on Linux (offered when a chosen app needs it; asks first in a terminal) and Nix
 
@@ -112,14 +113,14 @@ DevEx selects package managers through plugins based on your platform and channe
 - **brew** (Homebrew) - Primary package manager (offered when a chosen app needs it; asks first in a terminal, never added without one)
 - **mas** (Mac App Store) - App Store applications
 - **macports** (MacPorts) - Alternative to Homebrew; install MacPorts yourself first
-- **vendor** - Verified downloads from the vendor (.dmg, .pkg)
+- **vendor** - Checks the Apple Team ID and notarization of the app in a .dmg or the .pkg installer, plus any configured checksum or OpenPGP signature
 - **nixpkgs**, **nixflake** - Nix packages and flakes
 
 ### Windows
 - **winget** - Windows Package Manager
 - **chocolatey** (Chocolatey) - Alternative to winget; install Chocolatey CLI 2 or later yourself first
 - **scoop** (Scoop) - Installs for the current user from a normal terminal; install Scoop yourself first
-- **vendor** - Verified downloads from the vendor (.exe, .msi)
+- **vendor** - Checks the Authenticode publisher of .exe and .msi installers, plus any configured checksum or OpenPGP signature
 - **windows-feature** - Windows optional features, and WSL without a Linux distribution
 
 ### Cross-platform
@@ -204,6 +205,8 @@ install:
     winget:
       packages: [BurntSushi.ripgrep.MSVC]
 ```
+
+On Windows, install and upgrade use `--source winget` for community packages and `--source msstore` for Microsoft Store IDs. To use another source, set `options: {flags: [--source, Private]}` under `winget`.
 
 For tools managed the same way on every platform, omit `platforms`:
 

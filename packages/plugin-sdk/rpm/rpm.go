@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	file = regexp.MustCompile(`^[^-].*(?:://|\.rpm$)`)
+	file = regexp.MustCompile(`(?i)^[^-].*(?:://|\.rpm$)`)
 	// fileName matches a file that is named after its package:
 	// name-version-release.arch.rpm.
 	fileName = regexp.MustCompile(`(?:^|/)([^-/?#][^/?#]*-[^-/?#]+-[^-/?#]+\.\w+)\.rpm(?:[?#].*)?$`)
@@ -46,7 +46,11 @@ func IsFile(request string) bool { return file.MatchString(request) }
 // PackageOf returns the package in an RPM file that is named after it, such as
 // git-2.47.3-1.el9.x86_64, and any other request unchanged.
 func PackageOf(request string) string {
-	if decoded, err := url.PathUnescape(request); err == nil {
+	source := request
+	if strings.Contains(request, "://") {
+		source = sdk.ShownURL(request)
+	}
+	if decoded, err := url.PathUnescape(source); err == nil {
 		if m := fileName.FindStringSubmatch(decoded); m != nil {
 			return m[1]
 		}

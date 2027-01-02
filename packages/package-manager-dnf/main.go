@@ -18,15 +18,19 @@ var version = "dev" // Set by goreleaser
 type DnfItem struct {
 	sdk.PackagesItem `devex:"operands=install:url|ensure-installed:url|upgrade:url|add-repository:url|enable-copr:repository|import-key:key"`
 
-	URL     string `json:"url,omitempty" devex:"source=url"`
-	RepoID  string `json:"repo_id,omitempty"`
-	Project string `json:"project,omitempty" devex:"source=repository"`
-	Key     string `json:"key,omitempty" devex:"source=key"`
-	Query   string `json:"query,omitempty"`
+	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM file or HTTPS download"`
+	URL          string                   `json:"url,omitempty" devex:"source=url"`
+	RepoID       string                   `json:"repo_id,omitempty"`
+	Project      string                   `json:"project,omitempty" devex:"source=repository"`
+	Key          string                   `json:"key,omitempty" devex:"source=key"`
+	Query        string                   `json:"query,omitempty"`
 }
 
 func (i DnfItem) effectivePackages() []string {
 	packages := i.Packages
+	if len(packages) == 0 && i.URL != "" {
+		return []string{i.URL}
+	}
 	if len(packages) == 0 && i.ID != "" {
 		packages = []string{i.ID}
 	}
@@ -38,18 +42,7 @@ func (i DnfItem) effectivePackages() []string {
 }
 
 func (i DnfItem) itemID() string {
-	if i.ID != "" {
-		return i.ID
-	}
-	if len(i.Packages) > 0 {
-		return i.Packages[0]
-	}
-	for _, s := range []string{i.URL, i.RepoID, i.Project, i.Key, i.Query} {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
+	return rpm.ItemID(i.ID, i.Packages, i.URL, i.RepoID, i.Project, i.Key, i.Query)
 }
 
 // DnfSettings holds provider-wide settings for DNF commands.
@@ -82,13 +75,13 @@ func NewDnfPlugin() *DnfPlugin {
 		Provides:    []string{"dnf"},
 		Roles:       []string{"system-packages"},
 		Requires:    []string{},
-		Schemas:     []string{},
+		Schemas:     []string{"item", "settings"},
 		Commands: []sdk.PluginCommand{
 			{Name: sdk.CommandEnsureInstalled, Description: "Ensure packages are installed using DNF"},
 			{
 				Name:        sdk.CommandInstall,
 				Description: "Install packages using DNF",
-				Usage:       "Install one or more packages with dependency resolution",
+				Usage:       "Install repository packages or signed RPMs from local files or HTTPS after verification",
 			},
 			{
 				Name:        sdk.CommandUninstall,
@@ -205,47 +198,18 @@ func collectPackages(items []DnfItem) ([]string, error) {
 	return packages, nil
 }
 
+func (i DnfItem) RPMItem() rpm.InstallItem {
+	return rpm.InstallItem{ID: i.itemID(), Packages: i.effectivePackages(), URL: i.URL, Verification: i.Verification, Options: i.Options}
+}
+
+func (p *DnfPlugin) backend() (string, error) { return "dnf", p.checkAvailable() }
+
 func (p *DnfPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
-	packages, err := collectPackages(items)
-	if err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "install"),
-			})
-		}
-		return results, nil
-	}
-	if err := p.checkAvailable(); err != nil {
-		return nil, err
-	}
-
-	cc.Progress("", fmt.Sprintf("Installing packages: %s", strings.Join(packages, ", ")), 50)
-	fmt.Printf("Installing packages: %s\n", strings.Join(packages, ", "))
-
-	cmdArgs := append([]string{"install", "--assumeyes"}, packages...)
-	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", cmdArgs...); err != nil {
-		return nil, err
-	}
-
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusInstalled,
-			Changes: packageChanges(item.effectivePackages(), "installed"),
-		})
-	}
-	return results, nil
+	return rpm.Apply(ctx, cc, items, p.backend, sdk.CommandInstall)
 }
 
 func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandContext, items []DnfItem, settings DnfSettings) ([]sdk.Result, error) {
@@ -253,13 +217,16 @@ func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 		return nil, err
 	}
 	ctx = applyUnattended(ctx, settings)
+	if _, _, err := rpm.InstallPackages(items); err != nil {
+		return nil, err
+	}
 	packages, err := collectPackages(items)
 	if err != nil {
 		return nil, err
 	}
 	for _, pkg := range packages {
 		if !validPackage(pkg) {
-			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", sdk.ShownOperand(pkg))
 		}
 	}
 	if err := p.checkAvailable(); err != nil {
@@ -326,7 +293,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	for _, spec := range specs {
 		if strings.HasPrefix(spec, "-") {
-			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 		}
 	}
 	if cc.Options.DryRun {
@@ -335,7 +302,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
+				Changes: rpm.Files(nil).Changes(item.effectivePackages(), "remove"),
 			})
 		}
 		return results, nil
@@ -353,8 +320,9 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		}
 	}
 
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(specs, ", ")), 50)
-	fmt.Printf("Removing packages: %s\n", strings.Join(specs, ", "))
+	message := rpm.RemovalMessage(specs)
+	cc.Progress("", message, 50)
+	fmt.Println(message)
 
 	// DNF 5 removes nothing for a version relation and still exits 0.
 	cmdArgs := []string{"remove", "--assumeyes"}
@@ -370,7 +338,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
+			Changes: rpm.Files(nil).Changes(item.effectivePackages(), "removed"),
 		})
 	}
 	return results, nil
@@ -382,7 +350,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 // elevation or network access.
 func requireInstalledMatch(ctx context.Context, spec string) error {
 	if strings.HasPrefix(spec, "-") {
-		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 	}
 	if versionRelation.MatchString(spec) {
 		installed, err := rpmIsInstalled(ctx, spec)
@@ -395,6 +363,9 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
 	}
 	spec = rpm.PackageOf(spec)
+	if strings.Contains(spec, "://") {
+		return fmt.Errorf("cannot remove package %q: use the name of the package in this file", sdk.ShownURL(spec))
+	}
 	for _, selector := range [][]string{{spec}, {"--whatprovides", spec}} {
 		matched, err := installedQueryMatches(ctx, selector...)
 		if err != nil {
@@ -443,36 +414,7 @@ func (p *DnfPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext, i
 		return []sdk.Result{{Item: "dnf", Status: sdk.StatusUpgraded}}, nil
 	}
 
-	packages, err := collectPackages(items)
-	if err != nil {
-		return nil, err
-	}
-	if cc.Options.DryRun {
-		results := make([]sdk.Result, 0, len(items))
-		for _, item := range items {
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "upgrade"),
-			})
-		}
-		return results, nil
-	}
-	if err := p.checkAvailable(); err != nil {
-		return nil, err
-	}
-	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", append([]string{"upgrade", "--assumeyes"}, packages...)...); err != nil {
-		return nil, err
-	}
-	results := make([]sdk.Result, 0, len(items))
-	for _, item := range items {
-		results = append(results, sdk.Result{
-			Item:    item.itemID(),
-			Status:  sdk.StatusUpgraded,
-			Changes: packageChanges(item.effectivePackages(), "upgraded"),
-		})
-	}
-	return results, nil
+	return rpm.Apply(ctx, cc, items, p.backend, sdk.CommandUpgrade)
 }
 
 // handleUpdate refreshes repository metadata with `dnf makecache --assumeyes`.
@@ -527,6 +469,9 @@ func (p *DnfPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
+	for i, term := range terms {
+		terms[i] = sdk.ShownOperand(term)
+	}
 	searchTerm := strings.Join(terms, " ")
 	fmt.Printf("Searching for: %s\n", searchTerm)
 
@@ -562,7 +507,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	}
 	switch targetCommand {
 	case sdk.CommandInstall, sdk.CommandEnsureInstalled:
-		pkgs, err := collectPackages(items)
+		pkgs, files, err := rpm.InstallPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -574,6 +519,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 				Detail: fmt.Sprintf("Install DNF package %s", pkg),
 			})
 		}
+		files.Describe(&desc)
 		return desc, nil
 	case sdk.CommandUninstall:
 		pkgs, err := collectPackages(items)
@@ -581,6 +527,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			return sdk.Description{}, err
 		}
 		for _, pkg := range pkgs {
+			pkg = sdk.ShownOperand(pkg)
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
@@ -599,7 +546,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			})
 			return desc, nil
 		}
-		pkgs, err := collectPackages(items)
+		pkgs, files, err := rpm.InstallPackages(items)
 		if err != nil {
 			return sdk.Description{}, err
 		}
@@ -611,6 +558,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 				Detail: fmt.Sprintf("Upgrade DNF package %s", pkg),
 			})
 		}
+		files.Describe(&desc)
 		return desc, nil
 	case "update":
 		if len(items) > 0 {
@@ -631,6 +579,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		if err := validateRepoArg(targetCommand, value); err != nil {
 			return sdk.Description{}, err
 		}
+		value = sdk.ShownOperand(value)
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: value,
@@ -641,18 +590,6 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-func packageChanges(packages []string, action string) []sdk.Change {
-	changes := make([]sdk.Change, 0, len(packages))
-	for _, pkg := range packages {
-		changes = append(changes, sdk.Change{
-			Kind:   "package",
-			Action: action,
-			Name:   pkg,
-		})
-	}
-	return changes
 }
 
 // main dispatches plugin commands over protocol v2.

@@ -461,9 +461,11 @@ func (si *StreamingInstaller) installProviderBatch(ctx context.Context, allApps,
 	si.sendLog("INFO", fmt.Sprintf("Installing %d %s applications in one transaction...", len(runnableBatch), provider))
 	var resp sdk.Response
 	runErr := state.AuditTargetsStep(ctx, targets, "install-batch", func() error {
-		var callErr error
-		resp, callErr = runProviderRequest(ctx, provider, req)
-		return callErr
+		return si.withInstallTerminal(ctx, provider, func(ctx context.Context) error {
+			var callErr error
+			resp, callErr = runProviderRequest(ctx, provider, req)
+			return callErr
+		})
 	})
 	if ctx.Err() != nil {
 		return ctx.Err()

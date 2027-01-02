@@ -4,7 +4,10 @@ package tui
 
 import (
 	"context"
+	"sync/atomic"
+	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"github.com/spf13/viper"
 
@@ -38,10 +41,37 @@ var _ = Describe("Scheduled TUI installs", func() {
 		apps := []types.CrossPlatformApp{providerApp("consumer", "apt", "consumer"), providerApp("base", "apt", "base")}
 		apps[0].DependsOn = []string{"base"}
 		var order []string
-		Expect(runInstallLanes(context.Background(), apps, func(context.Context, []types.CrossPlatformApp) error { order = append(order, "prepare"); return nil }, func(_ context.Context, _ int, app types.CrossPlatformApp) error {
+		Expect(runInstallLanes(context.Background(), apps, func(context.Context, []types.CrossPlatformApp) error { order = append(order, "prepare"); return nil }, func(string) bool { return false }, func(_ context.Context, _ int, app types.CrossPlatformApp) error {
 			order = append(order, app.Name)
 			return nil
 		})).To(Succeed())
 		Expect(order).To(Equal([]string{"prepare", "base", "consumer"}))
 	})
+
+	// The paused interface reads no messages, so another lane would block on its
+	// first log line while its installation timeout runs.
+	DescribeTable("runs nothing beside an install that takes over the terminal", func(goos string, parallel bool) {
+		viper.Set("install-concurrency", 2)
+		DeferCleanup(func() { viper.Set("install-concurrency", nil) })
+		original := brewTerminalOS
+		DeferCleanup(func() { brewTerminalOS = original })
+		brewTerminalOS = goos
+		si := &StreamingInstaller{program: tea.NewProgram(NewModel(nil))}
+		apps := []types.CrossPlatformApp{providerApp("jq", "brew", "jq"), providerApp("node", "mise", "node")}
+
+		var active, most atomic.Int32
+		Expect(runInstallLanes(context.Background(), apps, nil, si.handsOverTerminal, func(context.Context, int, types.CrossPlatformApp) error {
+			now := active.Add(1)
+			defer active.Add(-1)
+			if now > most.Load() {
+				most.Store(now)
+			}
+			time.Sleep(200 * time.Millisecond)
+			return nil
+		})).To(Succeed())
+		Expect(most.Load() > 1).To(Equal(parallel))
+	},
+		Entry("macOS", "darwin", false),
+		Entry("Linux", "linux", true),
+	)
 })

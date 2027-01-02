@@ -92,7 +92,7 @@ var (
 	changeInstallRe     = regexp.MustCompile(`^Would install (\S+) via channel (\S+) \(channels: .+\) \(scope: .+\)$`)
 	changeConfigureRe   = regexp.MustCompile(`^Would configure (\S+) via channel config \(channels: config \(default\)\) \(installs no package\)$`)
 	changeActivationRe  = regexp.MustCompile(`^Would append mise activation to (\S+)$`)
-	changeCheckRe       = regexp.MustCompile(`^Would check https://mise\.run against signature https://github\.com/jdx/mise/releases/latest/download/install\.sh\.sig from key [0-9A-F]{40}$`)
+	changeCheckRe       = regexp.MustCompile(`^Would check https://(?:github\.com/jdx/mise/releases/latest/download/install\.sh|mise\.run) against signature https://github\.com/jdx/mise/releases/latest/download/install\.sh\.sig from key [0-9A-F]{40}$`)
 	changeInstalledRe   = regexp.MustCompile(`^Already installed: (\S+)$`)
 	changeSwitchRe      = regexp.MustCompile(`^Would switch (\S+) from channel (\S+) to (\S+) \(would uninstall (\S+) channel first, then install via (\S+)\)$`)
 	changeUpdateRe      = regexp.MustCompile(`^Update (\S+) \(replacing DevEx's earlier copy\)$`)

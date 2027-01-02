@@ -7,16 +7,18 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
 )
 
 // Dialect selects the startup file's quoting and conflict rules.
-type Dialect struct{ ps bool }
+type Dialect struct{ ps, fish bool }
 
-// ForPath selects PowerShell only for .ps1 startup files.
-func ForPath(path string) Dialect { return Dialect{ps: strings.EqualFold(filepath.Ext(path), ".ps1")} }
+// ForPath selects quoting rules from the startup file's extension.
+func ForPath(path string) Dialect {
+	ext := filepath.Ext(path)
+	return Dialect{ps: strings.EqualFold(ext, ".ps1"), fish: ext == ".fish"}
+}
 
 var (
 	psFunction = regexp.MustCompile(`(?i)^function\s+(?:(?:global|script|local|private):)?([^\s{(]+)`)
@@ -49,48 +51,6 @@ func psAliasName(line string) string {
 	return ""
 }
 
-// Key preserves literal paths, and the spaces inside quotes.
-func (d Dialect) Key(line string) string {
-	if !d.ps {
-		return Key(line)
-	}
-	line = strings.TrimSpace(line)
-	if psAliasName(line) != "" || strings.HasPrefix(line, guardPrefix) {
-		return line
-	}
-	return squeeze(line)
-}
-
-// squeeze joins spaces that carry no meaning, which are those outside quotes.
-func squeeze(line string) string {
-	var out strings.Builder
-	var quote rune
-	var space, escaped bool
-	for _, r := range line {
-		if quote == 0 && !escaped && unicode.IsSpace(r) {
-			space = true
-			continue
-		}
-		if space {
-			out.WriteByte(' ')
-			space = false
-		}
-		out.WriteRune(r)
-		kind := quoteKind(r)
-		switch {
-		case escaped:
-			escaped = false
-		case r == '`' && quote != '\'':
-			escaped = true
-		case quote == 0:
-			quote = kind
-		case quote == kind:
-			quote = 0
-		}
-	}
-	return out.String()
-}
-
 // quoteKind returns the plain form of a quote; PowerShell accepts curly ones too.
 func quoteKind(r rune) rune {
 	switch {
@@ -116,13 +76,13 @@ func (d Dialect) IsAlias(line string) bool {
 	if d.ps {
 		return psAliasName(strings.TrimSpace(line)) != ""
 	}
-	return aliasName(normalize(line)) != ""
+	return aliasName(strings.TrimSpace(line)) != ""
 }
 
 // Conflicts reports existing user definitions in the selected dialect.
 func (d Dialect) Conflicts(outside, entry string) bool {
 	if !d.ps {
-		return Conflicts(outside, entry)
+		return d.conflicts(outside, entry)
 	}
 	entry = strings.TrimSpace(entry)
 	if dir, ok := guardDir(entry); ok && d.HasPath(outside, dir) {

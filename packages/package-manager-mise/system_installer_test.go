@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
@@ -96,10 +100,109 @@ var _ = Describe("Verified Mise installer", func() {
 		Expect(marker).NotTo(BeAnExistingFile())
 	})
 
-	It("pins the official installer to mise's release key", func() {
+	It("pins the official installer to mise's release key and fetches both files from the same release", func() {
 		metadata := sdk.MiseInstallVerification()
 		Expect(metadata.Policy).To(Equal("required"))
 		Expect(metadata.Fingerprint).To(Equal(sdk.MiseReleaseKeyFingerprint))
+		Expect(sdk.MiseInstallScriptURL).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.sh"))
+		Expect(metadata.SignatureURL).To(Equal("https://github.com/jdx/mise/releases/latest/download/install.sh.sig"))
+		Expect(path.Dir(sdk.MiseInstallScriptURL)).To(Equal(path.Dir(metadata.SignatureURL)))
+	})
+
+	It("retries once and installs when a release publishes between script and signature downloads", func() {
+		testhost.SkipOnWindows(GinkgoT(), "this covers the POSIX install path, which runs sh")
+		v1 := []byte(fmt.Sprintf("#!/bin/sh\nprintf v1 > %q\n", marker))
+		v2 := []byte(fmt.Sprintf("#!/bin/sh\nprintf v2 > %q\n", marker))
+		sigV2 := sign(v2)
+
+		var scriptCalls, sigCalls atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("/install.sh", func(w http.ResponseWriter, r *http.Request) {
+			body := v2
+			if scriptCalls.Add(1) == 1 {
+				body = v1
+			}
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+		})
+		mux.HandleFunc("/install.sh.sig", func(w http.ResponseWriter, r *http.Request) {
+			sigCalls.Add(1)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(sigV2))
+		})
+		server := httptest.NewServer(mux)
+		DeferCleanup(server.Close)
+
+		Expect(main.InstallMiseFrom(plugin, context.Background(), server.URL+"/install.sh", verification(server.URL+"/install.sh.sig"))).To(Succeed())
+		Expect(scriptCalls.Load()).To(Equal(int32(2)))
+		Expect(sigCalls.Load()).To(Equal(int32(2)))
+		got, err := fs.ReadFile(os.DirFS(dir), "ran")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(got)).To(Equal("v2"))
+	})
+
+	It("refuses a tampered installer after the second try without running it and bounds requests", func() {
+		tampered := append(append([]byte(nil), script...), []byte("echo injected\n")...)
+		sigOrig := sign(script)
+
+		var scriptCalls, sigCalls atomic.Int32
+		mux := http.NewServeMux()
+		mux.HandleFunc("/install.sh", func(w http.ResponseWriter, r *http.Request) {
+			scriptCalls.Add(1)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(tampered))
+		})
+		mux.HandleFunc("/install.sh.sig", func(w http.ResponseWriter, r *http.Request) {
+			sigCalls.Add(1)
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(sigOrig))
+		})
+		server := httptest.NewServer(mux)
+		DeferCleanup(server.Close)
+
+		err := main.InstallMiseFrom(plugin, context.Background(), server.URL+"/install.sh", verification(server.URL+"/install.sh.sig"))
+		Expect(err).To(MatchError(ContainSubstring("verification failed")))
+		Expect(marker).NotTo(BeAnExistingFile())
+		Expect(scriptCalls.Load()).To(Equal(int32(2)))
+		Expect(sigCalls.Load()).To(Equal(int32(2)))
+	})
+
+	It("does not retry when the signature is unavailable or signed by another key", func() {
+		other, err := openpgp.NewEntity("Other", "", "other@example.com", nil)
+		Expect(err).NotTo(HaveOccurred())
+		var otherSig bytes.Buffer
+		writer, err := openpgp.Sign(&otherSig, other, nil, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = writer.Write(script)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(writer.Close()).To(Succeed())
+
+		for _, tc := range []struct {
+			name string
+			path string
+		}{
+			{name: "missing signature", path: "/missing.sig"},
+			{name: "wrong signer", path: "/other.sig"},
+		} {
+			var scriptCalls, sigCalls atomic.Int32
+			mux := http.NewServeMux()
+			mux.HandleFunc("/install.sh", func(w http.ResponseWriter, r *http.Request) {
+				scriptCalls.Add(1)
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(script))
+			})
+			mux.HandleFunc("/other.sig", func(w http.ResponseWriter, r *http.Request) {
+				sigCalls.Add(1)
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(otherSig.Bytes()))
+			})
+			mux.HandleFunc("/missing.sig", func(w http.ResponseWriter, _ *http.Request) {
+				sigCalls.Add(1)
+				w.WriteHeader(http.StatusNotFound)
+			})
+			server := httptest.NewServer(mux)
+			DeferCleanup(server.Close)
+
+			installErr := main.InstallMiseFrom(plugin, context.Background(), server.URL+"/install.sh", verification(server.URL+tc.path))
+			Expect(installErr).To(HaveOccurred(), tc.name)
+			Expect(marker).NotTo(BeAnExistingFile(), tc.name)
+			Expect(scriptCalls.Load()).To(Equal(int32(1)), tc.name)
+			Expect(sigCalls.Load()).To(Equal(int32(1)), tc.name)
+		}
 	})
 })
 

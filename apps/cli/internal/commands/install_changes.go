@@ -122,6 +122,9 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 			changes.downloads = append(changes.downloads, line)
 			changes.sideLines = append(changes.sideLines, "Would download "+line)
 		}
+		if download.Verification.SHA256 != "" && app.SelectedOption().Provider == types.InstallMethodVendor {
+			showCheck("Would check the SHA256 of " + shownURL(download.URL, redact))
+		}
 		if checksums := download.Verification.ChecksumURL; checksums != "" {
 			checksums = shownURL(checksums, redact)
 			changes.checksumFiles = append(changes.checksumFiles, checksums)
@@ -226,7 +229,7 @@ var startupFiles = []string{
 func sideChangeLine(command string, change sdk.PlannedAction, installsForUser bool) string {
 	target, detail := terminalText(change.Target), terminalText(change.Detail)
 	switch {
-	case command == powerShellModulesCommand:
+	case command == powerShellModulesCommand, change.Kind == sdk.ActionPackage && strings.HasPrefix(detail, "verify "):
 		return "Would " + detail
 	case change.Kind == sdk.ActionPackage && change.Scope == sdk.ScopeSystem && installsForUser:
 		if strings.HasPrefix(detail, "install ") {
