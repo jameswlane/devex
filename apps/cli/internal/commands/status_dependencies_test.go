@@ -17,6 +17,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -230,4 +231,12 @@ var _ = Describe("Service status", func() {
 		Entry("a restart", "windows", dockerdesktop.NeedsRestart, "warning", "Restart Windows, then open Docker Desktop."),
 		Entry("its first start", "darwin", dockerdesktop.FirstStart, "warning", "Open Docker Desktop and accept its terms if asked."),
 		Entry("nothing", "windows", dockerdesktop.Ready, "healthy", ""))
+	It("still checks the files of a Docker that DevEx only configures", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		old := desktopState
+		DeferCleanup(func() { desktopState = old })
+		desktopState = func(context.Context) dockerdesktop.Status { Fail("asked about Docker Desktop"); return "" }
+		result := status.AppStatus{Installed: true, Status: "healthy"}
+		statusDiagnostics(mocks.NewMockRepository(), false)(context.Background(), config.CrossPlatformSettings{}, types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: types.InstallMethodConfig}, &result)
+	})
 })

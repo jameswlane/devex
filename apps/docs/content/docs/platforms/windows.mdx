@@ -778,8 +778,8 @@ Before installing Docker Desktop, DevEx checks these prerequisites:
   (build 22631) or later. Windows Server is not supported.
 - **Architecture:** 64-bit x64 or Arm64 (Docker Desktop for Windows on Arm is in
   early access).
-- **Backend:** a backend that works on this PC must be chosen, unless WSL 2.1.5
-  or later is already installed or Docker Desktop is already installed. See
+- **Backend:** a backend that works on this PC must be chosen, unless WSL 2 is
+  already [ready](#when-devex-asks) or Docker Desktop is already installed. See
   [How Docker Desktop runs containers](#how-docker-desktop-runs-containers).
 - **WSL 2 and Virtual Machine Platform** (when using `wsl-2`): if WSL is
   missing, DevEx warns and installs `WSL` first
@@ -862,8 +862,19 @@ Windows has it, whichever backend you choose.
 #### When DevEx asks
 
 If Docker Desktop is already installed, it keeps its backend and DevEx does not
-ask. If `backends:` is not set in `config.yaml` and WSL 2.1.5 or later is
-already installed on your PC, DevEx uses `wsl-2` and does not ask.
+ask. If `backends:` is not set in `config.yaml` and WSL 2 is ready, DevEx uses
+`wsl-2` and does not ask. WSL 2 is ready when all of these are true:
+
+- WSL 2.1.5 or later is installed.
+- Virtual Machine Platform is turned on in Windows Features.
+- No organization policy turns WSL off.
+- With `--channel winget`, Hyper-V is already turned on, or your Windows doesn't
+  have it (such as Windows Home). Docker's installer would turn it on otherwise,
+  so DevEx asks first.
+
+DevEx doesn't offer `wsl-2` when WSL is installed but can't be used, because
+it is too old or Virtual Machine Platform is off. Update WSL with `wsl --update`
+or turn on the feature to use it.
 
 Otherwise, `devex install docker` (or installing anything that needs Docker,
 such as a database container) asks in a terminal before changing anything:
@@ -916,8 +927,8 @@ Valid values are `docker-vmm`, `wsl-2`, and `hyper-v`.
 #### Unattended runs
 
 Without prompts (`--non-interactive`, CI, or no terminal), DevEx uses the
-backend configured under `backends:`, or `wsl-2` if WSL 2.1.5 or later is
-already installed. Otherwise, Docker is not installed: DevEx lists the backends
+backend configured under `backends:`, or `wsl-2` if WSL 2 is
+[ready](#when-devex-asks). Otherwise, Docker is not installed: DevEx lists the backends
 that work on this PC and shows how to set `backends:`. It never installs WSL or
 turns on a Windows feature by itself. Setting `wsl-2` or `docker-vmm` under
 `backends:` counts as asking DevEx to install WSL or turn on those features.
