@@ -42,12 +42,17 @@ const lefthook = find("lefthook");
 const gitDir = path.dirname(find("git"));
 
 /**
- * Returns a clean environment with hook git variables removed.
+ * Returns an environment without hook git variables and the user's git config.
  * @param {Record<string, string>} [extra]
  * @returns {NodeJS.ProcessEnv}
  */
 function cleanEnv(extra = {}) {
-	const env = { ...process.env, ...extra };
+	const env = {
+		...process.env,
+		GIT_CONFIG_GLOBAL: "/dev/null",
+		GIT_CONFIG_SYSTEM: "/dev/null",
+		...extra,
+	};
 	delete env.GIT_DIR;
 	delete env.GIT_INDEX_FILE;
 	delete env.GIT_WORK_TREE;
@@ -63,8 +68,6 @@ function git(args) {
 		cwd: path.join(root, "repo"),
 		encoding: "utf8",
 		env: cleanEnv({
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_CONFIG_SYSTEM: "/dev/null",
 			GIT_AUTHOR_NAME: "Test",
 			GIT_AUTHOR_EMAIL: "test@example.com",
 			GIT_COMMITTER_NAME: "Test",
