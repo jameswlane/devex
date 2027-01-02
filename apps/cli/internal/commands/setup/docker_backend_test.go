@@ -19,6 +19,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
@@ -101,6 +102,12 @@ var _ = Describe("Docker backend in the setup wizard (#1740)", func() {
 	})
 
 	It("asks before setup can start, then plans and saves the answer", func() {
+		oldPlan := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = oldPlan })
+		// A Windows test machine can run as administrator, where Docker waits for another terminal.
+		planTerminalInstalls = func(_ context.Context, apps []types.CrossPlatformApp, _ types.Repository, _ *sdk.ExecutableManager, _ bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Ready: apps}
+		}
 		start()
 		view := model.renderInstallPlan()
 		Expect(view).To(And(ContainSubstring(dockerdesktop.BackendQuestion), ContainSubstring("[ ] Docker VMM: Recommended. No WSL."),

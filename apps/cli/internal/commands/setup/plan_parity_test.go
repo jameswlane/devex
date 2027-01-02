@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -149,6 +150,7 @@ var _ = Describe("Setup and install plan parity (#1272, #1400)", func() {
 			DeferCleanup(types.PinCatalogOSForTesting(detected.OS))
 			DeferCleanup(types.PinCatalogArchForTesting(detected.Architecture))
 			DeferCleanup(types.PinCatalogPlatformForTesting(detected))
+			DeferCleanup(channels.SetWindowsForTesting(false, false)) // a test machine can have WSL
 			DeferCleanup(platform.SetGraphicalDesktopForTesting(true))
 			DeferCleanup(installers.SetDockerDaemonPresentForTesting(func() bool { return false }))
 
