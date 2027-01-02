@@ -1,3 +1,11 @@
 {
-	"extends": ["//", "@devex/turbo-next"]
+	"extends": ["//", "@devex/turbo-next"],
+	"tasks": {
+		"dev": {
+			"passThroughEnv": ["$TURBO_EXTENDS$", "CLERK_SECRET_KEY"]
+		},
+		"start": {
+			"passThroughEnv": ["$TURBO_EXTENDS$", "CLERK_SECRET_KEY"]
+		}
+	}
 }

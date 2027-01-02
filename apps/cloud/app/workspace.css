@@ -12,6 +12,19 @@
 	--value: light-dark(#904900, #ffc580);
 	--danger: light-dark(#a72e35, #ffacae);
 	--mono: "IBM Plex Mono", monospace;
+	/* Clerk sets its own --accent, so an appearance value of var(--accent) would refer to itself. */
+	--clerk-color-primary: var(--accent);
+	--clerk-color-primary-foreground: var(--bg);
+	--clerk-color-background: var(--surface);
+	--clerk-color-foreground: var(--text);
+	--clerk-color-neutral: var(--text);
+	--clerk-color-muted: var(--bg);
+	--clerk-color-muted-foreground: var(--soft);
+	--clerk-color-input: var(--bg);
+	--clerk-color-input-foreground: var(--text);
+	--clerk-color-border: var(--control);
+	--clerk-color-danger: var(--danger);
+	--clerk-border-radius: 7px;
 }
 :root[data-theme="light"] {
 	color-scheme: light;
@@ -48,7 +61,7 @@ select {
 	font: inherit;
 	color: inherit;
 }
-input {
+:where(.workspace) input {
 	min-width: 0;
 	width: 100%;
 	padding: 10px;
@@ -57,7 +70,7 @@ input {
 	border-radius: 7px;
 }
 a,
-button,
+:where(.workspace) button,
 .control {
 	color: inherit;
 	display: inline-flex;
@@ -69,7 +82,7 @@ button,
 	font-size: 14px;
 	font-weight: 500;
 }
-button,
+:where(.workspace) button,
 .control {
 	border: 1px solid var(--control);
 	border-radius: 7px;
@@ -77,12 +90,12 @@ button,
 	padding: 7px 12px;
 	min-height: 34px;
 }
-button:hover:not(:disabled),
+:where(.workspace) button:hover:not(:disabled),
 .control:hover {
 	background: var(--tint);
 	color: var(--accent);
 }
-button:disabled {
+:where(.workspace) button:disabled {
 	opacity: 0.5;
 	cursor: not-allowed;
 }
@@ -183,6 +196,36 @@ nav a:hover {
 	text-transform: capitalize;
 	padding: 6px 10px;
 	color: var(--soft);
+}
+.account {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 48px;
+}
+.account a,
+.authPage > a {
+	min-height: 40px;
+	color: var(--accent);
+	white-space: nowrap;
+}
+.account a:hover,
+.authPage > a:hover {
+	text-decoration: underline;
+}
+.authPage {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 20px;
+	min-height: 100dvh;
+	padding: 24px 12px;
+}
+.authPage > p {
+	font-size: 14px;
+	color: var(--soft);
+	text-align: center;
 }
 .workspace {
 	min-height: calc(100dvh - 71px);
@@ -470,7 +513,7 @@ code {
 	font-size: 13px;
 	flex: none;
 }
-[role="alert"] {
+:where(.workspace) [role="alert"] {
 	color: var(--value);
 	margin: 12px 0;
 }
@@ -512,14 +555,14 @@ dialog {
 dialog::backdrop {
 	background: #030c1b99;
 }
-form,
+:where(.workspace) form,
 .picker,
 .confirm {
 	display: grid;
 	padding: 20px;
 	gap: 16px;
 }
-form input {
+:where(.workspace) form input {
 	margin-top: 5px;
 }
 .picker {

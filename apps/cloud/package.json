@@ -8,10 +8,11 @@
 		"build": "next build",
 		"start": "next start",
 		"test": "vitest run",
-		"lint": "biome check app vitest.config.ts",
+		"lint": "biome check app next.config.ts proxy.ts vitest.config.ts",
 		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
+		"@clerk/nextjs": "7.15.3",
 		"next": "16.5.3",
 		"react": "19.3.1",
 		"react-dom": "19.3.1",
