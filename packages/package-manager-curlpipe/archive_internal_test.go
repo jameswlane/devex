@@ -170,6 +170,16 @@ var _ = Describe("curlpipe release archives", func() {
 			Expect(filepath.Join(destination, "devex-fixture-tool")).To(BeAnExistingFile())
 		})
 
+		It("reuses a cached archive matching the release checksum", func() {
+			archive, digest := buildArchive(map[string]string{"devex-fixture-tool": "binary"})
+			sdk.KeepArtifact(archive, digest)
+			served = digest + "  tool.tar.gz\n"
+			_, err := run(sdk.CommandInstall, checked())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads).To(BeEmpty())
+			Expect(filepath.Join(destination, "devex-fixture-tool")).To(BeAnExistingFile())
+		})
+
 		DescribeTable("installs nothing when the check fails", func(name, message string) {
 			archive, _ := buildArchive(map[string]string{"devex-fixture-tool": "x"})
 			fixtures[url], served = archive, strings.Repeat("0", 64)+"  "+name+"\n"

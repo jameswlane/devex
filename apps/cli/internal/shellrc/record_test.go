@@ -47,6 +47,52 @@ var _ = Describe("The record of an application's startup lines (#1566)", func() 
 		GinkgoT().Setenv("SHELL", "/bin/bash")
 	})
 
+	DescribeTable("updates quoted spacing and uninstalls a re-spaced line", func(shell, prefix, quote string) {
+		ctx := rc.WithShell(context.Background(), shell)
+		assignment := "SEP="
+		if shell == "fish" {
+			assignment = ""
+		}
+		hook := func(space, value string) types.InstallCommand {
+			return types.InstallCommand{ShellInit: map[string]string{shell: prefix + space + assignment + quote + value + quote}}
+		}
+		first := hook(" ", "a  b")
+		Expect(rc.InstallHook(ctx, "demo", first)).To(Succeed())
+		old := recorded("demo")
+		Expect(old.Init[shell]).To(Equal([]string{first.ShellInit[shell]}))
+		Expect(rc.ApplyHook(ctx, hook("   ", "a  b"))).To(BeFalse())
+
+		next := hook(" ", "a b")
+		keep := rc.Declared([]types.InstallCommand{next})
+		Expect(old.DropsEntries(keep)).To(BeTrue())
+		add, err := rc.NewHook(next, old)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(add.ShellInit).To(Equal(next.ShellInit))
+		Expect(rc.ApplyHook(ctx, add)).To(BeTrue())
+		removed, err := rc.RemoveActions(ctx, old, keep, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(removed).To(HaveLen(1))
+		Expect(removed[0].Entries).To(Equal(old.Init[shell]))
+
+		path := removed[0].Path
+		_, entries, err := managed.Read(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(Equal(keep.Init[shell]))
+		edited := hook("    ", "a b").ShellInit[shell]
+		Expect(managed.Apply(path, []string{edited})).To(BeTrue())
+		removed, err = rc.RemoveActions(ctx, keep, rc.Actions{}, false)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(removed).To(HaveLen(1))
+		Expect(removed[0].Entries).To(Equal([]string{edited}))
+	},
+		Entry("bash single", "bash", "export", "'"),
+		Entry("bash double", "bash", "export", `"`),
+		Entry("zsh single", "zsh", "export", "'"),
+		Entry("zsh double", "zsh", "export", `"`),
+		Entry("fish single", "fish", "set -gx SEP", "'"),
+		Entry("fish double", "fish", "set -gx SEP", `"`),
+	)
+
 	It("collects what every install adds, until the application is forgotten", func(ctx SpecContext) {
 		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=1"), Path: []string{"~/.demo/1"}})).To(Succeed())
 		Expect(rc.InstallHook(ctx, "demo", types.InstallCommand{ShellInit: line("export DEMO=2"), Path: []string{"~/.demo/1", "~/.demo/2"}})).To(Succeed())
