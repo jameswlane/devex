@@ -158,7 +158,7 @@ DEVEX_E2E_BINARY=/tmp/devex go test -tags e2e -timeout 20m ./test/e2e-try
 | `command` and `system` | `testdata/trial.yaml`, with one step of every kind. Each step must end up as worked, failed or not tried, and a hook in the container looks for anything of the host. |
 | `command` and `vendor` | The real Tailscale script, which skips its service and still exits `0`, is never counted as worked. |
 
-The `command` specs skip without `DEVEX_E2E_BINARY`. Set `DEVEX_E2E_ENGINES="docker podman"` to fail instead of skip when one of them is missing.
+The `command` specs skip without `DEVEX_E2E_BINARY`. Set `DEVEX_E2E_ENGINES="docker podman"` to fail instead of skip when one of them is missing, and `DEVEX_E2E_IMAGE=debian:12` to fail when `devex try` picks another image.
 
 In CI, `.github/workflows/try-e2e.yml` (`Container trial`) runs the `system` spec once for every image in `internal/trybox/images.go`, with Docker and with Podman, and the other specs in one more job. `devex try` picks the image that matches the computer, so each job first replaces the runner's `/etc/os-release` with the one of the image. `test/e2e-native` checks the message and the exit code on macOS and Windows.
 

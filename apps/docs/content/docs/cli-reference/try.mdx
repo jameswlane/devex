@@ -77,6 +77,8 @@ Related distributions use a stand-in image:
 
 On a stand-in image, DevEx checks that each application picks the same install option inside the container as on this computer. If the options differ, DevEx does not substitute another option and marks that application and its dependents as not tried.
 
+DevEx always uses the image for this computer's architecture, even when Docker or Podman is set to another one.
+
 DevEx never guesses the closest release. Unlisted releases of direct distributions (such as Ubuntu 22.04), Kali Linux, musl-based Linux (such as Alpine), and Arch Linux on arm64 stop with an error listing the supported systems.
 
 ## What cannot be tried
@@ -100,7 +102,7 @@ These items cannot be tried inside a container:
 
 ## Isolation and limits
 
-DevEx checks local Docker first, then local Podman. It never installs or starts an engine, never runs `sudo` to reach the engine, and refuses remote engines (such as a non-`unix://` `DOCKER_HOST`, a remote Docker context, `CONTAINER_HOST`, `CONTAINER_CONNECTION`, or a remote Podman service).
+DevEx checks local Docker first, then local Podman. It never installs or starts an engine, never runs `sudo` to reach the engine, and refuses remote engines (such as a non-`unix://` `DOCKER_HOST`, a remote Docker context, `CONTAINER_HOST`, `CONTAINER_CONNECTION`, a remote Podman service, or a local Docker socket that is forwarded to another computer). When the `docker` command is connected to Podman, DevEx uses the local `podman` command instead.
 
 What goes into the container:
 
@@ -119,7 +121,8 @@ What stays out of the container:
 - No bind mounts, volumes, or devices from this computer, no published ports, no privileged mode, and no shared namespaces with this computer.
 - No Docker or Podman socket.
 - No environment variables from this computer, such as cloud keys, GitHub tokens, or proxy URLs with passwords.
-- No Docker or Podman defaults from this computer that would inject mounts or environment variables (only `docker pull` keeps your Docker config for registry logins and rate limits on the local socket).
+- No host names from this computer's `/etc/hosts` file.
+- No Docker or Podman defaults from this computer that would inject mounts, hooks, or environment variables (only `docker pull` keeps your Docker config for registry logins and rate limits on the local socket).
 - No SSH keys, GPG keys, cloud or package-manager credential files (such as `.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.npmrc`, `.netrc`, `.git-credentials`, `.env*`, `*.pem`, or `*.key`), private key blocks, or URLs with embedded credentials. `--allow-file` rejects these too, including symlinks that point to them.
 
 Before copying files or running installers, DevEx drops all Linux capabilities except the 10 capabilities package managers and `sudo` need (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `SETGID`, `SETUID`, `SETFCAP`, `KILL`, `SYS_CHROOT`, `AUDIT_WRITE`), inspects the container, and probes inside it. If any isolation check fails, DevEx removes the container and stops.
@@ -132,7 +135,7 @@ The container can reach the internet and the local network, installers run as ro
 
 ## Cleanup and what stays
 
-By default, DevEx removes the container and its volumes when the run finishes, fails, times out, or is interrupted (including Ctrl+C or `SIGKILL`). On startup, the next `devex try` run also removes leftover containers from earlier killed runs, without touching finished `--keep` containers or another active run.
+By default, DevEx removes the container and its volumes when the run finishes, fails, times out, or is interrupted (including Ctrl+C or `SIGKILL`). On startup, the next `devex try` run with the same engine also removes leftover containers from earlier killed runs, without touching finished `--keep` containers or another active run.
 
 Three things can stay on this computer after a run:
 
