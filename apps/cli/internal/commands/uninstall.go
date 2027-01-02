@@ -852,22 +852,20 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 			continue
 		}
-		if reason := leftInPlace(uninstallResp); reason != "" {
-			// Nothing was DevEx's to undo, so it no longer tracks the item either.
-			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(reason))
-			skipped++
-			removed[strings.ToLower(app.Name)] = true
-			if err := clearUninstallRecords(repo, app.Name); err != nil {
-				failures = append(failures, fmt.Errorf("%s: failed to clear installation records: %w", app.Name, err))
-			}
-			continue
-		}
 		installed = target.removed(installed, uninstallResp)
+		kept := leftInPlace(uninstallResp)
+		if kept != "" {
+			// It was there before DevEx, which still undoes its own files below.
+			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(kept))
+			installed = false
+		}
 		unitErr := undoUserUnits(ctx, app.Name, removed, keepConfig, false, out)
 		if !installed && keepConfig && keepData && unitErr == nil {
-			if uninstallResponseRemovedNonPackage(uninstallResp) {
+			switch {
+			case kept != "": // said above
+			case uninstallResponseRemovedNonPackage(uninstallResp):
 				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))
-			} else {
+			default:
 				fmt.Fprintf(out, "  %s Not installed (skipping)\n", yellow("⚠️"))
 			}
 			skipped++
@@ -910,9 +908,12 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		} else {
 			skipped++
-			if target.configures() {
+			switch {
+			case kept != "":
+				fmt.Fprintln(out, "  Cleaning up what DevEx added")
+			case target.configures():
 				fmt.Fprintln(out, "  Not installed; retrying requested cleanup")
-			} else {
+			default:
 				fmt.Fprintln(out, "  Package already absent; retrying requested cleanup")
 			}
 		}
