@@ -4,6 +4,8 @@ category: Optional Apps
 role: desktop-apps
 desktop_environments:
   - gnome
+verify:
+  status_commands: {default: gnome-tweaks}
 install:
   - provider: apt
     platforms: [debian, ubuntu]

@@ -192,3 +192,58 @@ var _ = Describe("Command-line tools catalog (#853)", func() {
 		Entry(nil, "Vercel CLI"),
 	)
 })
+
+// Primary executables from dpkg-deb -c on Debian 13 and dnf repoquery -l
+// on Enterprise Linux. Keep the package names independent of the catalog so
+// another application using the same package is checked too.
+var _ = Describe("Catalog command names (#1785)", func() {
+	It("declares commands that cannot be inferred from the package or app name", func() {
+		files := map[string]map[string]string{
+			"apt": {"neovim": "nvim", "ripgrep": "rg", "bat": "batcat", "fd-find": "fdfind", "7zip": "7z"},
+			"dnf": {"neovim": "nvim", "ripgrep": "rg", "fd-find": "fd", "7zip": "7z"},
+			"yum": {"neovim": "nvim"},
+		}
+		var missing []string
+		for _, app := range readCatalog() {
+			for _, opt := range app.Install {
+				for _, pkg := range opt.Packages() {
+					command := files[opt.Provider][pkg]
+					if command == "" || command == app.Name || command == pkg {
+						continue
+					}
+					if app.ResolvedOption(opt).StatusCommand() != command {
+						missing = append(missing, app.Name+" ("+opt.OptionID()+") needs "+command)
+					}
+				}
+			}
+		}
+		Expect(missing).To(BeEmpty())
+	})
+
+	It("uses the channel command only for diagnostics (#1785)", func() {
+		for _, test := range []struct{ name, command string }{
+			{"bat", "batcat"}, {"fd-find", "fdfind"}, {"7zip", "7z"}, {"ripgrep", "rg"},
+		} {
+			opt, ok := catalogApp(test.name).SelectedOptionForPlatform("linux", cliToolHost("debian-13"))
+			Expect(ok).To(BeTrue())
+			Expect(opt.StatusCommand()).To(Equal(test.command))
+			Expect(opt.InstalledBinary()).To(BeEmpty())
+			Expect(opt.UninstallCommand()).To(Equal(test.name))
+		}
+	})
+
+	It("resolves every Neovim option to nvim without changing its package or removal target", func() {
+		app := catalogApp("Neovim")
+		for _, opt := range app.Install {
+			Expect(app.ResolvedOption(opt).InstalledBinary()).To(Equal(opt.InstalledBinary()), opt.OptionID())
+			// Pin one option at a time independently of the test host.
+			only := app
+			opt.Platforms = nil
+			only.Install = []types.InstallOption{opt}
+			cfg := only.ToLegacyAppConfig()
+			Expect(cfg.StatusCommand).To(Equal("nvim"))
+			Expect(cfg.UninstallCommand).To(Equal(opt.UninstallCommand()))
+			Expect(cfg.ProviderConfig).To(Equal(opt.Config))
+		}
+	})
+})

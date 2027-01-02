@@ -27,6 +27,7 @@ type BaseConfig struct {
 
 // AppConfig defines the configuration for an application, including its installation method, dependencies, and optional post-install steps.
 type AppConfig struct {
+	StatusCommand        string   `mapstructure:"-" yaml:"-" json:"-"`
 	Packages             []string `mapstructure:"packages" yaml:"packages,omitempty"`
 	Options              []string `mapstructure:"options" yaml:"options,omitempty"`
 	BaseConfig           `yaml:",inline" mapstructure:",squash"`
@@ -665,6 +666,7 @@ func (app *CrossPlatformApp) ValidateDefinition() error {
 // configuration maps on the original cannot affect snapshots.
 func (app CrossPlatformApp) Clone() CrossPlatformApp {
 	cloned := app
+	cloned.Verify.StatusCommands = maps.Clone(app.Verify.StatusCommands)
 	cloned.DesktopEnvironments = append([]string(nil), app.DesktopEnvironments...)
 	cloned.DependsOn = append([]string(nil), app.DependsOn...)
 	cloned.Conflicts = append([]string(nil), app.Conflicts...)
@@ -707,6 +709,7 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 			Description: app.Description,
 			Category:    app.Category,
 		},
+		StatusCommand:        opt.StatusCommand(),
 		Default:              app.Default,
 		Channel:              opt.OptionID(),
 		InstallMethod:        opt.Provider,

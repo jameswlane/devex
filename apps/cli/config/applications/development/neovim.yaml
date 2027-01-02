@@ -5,6 +5,8 @@ role: system-packages
 default: false
 desktop_environments:
   - all
+verify:
+  status_commands: {default: nvim}
 install:
   # arm64 hosts use the arm64 archive alternative that follows; it lists
   # Debian and Ubuntu so their apt alternative does not take precedence.

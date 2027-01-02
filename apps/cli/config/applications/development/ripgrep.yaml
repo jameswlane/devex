@@ -5,6 +5,8 @@ role: system-packages
 default: true
 desktop_environments:
   - all
+verify:
+  status_commands: {default: rg}
 install:
   - provider: apt
     platforms: [debian, ubuntu]

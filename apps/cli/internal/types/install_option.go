@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
@@ -40,14 +41,18 @@ func (h Hooks) Validate() error {
 
 // Verify describes how DevEx checks whether an application is installed.
 type Verify struct {
-	// Binary names the executable a script or download installs (curlpipe,
-	// appimage). Setup skips the app when it is already present.
+	// Binary names the executable the app installs. Setup skips the app
+	// when it is already present.
 	Binary string `mapstructure:"binary" yaml:"binary,omitempty" json:"binary,omitempty"`
+	// StatusCommands overrides the executable for PATH and version checks by
+	// channel, falling back to "default". These names do not satisfy install
+	// or dependency checks.
+	StatusCommands map[string]string `mapstructure:"status_commands" yaml:"status_commands,omitempty" json:"status_commands,omitempty"`
 }
 
 // IsEmpty reports whether no verification check is configured.
 func (v Verify) IsEmpty() bool {
-	return strings.TrimSpace(v.Binary) == ""
+	return strings.TrimSpace(v.Binary) == "" && len(v.StatusCommands) == 0
 }
 
 // InstallOption defines one way to install an application through a provider.
@@ -439,6 +444,7 @@ func (opt InstallOption) MarshalYAML() (any, error) {
 // Clone returns a deep copy of opt, including its slices and provider Config map.
 func (opt InstallOption) Clone() InstallOption {
 	cloned := opt
+	cloned.Verify.StatusCommands = maps.Clone(opt.Verify.StatusCommands)
 	cloned.Platforms = append([]string(nil), opt.Platforms...)
 	cloned.DependsOn = append([]string(nil), opt.DependsOn...)
 	cloned.Hooks = Hooks{
@@ -688,6 +694,22 @@ func (opt InstallOption) InstalledBinary() string {
 		return binary
 	}
 	return opt.Verify.Binary
+}
+
+// StatusCommand returns a bare executable name. An absolute download
+// destination is not evidence that the program is on PATH.
+func (opt InstallOption) StatusCommand() string {
+	command := opt.Verify.StatusCommands[opt.OptionID()]
+	if command == "" {
+		command = opt.Verify.StatusCommands["default"]
+	}
+	if command == "" {
+		command = filepath.Base(opt.InstalledBinary())
+	}
+	if !ValidPackageNamePattern.MatchString(command) {
+		return ""
+	}
+	return command
 }
 
 // HasProviderSources reports whether this option's provider section carries a

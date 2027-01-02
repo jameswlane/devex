@@ -6,6 +6,8 @@ role: system-packages
 default: false
 desktop_environments:
   - all
+verify:
+  status_commands: {apt: 7z, dnf: 7z, dnf-el: 7z}
 install:
   # 7-zip.org offers only downloads, and no package manager, so no option is marked
   # official.
