@@ -15,7 +15,8 @@ import (
 
 // HomebrewNeed is what a plan needs of a Homebrew that isn't there.
 type HomebrewNeed struct {
-	// Apps are the planned applications that come from Homebrew.
+	// Apps are the planned applications that come from Homebrew, or that name it
+	// as a dependency.
 	Apps []string
 	// Planned is set when the plan installs Homebrew first. Otherwise Problem
 	// says why it can't.
@@ -23,12 +24,13 @@ type HomebrewNeed struct {
 	Problem string
 }
 
-// needsHomebrew reports whether app can only be installed once Homebrew is.
+// needsHomebrew reports whether app, which depends on Homebrew, can only be
+// installed once Homebrew is, and Homebrew can be.
 func needsHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
-	return app.SelectedOption().Provider == "brew" && !homebrew.Present() && homebrew.Problem() == "" && !KeptWithoutHomebrew(repo, app)
+	return !homebrew.Present() && homebrew.Problem() == "" && !KeptWithoutHomebrew(repo, app)
 }
 
-// KeptWithoutHomebrew reports whether an install leaves app, which comes from
+// KeptWithoutHomebrew reports whether an install leaves app, which needs
 // Homebrew, as it is: its program is there. It decides as the install does, so
 // a copy from another channel doesn't count: that is removed first. With
 // --rollback-on-failure, an install leaves nothing out.
@@ -39,17 +41,23 @@ func KeptWithoutHomebrew(repo types.Repository, app types.CrossPlatformApp) bool
 	return repo == nil || !tui.InstallUnfinished(repo, app) && channels.CheckRefusedChannelSwitch(repo, app) == nil
 }
 
-// HomebrewNeedOf looks for planned applications that Homebrew installs, when it
-// isn't there.
+// HomebrewNeedOf looks for planned applications that need Homebrew, when it
+// isn't there: those it installs, and those that name it as a dependency. Where
+// DevEx can't install Homebrew, such a dependency is left out of the plan, as
+// any other is that has no installer for the system.
 func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) HomebrewNeed {
 	var need HomebrewNeed
-	if !slices.ContainsFunc(apps, func(app types.CrossPlatformApp) bool { return app.SelectedOption().Provider == "brew" }) || homebrew.Present() {
+	dependencies := types.InRunDependencies(apps)
+	needs := func(app types.CrossPlatformApp) bool {
+		return app.SelectedOption().Provider == "brew" || slices.ContainsFunc(dependencies[app.Name], homebrew.IsApp)
+	}
+	if !slices.ContainsFunc(apps, needs) || homebrew.Present() {
 		return need
 	}
 	for _, app := range apps {
 		if homebrew.IsApp(app.Name) {
 			need.Planned = true
-		} else if app.SelectedOption().Provider == "brew" && !KeptWithoutHomebrew(repo, app) {
+		} else if needs(app) && !KeptWithoutHomebrew(repo, app) {
 			need.Apps = append(need.Apps, app.Name)
 		}
 	}
@@ -85,11 +93,9 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested f
 			}
 		}
 	}
-	// An application from Homebrew that isn't in n.Apps is there already.
+	// An application that needs Homebrew and isn't in n.Apps is there already.
 	for _, app := range apps {
-		if app.SelectedOption().Provider == "brew" {
-			dependencies[app.Name] = slices.DeleteFunc(slices.Clone(dependencies[app.Name]), homebrew.IsApp)
-		}
+		dependencies[app.Name] = slices.DeleteFunc(slices.Clone(dependencies[app.Name]), homebrew.IsApp)
 	}
 	for grew := true; grew; {
 		grew = false
