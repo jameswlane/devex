@@ -483,7 +483,37 @@ var _ = Describe("Vendor downloads on Windows", func() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(plan.Actions[0].Scope).To(Equal(sdk.ScopeSystem))
 		Expect(plan.Downloads[0].Detail).To(ContainSubstring("a valid signature by Tool Inc"))
-		Expect(plan.Notes).To(ConsistOf(ContainSubstring("administrator rights: it installs for every user")))
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("administrator rights: it installs for every user")))
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("Windows will prompt")))
+	})
+
+	It("previews the MSI switches for all users and removal without running either", func() {
+		tool.URL = msi
+		tool.InstallArgs, tool.UninstallArgs = nil, nil
+		plan, err := describe(plugin, sdk.CommandInstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("msiexec /i <download> /qn /norestart ALLUSERS=1")))
+		pc.products = []product{{key: guid, name: tool.Product, scope: sdk.ScopeSystem, msi: true}}
+		plan, err = describe(plugin, sdk.CommandUninstall, "system", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("msiexec /x " + guid + " /qn /norestart")))
+		Expect(site.requested).To(BeEmpty())
+		Expect(pc.prompts).To(BeEmpty())
+		Expect(pc.runs).To(BeEmpty())
+	})
+
+	It("previews the per-user installer and uninstaller without exposing custom values", func() {
+		tool.Product = "c6dbe996-22a9-5998-b542-7abe33da3b83"
+		tool.InstallArgs = []string{"/S", "/currentuser", "--key=private"}
+		tool.UninstallArgs = []string{"/S"}
+		plan, err := describe(plugin, sdk.CommandInstall, "user", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("tool with /S /currentuser")))
+		Expect(plan.Notes).NotTo(ContainElement(Or(ContainSubstring("private"), ContainSubstring("prompt"))))
+		pc.products = []product{{key: tool.Product, name: "Tool", scope: sdk.ScopeUser}}
+		plan, err = describe(plugin, sdk.CommandUninstall, "user", tool)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.Notes).To(ContainElement(ContainSubstring("uninstaller for tool with /S")))
 	})
 
 	DescribeTable("reads an uninstall command", func(command, name string, args []string, ok bool) {
