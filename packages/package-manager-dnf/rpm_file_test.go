@@ -15,7 +15,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 	var recorder *sdktest.Recorder
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "rpmkeys")
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
 		sdktest.Artifacts{treeURL: "\xed\xab\xee\xdbfixture"}.Serve(GinkgoT())
 	})
 	run := func(command, file string) (sdk.Response, error) {
@@ -47,6 +47,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 	})
 
 	It("installs a missing file and skips one that is installed", func() {
+		checkedPath := rpmtest.TrackCheckedPath()
 		resp, err := run(sdk.CommandEnsureInstalled, treeURL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.Results).To(HaveExactElements(HaveField("Status", sdk.StatusAlreadyInstalled)))
@@ -55,7 +56,7 @@ var _ = Describe("Requests that name an RPM file", func() {
 		_, err = run(sdk.CommandEnsureInstalled, treeURL)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
-		file := recorder.Calls("rpmkeys")[0].Args[2]
+		file := checkedPath()
 		Expect(file).NotTo(Equal(treeURL))
 		Expect(file).NotTo(BeAnExistingFile())
 		Expect(recorder.Calls("dnf")).To(ContainElement(sdktest.Call{Args: []string{"install", "--assumeyes", file}, ElevationRequested: true}))
@@ -69,4 +70,14 @@ var _ = Describe("Requests that name an RPM file", func() {
 	})
 })
 
-var _ = Describe("Direct RPMs", func() { rpmtest.Specs("dnf", func() sdk.RequestHandler { return NewDnfPlugin() }) })
+var _ = Describe("Direct RPMs", func() {
+	rpmtest.Specs("dnf", func() sdk.RequestHandler { return NewDnfPlugin() })
+
+	It("refuses to check the source of a web address, which RPM would download", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm")
+		_, err := repositoryStatus(context.Background(), nil, "https://user:pass@example.com/tool.rpm", DnfItem{}, DnfSettings{})
+		Expect(err).To(MatchError(And(ContainSubstring("use the package name"), Not(ContainSubstring("pass")))))
+		Expect(recorder.Calls("dnf")).To(BeEmpty())
+		Expect(recorder.Calls("rpm")).To(BeEmpty())
+	})
+})

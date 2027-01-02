@@ -10,9 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/fatih/color"
@@ -31,6 +33,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
+	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -421,8 +424,8 @@ type packageVersionQuerier interface {
 // not know about.
 func statusProbeWithVersion(ctx context.Context, app types.AppConfig) (bool, string, error) {
 	if homebrew.IsApp(app.Name) {
-		if dir := homebrew.Find(); dir != "" {
-			return true, homebrewVersion(ctx, filepath.Join(dir, "brew")), nil
+		if homebrew.Present() {
+			return true, homebrew.Version(ctx), nil
 		}
 		return false, "", nil
 	}
@@ -431,20 +434,6 @@ func statusProbeWithVersion(ctx context.Context, app types.AppConfig) (bool, str
 		return installed, version, err
 	}
 	return presence.InRecordedDir(types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}), "", nil
-}
-
-func homebrewVersion(ctx context.Context, brewPath string) string {
-	output, err := exec.CommandContext(ctx, brewPath, "--version").CombinedOutput()
-	if err != nil {
-		return ""
-	}
-	for line := range strings.Lines(string(output)) {
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.EqualFold(fields[0], "Homebrew") {
-			return fields[1]
-		}
-	}
-	return extractGenericVersion(string(output))
 }
 
 // probeAppInstalledWithVersion distinguishes an unsupported item from a failed
@@ -850,26 +839,81 @@ func duplicatesDrift(result status.AppStatus, issue string) bool {
 	})
 }
 
-// needsUserAction reports whether a status issue names a next step for the
-// user, so the table prints it without requiring --verbose.
-func needsUserAction(issue string) bool {
-	if channels.IsDriftNote(issue) || dockerdesktop.IsActionable(issue) || issue == "Restart Windows to finish" {
-		return true
-	}
-	if strings.HasPrefix(issue, "Health check failed: ") {
+const (
+	statusTableWidth          = 80
+	maxStatusTableVersionCol  = 20
+	minStatusTableIssuesWidth = 10 // len("1 issue(s)")
+	maxStatusTableBulletRunes = 200
+)
+
+var ansiEscapePattern = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+// needsUserAction reports whether issue is a DevEx-generated next step for
+// the user, so the table prints it without requiring --verbose. Arbitrary
+// service or log lines are excluded even when they contain command phrases.
+func needsUserAction(result status.AppStatus, issue string) bool {
+	if result.RestartRequired && issue == "Restart Windows to finish" {
 		return false
 	}
-	for _, needle := range []string{
-		"run 'devex ",
-		"install it with 'devex ",
-		"update it with 'devex ",
-		"requires 'sudo ",
-	} {
-		if strings.Contains(issue, needle) {
-			return true
-		}
+	if channels.IsDriftNote(issue) || dockerdesktop.IsActionable(issue) {
+		return true
 	}
-	return false
+	switch {
+	case issue == "Restart Windows to finish":
+		return true
+	case issue == "User not in docker group - requires 'sudo usermod -aG docker $USER'":
+		return true
+	case issue == "SSH directory permissions incorrect (should be 700)":
+		return true
+	case strings.HasPrefix(issue, "SSH key ") && strings.HasSuffix(issue, " permissions incorrect (should be 600)"):
+		return true
+	case strings.HasPrefix(issue, "Its last install did not finish; run 'devex install ") &&
+		strings.HasSuffix(issue, "' to apply the configuration"):
+		return true
+	case strings.HasPrefix(issue, pluginUnavailableIssue) &&
+		(strings.Contains(issue, "run 'devex plugin ") || strings.Contains(issue, "install it with 'devex plugin ")):
+		return true
+	case strings.HasPrefix(issue, "Recorded install channel cannot be resolved: ") &&
+		strings.Contains(issue, "run 'devex "):
+		return true
+	case strings.Contains(issue, " is not installed; install it with 'devex plugin install "):
+		return true
+	default:
+		return false
+	}
+}
+
+// sanitizeTableText turns plugin or diagnostic text into one safe, redacted,
+// bounded line before printing it in the status table.
+func sanitizeTableText(text string, maxRunes int, redactText func(string) string) string {
+	if text == "" {
+		return ""
+	}
+	cleaned := ansiEscapePattern.ReplaceAllString(text, "")
+	if idx := strings.IndexAny(cleaned, "\r\n\u2028\u2029"); idx >= 0 {
+		cleaned = cleaned[:idx]
+	}
+	cleaned = strings.Map(func(r rune) rune {
+		if r == '\t' {
+			return ' '
+		}
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, cleaned)
+	if redactText != nil {
+		cleaned = redactText(cleaned)
+	}
+	cleaned = strings.TrimSpace(cleaned)
+	if maxRunes <= 0 || utf8.RuneCountInString(cleaned) <= maxRunes {
+		return cleaned
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	runes := []rune(cleaned)
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 func padColumn(text string, width int) string {
@@ -890,14 +934,25 @@ func outputTable(results []status.AppStatus, verbose bool) {
 	green := color.New(color.FgGreen).SprintFunc()
 	yellow := color.New(color.FgYellow).SprintFunc()
 	red := color.New(color.FgRed).SprintFunc()
+	redactText := state.AuditRedactor(nil)
 
-	nameWidth, statusWidth, versionWidth, methodWidth := 20, 15, 10, 10
-	for _, result := range results {
+	nameWidth, statusWidth, methodWidth := 20, 15, 10
+	cleanVersions := make([]string, len(results))
+	for i, result := range results {
 		nameWidth = max(nameWidth, utf8.RuneCountInString(result.Name)+1)
 		statusWidth = max(statusWidth, utf8.RuneCountInString(result.Status)+1)
-		versionWidth = max(versionWidth, utf8.RuneCountInString(result.Version)+1)
 		methodWidth = max(methodWidth, utf8.RuneCountInString(result.InstallMethod)+1)
+		cleanVersions[i] = sanitizeTableText(result.Version, 0, redactText)
 	}
+
+	// Cap the version column so the ISSUES column still fits within 80 columns.
+	availableVersionCol := statusTableWidth - (nameWidth + 1 + statusWidth + 1 + 1 + methodWidth + 1 + minStatusTableIssuesWidth)
+	versionCap := max(10, min(maxStatusTableVersionCol, availableVersionCol))
+	versionWidth := 10
+	for _, v := range cleanVersions {
+		versionWidth = max(versionWidth, utf8.RuneCountInString(v)+1)
+	}
+	versionWidth = min(versionWidth, versionCap)
 
 	// Header
 	fmt.Printf("%s %s %s %s %s\n",
@@ -907,10 +962,10 @@ func outputTable(results []status.AppStatus, verbose bool) {
 		padColumn("METHOD", methodWidth),
 		"ISSUES",
 	)
-	sepWidth := max(80, nameWidth+1+statusWidth+1+versionWidth+1+methodWidth+1+len("ISSUES"))
+	sepWidth := max(statusTableWidth, nameWidth+1+statusWidth+1+versionWidth+1+methodWidth+1+len("ISSUES"))
 	fmt.Println(strings.Repeat("─", sepWidth))
 
-	for _, result := range results {
+	for i, result := range results {
 		statusColor := green
 		switch result.Status {
 		case "warning", "unknown":
@@ -928,12 +983,13 @@ func outputTable(results []status.AppStatus, verbose bool) {
 			issueStr = "Restart Windows"
 		}
 
+		versionCell := sanitizeTableText(cleanVersions[i], versionWidth-1, nil)
 		statusPadding := strings.Repeat(" ", max(0, statusWidth-utf8.RuneCountInString(result.Status)))
 		fmt.Printf("%s %s%s %s %s %s\n",
 			padColumn(result.Name, nameWidth),
 			statusColor(result.Status),
 			statusPadding,
-			padColumn(result.Version, versionWidth),
+			padColumn(versionCell, versionWidth),
 			padColumn(result.InstallMethod, methodWidth),
 			issueStr,
 		)
@@ -941,8 +997,13 @@ func outputTable(results []status.AppStatus, verbose bool) {
 		// Show details in verbose mode; issues that name a next step for the
 		// user are shown either way, without repeating them in verbose mode.
 		for _, issue := range result.Issues {
-			if (verbose || needsUserAction(issue)) && !duplicatesDrift(result, issue) {
-				fmt.Printf("  • %s\n", issue)
+			if result.RestartRequired && issue == "Restart Windows to finish" {
+				continue
+			}
+			if (verbose || needsUserAction(result, issue)) && !duplicatesDrift(result, issue) {
+				if bullet := sanitizeTableText(issue, maxStatusTableBulletRunes, redactText); bullet != "" {
+					fmt.Printf("  • %s\n", bullet)
+				}
 			}
 		}
 

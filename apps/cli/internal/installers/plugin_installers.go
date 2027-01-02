@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -215,12 +216,10 @@ func (p *PluginBasedInstaller) MissingPackages(command string) ([]string, error)
 }
 
 func installedResultVersion(resp sdk.Response) string {
-	for _, res := range resp.Results {
-		if v := strings.TrimSpace(res.Version); v != "" {
-			return v
-		}
+	if len(resp.Results) != 1 {
+		return ""
 	}
-	return ""
+	return strings.TrimSpace(resp.Results[0].Version)
 }
 
 func (p *PluginBasedInstaller) checkInstalledPackages(command string) ([]string, string, error) {
@@ -360,12 +359,28 @@ func BuildProviderItem(appName string, providerConfig map[string]any) (json.RawM
 	return sdk.MarshalItem(item)
 }
 
+// BuildOptionItem is BuildProviderItem for an install option. It turns winget
+// flags of whole items (such as Docker Desktop) into the plugin's options, as
+// PackageInstallRequest does for plain package lists.
+func BuildOptionItem(appName string, opt types.InstallOption) (json.RawMessage, error) {
+	if opt.Provider == "winget" && !opt.IsVisualStudio() && len(opt.Flags()) > 0 {
+		packages, err := opt.ResolvePackages()
+		if err != nil {
+			return nil, err
+		}
+		options, _, _ := sdk.ParseFlagArgs(packages.Options)
+		opt.Config = maps.Clone(opt.Config)
+		opt.Config["options"] = options
+	}
+	return BuildProviderItem(appName, opt.Config)
+}
+
 // BuildProviderRequest builds a protocol v2 Request carrying one item per app,
-// marshalling each app's selected option's provider section as-is.
+// marshalling the provider section of each selected install option.
 func BuildProviderRequest(command string, apps []types.CrossPlatformApp) (sdk.Request, error) {
 	req := sdk.NewRequest(command)
 	for _, app := range apps {
-		raw, err := BuildProviderItem(app.Name, app.SelectedOption().Config)
+		raw, err := BuildOptionItem(app.Name, app.SelectedOption())
 		if err != nil {
 			return sdk.Request{}, fmt.Errorf("build %s request item for %s: %w", command, app.Name, err)
 		}
@@ -839,7 +854,7 @@ func (p *PluginBasedInstaller) InstallItem(ctx context.Context, appName string, 
 	if p.pluginBootstrap == nil {
 		return fmt.Errorf("plugin bootstrap not initialized")
 	}
-	raw, err := BuildProviderItem(appName, providerConfig)
+	raw, err := BuildOptionItem(appName, types.InstallOption{Provider: p.method, Config: providerConfig})
 	if err != nil {
 		return err
 	}
@@ -900,7 +915,7 @@ func (p *PluginBasedInstaller) UninstallItem(ctx context.Context, appName string
 	if p.pluginBootstrap == nil {
 		return sdk.Response{}, fmt.Errorf("plugin bootstrap not initialized")
 	}
-	raw, err := BuildProviderItem(appName, providerConfig)
+	raw, err := BuildOptionItem(appName, types.InstallOption{Provider: p.method, Config: providerConfig})
 	if err != nil {
 		return sdk.Response{}, err
 	}
@@ -926,7 +941,7 @@ func (p *PluginBasedInstaller) IsInstalledItemVersion(appName string, providerCo
 	if p.pluginBootstrap == nil {
 		return false, "", fmt.Errorf("plugin bootstrap not initialized")
 	}
-	raw, err := BuildProviderItem(appName, providerConfig)
+	raw, err := BuildOptionItem(appName, types.InstallOption{Provider: p.method, Config: providerConfig})
 	if err != nil {
 		return false, "", err
 	}
@@ -1726,7 +1741,7 @@ func InstalledPackageQuery(ctx context.Context, app types.AppConfig, command, na
 func appPackageRequest(ctx context.Context, app types.AppConfig, command, name string) (sdk.Request, error) {
 	if UsesStructuredProviderItem(ctx, app.InstallMethod, app.ProviderConfig) {
 		opt := types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig}
-		raw, err := BuildProviderItem(name, opt.WithPackages([]string{name}).Config)
+		raw, err := BuildOptionItem(name, opt.WithPackages([]string{name}))
 		if err != nil {
 			return sdk.Request{}, err
 		}

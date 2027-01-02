@@ -41,6 +41,16 @@ func bareName(pkg string) string {
 	return rpm.PackageOf(pkg)
 }
 
+// queryName returns the package name to ask about, without its version
+// relation. RPM would download a web address, so those are refused.
+func queryName(pkg string) (string, error) {
+	name := bareName(pkg)
+	if strings.Contains(name, "://") {
+		return "", fmt.Errorf("cannot query %q: use the package name", sdk.ShownURL(name))
+	}
+	return name, nil
+}
+
 func validPackage(pkg string) bool {
 	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg) || rpm.IsFile(pkg)
 }

@@ -12,5 +12,9 @@ func (p *YumPlugin) repositoryStatus(ctx context.Context, _ *sdk.CommandContext,
 	if err != nil {
 		return nil, err
 	}
-	return rpm.RepositoryStatus(ctx, bareName(name), command, []string{"--cacheonly"}, item.RepoID)
+	pkg, err := queryName(name)
+	if err != nil {
+		return nil, err
+	}
+	return rpm.RepositoryStatus(ctx, pkg, command, []string{"--cacheonly"}, item.RepoID)
 }

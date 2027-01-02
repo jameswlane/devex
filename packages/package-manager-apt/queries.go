@@ -69,7 +69,11 @@ func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, name str
 
 // installedSources returns the sources of the installed version, which "***"
 // marks in apt-cache policy output. Another version can come from elsewhere.
-// When no source has the installed version any more, it returns the whole output.
+// When no source lists the installed version (common for vendor repositories
+// such as Chrome's, which only publish the newest version and leave an older
+// installed version with only /var/lib/dpkg/status under "***"), it falls back
+// to the whole policy output so apps with a pending update do not get a false
+// non-official-repository warning.
 func installedSources(policy string) string {
 	_, installed, found := strings.Cut(policy, "\n *** ")
 	if !found {

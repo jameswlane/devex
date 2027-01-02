@@ -100,9 +100,9 @@ Status checks each application with its package-manager plugin and never downloa
 On Windows, the Issues column says `Restart Windows` when an application waits for
 a restart.
 
-The `VERSION` column shows the version reported by the provider plugin (for example from Homebrew, APT, or a vendor download), falling back to running the application's declared status command (`verify.status_commands` for the channel, or its `default` key, then the base name of `verify.binary` / `installed_binary`, and finally the application name) when the plugin does not report one. `in_path` checks `PATH` for that same executable, so applications whose command differs from their package or app name (such as `nvim` for Neovim, `rg` for ripgrep, `batcat` for `bat` on APT, or `fdfind` / `fd` for `fd-find`) report their version and `PATH` status accurately. Columns expand to fit long version strings.
+The `VERSION` column shows the version reported by the provider plugin (for example from Homebrew, APT, or a vendor download), falling back to running the application's declared status command (`verify.status_commands` for the channel, or its `default` key, then the base name of `verify.binary` / `installed_binary`, and finally the application name) when the plugin does not report one. `in_path` checks `PATH` for that same executable, so applications whose command differs from their package or app name (such as `nvim` for Neovim, `rg` for ripgrep, `batcat` for `bat` on APT, or `fdfind` / `fd` for `fd-find`) report their version and `PATH` status accurately. Long version strings are truncated in the table so the `ISSUES` column still fits in 80 columns; `--format json` always includes the full version.
 
-When an issue names a next step for you—such as opening Docker Desktop, restarting Windows, switching channels, or running a command—the table prints it on an indented line under the row without needing `--verbose`. Issues that need no action stay as a count until you pass `--verbose`.
+When an issue names a next step for you—such as opening Docker Desktop, fixing SSH permissions, switching channels, or running a command—the table prints it on an indented line under the row without needing `--verbose`. Issues that need no action stay as a count until you pass `--verbose`.
 
 ### Status Categories
 

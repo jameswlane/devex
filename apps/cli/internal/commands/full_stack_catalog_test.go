@@ -77,38 +77,107 @@ var _ = Describe("Full-stack catalog applications", func() {
 				Expect(opt.InstalledBinary()).To(Equal(binary), distro)
 				Expect(opt.UninstallCommand()).To(Equal(pkg), distro)
 				Expect(opt.Official).To(BeTrue(), distro)
-				if opt.HasProviderSources() {
-					Expect(opt.Hooks.PreInstall).To(BeEmpty(), distro)
-					rawSources, ok := opt.Config["sources"].([]any)
-					Expect(ok).To(BeTrue(), distro)
-					Expect(rawSources).NotTo(BeEmpty(), distro)
-					src, ok := rawSources[0].(map[string]any)
-					Expect(ok).To(BeTrue(), distro)
-					Expect(src["uri"]).To(ContainSubstring(repoSubstring), distro)
-					Expect(src["key_url"]).To(HavePrefix("https://"), distro)
-					Expect(src["key_fingerprint"]).To(MatchRegexp(`^[0-9A-Fa-f]{40}$`), distro)
+				Expect(opt.HasProviderSources()).To(BeTrue(), distro)
+				rawSources, ok := opt.Config["sources"].([]any)
+				Expect(ok).To(BeTrue(), distro)
+				Expect(rawSources).NotTo(BeEmpty(), distro)
+				src, ok := rawSources[0].(map[string]any)
+				Expect(ok).To(BeTrue(), distro)
+				Expect(src["uri"]).To(ContainSubstring(repoSubstring), distro)
+				Expect(src["key_url"]).To(HavePrefix("https://"), distro)
+				Expect(src["key_fingerprint"]).To(MatchRegexp(`^[0-9A-Fa-f]{40}$`), distro)
+
+				if ref == "Google Chrome" {
+					Expect(opt.Hooks.PreInstall).To(HaveLen(1), distro)
+					hook := opt.Hooks.PreInstall[0]
+					Expect(hook.Scope).To(Equal("system"), distro)
+					Expect(hook.Shell).To(ContainSubstring("/etc/default/google-chrome"), distro)
+					Expect(hook.Shell).NotTo(ContainSubstring("gpg"), distro)
+					Expect(hook.Shell).NotTo(ContainSubstring("curl"), distro)
+					Expect(hook.Shell).NotTo(ContainSubstring("apt-get"), distro)
+					Expect(hook.Shell).NotTo(ContainSubstring("sudo"), distro)
+					Expect(validator.ValidateCommandForApp(hook.Shell, app.Name)).To(Succeed())
 					continue
 				}
-				Expect(opt.Hooks.PreInstall).To(HaveLen(1), distro)
-				hook := opt.Hooks.PreInstall[0]
-				Expect(hook.Scope).To(Equal("system"), distro)
-				Expect(hook.Shell).To(ContainSubstring(repoSubstring), distro)
-				Expect(hook.Shell).To(ContainSubstring("apt-get update"), distro)
-				Expect(hook.Shell).NotTo(ContainSubstring("sudo"), distro)
-				Expect(validator.ValidateCommandForApp(hook.Shell, app.Name)).To(Succeed())
-
-				if runtime.GOOS != "windows" {
-					cmd := exec.CommandContext(context.Background(), "bash", "-n")
-					cmd.Stdin = strings.NewReader(hook.Shell)
-					output, synErr := cmd.CombinedOutput()
-					Expect(synErr).NotTo(HaveOccurred(), "%s hook syntax: %s", ref, output)
-				}
+				Expect(opt.Hooks.PreInstall).To(BeEmpty(), distro)
 			}
 		},
 		Entry("Visual Studio Code", "Visual Studio Code", "code", "code", "https://packages.microsoft.com/repos/code"),
-		Entry("Google Chrome", "Google Chrome", "google-chrome-stable", "google-chrome", "https://dl.google.com/linux/chrome/deb/"),
+		Entry("Google Chrome", "Google Chrome", "google-chrome-stable", "google-chrome", "https://dl.google.com/linux/chrome-stable/deb/"),
 		Entry("Firefox Developer Edition", "Firefox Developer Edition", "firefox-devedition", "firefox-devedition", "https://packages.mozilla.org/apt"),
 	)
+
+	It("keeps Google Chrome on Linux amd64 only with a clear error on arm64 and configures its APT source without key downloads in hooks", func() {
+		chrome := byName["google chrome"]
+		for _, distro := range []string{"debian", "ubuntu"} {
+			_, hasArm := chrome.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: "arm64"})
+			Expect(hasArm).To(BeFalse(), distro)
+
+			opt, hasAmd := chrome.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: "amd64"})
+			Expect(hasAmd).To(BeTrue(), distro)
+			rawSources := opt.Config["sources"].([]any)
+			src := rawSources[0].(map[string]any)
+			Expect(src["name"]).To(Equal("devex-google-chrome"))
+			Expect(src["uri"]).To(Equal("https://dl.google.com/linux/chrome-stable/deb/"))
+			Expect(src["suites"]).To(Equal([]any{"stable"}))
+			Expect(src["components"]).To(Equal([]any{"main"}))
+			Expect(src["arch"]).To(Equal([]any{"amd64"}))
+			Expect(src["key_url"]).To(Equal("https://dl.google.com/linux/linux_signing_key.pub"))
+			Expect(src["key_fingerprint"]).To(Equal("EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"))
+		}
+
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("arm64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "arm64"}))
+		_, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Google Chrome"}})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("Google Chrome is not supported on linux/arm64 (supported architectures: amd64)"))
+
+		if runtime.GOOS == "linux" {
+			opt, ok := chrome.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
+			Expect(ok).To(BeTrue())
+			settingsPath := filepath.Join(GinkgoT().TempDir(), "google-chrome")
+			hook := strings.ReplaceAll(opt.Hooks.PreInstall[0].Shell, "/etc/default/google-chrome", settingsPath)
+			runHook := func() string {
+				GinkgoHelper()
+				output, runErr := exec.CommandContext(GinkgoT().Context(), "sh", "-c", hook+"\ncat \"$settings\"").CombinedOutput()
+				Expect(runErr).NotTo(HaveOccurred(), string(output))
+				return string(output)
+			}
+			Expect(runHook()).To(And(
+				ContainSubstring(`repo_add_once="false"`),
+				ContainSubstring(`repo_reenable_on_distupgrade="false"`),
+			))
+			Expect(os.WriteFile(settingsPath, []byte("# mine\nrepo_add_once=\"true\"\nrepo_reenable_on_distupgrade=\"true\"\n"), 0o600)).To(Succeed())
+			Expect(runHook()).To(Equal("# mine\nrepo_add_once=\"false\"\nrepo_reenable_on_distupgrade=\"false\"\n"))
+		}
+	})
+
+	It("declares Mozilla's APT source and pin priority for Firefox Developer Edition without hooks", func() {
+		firefox := byName["firefox developer edition"]
+		Expect(firefox.Hooks.IsEmpty()).To(BeTrue())
+		for _, distro := range []string{"debian", "ubuntu"} {
+			for _, arch := range []string{"amd64", "arm64"} {
+				opt, ok := firefox.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: arch})
+				Expect(ok).To(BeTrue(), "%s/%s", distro, arch)
+				Expect(opt.Hooks.IsEmpty()).To(BeTrue())
+				rawSources := opt.Config["sources"].([]any)
+				Expect(rawSources).To(HaveLen(1))
+				src := rawSources[0].(map[string]any)
+				Expect(src["name"]).To(Equal("mozilla"))
+				Expect(src["uri"]).To(Equal("https://packages.mozilla.org/apt"))
+				Expect(src["suites"]).To(Equal([]any{"mozilla"}))
+				Expect(src["components"]).To(Equal([]any{"main"}))
+				Expect(src["key_url"]).To(Equal("https://packages.mozilla.org/apt/repo-signing-key.gpg"))
+				Expect(src["key_fingerprint"]).To(Equal("35BAA0B33E9EB396F59CA838C0BA5CE6DC6315A3"))
+				Expect(src["pin"]).To(Equal(map[string]any{
+					"package":  "*",
+					"origin":   "packages.mozilla.org",
+					"priority": 1000,
+				}))
+			}
+		}
+	})
 
 	It("keeps Firefox Developer Edition limited to Linux", func() {
 		for _, goos := range []string{"darwin", "windows"} {
@@ -203,20 +272,19 @@ var _ = Describe("Full-stack catalog applications", func() {
 		Entry("reports an unsupported package manager", "", ""),
 	)
 
-	It("rejects non-amd64 architectures before running apt for Google Chrome", func() {
-		if runtime.GOOS == "windows" {
-			Skip("Linux apt pre-install hook execution requires bash")
-		}
+	It("rejects non-amd64 architectures before running hooks or apt for Google Chrome", func() {
 		app, ok := byName["google chrome"]
 		Expect(ok).To(BeTrue())
-		opt, hasOpt := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "amd64"})
-		Expect(hasOpt).To(BeTrue())
-		script := "dpkg() { echo arm64; }\napt-get() { echo 'apt-get-called'; exit 99; }\n" + opt.Hooks.PreInstall[0].Shell
-		cmd := exec.CommandContext(context.Background(), "bash", "-c", script)
-		output, err := cmd.CombinedOutput()
+		for _, distro := range []string{"debian", "ubuntu"} {
+			_, hasOpt := app.SelectedOptionForPlatform("linux", platform.DetectionResult{OS: "linux", Distribution: distro, Architecture: "arm64"})
+			Expect(hasOpt).To(BeFalse(), distro)
+		}
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("arm64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "ubuntu", Architecture: "arm64"}))
+		_, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{Names: []string{"Google Chrome"}})
 		Expect(err).To(HaveOccurred())
-		Expect(string(output)).To(ContainSubstring("only available for amd64"))
-		Expect(string(output)).NotTo(ContainSubstring("apt-get-called"))
+		Expect(err.Error()).To(ContainSubstring("Google Chrome is not supported on linux/arm64 (supported architectures: amd64)"))
 	})
 
 	It("resolves every full-stack template step without snap on Debian and Ubuntu", func() {

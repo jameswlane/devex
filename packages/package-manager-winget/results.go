@@ -16,6 +16,7 @@ const (
 	hrCommandRequiresAdmin         uint32 = 0x8A150019
 	hrUpdateNotApplicable          uint32 = 0x8A15002B
 	hrInstallerProhibitsElevation  uint32 = 0x8A150056
+	hrSourceCertificateMismatch    uint32 = 0x8A15005E
 	hrPackageAlreadyInstalled      uint32 = 0x8A150061
 	hrAdminContextActionProhibited uint32 = 0x8A15007D
 	hrPackageInUse                 uint32 = 0x8A150101
@@ -175,6 +176,8 @@ func explain(command, id, scope string, err error) error {
 		return fmt.Errorf("winget %s %s failed: %w", nativeVerb[command], id, err)
 	}
 	switch code {
+	case hrSourceCertificateMismatch:
+		return fmt.Errorf("winget could not verify the source certificate for %s (0x8A15005E). Please update App Installer from the Microsoft Store and retry: %w", id, err)
 	case hrRestartFirst:
 		return fmt.Errorf("winget %s %s made no changes. Restart Windows first and retry: %w", nativeVerb[command], id, err)
 	case hrPackageInUse, hrFileInUse:

@@ -866,21 +866,31 @@ func caskToken(pkg string) string {
 }
 
 // parseBrewListedVersion extracts the installed version from `brew list --versions`
-// output, whose lines read "<name> <version>[ <version>...]". Homebrew lists
-// versions oldest to newest, so the last token is the current version.
+// output, whose lines read "<name> <version>[ <version>...]". When more than
+// one keg version is listed on the line, `brew list --versions` does not
+// promise order or say which keg is linked, so return "" and let status fall
+// back to the binary.
 func parseBrewListedVersion(output, pkg string) string {
 	want := caskToken(pkg)
 	fallback := ""
+	fallbackAmbiguous := false
 	for line := range strings.Lines(output) {
 		fields := strings.Fields(line)
 		if len(fields) < 2 || strings.HasSuffix(fields[0], ":") {
 			continue
 		}
 		if strings.EqualFold(fields[0], want) || strings.EqualFold(fields[0], pkg) {
-			return fields[len(fields)-1]
+			if len(fields) != 2 {
+				return ""
+			}
+			return fields[1]
 		}
-		if fallback == "" {
-			fallback = fields[len(fields)-1]
+		if fallback == "" && !fallbackAmbiguous {
+			if len(fields) == 2 {
+				fallback = fields[1]
+			} else {
+				fallbackAmbiguous = true
+			}
 		}
 	}
 	return fallback

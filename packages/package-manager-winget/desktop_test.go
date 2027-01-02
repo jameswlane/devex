@@ -15,7 +15,7 @@ func desktopFlags(override string) []string {
 	return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", override}
 }
 
-var _ = Describe("Docker Desktop terms", func() {
+var _ = Describe("winget package changes", func() {
 	const id = "DOCKER.DockerDesktop"
 	var plugin *main.WingetPlugin
 	var recorder *sdktest.Recorder
@@ -29,6 +29,39 @@ var _ = Describe("Docker Desktop terms", func() {
 		}
 		plugin = main.NewWingetPlugin()
 	})
+	It("selects each winget source independently, even in a mixed upgrade", func(ctx SpecContext) {
+		req := sdktest.NewRequest(sdk.CommandUpgrade).Scope("user").
+			Item(sdk.PackagesItem{ID: "Tools", Packages: []string{"XP89DCGQ3K6VLD", "Git.Git"}}).
+			Item(sdk.PackagesItem{ID: "Editor", Packages: []string{"Example.Editor"}, Options: map[string]any{"source": "Private Apps"}}).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		calls := recorder.Calls("winget")
+		Expect(calls).To(HaveLen(3))
+		ids := []string{"XP89DCGQ3K6VLD", "Git.Git", "Example.Editor"}
+		for index, source := range []string{"msstore", "winget", "Private Apps"} {
+			Expect(calls[index].Args).To(Equal([]string{"upgrade", "--id", ids[index], "--exact", "--source", source,
+				"--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--scope", "user"}))
+		}
+	})
+
+	It("uses a configured source once for a Store-shaped ID on install", func(ctx SpecContext) {
+		req := sdktest.NewRequest(sdk.CommandInstall).Scope("user").
+			Item(sdk.PackagesItem{ID: "9NBLGGH4NNS1", Options: map[string]any{"source": "Mirror"}}).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("winget")).To(Equal([]sdktest.Call{{Args: []string{
+			"install", "--id", "9NBLGGH4NNS1", "--exact", "--source", "Mirror", "--silent", "--accept-package-agreements",
+			"--accept-source-agreements", "--disable-interactivity", "--no-upgrade", "--scope", "user",
+		}}}))
+	})
+
+	DescribeTable("rejects an invalid source before changing any package", func(ctx SpecContext, source any) {
+		req := sdktest.NewRequest(sdk.CommandInstall).Scope("user").Item(sdk.PackagesItem{ID: "Git.Git", Options: map[string]any{"source": source}}).Build()
+		_, err := sdktest.RunProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("--source")))
+		Expect(recorder.Calls("winget")).To(BeEmpty())
+	}, Entry("empty", " "), Entry("another flag", "--force"), Entry("multiple", []string{"a", "b"}))
+
 	request := func(command string, flag bool) sdk.Request {
 		return sdktest.NewRequest(command).Scope("user").Item(main.WingetItem{PackagesItem: sdk.PackagesItem{ID: "Docker", Packages: []string{id}}, LeaveTerms: flag}).Build()
 	}
@@ -42,7 +75,7 @@ var _ = Describe("Docker Desktop terms", func() {
 		if command == sdk.CommandInstall {
 			override = "install --quiet --backend=wsl-2 --no-windows-containers"
 		}
-		want := append([]string{command, "--id", id, "--exact"}, desktopFlags(override)...)
+		want := append([]string{command, "--id", id, "--exact", "--source", "winget"}, desktopFlags(override)...)
 		if command == sdk.CommandInstall {
 			want = append(want, "--no-upgrade")
 		}

@@ -87,12 +87,13 @@ Install providers come from plugin manifests (`provides`), alongside the built-i
 
 **Linux:**
 - `apt` - APT package manager (Debian/Ubuntu)
-- `dnf` - DNF package manager (Fedora/RHEL)
-- `yum` - YUM package manager (legacy RHEL/CentOS)
+- `dnf` - DNF package manager (Fedora/RHEL; verifies direct local or HTTPS RPMs before installation)
+- `yum` - YUM package manager (legacy RHEL/CentOS; verifies direct local or HTTPS RPMs before installation)
 - `pacman` / `yay` - Pacman and Yay AUR helper (Arch)
-- `zypper` - Zypper package manager (openSUSE)
+- `zypper` - Zypper package manager (openSUSE; repository packages and patterns only—use `rpm` for direct files)
 - `apk`, `emerge`, `eopkg`, `xbps` - Alpine, Gentoo, Solus, and Void package managers
-- `deb`, `rpm` - Direct DEB and RPM package files
+- `deb` - Direct Debian package files
+- `rpm` - Signed local RPM files or HTTPS downloads (up to 4 GiB), verified with `rpmkeys --checksig -v` against the system RPM keyring and any configured checks before installation
 - `flatpak`, `snap`, `appimage` - Universal Linux desktop packages
 - `brew` - Homebrew on Linux
 - `nixpkgs`, `nixflake` - Nix packages and flakes
@@ -101,14 +102,14 @@ Install providers come from plugin manifests (`provides`), alongside the built-i
 - `brew` - Homebrew package manager
 - `mas` - Mac App Store
 - `macports` - MacPorts
-- `vendor` - Verified vendor downloads (.dmg, .pkg)
+- `vendor` - Checks the Apple Team ID and notarization of `.dmg` and `.pkg` downloads, plus any configured checksum or OpenPGP signature
 - `nixpkgs`, `nixflake` - Nix packages and flakes
 
 **Windows:**
 - `winget` - Windows Package Manager
 - `chocolatey` - Chocolatey
 - `scoop` - Scoop
-- `vendor` - Verified vendor downloads (.exe, .msi)
+- `vendor` - Checks the Authenticode publisher of `.exe` and `.msi` downloads, plus any configured checksum or OpenPGP signature
 - `windows-feature` - Windows optional features, and WSL without a distribution
 
 **Cross-platform (Linux, macOS, Windows):**
