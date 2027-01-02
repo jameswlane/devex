@@ -16,6 +16,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-rpm"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 )
 
 // rpmRecorder normalizes only the checked temporary path so existing argv
@@ -310,3 +311,41 @@ func captureStderr(fn func()) string {
 	Expect(writer.Close()).To(Succeed())
 	return string(<-output)
 }
+
+var _ = DescribeTable("Structured RPM package queries", func(source string, urlOnly bool) {
+	recorder := sdktest.NewRecorder(GinkgoT(), "rpm")
+	item := map[string]any{"id": "catalog-id", "options": map[string]any{"uninstall_command": "mytool"}}
+	if urlOnly {
+		item["url"] = source
+	} else {
+		item["packages"] = []string{source}
+	}
+	request := func(command string) sdk.Request { return sdktest.NewRequest(command).Item(item).Build() }
+	plugin := main.NewRpmPlugin()
+	ctx := context.Background()
+	_, err := sdktest.RunProvider(ctx, plugin, request(sdk.CommandIsInstalled))
+	Expect(err).NotTo(HaveOccurred())
+	desc, err := sdktest.DescribeProvider(ctx, plugin, request(sdk.CommandUninstall))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(desc.Actions).To(HaveExactElements(HaveField("Target", "mytool")))
+	_, err = sdktest.RunProvider(ctx, plugin, request(sdk.CommandUninstall))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(recorder.Calls("rpm")).To(HaveExactElements(
+		HaveField("Args", []string{"--query", "mytool"}), HaveField("Args", []string{"--erase", "mytool"})))
+}, Entry("removed local file", "gone.rpm", false), Entry("package URL", "https://vendor.test/tool.rpm", false), Entry("URL only", "https://vendor.test/tool.rpm", true))
+var _ = Describe("RPM downloads", func() { rpmtest.ResultIDs(func() sdk.RequestHandler { return main.NewRpmPlugin() }) })
+
+var _ = Describe("RPM catalog sources", func() {
+	It("rejects a URL that cannot represent several package names", func() {
+		req := sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(map[string]any{"url": "https://vendor.test/tool.rpm", "packages": []string{"one", "two"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+		Expect(err).To(MatchError(ContainSubstring("at most one package")))
+	})
+	It("uses the configured name for an installed check during ensure", func() {
+		recorder := rpmRecorder()
+		req := sdktest.NewRequest(sdk.CommandEnsureInstalled).Item(sdk.PackagesItem{ID: "demo", Packages: []string{"testdata/git.rpm"}, Options: map[string]any{"uninstall_command": "mytool"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("rpm")).To(HaveExactElements(HaveField("Args", []string{"--query", "mytool"})))
+	})
+})

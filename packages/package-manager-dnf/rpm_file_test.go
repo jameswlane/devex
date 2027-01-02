@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -71,27 +69,4 @@ var _ = Describe("Requests that name an RPM file", func() {
 	})
 })
 
-var _ = DescribeTable("Rejecting direct RPMs before elevation", func(command string) {
-	recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "rpmkeys")
-	path := filepath.Join(GinkgoT().TempDir(), "unsigned.rpm")
-	Expect(os.WriteFile(path, []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(Succeed())
-	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "unsigned.rpm: digests OK"})
-	req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "tool", Packages: []string{"git", path}}).Build()
-	_, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
-	Expect(err).To(MatchError(ContainSubstring("trusted RPM signature")))
-	Expect(recorder.Calls("sudo")).To(BeEmpty())
-	Expect(recorder.Calls("dnf")).To(BeEmpty())
-}, Entry("install", sdk.CommandInstall), Entry("upgrade", sdk.CommandUpgrade))
-
-var _ = Describe("Direct RPM metadata", func() {
-	It("checks the catalog URL instead of installing the package name", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "dnf", "rpm", "rpmkeys")
-		const source = "https://vendor.test/tool.rpm"
-		sdktest.Artifacts{source: "changed"}.Serve(GinkgoT())
-		req := sdktest.NewRequest(sdk.CommandInstall).Item(map[string]any{"id": "tool", "packages": []string{"tool"}, "url": source, "verification": sdk.ArtifactVerification{SHA256: strings.Repeat("0", 64)}}).Build()
-		_, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
-		Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
-		Expect(recorder.Calls("sudo")).To(BeEmpty())
-		Expect(recorder.Calls("rpmkeys")).To(BeEmpty())
-	})
-})
+var _ = Describe("Direct RPMs", func() { rpmtest.Specs("dnf", func() sdk.RequestHandler { return NewDnfPlugin() }) })

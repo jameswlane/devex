@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -110,3 +111,16 @@ var _ = Describe("Direct RPM verification", func() {
 		Expect(recorder.Calls("rpmkeys")).To(BeEmpty())
 	})
 })
+
+var _ = DescribeTable("Redacting offline errors", func(digest string) {
+	sdktest.NewRecorder(GinkgoT(), "rpm")
+	DeferCleanup(sdk.SetArtifactDirsForTesting(GinkgoT().TempDir(), GinkgoT().TempDir()))
+	source := (&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "vendor.test", Path: "/tool.rpm", RawQuery: "token=private"}).String()
+	req := sdktest.NewRequest(sdk.CommandInstall).Item(map[string]any{"id": source, "verification": sdk.ArtifactVerification{SHA256: digest}}).Build()
+	req.Options.Offline = true
+	resp, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+	Expect(err).To(MatchError(ContainSubstring("offline")))
+	Expect(resp.Results[0].Error).To(ContainSubstring("https://vendor.test/tool.rpm"))
+	Expect(resp.Results[0].Error).NotTo(Or(ContainSubstring("password"), ContainSubstring("private")))
+	Expect(resp.Results[0].Item).To(Equal("https://vendor.test/tool.rpm"))
+}, Entry("unpinned", ""), Entry("missing cached copy", fmt.Sprintf("%064d", 1)))

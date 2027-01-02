@@ -45,19 +45,9 @@ func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
-		allInstalled := true
-		for _, pkg := range item.effectivePackages() {
-			name, err := p.packageName(ctx, pkg)
-			if err != nil {
-				return results, err
-			}
-			installed, err := p.checkSingleInstalled(ctx, name)
-			if err != nil {
-				return results, err
-			}
-			if !installed {
-				allInstalled = false
-			}
+		allInstalled, err := p.allInstalled(ctx, item, nil)
+		if err != nil {
+			return results, err
 		}
 		status := sdk.StatusInstalled
 		if !allInstalled {
@@ -69,6 +59,38 @@ func (p *RpmPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 		})
 	}
 	return results, nil
+}
+
+// Query by the configured package names even after the original file disappears.
+// Without names, ensure-installed reads the private copies as their owner.
+func (p *RpmPlugin) allInstalled(ctx context.Context, item RpmItem, staged []string) (bool, error) {
+	packages, resolve := staged, verifiedName
+	if staged == nil || len(item.uninstallNames()) > 0 {
+		packages = item.queryPackages()
+		resolve = p.packageName
+	}
+	for _, pkg := range packages {
+		if strings.HasPrefix(pkg, "-") {
+			return false, fmt.Errorf("invalid package name: %q", pkg)
+		}
+		name, err := resolve(ctx, pkg)
+		if err != nil {
+			return false, err
+		}
+		installed, err := p.checkSingleInstalled(ctx, name)
+		if err != nil || !installed {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func verifiedName(ctx context.Context, file string) (string, error) {
+	output, _, err := sdk.RunQuery(ctx, "rpm", nameQuery(file)...)
+	if err != nil {
+		return "", err
+	}
+	return parseName(file, output)
 }
 
 func rpmPackageAbsent(pkg string, err error, stdout, stderr string) bool {
