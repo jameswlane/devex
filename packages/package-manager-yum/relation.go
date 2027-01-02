@@ -44,7 +44,11 @@ func bareName(pkg string) string {
 // byName runs query for the requested package without its version relation.
 func byName(query func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
 	return func(ctx context.Context, pkg string) ([]string, error) {
-		return query(ctx, bareName(pkg))
+		name := bareName(pkg)
+		if strings.Contains(name, "://") {
+			return nil, fmt.Errorf("cannot query %q: use the package name", sdk.ShownURL(name))
+		}
+		return query(ctx, name)
 	}
 }
 

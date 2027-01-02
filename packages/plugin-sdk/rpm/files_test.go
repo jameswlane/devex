@@ -37,6 +37,7 @@ var _ = Describe("RPM file checks", func() {
 	}
 	// Diagnostic lines from rpmkeys -Kv on the same noarch fixture. The
 	// payload was changed by one byte without touching the signed header.
+	const header = "./package.rpm:\n"
 	const legacy = "    Header V4 RSA/SHA256 Signature, key ID e6420c42: "
 	const modern = "    Header OpenPGP V4 RSA/SHA256 signature, key fingerprint: 74b1751d7b2382d117da01d62fe7d0e4e6420c42: OK"
 	const missing = "    Header OpenPGP V4 RSA/SHA256 signature, key ID 2fe7d0e4e6420c42: NOKEY"
@@ -53,28 +54,36 @@ var _ = Describe("RPM file checks", func() {
 	} {
 		Context(fixture.version, func() {
 			It("accepts a trusted signer", func() {
-				recorder.Fallback("rpmkeys", sdktest.Response{Stdout: fixture.signed + "\n"})
+				recorder.Fallback("rpmkeys", sdktest.Response{Stdout: header + fixture.signed + "\n"})
 				Expect(prepare()).To(Succeed())
 			})
 			It("names the missing key and how to establish trust", func() {
-				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: fixture.unknown})
+				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: header + fixture.unknown})
 				Expect(prepare()).To(MatchError(And(ContainSubstring(fixture.key), ContainSubstring("fingerprint"), ContainSubstring("sudo rpmkeys --import <file>"))))
 			})
 			It("explains that unsigned files cannot be installed", func() {
-				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: fixture.unsignedExit, Stdout: fixture.digests})
+				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: fixture.unsignedExit, Stdout: header + fixture.digests})
 				Expect(prepare()).To(MatchError(ContainSubstring("unsigned RPM")))
 			})
 			It("rejects a changed payload despite a signed header", func() {
-				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: fixture.signed + "\n" + fixture.changed})
+				recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: header + fixture.signed + "\n" + fixture.changed})
 				Expect(prepare()).To(MatchError(ContainSubstring("do not install")))
 			})
 		})
 	}
 	DescribeTable("never accepts a partial success", func(line string, exit int) {
-		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: exit, Stdout: modern + "\n" + line})
+		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: exit, Stdout: header + modern + "\n" + line})
 		Expect(prepare()).To(MatchError(ContainSubstring("do not install")))
 	}, Entry("nonzero exit", "", 1), Entry("missing signature record", absent, 0), Entry("bad signature", legacy+"BAD", 0), Entry("untrusted key", legacy+"NOTTRUSTED", 0))
-	It("isolates system trust and passes an absolute file name", func() {
+	It("requires the exact rpmkeys header before reading diagnostics", func() {
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "other.rpm:\n" + modern + "\n    Header SHA256 digest: OK\n"})
+		Expect(prepare()).To(MatchError(ContainSubstring("unexpected rpmkeys output")))
+	})
+	It("prioritizes a bad digest over a missing signer", func() {
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: header + missing + "\n" + badPayload, ExitCode: 1})
+		Expect(prepare()).To(MatchError(And(ContainSubstring("do not install"), Not(ContainSubstring("--import")))))
+	})
+	It("isolates system trust and keeps the temporary directory out of rpmkeys output", func() {
 		GinkgoT().Chdir(GinkgoT().TempDir())
 		Expect(os.Mkdir("-temp", 0o700)).To(Succeed())
 		GinkgoT().Setenv("TMPDIR", "-temp")
@@ -86,13 +95,11 @@ var _ = Describe("RPM file checks", func() {
 			return cmd
 		}
 		DeferCleanup(func() { sdk.NewCommandContext = original })
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: modern})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: header + modern})
 		err := prepare()
-		Expect(cmd.Env).NotTo(ContainElement("HOME=" + os.Getenv("HOME")))
-		Expect(cmd.Env).NotTo(ContainElement("RPM_CONFIGDIR=custom-config"))
-		Expect(cmd.Env).NotTo(ContainElement("XDG_CONFIG_HOME=" + os.Getenv("XDG_CONFIG_HOME")))
-		Expect(cmd.Args).To(ContainElement("-v"))
-		Expect(filepath.IsAbs(cmd.Args[len(cmd.Args)-1])).To(BeTrue())
+		Expect(cmd.Env).To(Equal([]string{"LC_ALL=C", "HOME=/dev/null", "XDG_CONFIG_HOME=/dev/null"}))
+		Expect(cmd.Args[1:]).To(Equal([]string{"--checksig", "-v", "./package.rpm"}))
+		Expect(filepath.IsAbs(cmd.Dir)).To(BeTrue())
 		Expect(err).NotTo(HaveOccurred())
 	})
 	It("does not expose an invalid redirect address", func() {

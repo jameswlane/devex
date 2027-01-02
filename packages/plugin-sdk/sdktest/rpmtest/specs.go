@@ -16,11 +16,61 @@ import (
 
 func Specs(backend string, plugin func() sdk.RequestHandler) {
 	ResultIDs(plugin)
+	ginkgo.DescribeTable("redacts removal changes and progress", func(dry bool) {
+		rec := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm")
+		rec.Fallback(backend, sdktest.Response{Stdout: "tool-1-1.x86_64\n"})
+		source := privateURL("/tool-1-1.x86_64.rpm")
+		req := sdktest.NewRequest(sdk.CommandUninstall).DryRun(dry).Item(sdk.PackagesItem{ID: source}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		shown := sdk.ShownURL(source)
+		gomega.Expect(resp.Results[0].Changes[0].Name).To(gomega.Equal(shown))
+		if !dry {
+			gomega.Expect(resp.Progress).To(gomega.HaveExactElements(gomega.HaveField("Message", "Removing packages: "+shown)))
+			gomega.Expect(rec.Calls(backend)).To(gomega.ContainElement(gomega.HaveField("Args", []string{"remove", "--assumeyes", "tool-1-1.x86_64"})))
+		}
+	}, ginkgo.Entry("dry run", true), ginkgo.Entry("real removal", false))
+	ginkgo.DescribeTable("redacts errors for unnamed downloads", func(command string) {
+		rec := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm")
+		source := privateURL("/tool.rpm")
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: source}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).To(gomega.MatchError(gomega.And(gomega.ContainSubstring(sdk.ShownURL(source)), gomega.Not(gomega.ContainSubstring("private")), gomega.Not(gomega.ContainSubstring("password")))))
+		gomega.Expect(rec.Calls(backend)).To(gomega.BeEmpty())
+	}, ginkgo.Entry("uninstall", sdk.CommandUninstall), ginkgo.Entry("repository status", sdk.CommandRepositoryStatus))
+	ginkgo.It("redacts repository status IDs", func() {
+		sdktest.NewRecorder(ginkgo.GinkgoT(), backend)
+		source := privateURL("/tool-1-1.x86_64.rpm")
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: source}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resp.Results[0].Item).To(gomega.Equal(sdk.ShownURL(source)))
+	})
+	ginkgo.It("redacts search terms and result IDs", func() {
+		rec := sdktest.NewRecorder(ginkgo.GinkgoT(), backend)
+		source := privateURL("/tool.rpm")
+		req := sdktest.NewRequest("search").Item(sdk.PackagesItem{ID: source}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resp.Results[0].Item).To(gomega.Equal(sdk.ShownURL(source)))
+		gomega.Expect(rec.Calls(backend)).To(gomega.ContainElement(gomega.HaveField("Args", []string{"search", sdk.ShownURL(source)})))
+	})
+	ginkgo.It("redacts repository previews and dry runs", func() {
+		const source = "https://vendor.test/package.repo?token=private"
+		req := sdktest.NewRequest("add-repository").DryRun(true).Item(map[string]string{"url": source}).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(desc.Actions[0].Target).To(gomega.Equal(sdk.ShownURL(source)))
+		gomega.Expect(desc.Actions[0].Detail).NotTo(gomega.ContainSubstring("private"))
+		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(resp.Results[0].Item).To(gomega.Equal(sdk.ShownURL(source)))
+	})
 	ginkgo.DescribeTable("Rejecting direct RPMs before elevation", func(command string) {
 		recorder := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm", "rpmkeys")
 		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "unsigned.rpm")
 		gomega.Expect(os.WriteFile(path, []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(gomega.Succeed())
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header SHA256 digest: OK"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header SHA256 digest: OK"})
 		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "tool", Packages: []string{"git", path}}).Build()
 		_, err := sdktest.RunProvider(context.Background(), plugin(), req)
 		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("trusted RPM signature")))
@@ -62,9 +112,27 @@ func Specs(backend string, plugin func() sdk.RequestHandler) {
 	})
 }
 
+func privateURL(path string) string {
+	return (&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "vendor.test", Path: path, RawQuery: "token=private"}).String()
+}
+
 // ResultIDs covers both structured items and bare operands.
 func ResultIDs(plugin func() sdk.RequestHandler) {
-	source := (&url.URL{Scheme: "https", User: url.UserPassword("user", "password"), Host: "vendor.test", Path: "/tool.rpm", RawQuery: "token=private"}).String()
+	source := privateURL("/tool.rpm")
+	ginkgo.DescribeTable("redacts RPM descriptions", func(command string) {
+		checks := sdk.ArtifactVerification{ChecksumURL: privateURL("/checksums"), SignatureURL: privateURL("/tool.sig")}
+		req := sdktest.NewRequest(command).Item(map[string]any{"packages": []string{source}, "verification": checks}).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(desc.Actions[0].Target).To(gomega.Equal(sdk.ShownURL(source)))
+		gomega.Expect(desc.Actions[0].Detail).To(gomega.ContainSubstring(sdk.ShownURL(source)))
+		gomega.Expect(desc.Actions[0].Detail).NotTo(gomega.ContainSubstring("private"))
+		if command != sdk.CommandUninstall {
+			gomega.Expect(desc.Downloads[0].URL).To(gomega.Equal(sdk.ShownURL(source)))
+			gomega.Expect(desc.Downloads[0].Verification.ChecksumURL).To(gomega.Equal(sdk.ShownURL(checks.ChecksumURL)))
+			gomega.Expect(desc.Downloads[0].Verification.SignatureURL).To(gomega.Equal(sdk.ShownURL(checks.SignatureURL)))
+		}
+	}, ginkgo.Entry("install", sdk.CommandInstall), ginkgo.Entry("uninstall", sdk.CommandUninstall))
 	ginkgo.DescribeTable("redacts result IDs", func(item map[string]any) {
 		req := sdktest.NewRequest(sdk.CommandInstall).DryRun(true).Item(item).Build()
 		resp, err := sdktest.RunProvider(context.Background(), plugin(), req)
