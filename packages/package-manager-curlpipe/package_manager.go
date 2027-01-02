@@ -503,6 +503,12 @@ func (p *CurlpipePlugin) runScript(ctx context.Context, cc *sdk.CommandContext, 
 	}
 	downloaded := false
 	verified, err = sdk.FetchArtifact(ctx, r.url, tempPath, r.verification, options, func(ctx context.Context, source, destination string) error {
+		// Release the previous read-only share lock before overwriting tempPath
+		// on a signature-mismatch retry.
+		if scriptLock != nil {
+			_ = scriptLock.Close()
+			scriptLock = nil
+		}
 		if !p.IsAvailable() {
 			return fmt.Errorf("curl is not available on this system")
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -195,7 +196,7 @@ func (m *MisePlugin) ensureInstalled(ctx context.Context, changes *sdk.Changes, 
 		return nil
 	}
 
-	// mise.run is a POSIX script. On Windows the catalog installs mise through
+	// mise's install.sh is a POSIX script. On Windows the catalog installs mise through
 	// its PowerShell installer (or winget alternative) before any mise tool, so
 	// never fall back to the POSIX installer there.
 	if targetOS == "windows" {
@@ -263,6 +264,42 @@ func (m *MisePlugin) installMise(ctx context.Context) error {
 	return m.installMiseFrom(ctx, sdk.MiseInstallScriptURL, sdk.MiseInstallVerification())
 }
 
+type installerDownloadError struct{ err error }
+
+func (e *installerDownloadError) Error() string { return e.err.Error() }
+func (e *installerDownloadError) Unwrap() error { return e.err }
+
+func downloadMiseInstaller(ctx context.Context, source, destination string) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return &installerDownloadError{fmt.Errorf("failed to create installer request: %w", err)}
+	}
+	response, err := (&http.Client{Timeout: 60 * time.Second}).Do(request)
+	if err != nil {
+		return &installerDownloadError{fmt.Errorf("failed to download the Mise installer: %w", err)}
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return &installerDownloadError{fmt.Errorf("failed to download the Mise installer: HTTP %d", response.StatusCode)}
+	}
+	script, err := os.OpenFile(destination, os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return &installerDownloadError{fmt.Errorf("failed to open installer file: %w", err)}
+	}
+	written, copyErr := io.Copy(script, io.LimitReader(response.Body, maxMiseInstallerSize+1))
+	closeErr := script.Close()
+	if copyErr != nil {
+		return &installerDownloadError{fmt.Errorf("failed to download the Mise installer: %w", copyErr)}
+	}
+	if closeErr != nil {
+		return &installerDownloadError{fmt.Errorf("failed to write the Mise installer: %w", closeErr)}
+	}
+	if written > maxMiseInstallerSize {
+		return &installerDownloadError{fmt.Errorf("the Mise installer exceeds %d bytes", maxMiseInstallerSize)}
+	}
+	return nil
+}
+
 // installMiseFrom downloads the installer, verifies it, and only then runs it.
 // The verified script checks the mise binary against the checksums it embeds.
 func (m *MisePlugin) installMiseFrom(ctx context.Context, scriptURL string, verification sdk.ArtifactVerification) error {
@@ -272,37 +309,17 @@ func (m *MisePlugin) installMiseFrom(ctx context.Context, scriptURL string, veri
 	if err != nil {
 		return fmt.Errorf("failed to create installer file: %w", err)
 	}
+	if err := script.Close(); err != nil {
+		_ = os.Remove(script.Name())
+		return fmt.Errorf("failed to prepare installer file: %w", err)
+	}
 	defer func() { _ = os.Remove(script.Name()) }()
 
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, scriptURL, nil)
+	result, err := sdk.FetchArtifact(ctx, scriptURL, script.Name(), verification, sdk.ArtifactFetchOptions{NoCache: true}, downloadMiseInstaller)
 	if err != nil {
-		_ = script.Close()
-		return fmt.Errorf("failed to create installer request: %w", err)
-	}
-	response, err := (&http.Client{Timeout: 60 * time.Second}).Do(request)
-	if err != nil {
-		_ = script.Close()
-		return fmt.Errorf("failed to download the Mise installer: %w", err)
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		_ = script.Close()
-		return fmt.Errorf("failed to download the Mise installer: HTTP %d", response.StatusCode)
-	}
-	written, copyErr := io.Copy(script, io.LimitReader(response.Body, maxMiseInstallerSize+1))
-	closeErr := script.Close()
-	if copyErr != nil {
-		return fmt.Errorf("failed to download the Mise installer: %w", copyErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("failed to write the Mise installer: %w", closeErr)
-	}
-	if written > maxMiseInstallerSize {
-		return fmt.Errorf("the Mise installer exceeds %d bytes", maxMiseInstallerSize)
-	}
-
-	result, err := sdk.VerifyArtifact(ctx, script.Name(), verification)
-	if err != nil {
+		if dlErr, ok := errors.AsType[*installerDownloadError](err); ok {
+			return dlErr.err
+		}
 		return fmt.Errorf("mise installer verification failed; not running it: %w", err)
 	}
 	if !result.SignatureVerified && !result.ChecksumVerified {

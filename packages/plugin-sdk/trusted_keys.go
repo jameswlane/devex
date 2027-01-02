@@ -12,8 +12,9 @@ import (
 var miseReleaseKey []byte
 
 const (
-	// MiseInstallScriptURL is mise's official installer script.
-	MiseInstallScriptURL = "https://mise.run"
+	// MiseInstallScriptURL is mise's official installer script, published with
+	// each GitHub release alongside MiseInstallSignatureURL.
+	MiseInstallScriptURL = "https://github.com/jdx/mise/releases/latest/download/install.sh"
 	// MiseInstallSignatureURL is the OpenPGP signed copy of that script
 	// published with every mise release.
 	MiseInstallSignatureURL = "https://github.com/jdx/mise/releases/latest/download/install.sh.sig"

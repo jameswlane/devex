@@ -21,13 +21,13 @@ Direct download installation plugin for DevEx. Downloads vendor install scripts 
 devex install mise
 
 # Preview a script from a trusted domain before running it
-devex plugin run package-manager-curlpipe preview https://mise.run/powershell
+devex plugin run package-manager-curlpipe preview https://github.com/jdx/mise/releases/latest/download/install.ps1
 
 # List trusted domains
 devex plugin run package-manager-curlpipe list-trusted
 
 # Validate a script URL against the trusted-domain allowlist
-devex plugin run package-manager-curlpipe validate-url https://mise.run/powershell
+devex plugin run package-manager-curlpipe validate-url https://github.com/jdx/mise/releases/latest/download/install.ps1
 ```
 
 ## Script Execution by Platform

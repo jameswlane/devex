@@ -167,10 +167,34 @@ func FetchCheckedArtifact(ctx context.Context, source, destination string, verif
 		}
 		return VerificationResult{}, fmt.Errorf("offline artifact cache miss for %s: install it once online first", ShownURL(source))
 	}
-	if err := download(ctx, source, destination); err != nil {
-		return VerificationResult{}, err
+	const maxSignatureAttempts = 2
+	var result VerificationResult
+	for attempt := 1; attempt <= maxSignatureAttempts; attempt++ {
+		if attempt > 1 {
+			if err := ctx.Err(); err != nil {
+				return VerificationResult{}, err
+			}
+			fmt.Fprintf(os.Stderr, "The signature does not match %s. Downloading both once more, in case a new release was just published.\n", artifactName(source))
+		}
+		if attempt > 1 && verification.ChecksumURL != "" {
+			published, err = resolveChecksum(ctx, artifactName(source), verification)
+			if err != nil {
+				return VerificationResult{}, fmt.Errorf("download integrity verification failed: %w", err)
+			}
+			if !options.NoCache && published != nil && published.hash == crypto.SHA256 {
+				if dir, dirErr := artifactCacheDir(); dirErr == nil {
+					cached = filepath.Join(dir, hex.EncodeToString(published.sum))
+				}
+			}
+		}
+		if err = download(ctx, source, destination); err != nil {
+			return VerificationResult{}, err
+		}
+		result, err = verifyArtifact(ctx, destination, verification, published)
+		if err == nil || !errors.Is(err, ErrSignatureMismatch) || verification.SignatureURL == "" {
+			break
+		}
 	}
-	result, err := verifyArtifact(ctx, destination, verification, published)
 	if err != nil {
 		return result, fmt.Errorf("download integrity verification failed: %w", err)
 	}
