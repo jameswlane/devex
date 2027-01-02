@@ -438,7 +438,8 @@ const DesktopEnvironmentGraphical = "graphical"
 // precedence:
 //   - depends_on is the tools opt's provider requires (ProviderRequirements),
 //     then app.DependsOn and opt.DependsOn (preserving order)
-//   - hooks, verify, system_requirements, config_files, themes, and
+//   - verify.binary and verify.status_commands inherit independently
+//   - hooks, system_requirements, config_files, themes, and
 //     sandbox_prerequisites use the option-level value when set, replacing the
 //     app-level value without merging.
 func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
@@ -447,9 +448,13 @@ func (app CrossPlatformApp) ResolvedOption(opt InstallOption) InstallOption {
 	if opt.Hooks.IsEmpty() {
 		opt.Hooks = app.Hooks
 	}
-	if opt.Verify.IsEmpty() {
-		opt.Verify = app.Verify
+	if opt.Verify.Binary == "" {
+		opt.Verify.Binary = app.Verify.Binary
 	}
+	if len(opt.Verify.StatusCommands) == 0 {
+		opt.Verify.StatusCommands = app.Verify.StatusCommands
+	}
+	opt.Verify.RecheckConfig = opt.Verify.RecheckConfig || app.Verify.RecheckConfig
 	if reflect.DeepEqual(opt.SystemRequirements, SystemRequirements{}) {
 		opt.SystemRequirements = app.SystemRequirements
 	}
@@ -625,10 +630,16 @@ func (app *CrossPlatformApp) Validate() error {
 
 // ValidateDefinition checks the application independently of the running host.
 func (app *CrossPlatformApp) ValidateDefinition() error {
+	if err := app.Verify.ValidateStatusCommands(app.Install); err != nil {
+		return err
+	}
 	if err := app.Hooks.Validate(); err != nil {
 		return err
 	}
 	for i, opt := range app.Install {
+		if err := opt.Verify.ValidateStatusCommands(app.Install[i : i+1]); err != nil {
+			return fmt.Errorf("install[%d]: %w", i, err)
+		}
 		if err := opt.ValidateShellActions(); err != nil {
 			return err
 		}

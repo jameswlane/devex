@@ -234,6 +234,20 @@ var _ = Describe("Catalog command names (#1785)", func() {
 		Expect(missing).To(BeEmpty())
 	})
 
+	It("finds 7-Zip on each supported package channel", func() {
+		app := catalogApp("7zip")
+		for _, opt := range app.Install {
+			want := "7z"
+			switch opt.Provider {
+			case "nixpkgs", "brew", "emerge":
+				want = "7zz"
+			case "winget":
+				continue // the Windows installer does not add 7-Zip to PATH
+			}
+			Expect(app.ResolvedOption(opt).StatusCommand()).To(Equal(want), opt.OptionID())
+		}
+	})
+
 	It("uses the channel command only for diagnostics (#1785)", func() {
 		for _, test := range []struct{ name, command string }{
 			{"bat", "batcat"}, {"fd-find", "fdfind"}, {"7zip", "7z"}, {"ripgrep", "rg"},
