@@ -10,7 +10,7 @@ DevEx is a powerful, enterprise-grade CLI tool designed to streamline the setup 
 This is a modern monorepo containing:
 
 - **🔧 CLI Tool** (`apps/cli/`) - Enterprise Go CLI with Cobra + Viper architecture
-- **☁️ Cloud Setup Editor** (`apps/cloud/`) - Local Next.js setup editor (`@devex/cloud`) with browser storage and `applications.yaml` export ([README](apps/cloud/README.md))
+- **☁️ Cloud Setup Editor** (`apps/cloud/`) - Browser-only setup editor at [cloud.devex.sh](https://cloud.devex.sh) ([README](apps/cloud/README.md))
 - **🌐 Website** (`apps/web/`) - Marketing site at [devex.sh](https://devex.sh)
 - **📚 Documentation** (`apps/docs/`) - Technical documentation with MDX
 - **🔌 Plugin System** (`packages/package-manager-*`, `packages/desktop-*`, `packages/tool-*`, `packages/system-setup`) - Modular Go plugins for package managers, desktop environments, and tools
@@ -273,7 +273,7 @@ devex/
 │   │   ├── internal/          # Application packages (commands, config, installers, providers, ...)
 │   │   ├── config/            # Default YAML configurations
 │   │   └── Taskfile.yml       # CLI-specific tasks
-│   ├── cloud/                 # Local setup editor (Next.js, browser storage)
+│   ├── cloud/                 # Browser-only setup editor at cloud.devex.sh (Next.js)
 │   ├── web/                   # Marketing website (Next.js)
 │   ├── docs/                  # Documentation site (Fumadocs + MDX)
 │   ├── registry/              # Plugin registry API (Next.js + Prisma)
@@ -556,6 +556,7 @@ git commit -m "feat!: redesign configuration system"
 - **[Issues](https://github.com/jameswlane/devex/issues)**: Bug reports and feature requests
 - **[Discussions](https://github.com/jameswlane/devex/discussions)**: Community Q&A and ideas
 - **[Documentation](https://docs.devex.sh)**: Comprehensive guides and API docs
+- **[Setup Editor](https://cloud.devex.sh)**: Browser-only editor for Ubuntu and Debian `applications.yaml` setups
 - **[Website](https://devex.sh)**: Official website with tutorials and updates
 
 ### 🏗️ Development Resources

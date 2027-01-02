@@ -18,6 +18,21 @@ Store one application per YAML file under `applications/<category>/<app>.yaml`. 
 
 Personal overrides use the same tree under `$DEVEX_CONFIG_DIR/config/applications/` (normally `~/.config/devex/config/applications/`). See [configuration priority](/configuration#configuration-priority) for team and environment overrides.
 
+## Browser setup editor
+
+The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a single `applications.yaml` in the browser. It supports Ubuntu and Debian with a catalog of ten applications. Setups stay in your browser's `localStorage` with no account, server-side storage, or sync. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
+
+Save the exported file to `$DEVEX_CONFIG_DIR/config/applications.yaml` (normally `~/.config/devex/config/applications.yaml`). Saving there replaces any existing `applications.yaml` at that path.
+
+Exported entries do not set `default: true`, so a plain `devex install` skips them. Install the apps by name instead. Preview first, then install:
+
+```bash
+devex install Go git tmux --dry-run
+devex install Go git tmux
+```
+
+An exported entry replaces the catalog entry with the same name, so a default app such as `ripgrep` drops out of a plain `devex install`. `devex config validate` reports `applications.yaml` as deprecated (see [Legacy files](/configuration#legacy-files)); `devex install` does not print that warning.
+
 ## Application definition
 
 Each file contains an application at the root, without an `applications:` wrapper:
