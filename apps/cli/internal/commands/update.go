@@ -42,6 +42,7 @@ type packageMaintenanceOperation struct {
 	packages []string
 	scope    string
 	args     []string
+	preview  []string
 	// items carries provider-owned catalog items (opt.Config) for providers
 	// whose plugins take structured items; the plugin resolves what to upgrade.
 	items []json.RawMessage
@@ -222,6 +223,9 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		}
 		for _, op := range plan {
 			cmd.Println("Plugin invocation: " + maintenanceInvocation(op))
+			for _, line := range op.preview {
+				cmd.Println(line)
+			}
 		}
 		for _, upgrade := range hookUpgrades {
 			cmd.Println("Install hooks: " + upgrade.describe())
@@ -685,7 +689,7 @@ func acceptedMaintenance(ctx context.Context, action string, plan []packageMaint
 	}
 	previews.Prepare(ctx, needs)
 	for _, op := range plan {
-		reasons, whole := maintenanceRefusals(ctx, previews, op, settings)
+		reasons, whole := maintenanceRefusals(ctx, previews, &op, settings)
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -701,12 +705,12 @@ func acceptedMaintenance(ctx context.Context, action string, plan []packageMaint
 
 // maintenanceRefusals returns why op's plugin refuses it, and whether it
 // refuses all of it.
-func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins, op packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
+func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins, op *packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
 	meta, err := previews.Metadata(op.plugin(), "")
 	if err != nil || op.step == "" && meta.Catalog == nil {
 		return nil, false // the real run installs or updates it first
 	}
-	req, err := checkedMaintenanceRequest(ctx, previewMaintenance{previews}, op)
+	req, err := checkedMaintenanceRequest(ctx, previewMaintenance{previews}, *op)
 	if errors.Is(err, bootstrap.ErrPluginNotInstalled) {
 		return nil, false
 	}
@@ -721,6 +725,7 @@ func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins
 	if reason := refusedReason(installpreview.Refusal(err, redact, items...)); reason != "" {
 		return []string{reason}, true
 	}
+	op.previewVendor(description, redact)
 	refused := installpreview.NotedRefusals(description, redact, items...)
 	for _, item := range items {
 		if reason := refused[item]; reason != "" {
@@ -728,6 +733,20 @@ func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins
 		}
 	}
 	return reasons, len(reasons) > 0 && len(reasons) == len(items)
+}
+
+// A Windows vendor upgrade can ask for administrator rights when the
+// download is newer. Include the same checks and notes as an install.
+func (op *packageMaintenanceOperation) previewVendor(description sdk.Description, redact func(string) string) {
+	if types.CatalogOS() != "windows" || op.manager != types.InstallMethodVendor {
+		return
+	}
+	var changes installChanges
+	changes.addDownloads(description.Downloads, true, map[string]bool{}, redact)
+	op.preview = changes.sideLines
+	for _, note := range description.Notes {
+		op.preview = append(op.preview, terminalText(redact(note)))
+	}
 }
 
 // Registry metadata supports planning. The executable must independently

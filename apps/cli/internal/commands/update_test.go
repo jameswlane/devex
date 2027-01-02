@@ -187,6 +187,20 @@ echo "{\"type\":\"result\",\"status\":\"planned\",\"data\":{\"schema_version\":1
 `
 
 var _ = Describe("Package maintenance commands", func() {
+	It("shows vendor upgrade checks and the Windows prompt without URL credentials (#1760)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		op := packageMaintenanceOperation{manager: "vendor", command: "upgrade", args: []string{"upgrade", "Tool"}}
+		desc := sdk.Description{
+			Downloads: []sdk.PlannedDownload{{URL: "https://user:secret@vendor.test/tool.msi?key=secret", Detail: "must have a valid signature by Tool Inc."}},
+			Notes:     []string{"Windows will prompt for administrator rights.\n"},
+		}
+		op.previewVendor(desc, func(line string) string { return line })
+		Expect(op.preview).To(Equal([]string{
+			"Would download https://vendor.test/tool.msi, which must have a valid signature by Tool Inc.",
+			"Windows will prompt for administrator rights. ",
+		}))
+	})
+
 	It("preserves the ordinary winget preview and package upgrade with native fields", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("windows"))
 		cfg := types.ProviderConfig([]string{"Git.Git", "jqlang.jq"}, map[string]any{"uninstall_command": "other.id", "flags": []string{"--scope=user"}})
