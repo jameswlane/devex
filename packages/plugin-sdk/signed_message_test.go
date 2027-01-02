@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -15,11 +16,27 @@ import (
 
 	"github.com/ProtonMail/go-crypto/openpgp"
 	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+type respondWith func(*http.Request) (*http.Response, error)
+
+func (f respondWith) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// cancelOnClose is a response body that cancels the run once it has been read.
+type cancelOnClose struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (b cancelOnClose) Close() error {
+	b.cancel()
+	return nil
+}
 
 var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 	var (
@@ -181,11 +198,11 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 
 		// fetch downloads body(n) on the nth try, and returns the file it left,
 		// how many tries it made and what FetchArtifact said.
-		fetch := func(sigURL, signerFingerprint string, body func(n int32) []byte) ([]byte, int32, sdk.VerificationResult, error) {
+		fetch := func(ctx context.Context, sigURL, signerFingerprint string, body func(n int32) []byte) ([]byte, int32, sdk.VerificationResult, error) {
 			var downloads atomic.Int32
 			dest := filepath.Join(dir, "artifact.sh")
 			Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
-			result, err := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
+			result, err := sdk.FetchArtifact(ctx, "https://example.test/install.sh", dest,
 				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: signerFingerprint},
 				sdk.ArtifactFetchOptions{NoCache: true},
 				func(_ context.Context, _, target string) error {
@@ -201,7 +218,7 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 			func(sign func(*openpgp.Entity, []byte) []byte) {
 				sigV2 := sign(signer, release(2))
 				sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return http.StatusOK, sigV2 })
-				got, downloads, result, err := fetch(sigURL, fingerprint, release)
+				got, downloads, result, err := fetch(context.Background(), sigURL, fingerprint, release)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(result.SignatureVerified).To(BeTrue())
 				Expect(got).To(Equal(release(2)))
@@ -215,7 +232,7 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 		DescribeTable("gives up after two tries",
 			func(body, signed func(n int32) []byte) {
 				sigURL, sigCalls := serveCounted(func(n int32) (int, []byte) { return http.StatusOK, signMessage(signer, signed(n)) })
-				_, downloads, result, err := fetch(sigURL, fingerprint, body)
+				_, downloads, result, err := fetch(context.Background(), sigURL, fingerprint, body)
 				Expect(err).To(MatchError(sdk.ErrSignatureMismatch))
 				Expect(result.SignatureVerified).To(BeFalse())
 				Expect(downloads).To(Equal(int32(2)))
@@ -225,9 +242,28 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 			Entry("when every signature is from a newer release", release, func(n int32) []byte { return release(n + 1) }),
 		)
 
+		It("does not download again after the user cancels", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			DeferCleanup(cancel)
+			signature := signMessage(signer, release(2))
+			previous := http.DefaultTransport
+			DeferCleanup(func() { http.DefaultTransport = previous })
+			http.DefaultTransport = respondWith(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r, Body: cancelOnClose{bytes.NewReader(signature), cancel}}, nil
+			})
+			_, downloads, _, err := fetch(ctx, "https://example.test/install.sh.sig", fingerprint, release)
+			Expect(err).To(MatchError(context.Canceled))
+			Expect(downloads).To(Equal(int32(1)))
+		})
+
 		It("does not retry on an untrusted signer, wrong fingerprint, or unavailable signature", func() {
 			other, err := openpgp.NewEntity("Attacker", "", "attacker@example.com", nil)
 			Expect(err).NotTo(HaveOccurred())
+			// This signature matches the artifact, but asks for a check nobody knows.
+			var refused bytes.Buffer
+			Expect(openpgp.ArmoredDetachSign(&refused, signer, bytes.NewReader(content), &packet.Config{
+				SignatureNotations: []*packet.Notation{{Name: "unknown@example.com", Value: []byte("1"), IsCritical: true}},
+			})).To(Succeed())
 
 			for _, tc := range []struct {
 				name        string
@@ -238,9 +274,10 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 				{name: "untrusted signer", status: http.StatusOK, sig: signMessage(other, content), fingerprint: fingerprint},
 				{name: "wrong fingerprint", status: http.StatusOK, sig: signMessage(signer, []byte("other")), fingerprint: "0000000000000000000000000000000000000000"},
 				{name: "HTTP 404", status: http.StatusNotFound},
+				{name: "refused critical notation", status: http.StatusOK, sig: refused.Bytes(), fingerprint: fingerprint},
 			} {
 				sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return tc.status, tc.sig })
-				_, downloads, _, fetchErr := fetch(sigURL, tc.fingerprint, func(int32) []byte { return content })
+				_, downloads, _, fetchErr := fetch(context.Background(), sigURL, tc.fingerprint, func(int32) []byte { return content })
 				Expect(fetchErr).To(HaveOccurred(), tc.name)
 				Expect(downloads).To(Equal(int32(1)), tc.name)
 				Expect(sigCalls.Load()).To(Equal(int32(1)), tc.name)

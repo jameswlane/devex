@@ -122,10 +122,13 @@ func (v *GPGVerifier) VerifySignature(filePath, signaturePath string) error {
 	// it only when its signed content is byte-for-byte the artifact.
 	signer, err := openpgp.CheckDetachedSignature(v.publicKeyRing, file, sigReader, nil)
 	if err != nil {
+		// The library names the signer when the signature matches the file but
+		// is refused for another reason, such as its age.
+		matches := signer != nil
 		var messageErr error
 		signer, messageErr = v.checkSignedMessage(filePath, sigData)
 		if errors.Is(messageErr, errNotSignedMessage) {
-			if _, ok := errors.AsType[openpgperrors.SignatureError](err); ok {
+			if _, ok := errors.AsType[openpgperrors.SignatureError](err); ok && !matches {
 				return fmt.Errorf("signature verification failed: %w: %w", ErrSignatureMismatch, err)
 			}
 			return fmt.Errorf("signature verification failed: %w", err)

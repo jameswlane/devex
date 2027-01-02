@@ -14,12 +14,12 @@ plugin.
 - **Installs mise.** On Linux and macOS, `ensure-installed` runs mise's signed
   [GitHub Releases installer](https://mise.jdx.dev/installing-mise.html)
   (`https://github.com/jdx/mise/releases/latest/download/install.sh`, verified
-  against `install.sh.sig` from the same release) into `~/.local/bin` and sets
+  against `install.sh.sig` from the same address) into `~/.local/bin` and sets
   up bash, zsh and fish activation. `install` runs the same step first when
   mise is missing, so one call can install mise and then the tools. On Windows,
   DevEx installs mise through `package-manager-curlpipe` using
   `https://github.com/jdx/mise/releases/latest/download/install.ps1`, verified
-  against `install.ps1.sig` from the same release with the same built-in key
+  against `install.ps1.sig` from the same address with the same built-in key
   (the verified script then checks the mise zip against `SHASUMS256.txt`
   fetched from GitHub Releases), with `winget` (`jdx.mise`) as the alternative
   channel.

@@ -164,6 +164,12 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 	const maxSignatureAttempts = 2
 	var result VerificationResult
 	for attempt := 1; attempt <= maxSignatureAttempts; attempt++ {
+		if attempt > 1 {
+			if err := ctx.Err(); err != nil {
+				return VerificationResult{}, err
+			}
+			fmt.Fprintf(os.Stderr, "The signature does not match %s. Downloading both once more, in case a new release was just published.\n", artifactName(source))
+		}
 		if attempt > 1 && verification.ChecksumURL != "" {
 			published, err = resolveChecksum(ctx, artifactName(source), verification)
 			if err != nil {
