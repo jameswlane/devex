@@ -20,18 +20,18 @@ Personal overrides use the same tree under `$DEVEX_CONFIG_DIR/config/application
 
 ## Browser setup editor
 
-The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a single `applications.yaml` in the browser. It supports Ubuntu and Debian with a catalog of ten applications. Setups stay in your browser's `localStorage` with no account, server-side storage, or sync. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
+The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a single `applications.yaml` in the browser. It supports Ubuntu and Debian with a catalog of ten applications. Pick your distribution (Ubuntu or Debian) before exporting, because APT entries are limited to the chosen one. Setups stay in your browser's `localStorage` with no account, server-side storage, or sync. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
 
-Save the exported file to `$DEVEX_CONFIG_DIR/config/applications.yaml` (normally `~/.config/devex/config/applications.yaml`). Saving there replaces any existing `applications.yaml` at that path.
+Create the folder if needed (`mkdir -p "${DEVEX_CONFIG_DIR:-$HOME/.config/devex}/config"`), then save the exported file to `$DEVEX_CONFIG_DIR/config/applications.yaml` (normally `~/.config/devex/config/applications.yaml`). Saving there replaces any existing `applications.yaml` at that path.
 
-Exported entries do not set `default: true`, so a plain `devex install` skips them. Install the apps by name instead. Preview first, then install:
+Exported entries do not set `default: true`, so a plain `devex install` skips them unless `config.yaml` names them in its `applications:` list. Pass every app `name` from your file to `devex install`. For example, for the editor's Go workstation setup, preview first and then install:
 
 ```bash
-devex install Go git tmux --dry-run
-devex install Go git tmux
+devex install Go git tmux ripgrep curl --dry-run
+devex install Go git tmux ripgrep curl
 ```
 
-An exported entry replaces the catalog entry with the same name, so a default app such as `ripgrep` drops out of a plain `devex install`. `devex config validate` reports `applications.yaml` as deprecated (see [Legacy files](/configuration#legacy-files)); `devex install` does not print that warning.
+An exported entry replaces the catalog entry with the same name, so a default app such as `ripgrep` drops out of a plain `devex install` unless `config.yaml` lists it. `devex config validate` reports `applications.yaml` as deprecated (see [Legacy files](/configuration#legacy-files)).
 
 ## Application definition
 
