@@ -64,9 +64,6 @@ Use --dry-run to see the image and files first, even without an engine.`,
 				fmt.Fprintln(cmd.ErrOrStderr(), err)
 				return err
 			}
-			if viper.GetBool("offline") && !dryRunRequested() {
-				return errors.New("devex try needs the internet to install in the container. --offline only works with --dry-run")
-			}
 			if timeout <= 0 {
 				return errors.New("--timeout must be positive")
 			}
@@ -79,6 +76,10 @@ Use --dry-run to see the image and files first, even without an engine.`,
 			}
 			if err := loadCommandConfig(cmd); err != nil {
 				return err
+			}
+			// The configuration can set both.
+			if viper.GetBool("offline") && !dryRunRequested() {
+				return errors.New("devex try needs the internet to install in the container. --offline only works with --dry-run")
 			}
 			engine, findErr := tryEngine(ctx)
 			if findErr != nil && !dryRunRequested() {

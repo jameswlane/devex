@@ -67,6 +67,10 @@ var _ = Describe("devex try", func() {
 	It("refuses to install offline", func() {
 		Expect(before("ripgrep", "--offline")).To(MatchError(ContainSubstring("needs the internet")))
 		Expect(before("ripgrep", "--offline", "--dry-run")).To(Succeed())
+		viper.Reset()
+		path := filepath.Join(home, "offline.yaml")
+		Expect(os.WriteFile(path, []byte("offline: true\n"), 0600)).To(Succeed())
+		Expect(before("ripgrep", "--config", path)).To(MatchError(ContainSubstring("needs the internet")))
 	})
 	It("uses the explicit list, keeps the host Git identity out and preserves the real command", func(ctx SpecContext) {
 		path := filepath.Join(home, "custom config.yaml")

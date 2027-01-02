@@ -196,10 +196,18 @@ func (g *Group) summarize() {
 	if g.Status == ran {
 		g.Status = NotTried
 	}
+	if g.Status == Worked && g.hasUnchecked() {
+		details = append(details, "a hook "+unchecked)
+	}
 	g.Detail = clean(strings.Join(details, ", "), nil)
 	if g.Status == NotTried && strings.Contains(g.Detail, serviceReason) && slices.ContainsFunc(g.Steps, func(r Result) bool { return strings.HasPrefix(r.ID, "install/") && r.Status == Worked }) {
 		g.Detail += " (the program itself installed)"
 	}
+}
+
+// hasUnchecked is true when a command ran whose result nothing can show.
+func (g Group) hasUnchecked() bool {
+	return slices.ContainsFunc(g.Steps, func(r Result) bool { return r.Status == ran })
 }
 
 func ExitCode(groups []Group) int {
@@ -208,7 +216,7 @@ func ExitCode(groups []Group) int {
 		if g.Status == Failed {
 			return 1
 		}
-		if g.Status != Worked {
+		if g.Status != Worked || g.hasUnchecked() {
 			code = 3
 		}
 	}
@@ -273,11 +281,24 @@ func (p Plan) Print(out io.Writer, c trybox.Choice, groups []Group, install, rem
 		}
 	}
 	fmt.Fprintf(out, "\n%d worked, %d failed, %d not tried\n", counts[Worked], counts[Failed], counts[NotTried])
+	if n := countUnchecked(groups); n > 0 {
+		fmt.Fprintf(out, "%d of the applications that worked also ran a hook that DevEx can't check.\n", n)
+	}
 	fmt.Fprintln(out, "This was a fresh system, not a copy of this computer. Extra package sources, held packages and installed programs may differ.")
 	p.identity(out)
 	fmt.Fprintln(out, "To install on this computer:", install)
 	fmt.Fprintln(out, "To remove the image:", remove)
 	fmt.Fprintln(out, "Log:", log)
+}
+
+func countUnchecked(groups []Group) int {
+	n := 0
+	for _, g := range groups {
+		if g.Status == Worked && g.hasUnchecked() {
+			n++
+		}
+	}
+	return n
 }
 
 func Save(dir string, groups []Group, log []byte) error {

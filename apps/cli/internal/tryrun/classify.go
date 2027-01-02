@@ -45,8 +45,12 @@ func plugin(opt types.InstallOption) string {
 
 func sensitive(value any) bool {
 	data, err := json.Marshal(value)
-	return err != nil || credentialsURL.Match(data) || privateKey.Match(data) || secretField.Match(data)
+	return err != nil || credentialsURL.Match(data) || privateKey.Match(data) || secretField.Match(data) || secretText.Match(data) || config.HasToken(string(data))
 }
+
+// secretText finds a header or an assignment in a command. A value that comes
+// from a variable or another command isn't a secret itself.
+var secretText = regexp.MustCompile(`(?i)(authorization:\s*\w+\s+|(password|passwd|token|secret|api_?key)=)['"\\]*[^\s'"\\$;&|)]`)
 
 var secretField = regexp.MustCompile(`(?i)("(password|passwd|token|secret|api[_-]?key|access[_-]?token|authorization|private[_-]?key)"\s*:\s*"[^"]+|--[\w-]*(password|token|secret|api-key)[= ]|[?&](token|password|api_key)=)`)
 
@@ -261,6 +265,11 @@ func (p *planner) apps(ctx context.Context, apps []types.CrossPlatformApp) {
 			p.add(name, Install, 0, why)
 			continue
 		}
+		if why := p.prerequisites(opt.Hooks.PreInstall); why != "" {
+			omitted[name] = why
+			p.add(name, Install, 0, why)
+			continue
+		}
 		start := len(p.Steps)
 		p.add(name, Install, 0, "")
 		if len(opt.Themes) > 0 {
@@ -291,6 +300,20 @@ func (p *planner) apps(ctx context.Context, apps []types.CrossPlatformApp) {
 		p.Apps = append(p.Apps, application(a, opt))
 	}
 	p.pruneDependents(apps)
+}
+
+// prerequisites says why a file that must be there before the installation
+// can't be copied. Without it the installation would fail only in the container.
+func (p *planner) prerequisites(hooks []types.InstallCommand) string {
+	for _, h := range hooks {
+		if h.Copy == nil {
+			continue
+		}
+		if _, why := p.copy(h.Copy.Source); why != "" {
+			return "pre-install step: " + why
+		}
+	}
+	return ""
 }
 
 // keyFiles copies the signing keys that the apt sources in config name, and

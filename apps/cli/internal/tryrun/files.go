@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -70,16 +71,27 @@ func sourcePath(raw string) (string, error) {
 	return path, nil
 }
 
-// Keep the checked bytes, so a later replacement can't change what goes in.
 func readInput(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
+	return readInside(filepath.Dir(path), filepath.Base(path))
+}
+
+// readInside can't leave dir, even when a folder in name becomes a link after
+// the check. It returns the checked bytes, so a later replacement can't change
+// what goes in.
+func readInside(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, errors.New("choose one regular file, not a folder or device")
 	}
-	f, err := os.Open(path)
+	f, err := root.Open(name)
 	if err != nil {
 		return nil, err
 	}
@@ -112,16 +124,17 @@ func (in *inputs) copy(raw string) (string, string) {
 	}
 	data, ok := in.allowed[source]
 	if !ok {
-		for _, dir := range in.roots {
-			if rel, err := filepath.Rel(dir, source); err == nil && filepath.IsLocal(rel) {
-				ok = true
-				break
-			}
-		}
-		if !ok {
+		i := slices.IndexFunc(in.roots, func(dir string) bool {
+			rel, err := filepath.Rel(dir, source)
+			return err == nil && filepath.IsLocal(rel)
+		})
+		if i < 0 {
 			return "", source + " is outside the configuration folders. Use --allow-file to include it"
 		}
-		data, err = readInput(source)
+		rel, err := filepath.Rel(in.roots[i], source)
+		if err == nil {
+			data, err = readInside(in.roots[i], rel)
+		}
 		if err != nil {
 			return "", err.Error()
 		}

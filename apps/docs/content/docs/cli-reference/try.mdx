@@ -29,7 +29,7 @@ With application names, `devex try <apps...>` tries only those applications and 
 
 Global flags such as `--config <path>` and `--dry-run` also apply (see [Global Flags](/docs/cli-reference/global-flags)).
 
-`--offline` only works together with `--dry-run`, because the container installs from the internet.
+`--offline`, or `offline: true` in the configuration, only works together with `--dry-run`, because the container installs from the internet.
 
 Use `--dry-run` to print the detected system, container image, local engine status, files to copy, and steps skipped upfront without starting a container. `--dry-run` works even when Docker and Podman are not installed, and it writes nothing to disk.
 
@@ -85,7 +85,7 @@ DevEx never guesses the closest release. Unlisted releases of direct distributio
 
 A "not tried" result is never a pass. When any step is not tried and nothing failed, `devex try` exits `3`.
 
-Even when an installer exits `0`, DevEx verifies the result inside the container (the installed package or binary, the contents of a copied file, shell startup line, managed shell marker, or Git setting). If DevEx cannot confirm the outcome, or when a step only runs an arbitrary `shell` or `sleep` hook, it reports `ran without an error, result not checked`.
+Even when an installer exits `0`, DevEx verifies the result inside the container (the installed package or binary, the contents of a copied file, shell startup line, managed shell marker, or Git setting). If DevEx cannot confirm the outcome, or when a step only runs an arbitrary `shell` or `sleep` hook, it reports `ran without an error, result not checked`. An application that installed correctly and also ran such a hook stays under `Worked`. Its line names the unchecked hook, and the exit code is `3`.
 
 These items cannot be tried inside a container:
 
@@ -95,9 +95,9 @@ These items cannot be tried inside a container:
 - Desktop settings, themes, extensions, and display tools: GNOME and KDE settings, extensions, themes, and commands such as `gsettings`, `dconf`, `kwriteconfig`, and `xdg-open` need a desktop session or display.
 - Login shell and user or group changes: commands such as `chsh`, `usermod`, `gpasswd`, and `useradd` need a login session. Shell startup files (`.bashrc`, `.zshrc`, `config.fish`) and Oh My Zsh are still tried.
 - Kernel, boot, and hardware changes: commands such as `modprobe`, `sysctl` writes, `reboot`, `dkms`, and `nvidia-smi` cannot run because the container shares this computer's kernel.
-- Sign-in, SSH keys, and secret settings: GitHub and GitLab sign-in, SSH key setup, Git settings that hold a password or token, and plugin settings or options that contain secrets are skipped. DevEx needs the plugin to know which of its settings are secret. When that plugin is not installed on this computer, only unchanged bundled catalog entries and plain package or URL fields are tried. `devex plugin install <name>` adds it.
+- Sign-in, SSH keys, and secret settings: GitHub and GitLab sign-in, SSH key setup, Git settings and aliases that hold a password or token, and plugin settings or options that contain secrets are skipped. DevEx needs the plugin to know which of its settings are secret. When that plugin is not installed on this computer, only unchanged bundled catalog entries and plain package or URL fields are tried. `devex plugin install <name>` adds it.
 - Files outside DevEx config folders: `config_files` and `copy` hook sources outside DevEx's config directories are skipped unless you pass `--allow-file <path>`.
-- Blocked follow-up steps and dependents: a pre-install hook that cannot run skips the application, a shell hook after a skipped shell hook is skipped, and any application that depends on an untried or incomplete prerequisite is marked not tried.
+- Blocked follow-up steps and dependents: a pre-install hook that cannot run, or whose file cannot be copied, skips the application, a shell hook after a skipped shell hook is skipped, and any application that depends on an untried or incomplete prerequisite is marked not tried.
 - Existing agent settings: if `agents.yaml` is already configured, automated setup leaves it unchanged, so the AI agents step is marked not tried.
 
 ## Isolation and limits

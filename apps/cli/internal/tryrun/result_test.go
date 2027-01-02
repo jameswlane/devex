@@ -101,8 +101,12 @@ var _ = Describe("trial evidence", func() {
 		data.Reset()
 		journal.Observe(ctx, a, "installed", nil)
 		groups := plan.Merge(data.Bytes())
-		Expect(ExitCode(groups)).To(Equal(0))
-		Expect(groups[0].Steps).To(ContainElement(HaveField("Detail", unchecked)))
+		Expect(ExitCode(groups)).To(Equal(3))
+		Expect(groups[0].Status).To(Equal(Worked))
+		Expect(groups[0].Detail).To(ContainSubstring("a hook " + unchecked))
+		var out bytes.Buffer
+		plan.Print(&out, trybox.Choice{}, groups, "", "", "")
+		Expect(out.String()).To(ContainSubstring("1 of the applications that worked also ran a hook"))
 	})
 	It("requires the startup line, managed shell marker and destination file", func(ctx SpecContext) {
 		if runtime.GOOS != "linux" {

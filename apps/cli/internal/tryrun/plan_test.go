@@ -107,6 +107,17 @@ var _ = Describe("reference plan", func() {
 			Expect(build(ctx, a).Spec.Apps).To(BeEmpty())
 		}
 	})
+	It("leaves out an application whose prerequisite file can't be copied", func(ctx SpecContext) {
+		a, b := app("server", "apt"), app("client", "apt")
+		b.DependsOn = []string{"server"}
+		path := filepath.Join(GinkgoT().TempDir(), "license")
+		Expect(os.WriteFile(path, []byte("outside"), 0600)).To(Succeed())
+		a.Hooks.PreInstall = []types.InstallCommand{{Copy: &types.CopyCommand{Source: path, Destination: "~/license"}}}
+		p := build(ctx, a, b)
+		Expect(p.Spec.Apps).To(BeEmpty())
+		Expect(p.Spec.Steps[0].Skip).To(And(HavePrefix("pre-install step: "), ContainSubstring("--allow-file")))
+		Expect(p.Spec.Steps).To(ContainElement(HaveField("Skip", ContainSubstring("requires server"))))
+	})
 	It("omits transitive dependents and their inputs when a prerequisite is only partly tried", func(ctx SpecContext) {
 		a, b, c := app("client", "apt"), app("server", "apt"), app("ui", "apt")
 		a.DependsOn = []string{"server"}
@@ -226,6 +237,19 @@ var _ = Describe("reference plan", func() {
 			Expect(p.Spec.Steps).To(ContainElement(And(HaveField("Group", "Git"), HaveField("Skip", settingsUnavailable))), key)
 		}
 	})
+	It("doesn't try Git aliases that hold a password or token", func(ctx SpecContext) {
+		for alias, skipped := range map[string]bool{
+			`!curl -H "Authorization: Bearer abcdef" https://example.com`: true,
+			"!GITLAB_TOKEN=abcdef glab mr list":                           true,
+			"!hub --header ghp_0123456789abcdefABCDEF":                    true,
+			`!curl -H "Authorization: Bearer $TOKEN" https://example.com`: false,
+			"!GITLAB_TOKEN=$(pass show gitlab) glab mr list":              false,
+			"log --format=%h --author=token":                              false,
+		} {
+			local = setup.LocalSetup{Shell: "bash", Git: []types.GitConfig{{Aliases: map[string]string{"x": alias}}}}
+			Expect(build(ctx).Spec.Setup.Git == nil).To(Equal(skipped), alias)
+		}
+	})
 	It("checks Git settings and aliases in the fresh home after setup", func(ctx SpecContext) {
 		home := selection.Settings.HomeDir
 		l := setup.LocalSetup{Git: []types.GitConfig{{Settings: types.GitSettings{"core.editor": "vim"}, Aliases: map[string]string{"st": "status"}}}}
@@ -311,6 +335,16 @@ var _ = Describe("container inputs", func() {
 			_, err = newInputs(settings, []string{link})
 			Expect(err).To(HaveOccurred())
 		}
+	})
+	It("doesn't follow a folder that became a link to another place", func() {
+		if runtime.GOOS == "windows" {
+			Skip("links need extra rights on Windows")
+		}
+		root, other := GinkgoT().TempDir(), GinkgoT().TempDir()
+		Expect(os.WriteFile(filepath.Join(other, "file"), []byte("private"), 0600)).To(Succeed())
+		Expect(os.Symlink(other, filepath.Join(root, "folder"))).To(Succeed())
+		_, err := readInside(root, filepath.Join("folder", "file"))
+		Expect(err).To(HaveOccurred())
 	})
 	It("passes only remote proxies without credentials", func() {
 		for _, v := range []string{"http://localhost:3128", "127.0.0.1:8080", "http://[::1]", "http://u:p@corp", "https://u@corp", "http://127.1:80", "http://0.0.0.0:80", "http://server/?token=x"} {
