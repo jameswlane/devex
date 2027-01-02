@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -36,6 +37,15 @@ func ChangeUserShell(shell string) error {
 		return fmt.Errorf("shell %s not found or not executable: %w", shell, err)
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// chsh asks for a password also when it has nothing to change.
+	if current := loginShell(ctx, currentUser); current != "" && sameFile(current, shell) {
+		log.Info("Shell is already the login shell", "user", currentUser, "shell", shell)
+		return nil
+	}
+
 	// Check if shell is in /etc/shells
 	if err := validateShellInEtcShells(shell); err != nil {
 		log.Warn("Shell not found in /etc/shells, attempting to add it", "shell", shell)
@@ -46,9 +56,6 @@ func ChangeUserShell(shell string) error {
 
 	// Change shell using chsh
 	log.Info("Executing chsh to change shell", "user", currentUser, "shell", shell)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	cmd := exec.CommandContext(ctx, "chsh", "-s", shell, currentUser) // #nosec G702 -- shell checked with LookPath and /etc/shells above
 
 	// Run the command
@@ -60,6 +67,23 @@ func ChangeUserShell(shell string) error {
 
 	log.Info("Shell changed successfully", "user", currentUser, "shell", shell)
 	return nil
+}
+
+// sameFile also matches /bin/zsh and /usr/bin/zsh where one folder is a link.
+// A shell can act on its name, so sh that links to zsh is another shell.
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if filepath.Base(a) != filepath.Base(b) {
+		return false
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 // validateShellInEtcShells checks if the shell is listed in /etc/shells

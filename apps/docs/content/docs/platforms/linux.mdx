@@ -184,6 +184,18 @@ separate from those command tests.
 
 On musl distributions such as Alpine, DevEx skips catalog options whose vendor binaries require glibc (including Homebrew, Snap, and several AI coding agents and editors) and selects a musl-compatible option when the catalog offers one. Amazon Linux uses the `amzn` distribution ID in `platforms` constraints (`amzn@2` with `yum` and `amzn@>=2023` with `dnf`).
 
+### Homebrew on Linux
+
+When a chosen application uses the `brew` channel (such as `Fastfetch` or an
+application installed with `--channel brew`) and `brew` is missing, DevEx offers
+Homebrew as its own item on `amd64` and `arm64` glibc systems. It runs
+Homebrew's official install script into `/home/linuxbrew/.linuxbrew` (not as
+root, after creating the folder with `sudo`), requires Git, and adds
+`brew shellenv` to your shell startup file (`bash`, `zsh`, or `fish`). DevEx
+never adds Homebrew without a terminal. See
+[Installing Homebrew](/platforms/macos#installing-homebrew) for prompts,
+unattended runs, dry runs, and removal.
+
 ### Arch-based distributions
 
 An install option's `platforms` constraints are matched against the detected

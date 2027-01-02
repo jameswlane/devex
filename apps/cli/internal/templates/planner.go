@@ -100,6 +100,9 @@ type PlannedStep struct {
 	// directory template entry rather than from step args, so it installs with
 	// the request `devex install` sends for that entry.
 	CatalogArgs bool `json:"catalog_args,omitempty" yaml:"catalog_args,omitempty"`
+	// Implicit marks a step that the template doesn't have: the planner added it
+	// for a tool that another step needs.
+	Implicit bool `json:"implicit,omitempty" yaml:"implicit,omitempty"`
 }
 
 // UsesPlugin reports whether the step sends its request to a plugin.
@@ -948,6 +951,9 @@ func declaredAppName(action *TemplateAppAction, evalCtx EvaluationContext) strin
 	}
 }
 
+// WaitsFor reports whether step from runs after step to in every order.
+func WaitsFor(planned []PlannedStep, from, to string) bool { return dependsOn(planned, from, to) }
+
 // dependsOn reports whether step from waits for step to, directly or through
 // other planned steps.
 func dependsOn(planned []PlannedStep, from, to string) bool {
@@ -1025,7 +1031,7 @@ func (p *TemplatePlanner) planRequiredTool(ctx context.Context, planned []Planne
 		App:         &TemplateAppAction{Ref: tool, Optional: true},
 	}
 	added, err := p.planStep(ctx, spec, evalCtx, validatePlugins)
-	added.ID = id
+	added.ID, added.Implicit = id, true
 	return added, err
 }
 

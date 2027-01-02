@@ -13,6 +13,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/keepawake"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -1297,6 +1298,9 @@ func ScriptInstallCommand(app types.AppConfig) (string, error) {
 // config_files -> post-install hooks, recording each stage with state.AuditStep.
 func RunAppLifecycle(ctx context.Context, app types.AppConfig, opts AppLifecycleOptions) error {
 	if err := system.CheckApplicationRequirements(ctx, app.Name, app.SystemRequirements, nil); err != nil {
+		return err
+	}
+	if err := homebrew.CheckInstall(app.Name); err != nil {
 		return err
 	}
 	if opts.BeforeHooks != nil {

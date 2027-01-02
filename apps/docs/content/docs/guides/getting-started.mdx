@@ -48,9 +48,11 @@ Before installing DevEx, ensure you have:
   </Tab>
   
   <Tab value="macOS">
-    - macOS 13 (Ventura) or later
-    - Xcode Command Line Tools
+    - macOS 13 (Ventura) or later (macOS 15 or later on Apple silicon if you let DevEx install Homebrew)
+    - Xcode Command Line Tools (DevEx offers to install them when [Git is missing](/platforms/macos#git-on-a-fresh-mac))
     - Internet connection
+
+    Homebrew does not need to be installed first. When a chosen application uses Homebrew and `brew` is missing, DevEx explains what it changes and asks before installing it (see [Installing Homebrew](/platforms/macos#installing-homebrew)).
 
     ```bash
     # Install Xcode Command Line Tools

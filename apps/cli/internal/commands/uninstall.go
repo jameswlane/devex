@@ -22,6 +22,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -277,11 +278,12 @@ func (target removalTarget) preview() string {
 	return "remove " + strings.Join(target.packages, " ")
 }
 
-// An installed winget plugin can preview the actual quiet uninstaller.
-// Only the plugin knows how to select an instance or detect ambiguity.
+// An installed plugin can preview what only it knows: winget's the actual quiet
+// uninstaller, and a vendor download's whether DevEx installed the application.
 func (target removalTarget) previewRemoval(ctx context.Context, plugins installers.WingetDescriber) (string, error) {
 	app := target.app
-	if !target.visualStudio() {
+	studio := target.visualStudio()
+	if !studio && !(types.InstallOption{Provider: app.InstallMethod}).StatesItsChanges() {
 		return target.preview(), nil
 	}
 	raw, err := installers.BuildProviderItem(app.Name, app.ProviderConfig)
@@ -298,6 +300,24 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 		if err != nil {
 			return "", err
 		}
+	}
+	if !studio {
+		desc, err := plugins.DescribePlugin(ctx, "package-manager-"+app.InstallMethod, req)
+		if err = installpreview.Refusal(err, terminalText, app.Name); refusedReason(err) != "" {
+			return "", err
+		}
+		lines := []string{target.preview()}
+		switch {
+		case err != nil:
+			log.Debug("A plugin did not describe its removal", "app", app.Name, "error", err)
+			lines = append(lines, "Its plugin could not be asked what this removes, or whether DevEx installed it.")
+		case len(desc.Actions) == 0:
+			lines[0] = "nothing to remove"
+		}
+		for _, note := range desc.Notes {
+			lines = append(lines, terminalText(note))
+		}
+		return strings.Join(lines, "\n  "), nil
 	}
 	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
 	if err != nil {

@@ -817,6 +817,9 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if err != nil {
 		return err
 	}
+	if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
+		return err
+	}
 
 	var store state.StateStore
 	if !opts.DryRun {

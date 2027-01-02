@@ -125,6 +125,9 @@ func (m *SetupModel) renderBackend(b *strings.Builder, highlighted planItem) {
 		_, label := m.choicesPath()
 		fmt.Fprintf(b, "  Save %s: {%s: %s} to %s\n", channels.BackendKey, displayText(choice.app.Name), choice.answer, displayText(label))
 	}
+	if highlighted.group == planBackend {
+		b.WriteString(cursorEnd)
+	}
 }
 
 // backendsToSave returns the application whose backend the user chose here.

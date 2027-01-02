@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -280,15 +281,36 @@ func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string)
 // pkgSigner is the first certificate of a .pkg file's chain.
 var pkgSigner = regexp.MustCompile(`(?m)^\s*1\. Developer ID Installer: .*\(([A-Z0-9]{10})\)\s*$`)
 
+// notarizationWait is the time between two questions. macOS can ask Apple over
+// the internet, and leaves the line out when no answer came.
+var notarizationWait = 2 * time.Second
+
 func openPkg(ctx context.Context, item VendorItem, file string) (*artifact, error) {
-	out, _, err := sdk.RunQuery(ctx, "pkgutil", "--check-signature", file)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	var out, notarization string
+	var signed bool
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(notarizationWait):
+			}
+		}
+		text, _, err := sdk.RunQuery(ctx, "pkgutil", "--check-signature", file)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		signer := pkgSigner.FindStringSubmatch(text)
+		signed = err == nil && signer != nil && signer[1] == item.Publisher &&
+			strings.HasPrefix(field(text, "Status:"), "signed by a developer certificate issued by Apple")
+		out, notarization = text, field(text, "Notarization:")
+		if !signed || notarization != "" {
+			break
+		}
 	}
-	signer := pkgSigner.FindStringSubmatch(out)
-	if err != nil || signer == nil || signer[1] != item.Publisher ||
-		!strings.HasPrefix(field(out, "Status:"), "signed by a developer certificate issued by Apple") ||
-		!strings.HasPrefix(field(out, "Notarization:"), "trusted by the Apple notary service") {
+	if signed && notarization == "" {
+		return nil, fmt.Errorf("nothing was installed: Apple team %s signed the download for %s, but macOS did not confirm Apple's notarization; check the internet connection and try again", item.Publisher, item.name())
+	}
+	if !signed || !strings.HasPrefix(notarization, "trusted by the Apple notary service") {
 		return nil, fmt.Errorf("nothing was installed: the download for %s is not signed by Apple team %s and notarized by Apple: %s",
 			item.name(), item.Publisher, strings.Join(strings.Fields(strings.ReplaceAll(out, file, "")), " "))
 	}
@@ -412,7 +434,8 @@ if [ -n "$6" ]; then
 	trap '[ ! "$6" -ef "$stage/account" ] || rm -f "$6"; rm -rf "$stage"' EXIT
 	# Fails when another program made anything there just now, also a symlink.
 	link "$stage/account" "$6"
-	trap 'rm -rf "$stage"; rm -f "$6"' EXIT
+	# Keeps a file that an administrator put there while the installer ran.
+	trap 'rm -rf "$stage"; ! printf "%s" "$7" | cmp -s - "$6" || rm -f "$6"' EXIT
 	# Homebrew ignores a file that has a second name.
 	rm "$stage/account"
 fi

@@ -1,0 +1,63 @@
+# Upstream: https://brew.sh (https://github.com/Homebrew/brew)
+name: Homebrew
+description: Package manager for macOS and Linux, maintained by volunteers
+category: Development Tools
+role: system-packages
+default: false
+desktop_environments:
+  - all
+setup_hint: "Open a new terminal, so that it finds 'brew'. To turn off Homebrew's usage statistics, run 'brew analytics off'."
+install:
+  # The brew provider needs this entry, so a plan that installs something
+  # through Homebrew includes it when Homebrew isn't there, and DevEx asks first.
+  #
+  # Homebrew's own package, which its installation page offers for macOS:
+  # https://docs.brew.sh/Installation. Homebrew publishes no checksum file, so
+  # the signature decides. It needs macOS 15 and Apple silicon, puts Homebrew in
+  # /opt/homebrew for the user who installs it, and adds /etc/paths.d/homebrew.
+  - provider: vendor
+    platforms: [macos/arm64]
+    official: true
+    self_updating: true
+    scope: system
+    vendor:
+      url: https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg
+      publisher: 927JGANW46
+      pkg_id: sh.brew.homebrew
+      # The package belongs to the account on the Mac's screen, or to the one
+      # this file names:
+      # https://github.com/Homebrew/brew/blob/main/Library/Homebrew/utils/macos_user.sh
+      account_file: /var/tmp/.homebrew_pkg_user.plist
+      account_key: HOMEBREW_PKG_USER
+  # On Linux, Homebrew's documented way is its script. It refuses to run as root
+  # and would ask for sudo itself, so DevEx creates the folder it needs first.
+  - provider: curlpipe
+    platforms: ['linux/amd64:glibc', 'linux/arm64:glibc']
+    official: true
+    self_updating: true
+    scope: user
+    depends_on: [git]
+    hooks:
+      pre_install:
+        - scope: system
+          shell: |
+            set -eu
+            user="${DEVEX_INVOKING_USER:-root}"
+            if [ "$user" = root ]; then
+              echo "Homebrew refuses to run as root. Run this as a regular user who can use sudo." >&2
+              exit 1
+            fi
+            if [ ! -e /home/linuxbrew/.linuxbrew ]; then
+              install -d -m 755 /home/linuxbrew
+              install -d -m 755 -o "$user" -g "$(id -gn "$user")" /home/linuxbrew/.linuxbrew
+            fi
+      post_install:
+        - shell_init:
+            bash: 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv bash)"'
+            zsh: 'eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv zsh)"'
+            fish: '/home/linuxbrew/.linuxbrew/bin/brew shellenv fish | source'
+    curlpipe:
+      url: https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh
+      installed_binary: /home/linuxbrew/.linuxbrew/bin/brew
+      install_env:
+        NONINTERACTIVE: '1'

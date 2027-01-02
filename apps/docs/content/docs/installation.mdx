@@ -171,12 +171,17 @@ curl -fsSL https://get.devex.sh/install | bash
 ### macOS
 
 ```bash
-# Using Homebrew (recommended - most secure)
-brew install jameswlane/tap/devex
-
-# Or using the installer (review security guide first)
+# Using the installer (review security guide first)
 curl -fsSL https://get.devex.sh/install | bash
+
+# Or using Homebrew if you already have it
+brew install jameswlane/tap/devex
 ```
+
+You do not need to install Homebrew before installing DevEx. When a chosen
+application needs Homebrew (including the macOS default tools) and `brew` is
+missing, DevEx explains what Homebrew changes and asks before installing it;
+see [Installing Homebrew](/platforms/macos#installing-homebrew).
 
 ### Windows
 

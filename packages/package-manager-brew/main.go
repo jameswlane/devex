@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -237,7 +238,18 @@ func findBrew() (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("homebrew is not installed: brew was not found on PATH or in %s; install it from https://brew.sh, then add it to your shell with `eval \"$(<prefix>/bin/brew shellenv)\"`", strings.Join(brewPrefixes, ", "))
+	return "", fmt.Errorf("homebrew is not installed: brew was not found on PATH or in %s. Install it with 'devex install homebrew', or as https://brew.sh describes, then add it to your shell with `eval \"$(%s shellenv)\"`", strings.Join(brewPrefixes, ", "), installedBrew(runtime.GOOS, runtime.GOARCH))
+}
+
+// installedBrew is where Homebrew's installer puts brew on this system.
+func installedBrew(goos, goarch string) string {
+	switch {
+	case goos != "darwin":
+		return "/home/linuxbrew/.linuxbrew/bin/brew"
+	case goarch == "arm64":
+		return "/opt/homebrew/bin/brew"
+	}
+	return "/usr/local/bin/brew"
 }
 
 func (p *BrewPlugin) ensureBrew() error {

@@ -82,6 +82,8 @@ In those same runs, and with `--dry-run`, `--format json`, or `--expect-plan`, D
 
 On Windows, runs without prompts also never ask for a Docker Desktop backend and never install WSL or turn on Windows features by themselves. DevEx uses `backends:` in `config.yaml` (or [a WSL 2 that is ready](/platforms/windows#when-devex-asks)); otherwise Docker Desktop is not installed, and DevEx lists the backends that work on this PC and how to set `backends:` (see [How Docker Desktop runs containers](/platforms/windows#how-docker-desktop-runs-containers)).
 
+On macOS and Linux, runs without prompts never add Homebrew on their own. When a planned application uses `brew` and Homebrew is missing, `devex install` and `devex setup --non-interactive` stop before changing anything and name `devex install homebrew` and `https://brew.sh`. Name Homebrew explicitly (`devex install homebrew <app>`) or confirm the JSON plan digest with `--expect-plan <digest>` (see [Installing Homebrew](/platforms/macos#installing-homebrew)).
+
 `devex help` prints the command list or the topic in non-interactive mode instead of opening the help browser. It reads `non-interactive` from the same configuration file as other commands, and still works when that file is broken or missing. The same goes for `--help-context`.
 
 `devex init` never prompts in non-interactive mode (including `--interactive=false`): pass `--profile <name>` (other than `custom`), `--import <file>`, `--export`, or `--validate`, or it fails before writing configuration.

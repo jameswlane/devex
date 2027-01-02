@@ -63,6 +63,7 @@ func planStarter(id string, action templates.LifecycleAction, goos string, answe
 		Manager:         templates.NewTemplateManager(GinkgoT().TempDir()),
 		AppResolver:     dockerTestAppResolver(),
 		PluginAvailable: available,
+		AppPresent:      func(name, _ string, found bool) bool { return found || name == types.HomebrewApp },
 		System:          map[string]string{"os": goos},
 		LookPath:        noCommandsOnPath,
 	}

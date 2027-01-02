@@ -444,6 +444,8 @@ lifecycle:
 `, templates.LifecycleInstall, "linux", noCommandsOnPath)
 		Expect(plannedStep(result, "node").DependsOn).To(Equal([]string{"requires-mise-2"}))
 		Expect(plannedStep(result, "requires-mise-2").App.Name).To(Equal("mise"))
+		Expect(plannedStep(result, "requires-mise-2").Implicit).To(BeTrue())
+		Expect(plannedStep(result, "requires-mise").Implicit).To(BeFalse())
 	})
 
 	Describe("catalog dependencies of added provider tools (#1191)", func() {

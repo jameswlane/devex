@@ -2,10 +2,12 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -65,6 +67,17 @@ var _ = Describe("Model", func() {
 			Expect(m.viewport.Height()).To(Equal(44)) // 50 - 6 = 44
 
 			Expect(cmd).To(BeNil())
+		})
+
+		It("wraps a line that is wider than the log, also after the window changes", func() {
+			model := NewModel(createTestApps())
+			model.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+			warning := "macOS asks for an administrator to install Homebrew. Once you agree, stopping DevEx doesn't stop Apple's installer."
+			model.Update(LogMsg{Message: warning, Level: "INFO", Timestamp: time.Now()})
+			for _, width := range []int{120, 90} {
+				model.Update(tea.WindowSizeMsg{Width: width, Height: 30})
+				Expect(strings.Join(strings.Fields(strings.ReplaceAll(ansi.Strip(model.viewport.View()), "│", " ")), " ")).To(ContainSubstring(warning))
+			}
 		})
 
 		It("should not panic when logging to a zero-sized terminal", func() {

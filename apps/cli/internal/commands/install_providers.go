@@ -49,8 +49,12 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 	ask := !dryRun && cmd != nil && asksForProviders(settings) && installHasTerminal(cmd)
 	if !ask {
 		selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, request)
+		if err == nil && !dryRun {
+			err = selection.Homebrew.Refusal()
+		}
 		return selection, err == nil, err
 	}
+	homebrewAgreed := false
 	for {
 		selection, conflicts, err := agentapi.PendingSelection(ctx, settings, request)
 		if err != nil {
@@ -90,6 +94,17 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 				delete(request.AppChannels, app.Name) // Nothing to save for it.
 			}
 			request.Backends = map[string]string{app.Name: backend}
+			continue
+		}
+		if need := selection.Homebrew; len(need.Apps) > 0 && !homebrewAgreed {
+			answer, err := askHomebrew(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), need)
+			if err != nil || answer == "" {
+				return selection, false, providerCancellation(cmd, err)
+			}
+			if homebrewAgreed = answer == "yes"; !homebrewAgreed {
+				reportWithoutHomebrew(cmd.OutOrStdout(), selection)
+				request.WithoutHomebrew = true
+			}
 			continue
 		}
 		if len(request.AppChannels)+len(request.Choices)+len(chosenBackends(selection.Apps, request)) == 0 {

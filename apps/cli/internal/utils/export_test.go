@@ -35,3 +35,10 @@ func RestoreContent(path string, data []byte, snapshot func() error) error {
 	}
 	return restoreContent(path, data, info.Mode(), ownershipOf(info), id)
 }
+
+// SetLoginShellForTesting replaces the system's record of a login shell.
+func SetLoginShellForTesting(shell string) (restore func()) {
+	old := loginShell
+	loginShell = func(context.Context, string) string { return shell }
+	return func() { loginShell = old }
+}

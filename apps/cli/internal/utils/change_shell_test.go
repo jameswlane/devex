@@ -42,6 +42,7 @@ var _ = Describe("Shell user resolution", func() {
 		if runtime.GOOS == "windows" {
 			Skip("requires /etc/shells")
 		}
+		DeferCleanup(utils.SetLoginShellForTesting(""))
 	})
 
 	DescribeTable("passes the resolved username to chsh",
@@ -63,6 +64,17 @@ var _ = Describe("Shell user resolution", func() {
 		Entry("elevated with SUDO_USER=alice", "alice", "alice"),
 		Entry("elevated without SUDO_USER", "", "root"),
 	)
+
+	It("asks for no password when the login shell is already that one", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "chsh")
+		link := filepath.Join(GinkgoT().TempDir(), "sh")
+		Expect(os.Symlink("/bin/sh", link)).To(Succeed())
+		for _, current := range []string{"/bin/sh", link} {
+			DeferCleanup(utils.SetLoginShellForTesting(current))
+			Expect(utils.ChangeUserShell("/bin/sh")).To(Succeed())
+		}
+		Expect(recorder.Calls("chsh")).To(BeEmpty())
+	})
 
 	It("fails without calling chsh when SUDO_USER does not resolve", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "chsh")
