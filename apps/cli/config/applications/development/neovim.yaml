@@ -150,7 +150,7 @@ install:
       options:
         uninstall_command: neovim python3-neovim
   - provider: yum
-    platforms: [centos@>=8]
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
     official: true
     hooks: *enable-epel
     yum: *epel-packages
@@ -253,6 +253,7 @@ install:
         - scope: system
           shell: flatpak remote-add --if-not-exists --system flathub https://dl.flathub.org/repo/flathub.flatpakrepo
     flatpak:
+      remote: flathub
       packages: [io.neovim.nvim]
       options:
         uninstall_command: io.neovim.nvim

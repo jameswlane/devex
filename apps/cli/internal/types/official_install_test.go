@@ -79,6 +79,8 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 		Entry("the yum channel on Stream 10", "centos", "10", "yum"),
 		Entry("RHEL 8", "rhel", "8.10", "dnf"),
 		Entry("the yum channel on RHEL 9", "rhel", "9.7", "yum"),
+		Entry("the yum channel on Rocky Linux 9", "rocky", "9.5", "yum"),
+		Entry("the yum channel on AlmaLinux 10", "almalinux", "10.1", "yum"),
 		Entry("Rocky Linux 8", "rocky", "8.10", "dnf"),
 		Entry("AlmaLinux 9", "almalinux", "9.7", "dnf"),
 	)
