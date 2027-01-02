@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
+	"path"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -58,11 +60,42 @@ func listUpgradable(ctx context.Context, pkg string) (found, security bool, err 
 	return found, security, nil
 }
 
+// handleRepositoryStatus reports problems with where one package comes from.
+// It is not an sdk package query, because those do not receive the item's
+// declared sources.
+func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []APTItem, settings APTSettings) ([]sdk.Result, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(items) != 1 {
+		return nil, fmt.Errorf("%s requires one package", sdk.CommandRepositoryStatus)
+	}
+	name := items[0].ID
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
+		return nil, fmt.Errorf("invalid package name %q", name)
+	}
+	declared := make([]APTSource, 0, len(items[0].Sources)+len(settings.Sources))
+	declared = append(declared, items[0].Sources...)
+	declared = append(declared, settings.Sources...)
+	issues, err := repositoryStatus(ctx, bareName(name), declared...)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return sdk.QueryResult(name, issues, err)
+}
+
 // installedSources returns the sources of the installed version, which "***"
 // marks in apt-cache policy output. Another version can come from elsewhere.
-// When no source has the installed version any more, it returns the whole output.
+// When no source lists the installed version (common for vendor repositories
+// such as Chrome's, which only publish the newest version and leave an older
+// installed version with only /var/lib/dpkg/status under "***"), it falls back
+// to the whole policy output so apps with a pending update do not get a false
+// non-official-repository warning.
 func installedSources(policy string) string {
-	_, installed, _ := strings.Cut(policy, "\n *** ")
+	_, installed, found := strings.Cut(policy, "\n *** ")
+	if !found {
+		installed, _ = strings.CutPrefix(policy, " *** ")
+	}
 	var sources []string
 	for i, line := range strings.Split(installed, "\n") {
 		if i > 0 && !strings.HasPrefix(line, "       ") {
@@ -80,10 +113,10 @@ func installedSources(policy string) string {
 
 // repositoryStatus reports the package's source and its updates. When one of
 // the two checks fails, it returns what the other found with the error.
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
+func repositoryStatus(ctx context.Context, packageName string, declared ...APTSource) ([]string, error) {
 	var issues []string
 	policy, _, policyErr := sdk.RunQuery(ctx, "apt-cache", "policy", packageName)
-	if issue := sourceIssue(policy, packageName); policyErr == nil && issue != "" {
+	if issue := sourceIssue(policy, packageName, declared...); policyErr == nil && issue != "" {
 		issues = append(issues, issue)
 	}
 	found, _, updateErr := listUpgradable(ctx, packageName)
@@ -93,17 +126,109 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	return issues, errors.Join(policyErr, updateErr)
 }
 
+type repoEndpoint struct {
+	scheme string
+	host   string
+	port   string
+	path   string
+}
+
+func parseRepoEndpoint(raw string) (repoEndpoint, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return repoEndpoint{}, false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
+		port = ""
+	}
+	if scheme == "https" {
+		scheme = "http"
+	}
+	cleaned := path.Clean("/" + u.Path)
+	if cleaned == "/" {
+		cleaned = ""
+	}
+	return repoEndpoint{
+		scheme: scheme,
+		host:   strings.ToLower(u.Hostname()),
+		port:   port,
+		path:   cleaned,
+	}, true
+}
+
+func extractSourceEndpoints(sources string) []repoEndpoint {
+	var endpoints []repoEndpoint
+	for _, field := range strings.Fields(sources) {
+		if !strings.Contains(field, "://") {
+			continue
+		}
+		if ep, ok := parseRepoEndpoint(field); ok {
+			endpoints = append(endpoints, ep)
+		}
+	}
+	return endpoints
+}
+
+func isOfficialDistro(ep repoEndpoint) bool {
+	return ep.host == "ubuntu.com" || strings.HasSuffix(ep.host, ".ubuntu.com") ||
+		ep.host == "debian.org" || strings.HasSuffix(ep.host, ".debian.org")
+}
+
+func isPPAHost(host string) bool {
+	return host == "ppa.launchpad.net" || host == "ppa.launchpadcontent.net"
+}
+
+func canonicalRepoHost(host string) string {
+	if host == "ppa.launchpadcontent.net" {
+		return "ppa.launchpad.net"
+	}
+	return host
+}
+
+func matchesDeclaredSource(ep repoEndpoint, declared []APTSource) bool {
+	for _, src := range declared {
+		want, ok := parseRepoEndpoint(src.URI)
+		if !ok {
+			continue
+		}
+		if ep.scheme == want.scheme &&
+			ep.port == want.port &&
+			canonicalRepoHost(ep.host) == canonicalRepoHost(want.host) &&
+			ep.path == want.path {
+			return true
+		}
+	}
+	return false
+}
+
 // sourceIssue says when the installed version, if there is one, comes from
-// somewhere other than the distribution.
-func sourceIssue(policy, packageName string) string {
+// somewhere other than the distribution or a repository the application declared.
+func sourceIssue(policy, packageName string, declared ...APTSource) string {
 	if !strings.Contains(policy, "*** ") {
 		return ""
 	}
 	sources := installedSources(policy)
-	switch {
-	case strings.Contains(sources, "ubuntu.com"), strings.Contains(sources, "debian.org"):
-		return ""
-	case strings.Contains(sources, "ppa.launchpad"): // .net or content.net
+	endpoints := extractSourceEndpoints(sources)
+	hasPPA := false
+	for _, ep := range endpoints {
+		if isOfficialDistro(ep) || matchesDeclaredSource(ep, declared) {
+			return ""
+		}
+		if isPPAHost(ep.host) {
+			hasPPA = true
+		}
+	}
+	if len(endpoints) == 0 {
+		for _, field := range strings.Fields(sources) {
+			if isPPAHost(strings.ToLower(field)) {
+				hasPPA = true
+				break
+			}
+		}
+	}
+	if hasPPA {
 		return fmt.Sprintf("Package %s installed from PPA (third-party repository)", packageName)
 	}
 	return fmt.Sprintf("Package %s may be from non-official repository", packageName)
