@@ -20,7 +20,6 @@ import (
 var _ = Describe("macOS wallpaper", func() {
 	var (
 		plugin     *SystemSetupPlugin
-		adapter    *recordingPrivilegeAdapter
 		home       string
 		displays   []desktopPicture
 		sets       [][]desktopPicture // what macOS was asked to change
@@ -47,7 +46,11 @@ var _ = Describe("macOS wallpaper", func() {
 
 	BeforeEach(func() {
 		testhost.SkipOnWindows(GinkgoT(), "the macOS wallpaper uses POSIX paths")
+		var adapter *recordingPrivilegeAdapter
 		home, adapter = useMacHome()
+		DeferCleanup(func() {
+			Expect(adapter.plans).To(BeEmpty(), "nothing else is run")
+		})
 		picture = write(filepath.Join(home, "Pictures", "new.png"), "new")
 		old = write(filepath.Join(home, "Pictures", "old.png"), "old")
 		displays = []desktopPicture{
@@ -104,9 +107,6 @@ var _ = Describe("macOS wallpaper", func() {
 			}
 			return json.Marshal(wallpaperState{Unreadable: unreadable && request.Check != "", Refused: refused, Displays: displays})
 		}
-	})
-	AfterEach(func() {
-		Expect(adapter.plans).To(BeEmpty(), "nothing else is run")
 	})
 
 	configure := func(content string) {
