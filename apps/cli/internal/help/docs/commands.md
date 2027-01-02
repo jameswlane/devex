@@ -54,6 +54,36 @@ devex setup
 devex setup --non-interactive --shell=fish
 ```
 
+### `devex try`
+
+Try what automated `devex setup` would install on a fresh Linux system, or name specific applications to install, inside a throwaway local Docker or Podman container. Reports what worked, what failed, and what could not be tried without changing this computer. Runs on Linux (including WSL) only.
+
+```bash
+devex try [apps...] [flags]
+```
+
+**Options:**
+- `--allow-file <path>` - Copy one regular file from outside DevEx's config folders if the plan uses it (repeatable)
+- `--keep` - Keep the container and print commands to open a shell in it and remove it
+- `--timeout <duration>` - Stop the run after this duration (default `1h0m0s`)
+
+Global flags such as `--config <path>` and `--dry-run` also apply (`--dry-run` works without a container engine).
+
+**Examples:**
+```bash
+# Preview the image, files to copy, and upfront skips without an engine
+devex try --dry-run
+
+# Try what automated setup would install on a fresh system
+devex try
+
+# Try specific applications
+devex try ripgrep Ollama
+
+# Try a specific configuration file
+devex try --config ./devex.yaml
+```
+
 ### `devex init`
 
 Initialize a new DevEx configuration or validate an existing one.
@@ -605,6 +635,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 
 - `0` - Success
 - `1` - Failure (including unknown commands or flags, invalid configuration, failed installations, or a `devex status` that finds an `error` or `not_installed` application, or gets an `--app` name it does not know; `warning` and `unknown` results alone exit 0)
+- `3` - Partial completion with no failures (for example, `devex try` when nothing failed but some steps could not be tried or checked, or installs waiting for Docker or another Windows terminal)
 - Other non-zero exit codes - Passed through when an invoked plugin or child process exits with a non-zero status
 
 ### Scripting and Automation

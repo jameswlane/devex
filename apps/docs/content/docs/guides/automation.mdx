@@ -361,7 +361,7 @@ pipeline {
 ## Container Integration
 
 <Callout type="tip">
-To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from your DevEx applications, run `devex devcontainer generate --dry-run` to preview the generated files before writing them.
+To generate a `.devcontainer/devcontainer.json` and `Dockerfile` directly from your DevEx applications, run `devex devcontainer generate --dry-run` to preview the generated files before writing them. On Linux with local Docker or Podman, run [`devex try --config <file>`](/docs/cli-reference/try) to test a configuration in a throwaway container: it exits `0` when every step works, `3` when nothing fails but some steps could not be tried or checked, and `1` when a step fails or the run cannot start.
 </Callout>
 
 ### Dockerfile Integration

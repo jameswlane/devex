@@ -27,10 +27,11 @@ type Result struct {
 	Warning     error
 }
 type Store struct {
-	Client  *Client
-	Dir     string
-	TTL     time.Duration
-	Offline bool
+	Client   *Client
+	Dir      string
+	TTL      time.Duration
+	Offline  bool
+	ReadOnly bool
 }
 
 // Load prefers a fresh cache, revalidates stale entries, and preserves stale data
@@ -67,7 +68,10 @@ func (s Store) Load(ctx context.Context, bundled []types.CrossPlatformApp) Resul
 			if apps == nil {
 				snapshot.Apps = []types.CrossPlatformApp{}
 			}
-			writeErr := writeSnapshot(path, snapshot)
+			var writeErr error
+			if !s.ReadOnly {
+				writeErr = writeSnapshot(path, snapshot)
+			}
 			source := "registry"
 			if unchanged {
 				source = "cache (revalidated)"

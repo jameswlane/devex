@@ -141,6 +141,27 @@ Label destructive lifecycle specs with `destructive` and `pm:<method>`, and skip
 
 Local runs write JUnit XML, logs, and captured CLI state under `artifacts/e2e/` in `apps/cli`. CI runs the full suite in all distribution/desktop matrix jobs with destructive specs enabled, uploads that directory even after failures, and includes each job's JUnit test, failure, error, skip, and pending counts in the job summary.
 
+## Trial container suite (`devex try`)
+
+`test/e2e-try` runs on real engines. It uses every local Docker and Podman engine that works, and skips when there is none. The `e2e` build tag keeps it out of `task test`.
+
+```bash
+cd apps/cli
+go build -o /tmp/devex ./cmd
+DEVEX_E2E_BINARY=/tmp/devex go test -tags e2e -timeout 20m ./test/e2e-try
+```
+
+| Label | What it checks |
+| --- | --- |
+| `engine` | `internal/trybox` alone: isolation against planted keys, proxy passwords and hostile engine settings, `--keep`, leftovers, and a kill or cancel at every stage. |
+| `command` | The `devex` binary: no container stays after Ctrl+C, a stop signal, a closed terminal or `kill -9`. |
+| `command` and `system` | `testdata/trial.yaml`, with one step of every kind. Each step must end up as worked, failed or not tried, and a hook in the container looks for anything of the host. |
+| `command` and `vendor` | The real Tailscale script, which skips its service and still exits `0`, is never counted as worked. |
+
+The `command` specs skip without `DEVEX_E2E_BINARY`. Set `DEVEX_E2E_ENGINES="docker podman"` to fail instead of skip when one of them is missing, and `DEVEX_E2E_IMAGE=debian:12` to fail when `devex try` picks another image.
+
+In CI, `.github/workflows/try-e2e.yml` (`Container trial`) runs the `system` spec once for every image in `internal/trybox/images.go`, with Docker and with Podman, and the other specs in one more job. `devex try` picks the image that matches the computer, so each job first replaces the runner's `/etc/os-release` with the one of the image. `test/e2e-native` checks the message and the exit code on macOS and Windows.
+
 ## Native macOS and Windows suite
 
 `test/e2e-native/native_test.go` applies one configuration (`test/e2e-native/testdata/native/config.yaml`) to a real macOS (Homebrew) or Windows (winget) account, running `devex install` and then `devex setup`. It checks that `--dry-run` makes no changes and matches the real run, installs `hexyl` and `pastel` in dependency order, verifies config files and backups, checks the startup line and `PATH` in a new interactive shell, checks `devex status`, confirms a repeat run changes nothing, and verifies `devex uninstall` restores the original files. On macOS, a pre-install hook runs as part of that pass; on Windows, a separate `Windows hooks` spec checks that a machine package with a user hook is refused and that a system hook shows up in the preview and runs, and another spec installs, upgrades and removes `which` with Chocolatey.

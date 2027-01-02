@@ -1,0 +1,174 @@
+---
+title: devex try
+description: Try your Linux configuration on a fresh system in a throwaway local Docker or Podman container.
+---
+
+import { Callout } from 'fumadocs-ui/components/callout'
+
+# devex try
+
+`devex try` installs your configuration on a fresh Linux system inside a throwaway local Docker or Podman container. It reports what worked, what failed, and what it could not try. Nothing is installed or changed on this computer, and the summary ends with the command to run the real installation.
+
+```bash
+devex try [apps...] [flags]
+```
+
+Without application names, `devex try` runs what automated [`devex setup`](/docs/cli-reference/setup) would install on a fresh system. If your configuration defines an `applications:` list, it uses that list. Otherwise it uses setup's default tools, along with configured shell startup files, Oh My Zsh, and Git settings.
+
+With application names, `devex try <apps...>` tries only those applications and their dependencies on a fresh system, without shell or Git setup steps.
+
+`devex try` does not read this computer's installed-application database. It always plans for a fresh system. At the end of a run, it prints the matching `devex setup --non-interactive` or `devex install` command for the real installation. An interactive `devex setup` lets you choose, so it can install something else than was tried.
+
+## Flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--allow-file` | | Copy one regular file from outside DevEx's config folders if the plan uses it (repeatable) |
+| `--keep` | `false` | Keep the container after the run and print commands to open a shell in it and remove it |
+| `--timeout` | `1h` | Stop the run after this duration (must be positive) |
+
+Global flags such as `--config <path>` and `--dry-run` also apply (see [Global Flags](/docs/cli-reference/global-flags)).
+
+`--offline`, or `offline: true` in the configuration, only works together with `--dry-run`, because the container installs from the internet.
+
+Use `--dry-run` to print the detected system, container image, local engine status, files to copy, and steps skipped upfront without starting a container. `--dry-run` works even when Docker and Podman are not installed, and it writes nothing to disk.
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Every step worked |
+| `3` | Nothing failed, but at least one step could not be tried or checked |
+| `1` | At least one step failed, or the command could not run |
+
+Common reasons for exit code `1` before a trial runs include macOS or Windows, an unsupported Linux release or architecture, an invalid `--timeout`, `--offline` without `--dry-run`, a configuration or organization policy error, no usable local Docker or Podman engine, or a failed container isolation check.
+
+## Supported systems and images
+
+`devex try` runs on Linux only. On macOS and Windows, it prints a message explaining that a Linux container cannot show how your configuration works there, suggests `devex setup --dry-run`, changes nothing, and exits `1`.
+
+WSL counts as Linux and uses the image that matches the WSL Linux distribution, as long as a local Docker or Podman engine is available inside WSL.
+
+DevEx matches this computer's Linux distribution and release to an official base image:
+
+| System on this computer | Container image | Architectures |
+| --- | --- | --- |
+| Ubuntu 24.04 | `docker.io/library/ubuntu:24.04` | amd64, arm64 |
+| Ubuntu 26.04 | `docker.io/library/ubuntu:26.04` | amd64, arm64 |
+| Debian 12 | `docker.io/library/debian:12` | amd64, arm64 |
+| Debian 13 | `docker.io/library/debian:13` | amd64, arm64 |
+| Fedora 44 | `docker.io/library/fedora:44` | amd64, arm64 |
+| Fedora 45 | `docker.io/library/fedora:45` | amd64, arm64 |
+| CentOS Stream 9 | `quay.io/centos/centos:stream9` | amd64, arm64 |
+| CentOS Stream 10 | `quay.io/centos/centos:stream10` | amd64, arm64 |
+| openSUSE Leap 16.0 | `docker.io/opensuse/leap:16.0` | amd64, arm64 |
+| openSUSE Leap 16.1 | `docker.io/opensuse/leap:16.1` | amd64, arm64 |
+| openSUSE Tumbleweed | `docker.io/opensuse/tumbleweed:latest` | amd64, arm64 |
+| Arch Linux | `docker.io/library/archlinux:base` | amd64 only |
+
+Related distributions use a stand-in image:
+
+| System on this computer | Stand-in image |
+| --- | --- |
+| RHEL, Rocky Linux, and AlmaLinux 9.x | `quay.io/centos/centos:stream9` |
+| RHEL, Rocky Linux, and AlmaLinux 10.x | `quay.io/centos/centos:stream10` |
+| Ubuntu derivatives based on 24.04 or 26.04 (such as Linux Mint, Pop!_OS, KDE neon, elementary OS, Zorin OS) | Matching Ubuntu 24.04 or 26.04 image |
+| Debian derivatives based on 12 or 13 (such as LMDE or Raspbian) | Matching Debian 12 or 13 image |
+
+On a stand-in image, DevEx checks that each application picks the same install option inside the container as on this computer. If the options differ, DevEx does not substitute another option and marks that application and its dependents as not tried.
+
+DevEx always uses the image for this computer's architecture, even when Docker or Podman is set to another one.
+
+DevEx never guesses the closest release. Unlisted releases of direct distributions (such as Ubuntu 22.04), Kali Linux, musl-based Linux (such as Alpine), and Arch Linux on arm64 stop with an error listing the supported systems.
+
+## What cannot be tried
+
+A "not tried" result is never a pass. When any step is not tried and nothing failed, `devex try` exits `3`.
+
+Even when an installer exits `0`, DevEx verifies the result inside the container (the installed package or binary, the contents of a copied file, shell startup line, managed shell marker, or Git setting). If DevEx cannot confirm the outcome, or when a step only runs an arbitrary `shell` or `sleep` hook, it reports `ran without an error, result not checked`. An application that installed correctly and also ran such a hook stays under `Worked`. Its line names the unchecked hook, and the exit code is `3`.
+
+These items cannot be tried inside a container:
+
+- System services: containers do not run systemd. `systemd_user` hooks, hooks or scripts that call `systemctl`, `service`, `loginctl`, or other init tools, and packages that install enabled systemd units or `/etc/init.d` scripts are marked not tried. When a package installs a service or has a post-install service hook, DevEx still installs the program and notes `(the program itself installed)`. If a fetched `curlpipe` or `script` installer stops because it needs a service or another feature a container lacks, DevEx marks it not tried instead of failed.
+- Docker and container applications: `provider: docker` applications, Docker Engine itself, and hooks or scripts that call `docker` or `dockerd` need a running daemon or socket.
+- Snap and Flatpak: both need system services or extra container privileges.
+- Desktop settings, themes, extensions, and display tools: GNOME and KDE settings, extensions, themes, and commands such as `gsettings`, `dconf`, `kwriteconfig`, and `xdg-open` need a desktop session or display.
+- Login shell and user or group changes: commands such as `chsh`, `usermod`, `gpasswd`, and `useradd` need a login session. Shell startup files (`.bashrc`, `.zshrc`, `config.fish`) and Oh My Zsh are still tried.
+- Kernel, boot, and hardware changes: commands such as `modprobe`, `sysctl` writes, `reboot`, `dkms`, and `nvidia-smi` cannot run because the container shares this computer's kernel.
+- Sign-in, SSH keys, and secret settings: GitHub and GitLab sign-in, SSH key setup, Git settings and aliases that hold a password or token, and plugin settings or options that contain secrets are skipped. DevEx needs the plugin to know which of its settings are secret. When that plugin is not installed on this computer, only unchanged bundled catalog entries and plain package or URL fields are tried. `devex plugin install <name>` adds it.
+- Files outside DevEx config folders: `config_files` and `copy` hook sources outside DevEx's config directories are skipped unless you pass `--allow-file <path>`.
+- Blocked follow-up steps and dependents: a pre-install hook that cannot run, or whose file cannot be copied, skips the application, a shell hook after a skipped shell hook is skipped, and any application that depends on an untried or incomplete prerequisite is marked not tried.
+- Existing agent settings: if `agents.yaml` is already configured, automated setup leaves it unchanged, so the AI agents step is marked not tried.
+
+## Isolation and limits
+
+DevEx checks local Docker first, then local Podman. It never installs or starts an engine, never runs `sudo` to reach the engine, and refuses remote engines (such as a non-`unix://` `DOCKER_HOST`, a remote Docker context, `CONTAINER_HOST`, `CONTAINER_CONNECTION`, a remote Podman service, or a local Docker socket that is forwarded to another computer). When the `docker` command is connected to a Podman socket, DevEx uses the local `podman` command instead.
+
+DevEx recognizes Docker Engine on this computer by its host name and kernel release. Docker in another local virtual machine, such as Colima or Rancher Desktop, is refused. Docker Desktop is accepted, but DevEx can't tell whether a forwarded socket leads to Docker Desktop on another computer.
+
+What goes into the container:
+
+- The base image, prepared with minimal base packages (`ca-certificates`, `curl`, `git`, `gzip`, `procps`, `sudo`, `tar`, `unzip`, `xz`, plus shadow tools on DNF and Zypper distributions).
+- A regular user `devex` (UID 1000, home `/home/devex`) with passwordless `sudo`.
+- Copies of the running `devex` binary and the resolved trial plan (owned by root and read-only to `devex`).
+- Needed plugins already installed on this computer (and their `.install.json` records). Plugins not installed locally are downloaded inside the container.
+- The active organization `policy.yaml`, if one applies.
+- Regular files referenced by `config_files` or `copy` hooks from DevEx's config folders, or allowed with `--allow-file` (each up to 32 MiB).
+- A minimal environment (`PATH`, `HOME`, `USER`, `LANG`, `CI=true`, `DEVEX_NONINTERACTIVE=1`, non-sensitive `XDG_CURRENT_DESKTOP`, a credential-free `DEVEX_PLUGIN_REGISTRY_URL`, and non-loopback credential-free proxy variables).
+- Placeholder values (`DevEx Example` and `example@example.invalid`) in place of your real Git name and email, also in free-form Git settings. User names and signing keys there become `example`.
+- Public signing key files that an APT source names with `key_file`.
+
+What stays out of the container:
+
+- No bind mounts, volumes, or devices from this computer, no published ports, no privileged mode, and no shared namespaces with this computer.
+- No Docker or Podman socket.
+- No environment variables from this computer, such as cloud keys, GitHub tokens, or proxy URLs with passwords.
+- No host names from this computer's `/etc/hosts` file.
+- No Docker or Podman defaults from this computer that would inject mounts, hooks, or environment variables (only `docker pull` keeps your Docker config for registry logins and rate limits on the local socket).
+- No SSH keys, GPG keys, cloud or package-manager credential files (such as `.ssh`, `.gnupg`, `.aws`, `.kube`, `.docker`, `.npmrc`, `.netrc`, `.git-credentials`, `.env*`, `*.pem`, or `*.key`), private key blocks, or URLs with embedded credentials. `--allow-file` rejects these too, including symlinks that point to them.
+
+Before copying files or running installers, DevEx drops all Linux capabilities except the 10 capabilities package managers and `sudo` need (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `FSETID`, `SETGID`, `SETUID`, `SETFCAP`, `KILL`, `SYS_CHROOT`, `AUDIT_WRITE`), inspects the container, and probes inside it. If any isolation check fails, DevEx removes the container and stops.
+
+<Callout type="warn" title="Security limits">
+DevEx cannot recognize a token or password pasted into an ordinary configuration file. Review the `Files to copy:` list with `devex try --dry-run` before running a trial.
+
+The container can reach the internet and the local network, installers run as root inside it through passwordless `sudo`, and it shares this computer's Linux kernel. `devex try` protects this computer against a broken configuration or a messy install, not against hostile software. Rootless Podman or rootless Docker gives stronger isolation than rootful Docker.
+</Callout>
+
+## Cleanup and what stays
+
+By default, DevEx removes the container and its volumes when the run finishes, fails, times out, or is interrupted (including Ctrl+C or `SIGKILL`). On startup, the next `devex try` run with the same engine also removes leftover containers from earlier killed runs, without touching finished `--keep` containers or another active run.
+
+Three things can stay on this computer after a run:
+
+- Trial results: `$DEVEX_STATE_DIR/try/result.json` and `$DEVEX_STATE_DIR/try/output.log` (default `~/.local/state/devex/try/`, mode `0700` folder and `0600` files). The log is redacted and capped at 8 MiB. Each run replaces the result of the run before. Remove them with `rm -rf ~/.local/state/devex/try`.
+- The base image: Docker or Podman keeps the downloaded image for later runs. DevEx prints the exact removal command at the end (`docker rmi <image>` or `podman rmi <image>`).
+- A `--keep` container: when you pass `--keep` and the container starts, it stays running after `devex try` exits. DevEx prints the exact commands to open a shell (`docker exec -it -u devex -w /home/devex <name> bash` or `podman ...`) and to remove it (`docker rm -f -v <name>` or `podman rm -f -v -t 0 <name>`).
+
+## Comparing similar commands
+
+| Command | Runs installers? | Needs a container engine? | Platforms | Purpose |
+| --- | --- | --- | --- | --- |
+| `devex try` | Yes, inside a throwaway container | Yes (except `--dry-run`) | Linux (including WSL) | Test your configuration on a fresh Linux system without changing this computer |
+| [`devex setup --dry-run`](/docs/cli-reference/setup) | No | No | Linux, macOS, Windows | Print what setup would change on this computer |
+| [`devex devcontainer generate`](/docs/cli-reference/devcontainer) | No | No (needed later to open it) | Linux, macOS, Windows | Write `.devcontainer/devcontainer.json` and a `Dockerfile` for a project |
+| [`devex agent sandbox`](/docs/cli-reference/agent-sandbox) | No | No | Linux | Check `bubblewrap` and `socat` prerequisites for AI coding agent sandboxes |
+
+## Examples
+
+```bash
+# Preview the image, files to copy, and upfront skips without an engine
+devex try --dry-run
+
+# Try everything that automated setup would install
+devex try
+
+# Try only specific applications
+devex try ripgrep Ollama
+
+# Try a specific configuration file
+devex try --config ./devex.yaml
+
+# Allow one extra regular file, keep the container, and shorten the timeout
+devex try --allow-file ~/dotfiles/ripgreprc --keep --timeout 30m
+```

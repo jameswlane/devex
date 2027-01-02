@@ -322,6 +322,22 @@ var _ = Describe("Plugin output redaction", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
+	It("keeps no schemas on disk for a preview that must not write", func(ctx SpecContext) {
+		// On Windows the default cache also holds the plugin installed above.
+		cache := filepath.Join(home, "preview-cache")
+		GinkgoT().Setenv("DEVEX_CACHE_DIR", cache)
+		req := sdk.NewRequest(sdk.CommandInstall)
+		req.Items = []json.RawMessage{itemPayload}
+		b.KeepNoSchemas()
+		_, err := b.DescribePlugin(ctx, "secret-echo", req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cache).NotTo(BeAnExistingFile())
+		b.schemas = nil
+		_, err = b.DescribePlugin(ctx, "secret-echo", req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(cache, "plugin-schemas", "secret-echo.json")).To(BeARegularFile())
+	})
+
 	It("scrubs split stderr, stdout, progress, and errors in RunPluginWithOptions while delivering the real request", func() {
 		ctx := redact.WithValues(context.Background(), []string{ctxSecret})
 		req := sdk.NewRequest(sdk.CommandInstall)

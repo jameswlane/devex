@@ -46,3 +46,23 @@ func (app CrossPlatformApp) SetAptKeyFileRoot(root string) {
 		}
 	}
 }
+
+// EachAptKeyFile calls replace with the configuration folder and key_file of
+// every source of an apt section, and sets both to what it returns.
+func EachAptKeyFile(section map[string]any, replace func(root, name string) (string, string)) {
+	for key, value := range section {
+		sources, _ := value.([]any)
+		if !strings.EqualFold(key, "sources") {
+			continue
+		}
+		for _, entry := range sources {
+			source, _ := entry.(map[string]any)
+			for field, value := range source {
+				if name, ok := value.(string); ok && strings.EqualFold(field, "key_file") && name != "" {
+					root, _ := source[AptKeyFileRootField].(string)
+					source[AptKeyFileRootField], source[field] = replace(root, name)
+				}
+			}
+		}
+	}
+}

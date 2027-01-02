@@ -11,11 +11,15 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func tryLock(path string) (*os.File, error) {
-	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|unix.O_NOFOLLOW, 0o600)
+func tryLock(path string, create bool) (*os.File, error) {
+	flags := os.O_RDWR | unix.O_NOFOLLOW
+	if create {
+		flags |= os.O_CREATE
+	}
+	file, err := os.OpenFile(path, flags, 0o600)
 	if err != nil {
 		// macOS can report this when the holder deletes the file meanwhile.
-		if _, dirErr := os.Stat(filepath.Dir(path)); dirErr == nil && errors.Is(err, fs.ErrNotExist) {
+		if _, dirErr := os.Stat(filepath.Dir(path)); create && dirErr == nil && errors.Is(err, fs.ErrNotExist) {
 			return nil, ErrHeld
 		}
 		return nil, err

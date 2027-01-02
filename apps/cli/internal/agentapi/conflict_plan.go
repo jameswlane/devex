@@ -52,6 +52,10 @@ func selectResolved(ctx context.Context, s config.CrossPlatformSettings, r PlanR
 // PendingSelection leaves choices open for a prompt. Noninteractive callers
 // must use SelectApplicationsWithWarnings, which enforces the default policy.
 func PendingSelection(ctx context.Context, s config.CrossPlatformSettings, r PlanRequest) (SelectionResult, []Conflict, error) {
+	if r.FreshSystem {
+		r.Repo = nil
+		r.RecordedChannel = nil
+	}
 	plan, err := selectResolved(ctx, s, r)
 	if err != nil {
 		return plan, nil, err

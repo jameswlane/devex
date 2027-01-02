@@ -56,9 +56,19 @@ func acquire(stop <-chan struct{}, path string, timeout time.Duration) (func(), 
 // Try takes the exclusive lock at path without waiting. It returns ErrHeld
 // when another command holds the lock.
 func Try(path string) (release func(), err error) {
+	return try(path, true)
+}
+
+// TryExisting is Try for a lock file that a dead process may have left behind.
+// It never creates the file: when there is none, the error is fs.ErrNotExist.
+func TryExisting(path string) (release func(), err error) {
+	return try(path, false)
+}
+
+func try(path string, create bool) (release func(), err error) {
 	var file *os.File
 	err = RetryTransient(func() (err error) {
-		file, err = tryLock(path)
+		file, err = tryLock(path, create)
 		return err
 	})
 	if err != nil {

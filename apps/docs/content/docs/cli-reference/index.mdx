@@ -21,6 +21,7 @@ DevEx follows the Unix philosophy of composable tools. Each command has a specif
   <Tab value="Core Commands">
     - [`devex setup`](/docs/cli-reference/setup) - Interactive guided setup
     - [`devex install`](/docs/cli-reference/install) - Install development environment
+    - [`devex try`](/docs/cli-reference/try) - Try a Linux setup or named applications in a throwaway container
     - [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add new applications
     - [`devex remove`](/docs/cli-reference/add-remove#devex-remove) - Remove applications
   </Tab>
@@ -132,7 +133,7 @@ Every global flag except `--help` and `--version` has a `DEVEX_<FLAG>` variable,
 
 - **0**: Success
 - **1**: Error (including invalid flags or arguments, configuration errors, failed operations, and Windows applications refused before installation because their hooks cannot run)
-- **3**: All attempted installs succeeded with no failures or refusals, and some applications are still left: they wait for Docker on macOS or Windows (see [macOS Docker Desktop](/platforms/macos#docker-desktop) and [Windows Docker Desktop](/platforms/windows#docker-desktop)) or need another Windows terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals))
+- **3**: All attempted installs succeeded with no failures or refusals, and some applications are still left: they wait for Docker on macOS or Windows (see [macOS Docker Desktop](/platforms/macos#docker-desktop) and [Windows Docker Desktop](/platforms/windows#docker-desktop)), need another Windows terminal (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals)), or in [`devex try`](/docs/cli-reference/try) some steps could not be tried or checked
 
 When a plugin or child process fails with a non-zero exit status, DevEx exits with that status code. If an application fails or is refused during a run with remaining commands, DevEx exits with a failure code instead of `3` and still prints any remaining commands.
 

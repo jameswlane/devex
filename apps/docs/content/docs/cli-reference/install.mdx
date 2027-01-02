@@ -73,7 +73,7 @@ devex install --verbose
 devex install --dry-run
 ```
 
-A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine.
+A dry run changes nothing outside DevEx's cache. It asks each application's plugin what the install would change here. A plugin that isn't installed yet is downloaded, verified and kept in that cache for this only (`plugins/preview`); `--offline` and `--skip-plugin-download` turn that off. `devex setup --dry-run` only asks plugins already on the machine. On Linux with local Docker or Podman, run [`devex try <apps...>`](/docs/cli-reference/try) to test installing those applications on a fresh system without changing this computer.
 
 The dry run first lists the applications in the plan by the [configuration tier](/configuration#configuration-priority) they come from. It also prints the machine name that DevEx looks for, the folders for other machines, which it doesn't use, and the applications of this machine's folder that aren't part of the run. With `--format json`, each application has an `origin` (`tier`, and the tiers it `overrides`), and the plan has a `machine` object. Neither is part of the plan digest. See [Settings for one machine](/configuration#settings-for-one-machine).
 
@@ -660,6 +660,7 @@ skill is tested against the CLI's real command tree.
 ## Related Commands
 
 - [`devex setup`](/docs/cli-reference/setup) - Interactive setup wizard
+- [`devex try`](/docs/cli-reference/try) - Try named applications in a throwaway Linux container
 - [`devex add`](/docs/cli-reference/add-remove#devex-add) - Add individual applications
 - [`devex status`](/docs/cli-reference/status-list#devex-status) - Check installation status
 - [`devex recover`](/docs/cli-reference/recovery) - Fix installation issues

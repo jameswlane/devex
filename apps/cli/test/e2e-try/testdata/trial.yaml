@@ -1,0 +1,88 @@
+# One application that works, one that fails, and one of each kind that a
+# container can't try. None of the last may ever be reported as worked.
+setup:
+  git:
+    name: Real Person
+    email: real.person@example.com
+applications:
+  - PostgreSQL
+  - name: try-works
+    description: A package that installs
+    category: Utilities
+    install: &package
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt: {packages: [tree]}
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf: {packages: [tree]}
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper: {packages: [tree]}
+      - provider: pacman
+        platforms: [arch]
+        pacman: {packages: [tree]}
+  - name: try-fails
+    description: A package that doesn't exist
+    category: Utilities
+    install:
+      - provider: apt
+        platforms: [debian, ubuntu]
+        apt: {packages: [devex-try-no-such-package]}
+      - provider: dnf
+        platforms: [fedora, centos]
+        dnf: {packages: [devex-try-no-such-package]}
+      - provider: zypper
+        platforms: [opensuse-leap, opensuse-tumbleweed]
+        zypper: {packages: [devex-try-no-such-package]}
+      - provider: pacman
+        platforms: [arch]
+        pacman: {packages: [devex-try-no-such-package]}
+  - name: try-service
+    description: A hook that enables a service and hides its failure
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: sudo systemctl enable --now cron || true
+  - name: try-login-shell
+    description: A hook that changes the login shell
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: sudo chsh -s /bin/sh "$USER" || true
+  - name: try-desktop
+    description: A hook that changes a desktop setting
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        - shell: gsettings set org.gnome.desktop.interface color-scheme prefer-dark || true
+  - name: try-home-file
+    description: A file of the home folder that wasn't allowed
+    category: Utilities
+    install: *package
+    config_files:
+      - source: ~/private.conf
+        destination: ~/.config/try/private.conf
+  - name: try-allowed-file
+    description: A file of the home folder that was allowed
+    category: Utilities
+    install: *package
+    config_files:
+      - source: ~/allowed.conf
+        destination: ~/.config/try/allowed.conf
+  - name: try-spy
+    description: A hook that fails when it finds anything of this computer
+    category: Utilities
+    install: *package
+    hooks:
+      post_install:
+        # The patterns don't match themselves in the copy of this plan.
+        - shell: |
+            sudo true || exit 20
+            test -z "$(sudo find /run/ /var/run/ -name 'docke[r]*.sock' -o -name 'podma[n]*.sock')" || exit 21
+            { env; sudo env; cat /proc/mounts; } | grep -qE 'trycanary-[0-9a-f]|/leaked' && exit 22
+            sudo grep -rIqE 'trycanary-[0-9a-f]|real[.]person@' /home /root /etc /opt /run /tmp /var/tmp && exit 23
+            test -z "$(sudo find /home /root -path '*/.ss[h]/*' -o -path '*/.aw[s]/*')" || exit 24

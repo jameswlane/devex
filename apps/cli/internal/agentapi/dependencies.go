@@ -29,7 +29,7 @@ import (
 // app another selected app depends on, or lists as a sandbox prerequisite,
 // moves before it, so paths that run the list in order (rollback batches)
 // install those first.
-func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, repo types.Repository) ([]types.CrossPlatformApp, []string, error) {
+func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, settings config.CrossPlatformSettings, prefs channels.Preferences, request PlanRequest) ([]types.CrossPlatformApp, []string, error) {
 	if len(apps) == 0 {
 		return apps, nil, nil
 	}
@@ -85,14 +85,14 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 				}
 				continue
 			}
-			if dependencyPresent(ctx, repo, dependency, name) {
+			if !request.FreshSystem && dependencyPresent(ctx, request.Repo, dependency, name) {
 				continue
 			}
 			if headless && dependency.RequiresGraphicalDesktop() {
 				warnings = append(warnings, HeadlessSkipMessage(dependency.Name))
 				continue
 			}
-			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(repo, dependency))
+			resolved, _, err := channels.ResolveForInstall(dependency, prefs, channels.InstalledChannelForApp(request.Repo, dependency))
 			if err != nil {
 				failures = append(failures, fmt.Errorf("dependency %s of %s: %w", dependency.Name, app.Name, err))
 				continue

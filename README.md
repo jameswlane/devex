@@ -23,6 +23,7 @@ This is a modern monorepo containing:
 - **⚡ Cross-Platform**: Native support for Linux distributions, macOS, and Windows
 - **🎯 Smart Detection**: Automatic platform, distribution, and desktop environment detection
 - **📋 Configuration Management**: YAML-based configuration with hierarchical overrides
+- **📦 Container Trials**: Try Linux configurations on a fresh system in a throwaway local Docker or Podman container with `devex try`
 - **🚀 Rapid Development**: 6-day sprint methodology with automated testing and deployment
 
 ## 🚀 Quick Start
@@ -45,6 +46,9 @@ devex install --categories "Development Tools","Databases"
 
 # Guided interactive setup
 devex setup
+
+# Try your Linux setup in a throwaway local container
+devex try
 
 # List available applications
 devex list available

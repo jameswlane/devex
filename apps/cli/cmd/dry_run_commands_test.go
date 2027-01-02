@@ -30,10 +30,12 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore"
 	"github.com/jameswlane/devex/apps/cli/internal/datastore/repository"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
 	"github.com/jameswlane/devex/apps/cli/internal/templates"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
+	"github.com/jameswlane/devex/apps/cli/internal/trybox"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
@@ -214,6 +216,16 @@ var dryRunCases = map[string][]dryRunCase{
 }
 
 func init() {
+	dryRunCases["try run-plan"] = refuses("x y", "only inside a devex try container")
+	if runtime.GOOS != "linux" {
+		dryRunCases["try"] = refuses("ripgrep", "devex try can't run on")
+	} else if _, err := trybox.ImageFor(platform.DetectPlatform()); err != nil {
+		dryRunCases["try"] = refuses("ripgrep", err.Error())
+	} else {
+		// The Docker stub fails its version probe and there is no Podman.
+		// No further engine commands should run, even read-only ones.
+		dryRunCases["try"] = with("ripgrep", "Files to copy:", "docker --version\n")
+	}
 	// These only print their help.
 	for _, group := range []string{
 		"agent", "agent skills", "approval", "cache", "config", "config backup", "config environment", "config team",

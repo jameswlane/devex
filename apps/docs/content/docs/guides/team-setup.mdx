@@ -156,7 +156,7 @@ This guide builds on concepts from the [Getting Started Guide](/docs/guides/gett
 </Steps>
 
 <Callout type="info">
-Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is missing or malformed, or names an application DevEx can't find. A misspelled key, or one with no value, counts as missing.
+Preview a file before you share it: `devex install --config <file> --dry-run` prints the plan and exits non-zero when the `applications:` list is missing or malformed, or names an application DevEx can't find. A misspelled key, or one with no value, counts as missing. On Linux with local Docker or Podman, run [`devex try --config <file>`](/docs/cli-reference/try) to test that file on a fresh system in a throwaway container before sharing it.
 </Callout>
 
 ## Implementation Strategies

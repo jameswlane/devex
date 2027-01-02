@@ -84,6 +84,12 @@ var _ = Describe("Confirmation dependency channels (#178)", func() {
 		}
 	})
 
+	It("keeps prerequisites in fresh setup plans even across conflict resolution", func() {
+		dependencyPresentCheck = func(types.Repository, types.CrossPlatformApp, string) bool { return true }
+		Expect(planApps(model.installPlan())).NotTo(ContainElement(HaveField("Name", dep)))
+		model.freshSystem = true
+		Expect(planApps(model.planningCopy().installPlan())).To(ContainElement(HaveField("Name", dep)))
+	})
 	Context("Confirmation conflicts (#179)", func() {
 		BeforeEach(func() {
 			model.settings.ApplicationOverrides[0].Conflicts = []string{agent}

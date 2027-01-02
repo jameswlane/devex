@@ -29,4 +29,4 @@ Under `sudo`, DevEx looks for `bwrap` and `socat` in your own bin folders too, a
 
 The command reports one of `ok`, `missing`, `restricted`, `failed`, or `unsupported` (non-Linux hosts). It exits `0` for valid invocations and saves the JSON report atomically (mode `0600`) to `$DEVEX_STATE_DIR/agent-sandbox.json` (default `~/.local/state/devex/agent-sandbox.json`).
 
-DevEx never modifies sysctls or AppArmor profiles itself. When the sandbox is missing or restricted, the output lists exact manual remediation commands in preferred order. See the [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes) guide for per-agent details.
+DevEx never modifies sysctls or AppArmor profiles itself. When the sandbox is missing or restricted, the output lists exact manual remediation commands in preferred order. See the [Agent Sandboxes on Linux](/docs/guides/agent-sandboxes) guide for per-agent details. To test your DevEx configuration in a throwaway Linux container instead, see [`devex try`](/docs/cli-reference/try).

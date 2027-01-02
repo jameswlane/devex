@@ -176,6 +176,9 @@ func (d *planDependencies) walk(requester string, chain []string, from types.Ins
 }
 
 func (m *SetupModel) isDependencyPresent(app types.CrossPlatformApp, declared string) bool {
+	if m.freshSystem {
+		return false
+	}
 	key := dependencyKey(app.Name) + "@" + app.SelectedChannel() + ":" + strings.TrimSpace(declared)
 	if present, ok := m.dependencyPresent[key]; ok {
 		return present
@@ -276,7 +279,7 @@ func (m *SetupModel) withPluginStep(item planItem) planItem {
 }
 
 func (m *SetupModel) willRepairDocker(app types.CrossPlatformApp, opt types.InstallOption) bool {
-	if opt.InstalledBinary() != "docker" {
+	if m.freshSystem || opt.InstalledBinary() != "docker" {
 		return false
 	}
 	osName := m.system.detectedPlatform.OS

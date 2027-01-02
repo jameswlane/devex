@@ -191,6 +191,8 @@ devex install --dry-run
 devex install Docker --dry-run --verbose
 ```
 
+On Linux with local Docker or Podman, [`devex try`](/docs/cli-reference/try) runs your configuration inside a throwaway container with no mounts, keys, or tokens from this computer. Because the container still has network access and runs installers as root inside the container, it protects this computer from a messy install rather than hostile software; see [`devex try`](/docs/cli-reference/try#isolation-and-limits) for its limits.
+
 ## System Permissions
 
 ### Understanding Permission Requirements

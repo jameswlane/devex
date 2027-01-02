@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -37,6 +38,11 @@ var (
 	}
 	mcpBearerTokenRe = regexp.MustCompile(`(?i)(?:^|\s)Bearer\s+(\S+)`)
 )
+
+// HasToken reports whether text contains an access token in a well-known format.
+func HasToken(text string) bool {
+	return slices.ContainsFunc(mcpSecretValueRes, func(re *regexp.Regexp) bool { return re.MatchString(text) })
+}
 
 func validateAgentMCPServers(
 	cfg AgentsConfig,
