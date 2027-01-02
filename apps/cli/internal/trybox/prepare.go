@@ -82,7 +82,10 @@ func installBasePackages(ctx context.Context, e *Engine, cfg *engineConfig, cont
 		script = fmt.Sprintf(
 			"set -eu\n%s"+
 				"pacman -Syu --noconfirm --needed %s\n"+
-				"pacman -Scc --noconfirm\n",
+				"pacman -Scc --noconfirm\n"+
+				// Arch's tmpfiles provision.conf creates an empty SSH directory.
+				// Refuse to proceed if anything is in it.
+				"if [ -d /root/.ssh ]; then rmdir /root/.ssh; fi\n",
 			proxyPrefix,
 			quotedPkgs,
 		)
