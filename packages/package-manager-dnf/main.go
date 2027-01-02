@@ -226,7 +226,7 @@ func (p *DnfPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	}
 	for _, pkg := range packages {
 		if !validPackage(pkg) {
-			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", sdk.ShownOperand(pkg))
 		}
 	}
 	if err := p.checkAvailable(); err != nil {
@@ -293,7 +293,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	for _, spec := range specs {
 		if strings.HasPrefix(spec, "-") {
-			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 		}
 	}
 	if cc.Options.DryRun {
@@ -302,7 +302,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
+				Changes: rpm.Files(nil).Changes(item.effectivePackages(), "remove"),
 			})
 		}
 		return results, nil
@@ -320,8 +320,9 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		}
 	}
 
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(specs, ", ")), 50)
-	fmt.Printf("Removing packages: %s\n", strings.Join(specs, ", "))
+	message := rpm.RemovalMessage(specs)
+	cc.Progress("", message, 50)
+	fmt.Println(message)
 
 	// DNF 5 removes nothing for a version relation and still exits 0.
 	cmdArgs := []string{"remove", "--assumeyes"}
@@ -337,7 +338,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
+			Changes: rpm.Files(nil).Changes(item.effectivePackages(), "removed"),
 		})
 	}
 	return results, nil
@@ -349,7 +350,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 // elevation or network access.
 func requireInstalledMatch(ctx context.Context, spec string) error {
 	if strings.HasPrefix(spec, "-") {
-		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 	}
 	if versionRelation.MatchString(spec) {
 		installed, err := rpmIsInstalled(ctx, spec)
@@ -362,6 +363,9 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 		return fmt.Errorf("cannot remove package %q: no installed package matches", spec)
 	}
 	spec = rpm.PackageOf(spec)
+	if strings.Contains(spec, "://") {
+		return fmt.Errorf("cannot remove package %q: use the name of the package in this file", sdk.ShownURL(spec))
+	}
 	for _, selector := range [][]string{{spec}, {"--whatprovides", spec}} {
 		matched, err := installedQueryMatches(ctx, selector...)
 		if err != nil {
@@ -465,6 +469,9 @@ func (p *DnfPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 		return nil, err
 	}
 
+	for i, term := range terms {
+		terms[i] = sdk.ShownOperand(term)
+	}
 	searchTerm := strings.Join(terms, " ")
 	fmt.Printf("Searching for: %s\n", searchTerm)
 
@@ -520,6 +527,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			return sdk.Description{}, err
 		}
 		for _, pkg := range pkgs {
+			pkg = sdk.ShownOperand(pkg)
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
@@ -571,6 +579,7 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		if err := validateRepoArg(targetCommand, value); err != nil {
 			return sdk.Description{}, err
 		}
+		value = sdk.ShownOperand(value)
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: value,
@@ -581,18 +590,6 @@ func (p *DnfPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-func packageChanges(packages []string, action string) []sdk.Change {
-	changes := make([]sdk.Change, 0, len(packages))
-	for _, pkg := range packages {
-		changes = append(changes, sdk.Change{
-			Kind:   "package",
-			Action: action,
-			Name:   pkg,
-		})
-	}
-	return changes
 }
 
 // main dispatches plugin commands over protocol v2.

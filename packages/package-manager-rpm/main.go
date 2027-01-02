@@ -45,6 +45,9 @@ func (i RpmItem) effectivePackages() []string {
 	if len(i.Packages) > 0 {
 		return i.Packages
 	}
+	if i.URL != "" {
+		return []string{i.URL}
+	}
 	if i.ID != "" {
 		return []string{i.ID}
 	}
@@ -176,13 +179,16 @@ func collectRPMItems(items []RpmItem) ([]string, error) {
 	}
 	var all []string
 	for _, item := range items {
+		if item.URL != "" && len(item.Packages) == 0 && len(item.uninstallNames()) == 0 {
+			return nil, fmt.Errorf("cannot query a remote RPM file; set uninstall_command to the package name")
+		}
 		pkgs := item.queryPackages()
 		if len(pkgs) == 0 {
 			return nil, fmt.Errorf("invalid package name: %q", "")
 		}
 		for _, pkg := range pkgs {
 			if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
-				return nil, fmt.Errorf("invalid package name: %q", pkg)
+				return nil, fmt.Errorf("invalid package name: %q", sdk.ShownOperand(pkg))
 			}
 			all = append(all, pkg)
 		}
@@ -207,11 +213,47 @@ func installFiles(items []RpmItem) (rpm.Files, error) {
 	return files, nil
 }
 
+// A catalog ID alone is not evidence of the package's RPM NAME.
+func (i RpmItem) hasQueryName() bool {
+	return len(i.uninstallNames()) > 0 ||
+		(i.URL != "" && len(i.Packages) == 1 && !rpm.IsFile(i.Packages[0]))
+}
+
+// Check known names before requiring a local file or network access. For
+// unknown names we can only query the NAME tag after verifying the file.
+func (p *RpmPlugin) pendingFiles(ctx context.Context, items []RpmItem, ensure bool) (rpm.Files, map[int]bool, error) {
+	if !ensure || len(items) == 0 {
+		files, err := installFiles(items)
+		return files, nil, err
+	}
+	var pending []RpmItem
+	installed := make(map[int]bool)
+	for n, item := range items {
+		if item.hasQueryName() && (item.URL == "" || len(item.Packages) <= 1) {
+			present, err := p.allInstalled(ctx, item, nil)
+			if err != nil {
+				return nil, nil, err
+			}
+			if present {
+				installed[n] = true
+				continue
+			}
+		}
+		pending = append(pending, item)
+	}
+	if len(pending) == 0 {
+		return nil, installed, nil
+	}
+	files, err := installFiles(pending)
+	return files, installed, err
+}
+
 func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, items []RpmItem, _ RpmSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	files, err := installFiles(items)
+	ensure := cc.Request.Command == sdk.CommandEnsureInstalled && !cc.Options.DryRun
+	files, installed, err := p.pendingFiles(ctx, items, ensure)
 	if err != nil {
 		return nil, err
 	}
@@ -232,11 +274,15 @@ func (p *RpmPlugin) handleInstall(ctx context.Context, cc *sdk.CommandContext, i
 	}
 	results := make([]sdk.Result, 0, len(items))
 	var paths []string
-	for _, item := range items {
+	for n, item := range items {
+		if installed[n] {
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusAlreadyInstalled})
+			continue
+		}
 		sources := item.RPMItem().Sources()
 		if !cc.Options.DryRun {
 			staged := files.Paths(sources)
-			if cc.Request.Command == sdk.CommandEnsureInstalled {
+			if ensure && !item.hasQueryName() {
 				present, err := p.allInstalled(ctx, item, staged)
 				if err != nil {
 					return nil, err
@@ -280,8 +326,9 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	status, action := sdk.StatusPlanned, "remove"
 	if !cc.Options.DryRun {
-		cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(packages, ", ")), 50)
-		fmt.Printf("Removing packages: %s\n", strings.Join(packages, ", "))
+		message := rpm.RemovalMessage(packages)
+		cc.Progress("", message, 50)
+		fmt.Println(message)
 
 		if err := p.run(ctx, sdk.CommandUninstall, append([]string{"--erase"}, packages...)...); err != nil {
 			return nil, err
@@ -291,7 +338,7 @@ func (p *RpmPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	results := make([]sdk.Result, 0, len(items))
 	for _, item := range items {
 		count := len(item.queryPackages())
-		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: packageChanges(packages[:count], action)})
+		results = append(results, sdk.Result{Item: item.itemID(), Status: status, Changes: rpm.Files(nil).Changes(packages[:count], action)})
 		packages = packages[count:]
 	}
 	return results, nil
@@ -354,6 +401,7 @@ func (p *RpmPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			return sdk.Description{}, err
 		}
 		for _, pkg := range pkgs {
+			pkg = sdk.ShownOperand(pkg)
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
@@ -386,18 +434,6 @@ func (p *RpmPlugin) runWithIO(ctx context.Context, operation string, stdout, std
 		return ctx.Err()
 	}
 	return err
-}
-
-func packageChanges(packages []string, action string) []sdk.Change {
-	changes := make([]sdk.Change, 0, len(packages))
-	for _, pkg := range packages {
-		changes = append(changes, sdk.Change{
-			Kind:   "package",
-			Action: action,
-			Name:   pkg,
-		})
-	}
-	return changes
 }
 
 func main() {

@@ -19,7 +19,8 @@ var _ = Describe("RPM files as package requests", func() {
 	It("follows one from install to uninstall by the package it names", func() {
 		const file, name = "https://example.com/tree-1.8.0-10.el9.noarch.rpm", "tree-1.8.0-10.el9.noarch"
 		recorder := sdktest.NewRecorder(GinkgoT(), "yum", "rpm", "rpmkeys")
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
+		checkedPath := rpmtest.TrackCheckedPath()
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
 		sdktest.Artifacts{file: "\xed\xab\xee\xdbfixture"}.Serve(GinkgoT())
 		status := func(command string) sdk.ResultStatus {
 			resp, err := request(command, file)
@@ -35,7 +36,7 @@ var _ = Describe("RPM files as package requests", func() {
 		Expect(status(sdk.CommandEnsureInstalled)).To(Equal(sdk.StatusAlreadyInstalled))
 		Expect(status(sdk.CommandUninstall)).To(Equal(sdk.StatusRemoved))
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
-		staged := recorder.Calls("rpmkeys")[0].Args[2]
+		staged := checkedPath()
 		Expect(staged).NotTo(Equal(file))
 		Expect(staged).NotTo(BeAnExistingFile())
 		Expect(recorder.Calls("yum")).To(HaveExactElements(

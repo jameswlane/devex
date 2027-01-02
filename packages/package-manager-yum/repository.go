@@ -49,7 +49,7 @@ func (p *YumPlugin) handleAddRepository(ctx context.Context, cc *sdk.CommandCont
 		return nil, err
 	}
 	if cc.Options.DryRun {
-		return []sdk.Result{{Item: value, Status: sdk.StatusPlanned}}, nil
+		return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusPlanned}}, nil
 	}
 	if _, err := p.backend(); err != nil {
 		return nil, err
@@ -60,5 +60,5 @@ func (p *YumPlugin) handleAddRepository(ctx context.Context, cc *sdk.CommandCont
 	if err := sdk.ExecCommandWithContext(ctx, true, "yum-config-manager", "--add-repo", value); err != nil {
 		return nil, err
 	}
-	return []sdk.Result{{Item: value, Status: sdk.StatusInstalled}}, nil
+	return []sdk.Result{{Item: sdk.ShownOperand(value), Status: sdk.StatusInstalled}}, nil
 }

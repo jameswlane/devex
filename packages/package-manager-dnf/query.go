@@ -52,7 +52,7 @@ func (p *DnfPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	// Validate the whole request before executing any query.
 	for _, pkg := range packages {
 		if !validPackage(pkg) {
-			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", sdk.ShownOperand(pkg))
 		}
 	}
 	if err := p.checkAvailable(); err != nil {
