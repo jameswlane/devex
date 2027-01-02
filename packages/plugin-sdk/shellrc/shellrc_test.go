@@ -65,6 +65,56 @@ var _ = Describe("Managed shell rc", func() {
 		Expect(rc.RemoveEntries(path, []string{"alias x='a  b'"}, nil, false)).To(Equal([]string{"alias x='a  b'"}))
 		Expect(read()).To(ContainSubstring("\nalias x='a b'\n"))
 	})
+	It("keeps quoted spacing through merging, conflicts and removal of earlier blocks", func() {
+		const before = `source   "a  b"`
+		const next = `source "a b"`
+		Expect(os.WriteFile(path, []byte(rc.Start+"\n"+rc.Comment+"\n"+before+"\n"+rc.End+"\n"), 0o600)).To(Succeed())
+		Expect(rc.Conflicts(before, next)).To(BeFalse())
+		Expect(rc.Merge(path, []string{next})).To(BeTrue())
+		Expect(rc.RemoveEntries(path, []string{`source "a  b"`}, []string{next}, false)).To(Equal([]string{before}))
+		Expect(read()).To(ContainSubstring(next))
+	})
+	It("respects quoted spacing, escapes and comments in each dialect", func() {
+		for file, line := range map[string]string{
+			".bashrc":     `echo 'end\'   "a  b"`,
+			".zshrc":      `echo $'it\'s  here'   done`,
+			"config.fish": `echo 'it\'s  here'   done`,
+		} {
+			key := rc.ForPath(file).Key
+			Expect(key(line)).To(Equal(strings.Replace(line, "   ", " ", 1)), file)
+			Expect(key(line)).NotTo(Equal(key(strings.ReplaceAll(line, "  ", " "))), file)
+		}
+		for _, line := range []string{
+			`echo   'a "  b'`, `echo   "it's  fine"`, `echo   "a\"  b"`, `echo   a\  b`,
+			`echo   "#  in quotes" # don't open a quote`, "echo   'a\t b'",
+		} {
+			want := strings.Replace(line, "   ", " ", 1)
+			Expect(rc.Key(line)).To(Equal(want))
+			Expect(rc.Key(line)).NotTo(Equal(rc.Key(strings.Join(strings.Fields(want), " "))))
+		}
+	})
+	It("compares uncertain quoted spacing exactly", func() {
+		for _, line := range []string{`echo   'unfinished`, `echo   "unfinished`, `echo   trailing\`, `echo   "$(echo "a  b")"`,
+			`export   A="${B:-"a  b"}"`, `export   A=${B:-a  b}`, `export   A="${B:-${C:-a  b}}"`} {
+			Expect(rc.Key(line)).To(Equal(line))
+		}
+		subexpression := `Write-Host   "$("a  b")"`
+		Expect(rc.ForPath("profile.ps1").Key(subexpression)).To(Equal(subexpression))
+	})
+	DescribeTable("ignores spacing outside quotes that it can follow", func(file, line string) {
+		key := rc.ForPath(file).Key
+		Expect(key(line)).To(Equal(strings.Replace(line, "   ", " ", 1)))
+	},
+		Entry("plain variables", ".bashrc", `export   A="${A}/a  b"`),
+		Entry("# after an escaped space", ".bashrc", `echo a\ #b   c`),
+		Entry("# after an escaped delimiter", ".bashrc", `echo a\;#b   c`),
+		Entry("the process ID before a quote", ".bashrc", `echo $$'end\'   "a  b"`),
+		Entry("a backtick in fish", "config.fish", "echo \"`\"   done"),
+		Entry("a PowerShell comment with an apostrophe", "profile.ps1", `Write-Host   'ok' # don't`),
+		Entry("a PowerShell comment after a block", "profile.ps1", `if ($a) {   b }# don't`),
+		Entry("a simple PowerShell subexpression", "profile.ps1", `Write-Host   "$(Join-Path C:\a b)"`),
+	)
+
 	It("lets the user's own alias or abbreviation win by its name", func() {
 		for own, entry := range map[string]string{
 			"alias ..='cd ..'":      "alias ..='cd .. && ls'",

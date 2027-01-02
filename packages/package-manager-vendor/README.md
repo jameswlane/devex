@@ -14,7 +14,11 @@ Before installing, DevEx runs two checks:
    Apple's notarization on macOS, or the Authenticode certificate organization
    on Windows.
 
-If either check fails, DevEx installs nothing and removes the downloaded file.
+If either check fails, DevEx installs nothing and removes the temporary
+download. When a configured `sha256` or a SHA256 `checksum_url` passes,
+DevEx keeps that verified copy in the artifact cache; later runs still fetch
+`checksum_url`, check the cached copy again (including the code signature and
+notarization), and download again when `--no-cache` is set.
 
 ## Operations
 
