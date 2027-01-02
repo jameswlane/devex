@@ -96,20 +96,20 @@ func winBuildReq(command, scope string, items ...sdk.PackagesItem) sdk.Request {
 
 var winContracts = []winContract{
 	{name: "install", command: sdk.CommandInstall, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade"}),
+		winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade"}),
 	}},
 	{name: "install of several packages", command: sdk.CommandInstall, items: winPkgItems("Git.Git", "sharkdp.bat"), nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade"}),
-		winArgv([]string{"install", "--id", "sharkdp.bat", "--exact"}, winChange, []string{"--no-upgrade"}),
+		winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade"}),
+		winArgv([]string{"install", "--id", "sharkdp.bat", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade"}),
 	}},
 	{name: "user-scope install", command: sdk.CommandInstall, scope: "user", items: winPkgItems("Git.Git"), nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
+		winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
 	}},
 	{name: "machine-scope install", command: sdk.CommandInstall, scope: "machine", items: winPkgItems("Docker.DockerDesktop"), elevated: true, nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
+		winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact", "--source", "winget"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
 	}},
 	{name: "Store install", command: sdk.CommandInstall, items: winPkgItems("9NBLGGH4NNS1"), nativeArgv: [][]string{
-		winArgv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact"}, winChange, []string{"--no-upgrade"}),
+		winArgv([]string{"install", "--id", "9NBLGGH4NNS1", "--exact", "--source", "msstore"}, winChange, []string{"--no-upgrade"}),
 	}},
 	{name: "uninstall", command: sdk.CommandUninstall, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
 		winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval),
@@ -118,10 +118,10 @@ var winContracts = []winContract{
 		winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval, []string{"--scope", "machine"}),
 	}},
 	{name: "upgrade", command: sdk.CommandUpgrade, items: winPkgItems("Git.Git"), nativeArgv: [][]string{
-		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact"}, winChange),
+		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange),
 	}},
 	{name: "machine-scope upgrade", command: sdk.CommandUpgrade, scope: "machine", items: winPkgItems("Git.Git"), elevated: true, nativeArgv: [][]string{
-		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact"}, winChange, []string{"--scope", "machine"}),
+		winArgv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--scope", "machine"}),
 	}},
 	{name: "update", command: "update", nativeArgv: [][]string{{"source", "update", "--disable-interactivity"}}},
 	{name: "search", command: "search", items: winPkgItems("visual", "studio"), nativeArgv: [][]string{
@@ -241,7 +241,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		Expect(sdk.PluginOperationPrivilege(plugin.Info(), req).Scope).To(Equal(sdk.ScopeSystem))
 		_, err := sdktest.RunProvider(context.Background(), plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(calls()).To(Equal([][]string{winArgv([]string{"install", "--id", "Google.Chrome", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"})}))
+		Expect(calls()).To(Equal([][]string{winArgv([]string{"install", "--id", "Google.Chrome", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade", "--scope", "machine"})}))
 	})
 	It("checks machine scope from a regular terminal without changing install privileges", func() {
 		req := winBuildReq(sdk.CommandIsInstalled, "system", winPkgItems("Google.Chrome")...)
@@ -333,8 +333,8 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 	)
 
 	Context("real 32-bit Windows HRESULT interpretation", func() {
-		install := winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade"})
-		upgrade := winArgv([]string{"upgrade", "--id", "Git.Git", "--exact"}, winChange)
+		install := winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade"})
+		upgrade := winArgv([]string{"upgrade", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange)
 		remove := winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval)
 		query := func(id string) []string { return winArgv([]string{"list", "--id", id, "--exact"}, winAgree) }
 
@@ -398,6 +398,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Entry("absent package on upgrade", sdk.CommandUpgrade, upgrade, uint32(0x8A150014), "Git.Git is not installed"),
 			Entry("cancelled installer", sdk.CommandInstall, install, uint32(0x8A15010C), "possibly by a declined UAC prompt"),
 			Entry("command requires admin", sdk.CommandUninstall, remove, uint32(0x8A150019), "requires administrator rights"),
+			Entry("source certificate mismatch", sdk.CommandInstall, install, uint32(0x8A15005E), "update App Installer"),
 			Entry("installer prohibits elevation", sdk.CommandInstall, install, uint32(0x8A150056), "cannot run from an elevated terminal"),
 			Entry("admin context action prohibited", sdk.CommandInstall, install, uint32(0x8A15007D), "cannot run from an elevated terminal"),
 			Entry("no applicable installer", sdk.CommandInstall, install, uint32(0x8A150010), "has no installer for this system"),
@@ -435,7 +436,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 		)
 		query := []string{"-all", "-products", "Microsoft.VisualStudio.Product.BuildTools", "-version", "[17.0,18.0)", "-include", "packages", "-format", "json", "-utf8"}
 		add := "--add " + workload + " --add " + component
-		install := winArgv([]string{"install", "--id", buildTools, "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine", "--override", "--quiet --wait --norestart " + add})
+		install := winArgv([]string{"install", "--id", buildTools, "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade", "--scope", "machine", "--override", "--quiet --wait --norestart " + add})
 		modify := []string{"modify", "--installPath", `C:\Dev's Build Tools`, "--channelId", "VisualStudio.17.Release", "--quiet", "--norestart"}
 		all := winArgv(modify, strings.Fields(add))
 		partial := winArgv(modify, []string{"--add", component})
@@ -551,7 +552,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			Expect(calls()).To(Equal([][]string{query, winArgv(all[:3], all[5:]), query}))
 		})
 		It("uses winget upgrade even when the instance already has the IDs", func() {
-			args := winArgv([]string{"upgrade", "--id", buildTools, "--exact"}, winChange, []string{"--scope", "machine"})
+			args := winArgv([]string{"upgrade", "--id", buildTools, "--exact", "--source", "winget"}, winChange, []string{"--scope", "machine"})
 			script(args, 0x8A15002B, "", "")
 			resp, err := run(sdk.CommandUpgrade)
 			Expect(err).NotTo(HaveOccurred())
@@ -708,7 +709,7 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 			default:
 				Expect(calls()).To(Equal([][]string{query, all, query, git}))
 			}
-		}, Entry("install", sdk.CommandInstall, winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "machine"})), Entry("ensure", sdk.CommandEnsureInstalled, gitQuery), Entry("check", sdk.CommandIsInstalled, gitQuery), Entry("remove", sdk.CommandUninstall, winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval, []string{"--scope", "machine"})))
+		}, Entry("install", sdk.CommandInstall, winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade", "--scope", "machine"})), Entry("ensure", sdk.CommandEnsureInstalled, gitQuery), Entry("check", sdk.CommandIsInstalled, gitQuery), Entry("remove", sdk.CommandUninstall, winArgv([]string{"uninstall", "--id", "Git.Git", "--exact"}, winRemoval, []string{"--scope", "machine"})))
 		It("describes and dry runs a mixed batch without changes", func() {
 			before(inventory(shell), 0)
 			req := mixed(sdk.CommandInstall)
@@ -1036,13 +1037,13 @@ var _ = Describe("Windows winget recorder contracts", Ordered, func() {
 				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "machine", winPkgItems("Docker.DockerDesktop")...), opts)
 				Expect(err).To(Succeed())
 				Expect(calls()).To(Equal([][]string{
-					winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
+					winArgv([]string{"install", "--id", "Docker.DockerDesktop", "--exact", "--source", "winget"}, desktopFlags("install --quiet --backend=wsl-2 --no-windows-containers"), []string{"--no-upgrade", "--scope", "machine"}),
 				}))
 			} else {
 				_, err = manager.Run(context.Background(), "package-manager-winget", winBuildReq(sdk.CommandInstall, "user", winPkgItems("Git.Git")...), opts)
 				Expect(err).To(Succeed())
 				Expect(calls()).To(Equal([][]string{
-					winArgv([]string{"install", "--id", "Git.Git", "--exact"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
+					winArgv([]string{"install", "--id", "Git.Git", "--exact", "--source", "winget"}, winChange, []string{"--no-upgrade", "--scope", "user"}),
 				}))
 			}
 		})

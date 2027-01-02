@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { load } from "js-yaml";
 import {
@@ -17,11 +17,45 @@ import {
 
 const repo = fileURLToPath(new URL("../../", import.meta.url));
 const turbo = path.join(repo, "node_modules/turbo/bin/turbo");
+const turboLink = path.join(repo, "node_modules/turbo");
+const modulesManifest = path.join(repo, "node_modules/.modules.yaml");
+const initialTurboLink = fs.lstatSync(turboLink).isSymbolicLink()
+	? fs.readlinkSync(turboLink)
+	: null;
+const initialModulesManifest = fs.existsSync(modulesManifest)
+	? fs.readFileSync(modulesManifest, "utf8")
+	: null;
 const fixtures = [];
 afterEach(() => {
 	for (const root of fixtures.splice(0))
 		fs.rmSync(root, { recursive: true, force: true });
 });
+after(() => {
+	if (initialTurboLink !== null) {
+		assert.equal(
+			fs.readlinkSync(turboLink),
+			initialTurboLink,
+			"checkout node_modules/turbo link must not be modified by tests",
+		);
+	}
+	if (initialModulesManifest !== null) {
+		assert.equal(
+			fs.readFileSync(modulesManifest, "utf8"),
+			initialModulesManifest,
+			"checkout node_modules/.modules.yaml must not be modified by tests",
+		);
+	}
+});
+
+function linkTurbo(root) {
+	// Link only the resolved turbo package into a fresh node_modules directory
+	// so pnpm can never write through to the checkout's node_modules.
+	fs.mkdirSync(path.join(root, "node_modules"), { recursive: true });
+	linkDirectory(
+		fs.realpathSync(path.join(repo, "node_modules/turbo")),
+		path.join(root, "node_modules/turbo"),
+	);
+}
 
 function write(root, file, content) {
 	const target = path.join(root, file);
@@ -38,7 +72,6 @@ function fixture() {
 	for (const file of [
 		"package.json",
 		"turbo.json",
-		"pnpm-workspace.yaml",
 		"pnpm-lock.yaml",
 		"biome.json",
 		".golangci.yml",
@@ -50,6 +83,17 @@ function fixture() {
 	]) {
 		write(root, file, fs.readFileSync(path.join(repo, file)));
 	}
+	// Disable pnpm's pre-run install check so running pnpm directly or through
+	// Turbo (under strict env mode) never mutates node_modules in fixtures.
+	const workspace = fs
+		.readFileSync(path.join(repo, "pnpm-workspace.yaml"), "utf8")
+		.replace(/^verifyDepsBeforeRun:.*$/gm, "")
+		.trimEnd();
+	write(
+		root,
+		"pnpm-workspace.yaml",
+		`${workspace}\nverifyDepsBeforeRun: false\n`,
+	);
 	for (const parent of ["apps", "packages"]) {
 		for (const entry of fs.readdirSync(path.join(repo, parent), {
 			withFileTypes: true,
@@ -502,10 +546,7 @@ test("active Go and lint tool versions change only relevant task hashes", () => 
 
 test("root runner fingerprints real tools, respects overrides, and fails when tools cannot resolve", () => {
 	const root = fixture();
-	linkDirectory(
-		path.join(repo, "node_modules"),
-		path.join(root, "node_modules"),
-	);
+	linkTurbo(root);
 	fakeNodeCommand(
 		path.join(root, "fake-bin"),
 		"go",
@@ -635,10 +676,7 @@ for (const name of ["Lint CLI", "Build CLI", "Test CLI"]) {
 			(step) => step.name === name,
 		).run;
 		const root = fixture();
-		linkDirectory(
-			path.join(repo, "node_modules"),
-			path.join(root, "node_modules"),
-		);
+		linkTurbo(root);
 		write(root, "apps/cli/go.mod", "module example.com/cli\n");
 		for (const tool of ["go", "golangci-lint"]) {
 			fakeNodeCommand(
@@ -756,10 +794,7 @@ test("registry database tasks match package scripts and seeding reads the commit
 
 test("runner probes only deduplicated executable Go graph directories and propagates selected failures", () => {
 	const root = fixture();
-	linkDirectory(
-		path.join(repo, "node_modules"),
-		path.join(root, "node_modules"),
-	);
+	linkTurbo(root);
 	write(root, "apps/cli/go.mod", "module example.com/cli\n");
 	// Give the filtered CLI a graph dependency to exercise transitive selection.
 	const cli = JSON.parse(
@@ -830,10 +865,7 @@ console.log('go-fixture');
 
 test("persistent GOENV edits change hashes and the execution guard rejects stale settings", async () => {
 	const root = fixture();
-	linkDirectory(
-		path.join(repo, "node_modules"),
-		path.join(root, "node_modules"),
-	);
+	linkTurbo(root);
 	write(root, "apps/cli/go.mod", "module example.com/cli\ngo 1.26\n");
 	const goenv = path.join(root, "isolated-goenv");
 	const env = { ...process.env, GOENV: goenv };
