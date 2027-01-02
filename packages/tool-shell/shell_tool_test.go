@@ -167,8 +167,8 @@ var _ = Describe("Shell Tool", func() {
 			GinkgoT().Setenv("SHELL", "/bin/bash")
 		})
 
-		noCallsOrWrites := func() {
-			for _, cmd := range []string{"which", "chsh", "sudo"} {
+		noCallsOrWrites := func(commands ...string) {
+			for _, cmd := range append(commands, "chsh", "sudo") {
 				Expect(recorder.Calls(cmd)).To(BeEmpty(), cmd)
 			}
 			entries, err := os.ReadDir(home)
@@ -219,7 +219,7 @@ var _ = Describe("Shell Tool", func() {
 						Expect(err).To(MatchError(ContainSubstring(tc.want)))
 					}
 				}
-				noCallsOrWrites()
+				noCallsOrWrites("which")
 			},
 			Entry("setup", "setup"),
 			Entry("switch", "switch"),
@@ -229,6 +229,7 @@ var _ = Describe("Shell Tool", func() {
 
 		DescribeTable("accepts a name matching the shell setting",
 			func(command string) {
+				recorder.Script("which", []string{"bash"}, sdktest.Response{Stdout: "/usr/bin/bash\n"})
 				req := sdktest.NewRequest(command).
 					DryRun(true).
 					Settings(map[string]any{"shell": "bash"}).
@@ -239,6 +240,7 @@ var _ = Describe("Shell Tool", func() {
 				res, ok := resp.ResultFor("bash")
 				Expect(ok).To(BeTrue(), "%+v", resp.Results)
 				Expect(res.Status).NotTo(Equal(sdk.StatusFailed))
+				// The switch preview looks up the shell's path, and changes nothing.
 				noCallsOrWrites()
 			},
 			Entry("setup", "setup"),
