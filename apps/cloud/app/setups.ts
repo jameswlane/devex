@@ -1,18 +1,18 @@
 export const catalog = [
-	{ name: "Go", description: "Go programming language", tool: "go" },
-	{ name: "git", description: "Version control" },
-	{ name: "tmux", description: "Terminal multiplexer" },
-	{ name: "ripgrep", description: "Fast text search" },
-	{ name: "curl", description: "Transfer files and data" },
+	{ name: "Go", description: "Go programming language", provider: "mise" },
+	{ name: "git", description: "Version control", provider: "apt" },
+	{ name: "tmux", description: "Terminal multiplexer", provider: "apt" },
+	{ name: "ripgrep", description: "Fast text search", provider: "apt" },
+	{ name: "curl", description: "Transfer files and data", provider: "apt" },
 	{
 		name: "Python",
 		description: "Python programming language",
-		tool: "python",
+		provider: "mise",
 	},
-	{ name: "Rust", description: "Rust programming language", tool: "rust" },
-	{ name: "fzf", description: "Fuzzy finder" },
-	{ name: "zsh", description: "Interactive shell" },
-	{ name: "wget", description: "File downloader" },
+	{ name: "Rust", description: "Rust programming language", provider: "mise" },
+	{ name: "fzf", description: "Fuzzy finder", provider: "apt" },
+	{ name: "zsh", description: "Interactive shell", provider: "apt" },
+	{ name: "wget", description: "File downloader", provider: "apt" },
 ] as const;
 
 export type AppName = (typeof catalog)[number]["name"];
@@ -48,26 +48,11 @@ export function entry(name: AppName) {
 	return app;
 }
 export function toYaml(setup: Setup) {
+	if (!setup.apps.length) return "applications: []\n";
 	const lines = ["applications:"];
 	for (const name of setup.apps) {
 		const app = entry(name);
-		lines.push(`  - name: ${name}`, "    install:");
-		if ("tool" in app) {
-			lines.push(
-				"      - provider: mise",
-				"        mise:",
-				"          tools:",
-				`            - tool: ${app.tool}`,
-				"              version: latest",
-			);
-		} else {
-			lines.push(
-				"      - provider: apt",
-				`        platforms: [${setup.platform}]`,
-				"        apt:",
-				`          packages: [${name}]`,
-			);
-		}
+		lines.push(`  - ${app.name}`);
 	}
 	return `${lines.join("\n")}\n`;
 }
