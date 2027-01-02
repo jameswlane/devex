@@ -148,7 +148,7 @@ function Preview({ yaml }: { yaml: string }) {
 		<section className="preview panel">
 			<div className="panelHead">
 				<FiCode />
-				<h2>applications.yaml</h2>
+				<h2>config.yaml</h2>
 				<button
 					type="button"
 					className="plain"
@@ -165,23 +165,47 @@ function Preview({ yaml }: { yaml: string }) {
 				{message}
 			</span>
 			{yaml ? (
-				<pre>
-					<code>
-						{yaml
-							.trimEnd()
-							.split("\n")
-							.map((line, index) => {
-								const sep = line.indexOf(":") + 1;
-								return (
-									<span className="line" key={String(index) + line}>
-										<span>{line.slice(0, sep)}</span>
-										{line.slice(sep)}
-										{"\n"}
-									</span>
-								);
-							})}
-					</code>
-				</pre>
+				<>
+					<pre>
+						<code>
+							{yaml
+								.trimEnd()
+								.split("\n")
+								.map((line, index) => {
+									const sep = line.indexOf(":") + 1;
+									return (
+										<span className="line" key={String(index) + line}>
+											<span>{line.slice(0, sep)}</span>
+											{line.slice(sep)}
+											{"\n"}
+										</span>
+									);
+								})}
+						</code>
+					</pre>
+					<div className="installGuide">
+						<h3>How to use this file</h3>
+						<ol>
+							<li>
+								Save as <code>~/.config/devex/config.yaml</code> (run{" "}
+								<code>mkdir -p ~/.config/devex</code> first if needed).
+							</li>
+							<li>
+								Run <code>devex install --dry-run</code> to preview, then{" "}
+								<code>devex install</code>.
+							</li>
+						</ol>
+						<p>
+							Uses DevEx&apos;s built-in catalog on Ubuntu and Debian so you get
+							each app&apos;s official install and hooks. This file replaces
+							DevEx&apos;s default app list rather than adding to it (installing
+							only the apps above and tools they need, like <code>mise</code>),
+							and saving it overwrites any existing <code>config.yaml</code>. To
+							run it without changing your config or defaults, save it anywhere
+							and run <code>devex install --config ./config.yaml</code>.
+						</p>
+					</div>
+				</>
 			) : (
 				<p className="empty">Add an application to preview your YAML.</p>
 			)}
@@ -453,13 +477,16 @@ function Workspace() {
 					<button
 						type="button"
 						className="primary"
-						aria-label="Download YAML"
+						aria-label="Download config.yaml"
 						onClick={() => {
-							saveFile("applications.yaml", yaml);
+							saveFile("config.yaml", yaml);
 						}}
 						disabled={!yaml}
 					>
-						<FiDownload /> <span>Download</span> YAML
+						<FiDownload />{" "}
+						<span>
+							<span className="downloadVerb">Download </span>config.yaml
+						</span>
 					</button>
 				</div>
 				<div className="meta">
@@ -511,9 +538,7 @@ function Workspace() {
 										<strong>{name}</strong>
 										<small>{item.description}</small>
 									</div>
-									<span className="provider">
-										{"tool" in item ? "mise" : "apt"}
-									</span>
+									<span className="provider">{item.provider}</span>
 									<button
 										type="button"
 										className="plain"

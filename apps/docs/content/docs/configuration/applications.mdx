@@ -20,20 +20,27 @@ Personal overrides use the same tree under `$DEVEX_CONFIG_DIR/config/application
 
 ## Browser setup editor
 
-The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a single `applications.yaml` in the browser. It supports Ubuntu and Debian with a catalog of ten applications. Pick your distribution (Ubuntu or Debian) before exporting, because APT entries are limited to the chosen one.
+The setup editor at [cloud.devex.sh](https://cloud.devex.sh) builds a `config.yaml` file in the browser from ten catalog applications for Ubuntu and Debian. The exported file lists only the catalog names of your chosen applications under `applications:`. DevEx resolves each name from its built-in catalog, so you get the official install channel and hooks on Ubuntu and Debian without redefining applications.
 
 Signing in is optional; the editor works the same without an account. Sign-in and sign-up are at `/sign-in` and `/sign-up`, handled by Clerk, using an email address on [cloud.devex.sh](https://cloud.devex.sh). Signing in does not sync, upload, or share setups. Setups stay in the current browser's `localStorage`, and clearing site data removes them, so keep a JSON backup. Use a JSON backup to move setups between browsers or addresses; restoring a backup replaces the workspace.
 
-Create the folder if needed (`mkdir -p "${DEVEX_CONFIG_DIR:-$HOME/.config/devex}/config"`), then save the exported file to `$DEVEX_CONFIG_DIR/config/applications.yaml` (normally `~/.config/devex/config/applications.yaml`). Saving there replaces any existing `applications.yaml` at that path.
-
-Exported entries do not set `default: true`, so a plain `devex install` skips them unless `config.yaml` names them in its `applications:` list. Pass every app `name` from your file to `devex install`. For example, for the editor's Go workstation setup, preview first and then install:
+To use the exported file with a plain `devex install`, create the folder if needed (`mkdir -p "${DEVEX_CONFIG_DIR:-$HOME/.config/devex}"`) and save it to `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`). Saving there overwrites any existing `config.yaml` at that path. Preview first, then install:
 
 ```bash
-devex install Go git tmux ripgrep curl --dry-run
-devex install Go git tmux ripgrep curl
+devex install --dry-run
+devex install
 ```
 
-An exported entry replaces the catalog entry with the same name, so a default app such as `ripgrep` drops out of a plain `devex install` unless `config.yaml` lists it. `devex config validate` reports `applications.yaml` as deprecated (see [Legacy files](/configuration#legacy-files)).
+Because `config.yaml` sets an `applications:` list, `devex install` installs only the apps in that list (plus any dependencies they need, such as `mise` for Go, Python, or Rust). It replaces DevEx's default application list rather than adding to it, without modifying the built-in catalog. Remove the `applications:` key or delete `config.yaml` to return to the catalog defaults.
+
+To run an exported setup without changing your existing `config.yaml` or defaults, save the file anywhere and pass `--config`:
+
+```bash
+devex install --config ./config.yaml --dry-run
+devex install --config ./config.yaml
+```
+
+`devex config validate` validates the exported `config.yaml` with no deprecation warnings.
 
 ## Application definition
 

@@ -473,7 +473,8 @@ pre {
 	scrollbar-color: var(--control) var(--code);
 	scrollbar-width: thin;
 	overflow: auto;
-	height: 394px;
+	min-height: 112px;
+	max-height: 280px;
 	padding: 17px 0;
 	counter-reset: line;
 	color: var(--value);
@@ -501,6 +502,42 @@ code {
 	background: var(--tint);
 	color: var(--accent);
 	font-size: 13px;
+}
+.installGuide {
+	background: var(--surface);
+	border-top: 1px solid var(--line);
+	padding: 16px 20px;
+	display: grid;
+	gap: 10px;
+}
+.installGuide h3 {
+	color: var(--text);
+	font-size: 14px;
+	font-weight: 600;
+}
+.installGuide ol {
+	margin: 0;
+	padding-left: 20px;
+	display: grid;
+	gap: 6px;
+	font-size: 13.5px;
+	color: var(--text);
+}
+.installGuide p {
+	font-size: 13px;
+	color: var(--soft);
+	line-height: 1.55;
+}
+.installGuide code {
+	display: inline-block;
+	max-width: 100%;
+	font: 12px / 1.45 var(--mono);
+	background: var(--code);
+	border: 1px solid var(--line);
+	border-radius: 5px;
+	padding: 1px 5px;
+	color: var(--text);
+	overflow-wrap: anywhere;
 }
 .empty {
 	padding: 38px;
@@ -731,7 +768,7 @@ dialog::backdrop {
 		scrollbar-width: thin;
 		scrollbar-color: var(--control) transparent;
 	}
-	.heading .primary span {
+	.heading .primary .downloadVerb {
 		display: none;
 	}
 	.heading {
@@ -745,7 +782,7 @@ dialog::backdrop {
 		min-width: 44px;
 	}
 	.heading h1 {
-		max-width: calc(100% - 140px);
+		max-width: calc(100% - 175px);
 	}
 	.heading .primary {
 		gap: 5px;
