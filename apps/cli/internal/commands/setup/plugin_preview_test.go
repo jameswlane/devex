@@ -231,6 +231,7 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	It("shows signature verification the way catalog entries carry it", func() {
 		Expect(describeVerification(sdk.PlannedDownload{Verification: sdk.MiseInstallVerification()})).To(Equal("verified by signature from key " + sdk.MiseReleaseKeyFingerprint))
 		Expect(describeVerification(sdk.PlannedDownload{Verification: sdk.ArtifactVerification{ChecksumURL: "https://me:secret@vendor.test/SHA256SUMS?token=secret"}})).To(Equal("verified by checksum file https://vendor.test/SHA256SUMS"))
+		Expect(describeVerification(sdk.PlannedDownload{Detail: "must have a trusted RPM signature", Verification: sdk.ArtifactVerification{SHA256: "abc"}})).To(Equal("verified by sha256 abc, must have a trusted RPM signature"))
 		Expect(describeVerification(sdk.PlannedDownload{})).To(Equal("not verified"))
 		Expect(describeVerification(sdk.PlannedDownload{Detail: "pinned to commit 6010fb6"})).To(Equal("pinned to commit 6010fb6"))
 	})

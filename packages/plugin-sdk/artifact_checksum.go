@@ -120,6 +120,15 @@ func resolveChecksum(ctx context.Context, name string, metadata ArtifactVerifica
 	return &checksum, nil
 }
 
+// ShownOperand hides URL credentials and query parameters while preserving
+// non-URL package names, version relations and local paths.
+func ShownOperand(value string) string {
+	if strings.Contains(value, "://") {
+		return ShownURL(value)
+	}
+	return value
+}
+
 // ShownURL returns address without its user, query and fragment, which can carry
 // credentials.
 func ShownURL(address string) string {

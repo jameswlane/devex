@@ -1,6 +1,6 @@
 # Download verification
 
-Direct downloads (`curlpipe`, `deb`, and `appimage`) accept `url` and
+Direct downloads (`curlpipe`, `deb`, `appimage`, `rpm`, `dnf`, `yum`, and `vendor`) accept `url` and
 integrity metadata (`verification`) directly in each install option's provider
 section:
 
@@ -141,20 +141,22 @@ local key:
 
 On Linux and macOS, the mise bootstrap (`devex setup` and the mise plugin's
 `ensure-installed`) uses this key with `required` policy: it downloads
-`https://mise.run`, verifies it against the release's `install.sh.sig`, and only
-then runs it. The verified script checks the mise binary against the checksums
-it embeds, or against the release's `SHASUMS256.txt` when it installs another
-version than its own.
+`https://github.com/jdx/mise/releases/latest/download/install.sh`, verifies it
+against `https://github.com/jdx/mise/releases/latest/download/install.sh.sig`
+from mise's latest GitHub release, and only then runs it. The verified script checks
+the mise binary against the checksums it embeds, or against the release's
+`SHASUMS256.txt` when it installs another version than its own.
 
 On Windows, the shipped `mise` catalog entry (`curlpipe`) uses the same built-in
-key with `required` policy: it downloads `https://mise.run/powershell`, verifies
-it against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`,
-and only then runs PowerShell. The verified script then checks the mise zip
-against `SHASUMS256.txt` fetched from GitHub Releases.
+key with `required` policy: it downloads
+`https://github.com/jdx/mise/releases/latest/download/install.ps1`, verifies it
+against `https://github.com/jdx/mise/releases/latest/download/install.ps1.sig`
+from mise's latest GitHub release, and only then runs PowerShell. The verified script
+then checks the mise zip against `SHASUMS256.txt` fetched from GitHub Releases.
 
-For up to an hour after a mise release, `mise.run` can still serve the previous
-script, which the new signature doesn't match. The script then doesn't run: try
-again later, or on Windows install with `--channel winget`.
+Each download looks up mise's latest release on its own. If a new release is published
+between the two downloads, `sdk.FetchArtifact` downloads both files once more
+and verifies again; if verification still fails, nothing runs.
 
 ## How plugins receive the metadata
 
@@ -211,8 +213,74 @@ applies). The default checksum verification path remains enabled. Explicit
 bypassed checks are never marked verified. Signature-enabled SDK downloads
 reverify the payload even when an executable and matching install record exist.
 
-Other platform-specific direct download managers (RPM, DMG, PKG, Windows
-installers) are deferred; this change does not introduce their metadata contracts.
+## Signed RPMs and vendor installers
+
+For a direct RPM, set `url` to an HTTPS address or put a local `.rpm` path in
+`packages`. Use one file or URL per item when setting `verification`. An item
+with `url` accepts at most one package name in `packages`; listing more than
+one fails validation. For example:
+
+```yaml
+install:
+  - provider: rpm
+    platforms: [fedora]
+    rpm:
+      packages: [tool]
+      url: https://vendor.example/tool.rpm
+      verification:
+        policy: required
+        checksum_url: https://vendor.example/SHA256SUMS
+      options:
+        uninstall_command: tool
+```
+
+The `rpm`, `dnf`, and `yum` plugins copy local files or download HTTPS URLs
+into a private temporary directory before elevation. HTTPS downloads are
+limited to 4 GiB, enforced from `Content-Length` before reading and while
+reading when `Content-Length` is unknown. Redirects must stay on HTTPS (up to
+10 hops) and public addresses.
+
+Before running `rpmkeys`, the plugins check the RPM file header magic so
+manifests are never passed, and pass an absolute path so no filename is read as
+an option. They run `rpmkeys --checksig -v` with `LC_ALL=C`, `HOME=/dev/null`,
+`XDG_CONFIG_HOME=/dev/null`, and no `RPM_*` variables. User `~/.rpmmacros`, XDG
+RPM settings, and `RPM_*` overrides are ignored; only the system RPM
+configuration and system RPM keyring count.
+
+Every direct RPM must have a signature trusted by the system RPM keyring, even
+when no extra `verification` metadata is set. Digests alone do not pass, and
+DevEx never imports signing keys automatically. Failed checks give three
+distinct messages:
+
+- **Missing key (`NOKEY`):** names the missing key ID or fingerprint and tells
+  you to check the vendor key's fingerprint before importing it with
+  `sudo rpmkeys --import <file>`.
+- **Bad or untrusted signature or digest (`BAD`, `NOTTRUSTED`, missing check
+  record, or nonzero `rpmkeys` exit):** warns not to install the file.
+- **Unsigned file (digests only, no signature):** explains that DevEx requires
+  a trusted RPM signature and tells you to obtain a signed copy from the vendor.
+
+On `rpm`, set `options.uninstall_command` to the installed RPM package name (or
+space-separated names) so `is-installed`, `uninstall`, `describe`, and
+`ensure-installed` can query and remove the package even for HTTPS URLs or
+after a local `.rpm` file is deleted. On `dnf` and `yum`, set `packages` to the
+package name alongside `url`; `ensure-installed` checks that package name in
+the RPM database first without downloading `url`.
+
+Repository packages keep the distribution's signature policy. The `zypper`
+plugin accepts repository selections only; use `rpm` for direct files on
+openSUSE.
+
+The `vendor` plugin requires an HTTPS `url` and a `publisher`. For a DMG it
+checks the app inside the mounted image. For a PKG it checks the installer.
+Both must be notarized by Apple and signed by the configured Apple Team ID.
+For EXE and MSI installers, Windows must report a valid Authenticode signature
+with the configured publisher organization.
+
+These checks always run alongside all supplied `verification` checks. An
+explicit `policy: required` still needs a checksum or OpenPGP signature.
+`sdk.FetchCheckedArtifact` applies the platform check to fresh downloads
+before caching and to private copies of cache hits before use.
 
 ## Artifact cache and upgrade pins
 

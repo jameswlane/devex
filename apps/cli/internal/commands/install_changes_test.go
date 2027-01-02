@@ -112,6 +112,13 @@ var _ = Describe("Visual Studio install preview", func() {
 	})
 })
 
+var _ = Describe("Package verification in an install preview", func() {
+	It("shows the checks even for a local package with no download", func() {
+		action := sdk.PlannedAction{Kind: sdk.ActionPackage, Target: "tool.rpm", Scope: sdk.ScopeSystem, Detail: "verify a trusted RPM signature and SHA256 for tool.rpm"}
+		Expect(sideChangeLine(sdk.CommandInstall, action, false)).To(Equal("Would " + action.Detail))
+	})
+})
+
 var _ = Describe("PowerShell modules in an install preview", func() {
 	It("names every module that is installed or removed", func() {
 		for _, detail := range []string{
@@ -276,7 +283,7 @@ case "$request" in
 *'"tool":"node"'*) if [ -e "$HOME/.partial" ]; then notes=',"partial":true'; fi;;
 *'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
 *'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
-*'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","detail":"must have a signature from ABCDE12345"}]';;
+*'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","verification":{"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"detail":"must have a signature from ABCDE12345"}]';;
 *'"app":"Own.app"'*) notes=',"downloads":[{"url":"https://vendor.test/Own.dmg","detail":"must have a signature from ABCDE12345"}]';;
 esac
 command=install
@@ -466,6 +473,7 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 `), 0o600)).To(Succeed())
 		Expect(run("vended")).To(And(
 			MatchRegexp(`Would install vended.* \(scope: system\)\n`),
+			ContainSubstring("Would check the SHA256 of https://vendor.test/Vended.dmg\n"),
 			ContainSubstring("Would download https://vendor.test/Vended.dmg, which must have a signature from ABCDE12345\n"),
 			ContainSubstring("Vended needs administrator rights: "),
 		))

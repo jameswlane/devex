@@ -164,6 +164,28 @@ DevEx and `package-manager-brew` check `PATH` and then `/opt/homebrew/bin/brew`,
 terminals find `brew` afterwards. After installing Homebrew, DevEx prints
 `Open a new terminal, so that it finds 'brew'. To turn off Homebrew's usage statistics, run 'brew analytics off'.`.
 
+### Password prompts during Homebrew installs
+
+Homebrew runs as your regular user, never as root, and decides when a package or
+Cask needs an administrator password. Because a Cask can ask for your password
+after a long download (even after an earlier `sudo` timestamp has expired),
+interactive `devex install` and `devex setup` pause the full-screen progress
+screen during each Homebrew install transaction:
+
+1. The progress screen closes temporarily and DevEx prints
+   `Installing with Homebrew. If prompted, enter your password or press Ctrl+C to cancel.`.
+2. Homebrew's output prints directly in the terminal. If Homebrew asks for your
+   Mac password, type it and press Enter, or press `Ctrl+C` to cancel.
+3. When Homebrew finishes, the progress screen resumes for any remaining steps.
+
+With `--install-concurrency` above 1, nothing else installs while the progress
+screen is paused.
+
+If `sudo` already has cached credentials, does not need a password, or the
+package needs no administrator rights, Homebrew installs without asking and the
+progress screen resumes when it finishes. Runs without the full-screen progress
+screen (`--non-interactive`, `CI`, or `TERM=dumb`) are unchanged.
+
 ### Uninstalling Homebrew
 
 `devex uninstall --app homebrew` does not remove Homebrew itself. While any
@@ -338,14 +360,18 @@ install:
         checksum_url: https://downloads.example.com/mac/SHA256SUMS
 ```
 
-- **Checksum and signature checks.** DevEx checks the vendor's checksum when
-  `verification` is set, and always checks the Apple Team ID (`publisher`) and
-  Apple's notarization before installing. A mismatch installs nothing.
+- **Checksum and signature checks.** DevEx checks any configured `verification`
+  checksum or OpenPGP signature, and always checks the Apple Team ID
+  (`publisher`) and Apple's notarization before caching or installing. Cache
+  hits are checked again. A mismatch installs nothing and leaves nothing in the
+  cache.
 - **Administrator rights.** A `.dmg` copies into `/Applications` without
   administrator rights when your account can write there. DevEx asks once when
   your account cannot write to `/Applications` (or does not own an existing
-  copy), when `scope: system` is set, or for any `.pkg` file. If macOS blocks
-  changing an app, allow your terminal in
+  copy), when `scope: system` is set, or for any `.pkg` file. Unattended runs
+  download and verify the installer first without probing `sudo`, then need
+  passwordless `sudo` when elevation runs. If macOS blocks changing an app,
+  allow your terminal in
   **System Settings > Privacy & Security > App Management**.
 - **Licenses and running apps.** Disk images that ask you to accept a license
   stop instead of being accepted. A running `.app` is not replaced or removed;

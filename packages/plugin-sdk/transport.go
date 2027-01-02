@@ -472,13 +472,14 @@ func synthesizeMissingFailures(resp *Response, req Request, runErr error, stderr
 
 	for _, raw := range req.Items {
 		id := requestItemID(raw)
-		if !seen[id] {
+		shown := ShownOperand(id)
+		if !seen[shown] && !seen[id] {
 			resp.Results = append(resp.Results, Result{
-				Item:   id,
+				Item:   shown,
 				Status: StatusFailed,
 				Error:  msg,
 			})
-			seen[id] = true
+			seen[shown] = true
 		}
 	}
 }

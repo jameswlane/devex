@@ -8,9 +8,12 @@ import (
 	"github.com/spf13/viper"
 )
 
+// exclusive names the providers that need the terminal for themselves, so no
+// other lane runs beside them.
+//
 // Preparation (including APT batching and privilege prompts) completes before
 // concurrent workers start. All app-level hooks retain their serial barriers.
-func runInstallLanes(ctx context.Context, apps []types.CrossPlatformApp, prepare func(context.Context, []types.CrossPlatformApp) error, install func(context.Context, int, types.CrossPlatformApp) error) error {
+func runInstallLanes(ctx context.Context, apps []types.CrossPlatformApp, prepare func(context.Context, []types.CrossPlatformApp) error, exclusive func(provider string) bool, install func(context.Context, int, types.CrossPlatformApp) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -26,5 +29,9 @@ func runInstallLanes(ctx context.Context, apps []types.CrossPlatformApp, prepare
 			return err
 		}
 	}
-	return scheduler.Run(ctx, scheduler.Applications(apps, install), limit)
+	tasks := scheduler.Applications(apps, install)
+	for i, app := range apps {
+		tasks[i].Exclusive = tasks[i].Exclusive || exclusive(app.SelectedOption().Provider)
+	}
+	return scheduler.Run(ctx, tasks, limit)
 }

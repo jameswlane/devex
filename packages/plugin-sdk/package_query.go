@@ -29,7 +29,7 @@ func (p *Provider[Item, Settings]) HandlePackageQuery(command, description strin
 		}
 		name := requestItemID(cc.Request.Items[0])
 		if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "\x00\r\n") {
-			return nil, fmt.Errorf("invalid package name %q", name)
+			return nil, fmt.Errorf("invalid package name %q", ShownOperand(name))
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -38,7 +38,7 @@ func (p *Provider[Item, Settings]) HandlePackageQuery(command, description strin
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return QueryResult(name, lines, err)
+		return QueryResult(ShownOperand(name), lines, err)
 	})
 }
 
