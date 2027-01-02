@@ -25,9 +25,13 @@ type HomebrewNeed struct {
 }
 
 // needsHomebrew reports whether app, which depends on Homebrew, can only be
-// installed once Homebrew is, and Homebrew can be.
-func needsHomebrew(repo types.Repository, app types.CrossPlatformApp) bool {
-	return !homebrew.Present() && homebrew.Problem() == "" && !KeptWithoutHomebrew(repo, app)
+// installed once Homebrew is, and Homebrew can be. What this computer has
+// doesn't count for a fresh system.
+func needsHomebrew(request PlanRequest, app types.CrossPlatformApp) bool {
+	if homebrew.Problem() != "" {
+		return false
+	}
+	return request.FreshSystem || !homebrew.Present() && !KeptWithoutHomebrew(request.Repo, app)
 }
 
 // KeptWithoutHomebrew reports whether an install leaves app, which needs
