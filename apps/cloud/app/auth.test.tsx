@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 it("enables sign-in only with both keys and never forwards the secret", () => {
-	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	const warn = vi.spyOn(console, "warn").mockReturnValue(undefined);
 	vi.stubEnv("NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY", undefined);
 	vi.stubEnv("CLERK_SECRET_KEY", undefined);
 	expect(clerkConfig()).toBeNull();

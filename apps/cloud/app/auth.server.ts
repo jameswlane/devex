@@ -10,7 +10,7 @@ export function clerkConfig() {
 	if (publishableKey && hasSecret) {
 		return { publishableKey, signInUrl: "/sign-in", signUpUrl: "/sign-up" };
 	}
-	if ((publishableKey || hasSecret) && !warned) {
+	if (Boolean(publishableKey) !== hasSecret && !warned) {
 		console.warn(
 			"Sign-in disabled. Set both NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY and CLERK_SECRET_KEY or leave both unset.",
 		);
