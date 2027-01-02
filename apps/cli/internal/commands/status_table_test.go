@@ -382,55 +382,5 @@ var _ = Describe("Status table next step and plugin versions (#1756)", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(jsonOut).To(ContainSubstring(`"version": "1.7.1-3ubuntu0.24.04.1"`))
 		})
-
-		It("carries current catalog apt.sources into status when a tracked app was saved before sources migration (#1714)", func() {
-			DeferCleanup(types.PinCatalogOSForTesting("linux"))
-			oldDef := types.CrossPlatformApp{
-				Name: "Google Chrome",
-				Install: []types.InstallOption{{
-					Provider:  "apt",
-					Platforms: []string{"linux"},
-					Config:    map[string]any{"packages": []any{"google-chrome-stable"}},
-				}},
-			}
-			rawOld, err := json.Marshal(oldDef)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(repo.Set("installed-app-definition:google chrome", string(rawOld))).To(Succeed())
-
-			newCatalog := types.CrossPlatformApp{
-				Name: "Google Chrome",
-				Install: []types.InstallOption{{
-					Provider:  "apt",
-					Platforms: []string{"linux"},
-					Config: map[string]any{
-						"packages": []any{"google-chrome-stable"},
-						"sources": []any{map[string]any{
-							"name": "devex-google-chrome",
-							"uri":  "https://dl.google.com/linux/chrome-stable/deb/",
-						}},
-					},
-				}},
-			}
-			settings := config.CrossPlatformSettings{
-				HomeDir:              home,
-				ApplicationOverrides: []types.CrossPlatformApp{newCatalog},
-			}
-
-			resolved := resolveTrackedApp(repo, settings, types.AppConfig{Name: "Google Chrome", InstallMethod: "apt"})
-			Expect(resolved.ProviderConfig).To(HaveKey("sources"))
-			Expect(resolved.ProviderConfig["sources"]).To(ConsistOf(HaveKeyWithValue("uri", "https://dl.google.com/linux/chrome-stable/deb/")))
-
-			var seenApp types.AppConfig
-			results, err := agentapi.Status(context.Background(), settings, repo, agentapi.StatusRequest{
-				Names: []string{"Google Chrome"},
-				Diagnose: func(_ context.Context, _ config.CrossPlatformSettings, app types.AppConfig, _ *status.AppStatus) {
-					seenApp = app
-				},
-			}, func(context.Context, types.AppConfig) (bool, error) { return true, nil })
-			Expect(err).NotTo(HaveOccurred())
-			Expect(results).To(HaveLen(1))
-			Expect(seenApp.ProviderConfig).To(HaveKey("sources"))
-			Expect(seenApp.ProviderConfig["sources"]).To(ConsistOf(HaveKeyWithValue("uri", "https://dl.google.com/linux/chrome-stable/deb/")))
-		})
 	})
 })

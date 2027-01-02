@@ -793,7 +793,7 @@ func StatusDefinition(repo RecordReader, catalog types.CrossPlatformApp, inCatal
 	if saved.Name != "" {
 		label := InstalledChannelForApp(repo, saved)
 		if label == "" || strings.EqualFold(label, saved.SelectedChannel()) {
-			return mergeCatalogSources(saved, catalog, inCatalog), true, nil
+			return saved, true, nil
 		}
 	}
 	if inCatalog {
@@ -810,46 +810,6 @@ func StatusDefinition(repo RecordReader, catalog types.CrossPlatformApp, inCatal
 		return types.CrossPlatformApp{}, true, fmt.Errorf("%s: the saved definition does not describe its recorded channel", name)
 	}
 	return types.CrossPlatformApp{}, false, nil
-}
-
-// mergeCatalogSources carries declared provider sources from the matching
-// catalog channel onto a saved installed definition that has none of its own.
-// This covers apps installed before the catalog moved repository setup from a
-// pre_install hook into provider sources, so status recognizes the vendor repo.
-func mergeCatalogSources(saved, catalog types.CrossPlatformApp, inCatalog bool) types.CrossPlatformApp {
-	if !inCatalog {
-		return saved
-	}
-	savedOpt := saved.SelectedOption()
-	if _, hasSources := savedOpt.Config["sources"]; hasSources {
-		return saved
-	}
-	catalogCh, err := catalog.WithChannel(saved.SelectedChannel())
-	if err != nil {
-		return saved
-	}
-	catalogOpt := catalogCh.SelectedOption()
-	if !strings.EqualFold(savedOpt.Provider, catalogOpt.Provider) {
-		return saved
-	}
-	sources, ok := catalogOpt.Config["sources"]
-	if !ok {
-		return saved
-	}
-	cloned := saved
-	cloned.Install = append([]types.InstallOption(nil), saved.Install...)
-	for i := range cloned.Install {
-		if cloned.Install[i].OptionID() == savedOpt.OptionID() && strings.EqualFold(cloned.Install[i].Provider, savedOpt.Provider) {
-			cfg := make(map[string]any, len(cloned.Install[i].Config)+1)
-			for k, v := range cloned.Install[i].Config {
-				cfg[k] = v
-			}
-			cfg["sources"] = sources
-			cloned.Install[i].Config = cfg
-			break
-		}
-	}
-	return cloned
 }
 
 // SwitchRefusalError formats the standard error returned when a path other than
