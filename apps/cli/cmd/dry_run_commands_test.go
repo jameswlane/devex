@@ -222,7 +222,9 @@ func init() {
 	} else if _, err := trybox.ImageFor(platform.DetectPlatform()); err != nil {
 		dryRunCases["try"] = refuses("ripgrep", err.Error())
 	} else {
-		dryRunCases["try"] = with("ripgrep", "Files to copy:", "docker info", "podman info", "docker context")
+		// The Docker stub fails its version probe and there is no Podman.
+		// No further engine commands should run, even read-only ones.
+		dryRunCases["try"] = with("ripgrep", "Files to copy:", "docker --version\n")
 	}
 	// These only print their help.
 	for _, group := range []string{
