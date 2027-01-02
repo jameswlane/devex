@@ -617,16 +617,17 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			Expect(err).NotTo(HaveOccurred())
 		})
 
-		DescribeTable("refuses another signature", func(old, replacement string) {
+		DescribeTable("refuses another signature", func(old, replacement, message string) {
 			flag("signature", strings.Replace(signed, old, replacement, 1))
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
-			Expect(err).To(MatchError(ContainSubstring("not signed by Apple team")))
+			Expect(err).To(MatchError(ContainSubstring(message)))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
 		},
-			Entry("another team", "ABCDE12345", "ZZZZZ99999"),
-			Entry("not notarized", "   Notarization: trusted by the Apple notary service\n", ""),
-			Entry("a certificate of its own", "signed by a developer certificate issued by Apple for distribution", "signed by untrusted certificate"),
-			Entry("an application certificate", "Developer ID Installer", "Developer ID Application"),
+			Entry("another team", "ABCDE12345", "ZZZZZ99999", "not signed by Apple team"),
+			Entry("no word about notarization", "   Notarization: trusted by the Apple notary service\n", "", "macOS did not confirm Apple's notarization"),
+			Entry("another word about notarization", "trusted by the Apple notary service", "unknown", "not signed by Apple team"),
+			Entry("a certificate of its own", "signed by a developer certificate issued by Apple for distribution", "signed by untrusted certificate", "not signed by Apple team"),
+			Entry("an application certificate", "Developer ID Installer", "Developer ID Application", "not signed by Apple team"),
 		)
 
 		It("refuses a package that holds something else", func() {

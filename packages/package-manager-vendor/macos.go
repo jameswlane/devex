@@ -286,9 +286,13 @@ func openPkg(ctx context.Context, item VendorItem, file string) (*artifact, erro
 		return nil, ctx.Err()
 	}
 	signer := pkgSigner.FindStringSubmatch(out)
-	if err != nil || signer == nil || signer[1] != item.Publisher ||
-		!strings.HasPrefix(field(out, "Status:"), "signed by a developer certificate issued by Apple") ||
-		!strings.HasPrefix(field(out, "Notarization:"), "trusted by the Apple notary service") {
+	signed := err == nil && signer != nil && signer[1] == item.Publisher &&
+		strings.HasPrefix(field(out, "Status:"), "signed by a developer certificate issued by Apple")
+	notarization := field(out, "Notarization:")
+	if signed && notarization == "" {
+		return nil, fmt.Errorf("nothing was installed: Apple team %s signed the download for %s, but macOS did not confirm Apple's notarization; check the internet connection and try again", item.Publisher, item.name())
+	}
+	if !signed || !strings.HasPrefix(notarization, "trusted by the Apple notary service") {
 		return nil, fmt.Errorf("nothing was installed: the download for %s is not signed by Apple team %s and notarized by Apple: %s",
 			item.name(), item.Publisher, strings.Join(strings.Fields(strings.ReplaceAll(out, file, "")), " "))
 	}
