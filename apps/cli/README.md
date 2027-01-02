@@ -192,6 +192,8 @@ task vulncheck     # Security vulnerability check
 task install
 ```
 
+On Linux and macOS, `task lint` runs `golangci-lint run --build-tags=e2e` (and `task lint:fix` adds `--fix`). Because `test/e2e` uses Unix system calls, on Windows `task lint` runs native `golangci-lint run` followed by `GOOS=linux golangci-lint run --build-tags=e2e` (and `task lint:fix` adds `--fix` to both).
+
 ### Testing Framework
 DevEx uses **Ginkgo BDD** exclusively for testing:
 

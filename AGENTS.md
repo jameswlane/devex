@@ -89,7 +89,11 @@ mise run lint:repo
 
 Replace the example plugin name with the affected workspace. In `apps/cli`,
 `task` runs lint and Ginkgo tests, `task build:local` builds the CLI, and
-`task test` runs Ginkgo recursively while excluding `test/e2e`. mise provides
+`task test` runs Ginkgo recursively while excluding `test/e2e`. `task lint`
+(and `task lint:fix`) runs `golangci-lint run --build-tags=e2e` on Linux and
+macOS; on Windows it runs native `golangci-lint run` followed by
+`GOOS=linux golangci-lint run --build-tags=e2e` because `test/e2e` uses Unix
+system calls. mise provides
 `task` and the Ginkgo CLI. When you change the Ginkgo version in the `go.mod`
 files, change `ginkgo` in `.mise.toml` too.
 

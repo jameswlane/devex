@@ -42,8 +42,19 @@ pre-commit:
       glob: '*.go'
       run: |
         pkgs=$(echo {staged_files} | xargs -n1 dirname | sort -u | awk '{print ($1 == "." ? "." : "./" $1)}')
-        # e2e specs build only with the e2e tag; no package excludes it.
-        golangci-lint run --fix --build-tags=e2e $pkgs
+        # e2e specs build only with the e2e tag and use Unix syscalls.
+        if [ "$(go env GOOS)" = "windows" ]; then
+          native_pkgs=$(printf '%s\n' $pkgs | grep -vE '^\./test/e2e(/|$)' || true)
+          e2e_pkgs=$(printf '%s\n' $pkgs | grep -E '^\./test/e2e(/|$)' || true)
+          if [ -n "$native_pkgs" ]; then
+            golangci-lint run --fix $native_pkgs || exit 1
+          fi
+          if [ -n "$e2e_pkgs" ]; then
+            GOOS=linux golangci-lint run --fix --build-tags=e2e $e2e_pkgs || exit 1
+          fi
+        else
+          golangci-lint run --fix --build-tags=e2e $pkgs
+        fi
     plugin-go-fmt:
       root: 'packages/'
       glob: '**/*.go'

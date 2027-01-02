@@ -49,13 +49,24 @@ tasks:
     aliases: [l]
     sources: ['**/*.go', '../../.golangci.yml']
     cmds:
-      # test/e2e builds only with the e2e tag; without it lint skips the folder.
-      - golangci-lint run --build-tags=e2e
+      # test/e2e builds only with the e2e tag and uses Unix syscalls; on Windows,
+      # lint native code without the tag and lint the e2e-tagged code for Linux.
+      - cmd: golangci-lint run --build-tags=e2e
+        platforms: [linux, darwin]
+      - cmd: golangci-lint run
+        platforms: [windows]
+      - cmd: GOOS=linux golangci-lint run --build-tags=e2e
+        platforms: [windows]
   lint:fix:
     desc: Run golangci-lint and auto-fix issues
     sources: ['**/*.go', '../../.golangci.yml']
     cmds:
-      - golangci-lint run --fix --build-tags=e2e
+      - cmd: golangci-lint run --fix --build-tags=e2e
+        platforms: [linux, darwin]
+      - cmd: golangci-lint run --fix
+        platforms: [windows]
+      - cmd: GOOS=linux golangci-lint run --fix --build-tags=e2e
+        platforms: [windows]
   lint:staticcheck:
     desc: Run staticcheck for additional static analysis
     cmds:
