@@ -149,9 +149,9 @@ install:
             rm -f "$desktop"
           fi
           '
+  # Not official: Google offers only its own download, https://antigravity.google/download
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Google.AntigravityIDE]
       options:

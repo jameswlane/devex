@@ -32,14 +32,6 @@ install:
       packages: [autohandai/code/autohand-code]
       tap:
         name: autohandai/code
-  # Official Windows channels: winget (`Autohand.AutohandCodeCLI`) and npm (`autohand-cli`).
-  - provider: winget
-    platforms: [windows]
-    official: true
-    winget:
-      packages: [Autohand.AutohandCodeCLI]
-      options:
-        uninstall_command: Autohand.AutohandCodeCLI
   - provider: mise
     platforms: [windows]
     official: true
@@ -51,6 +43,14 @@ install:
         - tool: autohand-cli
           backend: npm
           version: latest
+  # Not official: Autohand documents npm and its own script for Windows, not winget:
+  # https://docs.autohand.ai/working-with-autohand-code/cli
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Autohand.AutohandCodeCLI]
+      options:
+        uninstall_command: Autohand.AutohandCodeCLI
   # No pnpm option: under pnpm the postinstall fails to install ahtraces
   # (reproduced twice with pnpm 12.29); npm installs it.
   - provider: npm

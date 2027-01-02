@@ -65,9 +65,9 @@ install:
       cask: true
       tap:
         name: stablyai/orca
+  # Not official: Orca offers only its own download, https://orca.dev/docs/install
   - provider: winget
     platforms: [windows]
-    official: true
     self_updating: true
     winget:
       packages: [StablyAI.Orca]

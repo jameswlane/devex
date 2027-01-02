@@ -5,6 +5,9 @@ role: system-packages
 default: false
 desktop_environments:
   - all
+# Version 1 has the same command, and Homebrew refuses to install both.
+verify:
+  binary: opencode
 install:
   # Unpinned bootstrap script: OpenCode updates the installer on release and
   # publishes no checksum for the script itself. The script fetches the release
@@ -24,10 +27,11 @@ install:
       installed_binary: opencode
       options:
         uninstall_command: rm -f "$HOME/.opencode/bin/opencode"
+  # opencode in the same tap stays at version 1: https://opencode.ai/docs/
   - provider: brew
     platforms: [macos]
     official: true
     brew:
-      packages: [anomalyco/tap/opencode]
+      packages: [anomalyco/tap/opencode-v2]
       tap:
         name: anomalyco/tap

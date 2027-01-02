@@ -128,7 +128,7 @@ var _ = Describe("Full-stack catalog applications", func() {
 			Expect(plan.Apps[0].Method).To(Equal(provider))
 			Expect(slices.DeleteFunc(plan.Apps[0].Dependencies, func(name string) bool { return name == types.HomebrewApp })).To(BeEmpty())
 			opt := byName[strings.ToLower(name)].SelectedOption()
-			Expect(opt.Official).To(BeTrue())
+			Expect(opt.Official).To(Equal(pkg == "Microsoft.VisualStudioCode"), "the only one of these its vendor names (#1742)")
 			Expect(opt.Hooks.IsEmpty()).To(BeTrue())
 			request, err := opt.ResolvePackages()
 			Expect(err).NotTo(HaveOccurred())

@@ -9,9 +9,9 @@ default: false
 desktop_environments:
   - graphical
 install:
+  # Not official: Conductor offers only its own download, https://www.conductor.build/docs/installation
   - provider: brew
     platforms: [macos]
-    official: true
     self_updating: true
     brew:
       packages: [conductor]

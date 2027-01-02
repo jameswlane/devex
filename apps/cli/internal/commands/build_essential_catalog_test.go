@@ -26,7 +26,7 @@ var _ = Describe("Build Essential application catalog", func() {
 		opt, ok := app.SelectedOptionForPlatform("windows", platform.DetectionResult{OS: "windows", Architecture: "amd64"})
 		Expect(ok).To(BeTrue())
 		Expect(opt.Provider).To(Equal("winget"))
-		Expect(opt.Official).To(BeTrue())
+		Expect(opt.Official).To(BeFalse(), "Microsoft names only the newest Build Tools")
 		Expect(opt.Scope).To(Equal("system"))
 		Expect(opt.SystemRequirements.MinDiskSpaceMB).To(BeNumerically(">=", 10240))
 		Expect(opt.Packages()).To(Equal([]string{"Microsoft.VisualStudio.2022.BuildTools"}))

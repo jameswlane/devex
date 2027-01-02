@@ -59,9 +59,9 @@ install:
         sha256: 90eb8a1230c6e522cd7f2019815e4681a8c3f05e05a478a4709fd246004a6e4b
       installed_binary: Superset.AppImage
       gui: true
+  # Not official: Paradev offers only its own download, https://docs.paradev.com/install
   - provider: brew
     platforms: [macos]
-    official: true
     self_updating: true
     brew:
       packages: [paradev]

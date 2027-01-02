@@ -5,6 +5,9 @@ role: system-packages
 default: true
 desktop_environments:
   - all
+# A Mac with the old tldr has the command, and Homebrew can't link both.
+verify:
+  binary: tldr
 install:
   - provider: apt
     platforms: [debian, ubuntu]
@@ -80,7 +83,8 @@ install:
     platforms: [macos]
     official: true
     brew:
-      packages: [tldr]
+      # Homebrew removed tldr and names this one, which tldr-pages also recommends.
+      packages: [tlrc]
   - provider: winget
     platforms: [windows]
     official: true

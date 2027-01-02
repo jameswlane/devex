@@ -141,15 +141,15 @@ install:
             fi
             $SUDO rm -rf /usr/share/ollama
           fi
+  # Not official: Ollama offers only its own download, https://docs.ollama.com/macos
   - provider: brew
     platforms: [macos]
-    official: true
     brew:
       packages: [ollama-app]
       cask: true
+  # Not official: Ollama offers only its own download, https://docs.ollama.com/windows
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Ollama.Ollama]
       options:

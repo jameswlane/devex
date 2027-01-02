@@ -9,10 +9,13 @@ default: false
 desktop_environments:
   - graphical
 install:
+  # The vendor documents its own tap: https://cmux.com/docs/getting-started
   - provider: brew
     platforms: [macos]
     official: true
     self_updating: true
     brew:
-      packages: [cmux]
+      packages: [manaflow-ai/cmux/cmux]
       cask: true
+      tap:
+        name: manaflow-ai/cmux
