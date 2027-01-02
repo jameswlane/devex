@@ -286,7 +286,7 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 	if !studio && !(types.InstallOption{Provider: app.InstallMethod}).StatesItsChanges() {
 		return target.preview(), nil
 	}
-	raw, err := installers.BuildProviderItem(app.Name, app.ProviderConfig)
+	raw, err := installers.BuildOptionItem(app.Name, types.InstallOption{Provider: app.InstallMethod, Config: app.ProviderConfig})
 	if err != nil {
 		return "", err
 	}

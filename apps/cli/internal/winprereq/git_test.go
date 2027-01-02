@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -175,7 +177,18 @@ var _ = Describe("Git for Windows", func() {
 		recorder.Script("winget", wingetArgs, sdktest.Response{ExitCode: 42, Stdout: "Found Git\r\n" + progress, Stderr: "Network unavailable"})
 		err := setup.Run(ctx)
 		Expect(out.String()).To(HaveSuffix(progress + "\n"))
-		Expect(err).To(MatchError(HaveSuffix("exit status 42\nFound Git\nNetwork unavailable")))
+		Expect(err).To(MatchError(HaveSuffix("exit status 42\nNetwork unavailable")), "stdout is on the screen already")
+	})
+
+	It("says that it still waits only when winget is silent, on a line of its own", func() {
+		var screen strings.Builder
+		winget, waiting := winprereq.GitProgress(&screen)
+		_, err := io.WriteString(winget, "  █████▒▒▒▒▒  50%")
+		Expect(err).NotTo(HaveOccurred())
+		waiting()
+		Expect(screen.String()).To(Equal("  █████▒▒▒▒▒  50%"))
+		waiting()
+		Expect(screen.String()).To(HaveSuffix("50%\nStill waiting for winget to install Git for Windows.\n"))
 	})
 
 	It("keeps a cancellation and doesn't call Git ready", func() {

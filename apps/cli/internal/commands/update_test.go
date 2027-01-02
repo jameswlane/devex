@@ -544,6 +544,9 @@ func main() {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"leave_terms":true,"options":{"source":"Private"}}`))
 		Expect(current.Install[0].Config).NotTo(HaveKey("options"))
+
+		current.Install[0].Config = nil
+		Expect(currentDownloadPin(current, old).SelectedOption().Flags()).To(Equal([]string{"--source=Private"}))
 	})
 	It("keeps the cask name of an older Docker receipt", func() {
 		DeferCleanup(types.PinCatalogOSForTesting("darwin"))

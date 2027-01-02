@@ -58,11 +58,9 @@ folder. So a Git that you install while a terminal is open works there at once.
 
 When Git is missing:
 
-- **In a terminal**, DevEx asks first. After `y`, it runs winget, shows winget's
-  progress, and prints a waiting line every 15 seconds until winget finishes. It
-  checks that the new Git runs and only then goes on. When output is redirected,
-  DevEx keeps the 15-second waiting line and leaves raw progress out of the
-  terminal.
+- **In a terminal**, DevEx asks first. After `y`, it runs winget and shows its
+  progress. While winget is silent, DevEx prints a line every 15 seconds to say
+  that it still waits. It checks that the new Git runs and only then goes on.
 - **Without prompts** (`--non-interactive`, CI, piped input, JSON output), DevEx
   stops with an error that names this command:
 
@@ -88,10 +86,9 @@ names the command.
 
 The Git installer can ask for administrator rights. That needs a person, so start
 runs without prompts from a terminal opened with **Run as administrator**. If you
-decline the request or the install fails, DevEx prints the reason and next step
-first, followed by winget's exit code and cleaned diagnostic lines (without
-carriage returns, spinner frames, or progress bars), and stops. Run the command
-again, or install Git by hand and then run the command again.
+decline the request or the install fails, DevEx prints the reason, winget's exit
+code and the next step, and stops. Run the command again, or install Git by hand
+and then run the command again.
 
 The catalog has no `git` application for Windows. DevEx couldn't tell there that a
 Git from Scoop or a portable one is already in use, and would add a second one that

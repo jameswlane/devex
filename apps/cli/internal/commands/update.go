@@ -327,8 +327,13 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 			if strings.EqualFold(current.Install[i].ChannelName(), selected.ChannelName()) {
 				current.Install[i].Scope = strings.TrimPrefix(key.scope, "--scope=")
 				if key.source != "" {
-					config := maps.Clone(current.Install[i].Config)
-					config["options"] = map[string]any{"flags": []string{"--source=" + key.source}}
+					config, options := map[string]any{}, map[string]any{}
+					maps.Copy(config, current.Install[i].Config)
+					if declared, ok := config["options"].(map[string]any); ok {
+						maps.Copy(options, declared)
+					}
+					options["flags"] = []string{"--source=" + key.source}
+					config["options"] = options
 					current.Install[i].Config = config
 				}
 			}
@@ -558,7 +563,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		// winget upgrades plain packages. Docker Desktop goes as a whole item, so an
 		// installed plugin that does not know leave_terms refuses it.
 		if (policy.UpgradeItem || opt.SystemRequirements.DockerDesktop) && types.HasStructuredProviderFields(opt.Config) {
-			raw, err := installers.BuildInstallItem(app.Name, opt)
+			raw, err := installers.BuildOptionItem(app.Name, opt)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				continue

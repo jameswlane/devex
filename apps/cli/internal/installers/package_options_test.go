@@ -161,7 +161,15 @@ var _ = Describe("Typed package installation", func() {
 		app := types.CrossPlatformApp{Name: "Docker", Install: []types.InstallOption{{Provider: "winget", Config: config}}}
 		req, err = BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(req.Items[0]).To(MatchJSON(`{"id":"Docker","packages":["Docker.DockerDesktop"],"options":{"source":"Private Apps"},"leave_terms":true}`))
+		const item = `{"id":"Docker","packages":["Docker.DockerDesktop"],"options":{"source":"Private Apps"},"leave_terms":true}`
+		Expect(req.Items[0]).To(MatchJSON(item))
+		executor := &recordingPluginExecutor{}
+		installer := &PluginBasedInstaller{method: "winget", pluginBootstrap: executor}
+		_, _ = installer.IsInstalledItem("Docker", config)
+		Expect(executor.req.Items).To(HaveExactElements(MatchJSON(item)))
+		_, _ = installer.UninstallItem(context.Background(), "Docker", config)
+		Expect(executor.req.Command).To(Equal(sdk.CommandUninstall))
+		Expect(executor.req.Items).To(HaveExactElements(MatchJSON(item)))
 	}, Entry("long", []string{"--source", "Private Apps"}), Entry("inline", []string{"--source=Private Apps"}),
 		Entry("short", []string{"-s", "Private Apps"}), Entry("short inline", []string{"-s=Private Apps"}),
 		Entry("mixed case", []string{"--Source=Private Apps"}))

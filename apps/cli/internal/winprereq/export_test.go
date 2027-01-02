@@ -13,4 +13,10 @@ func UseGitTerminal() func() {
 	return func() { gitTerminal = previous }
 }
 
+// GitProgress passes on what winget draws; waiting is called by the timer.
+func GitProgress(out io.Writer) (winget io.Writer, waiting func()) {
+	progress := &gitProgress{out: out}
+	return progress, progress.waiting
+}
+
 var InstallResult = installResult
