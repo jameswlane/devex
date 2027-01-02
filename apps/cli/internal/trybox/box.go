@@ -17,8 +17,13 @@ import (
 )
 
 const (
-	closeTimeout       = 30 * time.Second
-	mainExitGrace      = 5 * time.Second
+	// Together these end a run within 30 seconds, whatever the engine does.
+	// The runner allows a stopped command another 3 seconds.
+	removeTimeout  = 20 * time.Second
+	mainExitGrace  = 5 * time.Second
+	killedExitWait = 2 * time.Second
+
+	lockWait           = 2 * time.Second
 	mainProcessScript  = "echo ready; cat >/dev/null; exit 0"
 	keptProcessScript  = "trap 'exit 0' TERM INT; while :; do sleep 3600 & wait $!; done"
 	bytesPerMegabyte   = 1000 * 1000
@@ -50,7 +55,8 @@ func (e *Engine) startBox(ctx context.Context, opts Options) (*Box, error) {
 	if err := os.MkdirAll(lockDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create try lock directory: %w", err)
 	}
-	releaseLock, err := filelock.Try(filepath.Join(lockDir, runID+".lock"))
+	// The sweep of another run may hold the new file for a moment.
+	releaseLock, err := filelock.Acquire(ctx, filepath.Join(lockDir, lockName(runID, e.scope())), lockWait)
 	if err != nil {
 		return nil, fmt.Errorf("acquire run lock: %w", err)
 	}
@@ -130,7 +136,7 @@ func (e *Engine) ensureImage(ctx context.Context, cfg *engineConfig, opts Option
 		return imageMeta{}, err
 	}
 	if !exists {
-		return imageMeta{}, fmt.Errorf("image %s was downloaded but is not available locally", opts.Image.Ref)
+		return imageMeta{}, fmt.Errorf("image %s was downloaded but is not available for %s", opts.Image.Ref, e.platform())
 	}
 	if meta.size > 0 {
 		writeProgress(opts.Progress, fmt.Sprintf("Downloaded %s (%s)", opts.Image.Name, formatSizeMB(meta.size)))
@@ -156,8 +162,10 @@ func (b *Box) buildRunArgs(opts Options, owner string) []string {
 	}
 	args = append(args,
 		"--pull=never",
+		"--platform", b.engine.platform(),
 		"--label", labelRun+"="+b.runID,
 		"--label", labelOwner+"="+owner,
+		"--label", labelScope+"="+b.engine.scope(),
 	)
 	if opts.Keep {
 		args = append(args, "--label", labelKeep+"=true")
@@ -242,16 +250,39 @@ func (b *Box) launchContainer(ctx context.Context, opts Options, owner string) (
 		if ok {
 			return true, nil
 		}
-		<-stderrDone
-		return true, fmt.Errorf("container exited before becoming ready: %s", explainEngineError(b.engine.Name(), stderrBuf.String(), errors.New("container exited")))
-	case <-ctx.Done():
-		_ = b.stdin.Close()
-		_ = proc.Terminate()
+		text := ""
 		select {
-		case <-b.waitDone:
+		case <-stderrDone:
+			text = stderrBuf.String()
 		case <-time.After(mainExitGrace):
+		case <-ctx.Done():
+			return true, ctx.Err()
 		}
+		return true, fmt.Errorf("container exited before becoming ready: %s", explainEngineError(b.engine.Name(), text, errors.New("container exited")))
+	case <-ctx.Done():
+		// The engine must not create the container after it was removed.
+		_ = proc.Terminate()
+		b.endMainProcess()
 		return true, ctx.Err()
+	}
+}
+
+// endMainProcess waits for the engine's run command, and kills it when it
+// doesn't end.
+func (b *Box) endMainProcess() {
+	if b.mainProc == nil {
+		return
+	}
+	_ = b.stdin.Close()
+	select {
+	case <-b.waitDone:
+		return
+	case <-time.After(mainExitGrace):
+	}
+	_ = b.mainProc.Kill()
+	select {
+	case <-b.waitDone:
+	case <-time.After(killedExitWait):
 	}
 }
 
@@ -351,7 +382,7 @@ func (b *Box) closeInternal(parent context.Context, removeContainer bool) error 
 		return nil
 	}
 
-	closeCtx, cancel := context.WithTimeout(parent, closeTimeout)
+	closeCtx, cancel := context.WithTimeout(parent, removeTimeout)
 	defer cancel()
 
 	// Remove the container while stdin is still open so --rm does not race
@@ -360,22 +391,7 @@ func (b *Box) closeInternal(parent context.Context, removeContainer bool) error 
 	var rmErrBuf bytes.Buffer
 	_, rmErr := b.engine.deps.runner.Run(closeCtx, b.engine.isolatedSpec(b.cfg, b.engine.removeArgs(b.name), nil, &rmErrBuf))
 
-	if b.stdin != nil {
-		_ = b.stdin.Close()
-	}
-	if b.waitDone != nil {
-		select {
-		case <-b.waitDone:
-		case <-time.After(mainExitGrace):
-			if b.mainProc != nil {
-				_ = b.mainProc.Terminate()
-			}
-			select {
-			case <-b.waitDone:
-			case <-time.After(2 * time.Second):
-			}
-		}
-	}
+	b.endMainProcess()
 
 	if rmErr == nil || isAlreadyGoneError(rmErrBuf.String()) {
 		return nil

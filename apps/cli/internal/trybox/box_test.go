@@ -30,6 +30,7 @@ type fakeRunningProc struct {
 	waitCh   chan error
 	onceTerm sync.Once
 	termed   bool
+	killed   bool
 	mu       sync.Mutex
 }
 
@@ -82,6 +83,15 @@ func (p *fakeRunningProc) Terminate() error {
 	return nil
 }
 
+func (p *fakeRunningProc) Kill() error {
+	p.mu.Lock()
+	p.killed = true
+	p.mu.Unlock()
+	_ = p.stdoutR.Close()
+	_ = p.stderrR.Close()
+	return p.Terminate()
+}
+
 // engineFixture simulates a Docker or Podman engine in memory so Start/Run/Read/Close/RemoveLeftovers
 // can be tested deterministically with full inspection of every call and tar payload.
 type engineFixture struct {
@@ -121,7 +131,7 @@ func newEngineFixture(kind engineKind, stateDir string) *engineFixture {
 		stateDir:      stateDir,
 		runID:         "abcdef0123456789",
 		imagePresent:  true,
-		imageMetaJSON: `[{"Size":29804989,"Config":{"Env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],"Volumes":null}}]`,
+		imageMetaJSON: `[{"Size":29804989,"Architecture":"amd64","Config":{"Env":["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"],"Volumes":null}}]`,
 		inspectJSON:   cleanInspectJSON(),
 		insideProbeOut: strings.Join([]string{
 			"ENV:PATH",
@@ -180,6 +190,7 @@ func (f *engineFixture) engine() *Engine {
 		},
 		stateDir: func() (string, error) { return f.stateDir, nil },
 		newRunID: func() (string, error) { return f.runID, nil },
+		arch:     "amd64",
 	}
 	return &Engine{
 		kind:     f.kind,
@@ -212,6 +223,23 @@ func (f *engineFixture) Start(spec commandSpec) (runningProcess, error) {
 	}
 	if failStage == "launch-no-ready" {
 		p := newFakeRunningProc(false, "image error")
+		f.mu.Lock()
+		f.lastRunProc = p
+		f.mu.Unlock()
+		return p, nil
+	}
+	if failStage == "launch-stuck" {
+		// Ends its output, but not its error output, and ignores everything else.
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		errR, errW := io.Pipe()
+		p := &fakeRunningProc{
+			stdinR: inR, stdinW: inW, stdoutR: outR, stdoutW: outW, stderrR: errR, stderrW: errW,
+			waitCh: make(chan error, 1),
+		}
+		p.waitCh <- nil
+		_ = outW.Close()
+		close(blockStarted)
 		f.mu.Lock()
 		f.lastRunProc = p
 		f.mu.Unlock()
@@ -495,7 +523,7 @@ func (f *engineFixture) recordStage(stage string) {
 
 func subcommandFromArgs(args []string) (string, []string) {
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--host" || args[i] == "--config" || args[i] == "--default-mounts-file" {
+		if args[i] == "--host" || args[i] == "--config" || args[i] == "--default-mounts-file" || args[i] == "--hooks-dir" {
 			i++
 			continue
 		}
@@ -562,9 +590,10 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 				}
 			}
 			Expect(runCall.Args).To(ContainElements(
-				"run", "--rm", "-i", "--pull=never",
+				"run", "--rm", "-i", "--pull=never", "--platform", "linux/amd64",
 				"--label", labelRun+"="+fx.runID,
 				"--label", labelOwner+"="+ownerID(stateDir),
+				"--label", labelScope+"="+eng.scope(),
 				"--name", "devex-try-"+fx.runID,
 				"--cap-drop=ALL",
 				"--cap-add=CHOWN",
@@ -620,9 +649,7 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 			Expect(box.Close()).To(Succeed())
 			_, statErr := os.Stat(tempDir)
 			Expect(os.IsNotExist(statErr)).To(BeTrue())
-			lockPath := filepath.Join(tryLocksDir(stateDir), fx.runID+".lock")
-			_, statErr = os.Stat(lockPath)
-			Expect(os.IsNotExist(statErr)).To(BeTrue())
+			Expect(os.ReadDir(tryLocksDir(stateDir))).To(BeEmpty())
 
 			if kind == enginePodman {
 				rmCall := fx.calls[len(fx.calls)-1]
@@ -676,6 +703,14 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 			}
 		}
 		Expect(script).To(ContainSubstring("if [ -d /root/.ssh ]; then rmdir /root/.ssh; fi"))
+	})
+
+	It("replaces a downloaded image of another architecture", func() {
+		fx := newEngineFixture(enginePodman, GinkgoT().TempDir())
+		fx.imageMetaJSON = strings.Replace(fx.imageMetaJSON, "amd64", "arm64", 1)
+		_, err := fx.engine().Start(context.Background(), Options{Image: ubuntu24Image()})
+		Expect(err).To(MatchError(ContainSubstring("is not available for linux/amd64")))
+		Expect(fx.stages).To(Equal([]string{"pull"}))
 	})
 
 	It("lets sudo keep the proxy only when there is one", func() {
@@ -889,7 +924,7 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 
 		It("permits volumes and environment variables declared by the image itself", func() {
 			fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
-			fx.imageMetaJSON = `[{"Size":50000000,"Config":{"Env":["PATH=/usr/bin","DISTTAG=f44container","FGC=f44"],"Volumes":{"/data":{}}}}]`
+			fx.imageMetaJSON = `[{"Size":50000000,"Architecture":"amd64","Config":{"Env":["PATH=/usr/bin","DISTTAG=f44container","FGC=f44"],"Volumes":{"/data":{}}}}]`
 			var items []containerInspect
 			Expect(json.Unmarshal([]byte(fx.inspectJSON), &items)).To(Succeed())
 			items[0].Mounts = []mountInspect{{Type: "volume", Destination: "/data"}}
@@ -973,6 +1008,27 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 			Entry("while waiting for ready", "launch"),
 			Entry("during prepare", "prepare-pkgs"),
 		)
+
+		It("kills an engine command that ignores the cancel", func() {
+			fx := newEngineFixture(engineDocker, GinkgoT().TempDir())
+			fx.failStage = "launch-stuck"
+			fx.blockStarted = make(chan struct{})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := fx.engine().Start(ctx, Options{Image: ubuntu24Image()})
+				errCh <- err
+			}()
+			Eventually(fx.blockStarted, 3*time.Second).Should(BeClosed())
+			cancel()
+
+			var startErr error
+			Eventually(errCh, mainExitGrace+killedExitWait+3*time.Second).Should(Receive(&startErr))
+			Expect(startErr).To(MatchError(context.Canceled))
+			Expect(fx.lastRunProc.killed).To(BeTrue())
+			Expect(fx.stages).To(ContainElement("rm"))
+		})
 
 		It("cancels Run promptly and still removes the container in Close with a fresh context", func() {
 			stateDir := GinkgoT().TempDir()
@@ -1077,38 +1133,43 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		owner := ownerID(stateDir)
 		lockDir := tryLocksDir(stateDir)
 		Expect(os.MkdirAll(lockDir, 0o700)).To(Succeed())
+		fx := newEngineFixture(enginePodman, stateDir)
+		scope := fx.engine().scope()
 
 		// Active run holds its lock.
-		releaseActive, err := filelock.Try(filepath.Join(lockDir, "active01.lock"))
+		releaseActive, err := filelock.Try(filepath.Join(lockDir, lockName("active01", scope)))
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(releaseActive)
 
 		// Stale lock file has no holder and no container.
-		staleLock := filepath.Join(lockDir, "stale99.lock")
+		staleLock := filepath.Join(lockDir, lockName("stale99", scope))
 		Expect(os.WriteFile(staleLock, nil, 0o600)).To(Succeed())
 
 		// Inactive container also has a leftover unlocked lock file.
-		inactiveLock := filepath.Join(lockDir, "dead01.lock")
+		inactiveLock := filepath.Join(lockDir, lockName("dead01", scope))
 		Expect(os.WriteFile(inactiveLock, nil, 0o600)).To(Succeed())
 
-		fx := newEngineFixture(enginePodman, stateDir)
+		// A killed run of another engine, whose container is out of sight here.
+		otherEngine := filepath.Join(lockDir, lockName("dead02", newEngineFixture(engineDocker, stateDir).engine().scope()))
+		Expect(os.WriteFile(otherEngine, nil, 0o600)).To(Succeed())
+
 		fx.containers = []containerInspect{
 			{ID: "ctr-inactive", Config: struct {
 				Env    []string          `json:"Env"`
 				Labels map[string]string `json:"Labels"`
-			}{Labels: map[string]string{labelRun: "dead01", labelOwner: owner}}},
+			}{Labels: map[string]string{labelRun: "dead01", labelScope: scope, labelOwner: owner}}},
 			{ID: "ctr-active", Config: struct {
 				Env    []string          `json:"Env"`
 				Labels map[string]string `json:"Labels"`
-			}{Labels: map[string]string{labelRun: "active01", labelOwner: owner}}},
+			}{Labels: map[string]string{labelRun: "active01", labelScope: scope, labelOwner: owner}}},
 			{ID: "ctr-kept", Config: struct {
 				Env    []string          `json:"Env"`
 				Labels map[string]string `json:"Labels"`
-			}{Labels: map[string]string{labelRun: "kept01", labelOwner: owner, labelKeep: "true"}}},
+			}{Labels: map[string]string{labelRun: "kept01", labelScope: scope, labelOwner: owner, labelKeep: "true"}}},
 			{ID: "ctr-other-owner", Config: struct {
 				Env    []string          `json:"Env"`
 				Labels map[string]string `json:"Labels"`
-			}{Labels: map[string]string{labelRun: "other01", labelOwner: "someoneelse"}}},
+			}{Labels: map[string]string{labelRun: "other01", labelScope: scope, labelOwner: "someoneelse"}}},
 		}
 
 		removed, err := fx.engine().RemoveLeftovers(context.Background())
@@ -1126,8 +1187,8 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Expect(os.IsNotExist(err)).To(BeTrue())
 		_, err = os.Stat(inactiveLock)
 		Expect(os.IsNotExist(err)).To(BeTrue())
-		_, err = os.Stat(filepath.Join(lockDir, "active01.lock"))
-		Expect(err).NotTo(HaveOccurred())
+		Expect(filepath.Join(lockDir, lockName("active01", scope))).To(BeAnExistingFile())
+		Expect(otherEngine).To(BeAnExistingFile())
 	})
 
 	It("reports a container that could not be removed because the engine is gone", func() {
@@ -1173,12 +1234,12 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		stateDir := GinkgoT().TempDir()
 		lockDir := tryLocksDir(stateDir)
 		Expect(os.MkdirAll(lockDir, 0o700)).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(lockDir, "killed01.lock"), nil, 0o600)).To(Succeed())
-
 		fx := newEngineFixture(engineDocker, stateDir)
+		scope := fx.engine().scope()
+		Expect(os.WriteFile(filepath.Join(lockDir, lockName("killed01", scope)), nil, 0o600)).To(Succeed())
 		for id, runID := range map[string]string{"ctr-vanished": "gone01", "ctr-killed": "killed01", "ctr-kept": "kept01"} {
 			ctr := containerInspect{ID: id}
-			ctr.Config.Labels = map[string]string{labelRun: runID, labelOwner: ownerID(stateDir), labelKeep: "true"}
+			ctr.Config.Labels = map[string]string{labelRun: runID, labelScope: scope, labelOwner: ownerID(stateDir), labelKeep: "true"}
 			fx.containers = append(fx.containers, ctr)
 		}
 		fx.vanishedID = "ctr-vanished"
@@ -1187,6 +1248,26 @@ var _ = Describe("Box lifecycle, isolation, prepare, copy, cancel, keep, and lef
 		Expect(err).NotTo(HaveOccurred())
 		Expect(removed).To(Equal(1))
 		Expect(fx.removedIDs).To(Equal([]string{"ctr-killed"}))
+	})
+
+	It("kills a real process that ignores the stop signal", func() {
+		shPath, err := execRunner{}.LookPath("sh")
+		if err != nil {
+			Skip("POSIX sh not available")
+		}
+		proc, err := execRunner{}.Start(commandSpec{
+			Name: shPath,
+			Args: []string{"-c", "trap '' TERM; echo ready; while :; do sleep 1; done"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		buf := make([]byte, 64)
+		_, err = proc.Stdout().Read(buf)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(proc.Kill()).To(Succeed())
+		done := make(chan error, 1)
+		go func() { done <- proc.Wait() }()
+		Eventually(done, 5*time.Second).Should(Receive(HaveOccurred()))
 	})
 
 	It("starts a real long-lived process with execRunner.Start and stops it when stdin closes", func() {

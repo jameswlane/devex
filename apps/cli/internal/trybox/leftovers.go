@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ const (
 	labelRun   = "dev.devex.try"
 	labelOwner = "dev.devex.try.owner"
 	labelKeep  = "dev.devex.try.keep"
+	labelScope = "dev.devex.try.engine"
 )
 
 func defaultStateDir() (string, error) {
@@ -46,6 +48,17 @@ func ownerID(stateDir string) string {
 
 func tryLocksDir(stateDir string) string {
 	return filepath.Join(stateDir, "try")
+}
+
+// scope identifies the engine that a run uses. Only that engine can tell
+// whether a run left its container behind.
+func (e *Engine) scope() string {
+	sum := sha256.Sum256([]byte(string(e.kind) + "\x00" + e.endpoint))
+	return hex.EncodeToString(sum[:4])
+}
+
+func lockName(runID, scope string) string {
+	return runID + "." + scope + ".lock"
 }
 
 func isSafeRunID(id string) bool {
@@ -103,21 +116,20 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 			if labels[labelOwner] != owner {
 				continue
 			}
-			runID := labels[labelRun]
-			if !isSafeRunID(runID) {
+			runID, scope := labels[labelRun], labels[labelScope]
+			if !isSafeRunID(runID) || !isSafeRunID(scope) {
 				continue
 			}
-			lockPath := filepath.Join(lockDir, runID+".lock")
+			lockPath := filepath.Join(lockDir, lockName(runID, scope))
+			take := filelock.Try
 			if labels[labelKeep] == "true" {
 				// A finished run removes its lock file. One that is still there
 				// belongs to a run that was killed, so nobody was told about the
 				// container.
-				if _, statErr := os.Stat(lockPath); statErr != nil {
-					continue
-				}
+				take = filelock.TryExisting
 			}
-			release, lockErr := filelock.Try(lockPath)
-			if errors.Is(lockErr, filelock.ErrHeld) {
+			release, lockErr := take(lockPath)
+			if errors.Is(lockErr, filelock.ErrHeld) || errors.Is(lockErr, fs.ErrNotExist) {
 				continue
 			}
 			if lockErr != nil {
@@ -135,7 +147,7 @@ func (e *Engine) removeLeftovers(ctx context.Context) (int, error) {
 	}
 
 	if len(errs) == 0 {
-		cleanStaleLocks(lockDir)
+		cleanStaleLocks(lockDir, e.scope())
 	}
 	return removed, errors.Join(errs...)
 }
@@ -192,16 +204,18 @@ func (e *Engine) removeContainerByID(ctx context.Context, cfg *engineConfig, id 
 	return fmt.Errorf("remove leftover container %s (%s): %s", id, e.removeCommandText(id), explainEngineError(e.Name(), stderr.String(), err))
 }
 
-func cleanStaleLocks(lockDir string) {
+// cleanStaleLocks leaves the locks of other engines alone: one may mark a
+// container that only its own engine can find.
+func cleanStaleLocks(lockDir, scope string) {
 	entries, err := os.ReadDir(lockDir)
 	if err != nil {
 		return
 	}
 	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".lock") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), lockName("", scope)) {
 			continue
 		}
-		release, lockErr := filelock.Try(filepath.Join(lockDir, entry.Name()))
+		release, lockErr := filelock.TryExisting(filepath.Join(lockDir, entry.Name()))
 		if lockErr == nil {
 			// release removes the lock file before unlocking.
 			release()

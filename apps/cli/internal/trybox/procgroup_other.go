@@ -17,3 +17,5 @@ func terminateProcessGroup(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+func killProcessGroup(cmd *exec.Cmd) error { return terminateProcessGroup(cmd) }

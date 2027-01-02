@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -77,7 +78,23 @@ func makeTestDeps(runner commandRunner, envMap map[string]string, stateDir strin
 		},
 		stateDir: func() (string, error) { return stateDir, nil },
 		newRunID: func() (string, error) { return "run1234567890abc", nil },
+		machine:  func() (string, string) { return "laptop", "7.3.0" },
+		arch:     "amd64",
 	}
+}
+
+// answerDocker answers for a real Docker service on this computer.
+func answerDocker(spec commandSpec) bool {
+	joined := strings.Join(spec.Args, " ")
+	switch {
+	case strings.Contains(joined, " version --format"):
+		_, _ = io.WriteString(spec.Stdout, "Engine\ncontainerd\nrunc\n")
+	case strings.Contains(joined, " info --format"):
+		_, _ = io.WriteString(spec.Stdout, "laptop\n7.3.0\nUbuntu 26.04\n")
+	default:
+		return false
+	}
+	return true
 }
 
 func envValue(env []string, key string) (string, bool) {
@@ -101,8 +118,8 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 					_, _ = io.WriteString(spec.Stdout, "Docker version 29.1.3\n")
 				case strings.HasPrefix(joined, "context inspect"):
 					_, _ = io.WriteString(spec.Stdout, "unix:///var/run/docker.sock\n")
-				case strings.Contains(joined, "info --format"):
-					_, _ = io.WriteString(spec.Stdout, "daemon-id\n")
+				default:
+					answerDocker(spec)
 				}
 				return 0, nil
 			},
@@ -114,10 +131,11 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Expect(eng.endpoint).To(Equal("unix:///var/run/docker.sock"))
 		Expect(eng.RemoveImageCommand(Image{Ref: "docker.io/library/ubuntu:24.04"})).To(Equal("docker rmi docker.io/library/ubuntu:24.04"))
 
-		// Verify the probe info call passed --host and --config <empty dir>.
-		Expect(runner.calls).To(HaveLen(3))
-		infoCall := runner.calls[2]
-		Expect(infoCall.Args).To(ContainElements("--host", "unix:///var/run/docker.sock", "--config"))
+		// Both checks of the service passed --host and --config <empty dir>.
+		Expect(runner.calls).To(HaveLen(4))
+		for _, call := range runner.calls[2:] {
+			Expect(call.Args).To(ContainElements("--host", "unix:///var/run/docker.sock", "--config"))
+		}
 	})
 
 	It("uses DOCKER_HOST over docker context when DOCKER_HOST is a local unix socket", func() {
@@ -131,6 +149,7 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 				if strings.Contains(joined, "context inspect") {
 					Fail("docker context inspect must not run when DOCKER_HOST is set")
 				}
+				answerDocker(spec)
 				return 0, nil
 			},
 		}
@@ -192,6 +211,40 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Expect(eng.Name()).To(Equal("Podman"))
 		Expect(eng.RemoveImageCommand(Image{Ref: "docker.io/library/ubuntu:24.04"})).To(Equal("podman rmi docker.io/library/ubuntu:24.04"))
 	})
+
+	DescribeTable("checks what answers behind a local Docker socket",
+		func(components, info, reason string) {
+			runner := &fakeRunner{
+				paths: map[string]string{"docker": "/usr/bin/docker"},
+				handler: func(_ context.Context, spec commandSpec, _ []byte) (int, error) {
+					joined := strings.Join(spec.Args, " ")
+					switch {
+					case joined == "--version":
+						_, _ = io.WriteString(spec.Stdout, "Docker version 29.1.3\n")
+					case strings.Contains(joined, " version --format"):
+						_, _ = io.WriteString(spec.Stdout, components)
+					case strings.Contains(joined, " info --format"):
+						_, _ = io.WriteString(spec.Stdout, info)
+					}
+					return 0, nil
+				},
+			}
+			_, err := findEngine(context.Background(), makeTestDeps(runner, map[string]string{
+				"DOCKER_HOST": "unix:///tmp/docker.sock",
+			}, GinkgoT().TempDir()))
+			if reason == "" {
+				Expect(err).NotTo(HaveOccurred())
+				return
+			}
+			Expect(err).To(MatchError(ContainSubstring(reason)))
+		},
+		Entry("Docker on this computer", "Engine\ncontainerd\n", "laptop\n7.3.0\nUbuntu 26.04\n", ""),
+		Entry("Docker Desktop", "Engine\ncontainerd\n", "docker-desktop\n6.12.5-linuxkit\nDocker Desktop\n", ""),
+		Entry("Podman", "Podman Engine\nConmon\nEngine\n", "laptop\n7.3.0\nubuntu\n", "connected to Podman"),
+		Entry("another computer", "Engine\n", "server\n7.3.0\nUbuntu 26.04\n", "isn't on this computer"),
+		Entry("another computer with the same name", "Engine\n", "laptop\n6.8.0\nUbuntu 24.04\n", "isn't on this computer"),
+		Entry("no answer", "Engine\n", "\n", "isn't on this computer"),
+	)
 
 	DescribeTable("refuses non-local Docker endpoints and falls through to Podman",
 		func(dockerHost string) {
@@ -302,6 +355,8 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 				"DOCKER_CONFIG":  "/home/u/.docker",
 				"DOCKER_HOST":    "tcp://evil:2375",
 				"DOCKER_CONTEXT": "remote",
+
+				"DOCKER_DEFAULT_PLATFORM": "linux/arm64",
 			}, GinkgoT().TempDir()),
 		}
 
@@ -311,9 +366,11 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		Expect(hasConfig).To(BeFalse())
 		_, hasHost := envValue(iso.Env, "DOCKER_HOST")
 		Expect(hasHost).To(BeFalse())
+		_, hasPlatform := envValue(iso.Env, "DOCKER_DEFAULT_PLATFORM")
+		Expect(hasPlatform).To(BeFalse())
 
 		pull := eng.pullSpec(cfg, "docker.io/library/ubuntu:24.04", nil, nil)
-		Expect(pull.Args).To(Equal([]string{"--host", "unix:///var/run/docker.sock", "pull", "docker.io/library/ubuntu:24.04"}))
+		Expect(pull.Args).To(Equal([]string{"--host", "unix:///var/run/docker.sock", "pull", "--platform", "linux/amd64", "docker.io/library/ubuntu:24.04"}))
 		Expect(pull.Args).NotTo(ContainElement("--config"))
 		val, hasConfig := envValue(pull.Env, "DOCKER_CONFIG")
 		Expect(hasConfig).To(BeTrue())
@@ -339,7 +396,11 @@ var _ = Describe("Engine detection and host-config isolation", func() {
 		}
 
 		iso := eng.isolatedSpec(cfg, []string{"run", "img"}, nil, nil)
-		Expect(iso.Args).To(Equal([]string{"--default-mounts-file", cfg.mountsConf, "run", "img"}))
+		Expect(iso.Args).To(Equal([]string{"--default-mounts-file", cfg.mountsConf, "--hooks-dir", cfg.hooksDir, "run", "img"}))
+		Expect(os.ReadDir(cfg.hooksDir)).To(BeEmpty())
+		Expect(os.ReadFile(cfg.containersConf)).To(ContainSubstring(`base_hosts_file = "none"`))
+		pull := eng.pullSpec(cfg, "img", nil, nil)
+		Expect(pull.Args).To(Equal([]string{"--default-mounts-file", cfg.mountsConf, "--hooks-dir", cfg.hooksDir, "pull", "--platform", "linux/amd64", "img"}))
 		confVal, ok := envValue(iso.Env, "CONTAINERS_CONF")
 		Expect(ok).To(BeTrue())
 		Expect(confVal).To(Equal(cfg.containersConf))

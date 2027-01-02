@@ -25,6 +25,8 @@ type runningProcess interface {
 	Stderr() io.ReadCloser
 	Wait() error
 	Terminate() error
+	// Kill ends the process at once and closes its output, so Wait returns.
+	Kill() error
 }
 
 // commandRunner is the injectable boundary around os/exec so unit specs need
@@ -117,3 +119,9 @@ func (p *execProcess) Stdout() io.ReadCloser { return p.stdout }
 func (p *execProcess) Stderr() io.ReadCloser { return p.stderr }
 func (p *execProcess) Wait() error           { return p.cmd.Wait() }
 func (p *execProcess) Terminate() error      { return terminateProcessGroup(p.cmd) }
+func (p *execProcess) Kill() error {
+	err := killProcessGroup(p.cmd)
+	_ = p.stdout.Close()
+	_ = p.stderr.Close()
+	return err
+}

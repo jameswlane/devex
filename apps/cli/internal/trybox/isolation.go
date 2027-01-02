@@ -56,8 +56,9 @@ var shellBookkeepingEnvNames = map[string]struct{}{
 }
 
 type imageInspect struct {
-	Size   int64 `json:"Size"`
-	Config struct {
+	Size         int64  `json:"Size"`
+	Architecture string `json:"Architecture"`
+	Config       struct {
 		Env     []string       `json:"Env"`
 		Volumes map[string]any `json:"Volumes"`
 	} `json:"Config"`
@@ -105,6 +106,8 @@ type deviceInspect struct {
 	PathInContainer string `json:"PathInContainer"`
 }
 
+// inspectImage returns false when there is no such image for this computer's
+// architecture.
 func inspectImage(ctx context.Context, e *Engine, cfg *engineConfig, ref string) (imageMeta, bool, error) {
 	var stdout, stderr bytes.Buffer
 	_, err := e.deps.runner.Run(ctx, e.isolatedSpec(cfg, []string{"image", "inspect", ref}, &stdout, &stderr))
@@ -121,6 +124,9 @@ func inspectImage(ctx context.Context, e *Engine, cfg *engineConfig, ref string)
 	var items []imageInspect
 	if err := json.Unmarshal(stdout.Bytes(), &items); err != nil || len(items) == 0 {
 		return imageMeta{}, false, fmt.Errorf("parse image inspect output for %s", ref)
+	}
+	if items[0].Architecture != e.deps.arch {
+		return imageMeta{}, false, nil
 	}
 	meta := imageMeta{
 		size:     items[0].Size,

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -19,8 +20,10 @@ const (
 )
 
 // cleanPodmanConf disables host-side Podman defaults that would leak mounts,
-// devices, environment variables, proxies, privileges, or host namespaces.
+// devices, environment variables, host names, proxies, privileges, or host
+// namespaces.
 const cleanPodmanConf = `[containers]
+base_hosts_file = "none"
 env = []
 env_host = false
 http_proxy = false
@@ -39,6 +42,9 @@ type engineDeps struct {
 	environ  func() []string
 	stateDir func() (string, error)
 	newRunID func() (string, error)
+	// machine returns this computer's host name and kernel release.
+	machine func() (host, kernel string)
+	arch    string
 }
 
 func defaultDeps() engineDeps {
@@ -48,7 +54,15 @@ func defaultDeps() engineDeps {
 		environ:  os.Environ,
 		stateDir: defaultStateDir,
 		newRunID: generateRunID,
+		machine:  thisMachine,
+		arch:     runtime.GOARCH,
 	}
+}
+
+func thisMachine() (host, kernel string) {
+	host, _ = os.Hostname()
+	release, _ := os.ReadFile("/proc/sys/kernel/osrelease")
+	return host, strings.TrimSpace(string(release))
 }
 
 // engineConfig holds per-invocation temporary config files that isolate the
@@ -57,6 +71,16 @@ type engineConfig struct {
 	dir            string
 	containersConf string
 	mountsConf     string
+	hooksDir       string
+}
+
+// podmanArgs are the settings that Podman takes only as flags. A hook could
+// add a mount after all other settings are applied.
+func (c *engineConfig) podmanArgs() []string {
+	if c == nil || c.mountsConf == "" {
+		return nil
+	}
+	return []string{"--default-mounts-file", c.mountsConf, "--hooks-dir", c.hooksDir}
 }
 
 func (c *engineConfig) cleanup() {
@@ -74,6 +98,11 @@ func makeEngineConfig(kind engineKind) (*engineConfig, error) {
 	if kind == enginePodman {
 		cfg.containersConf = filepath.Join(dir, "containers.conf")
 		cfg.mountsConf = filepath.Join(dir, "mounts.conf")
+		cfg.hooksDir = filepath.Join(dir, "hooks")
+		if err := os.Mkdir(cfg.hooksDir, 0o700); err != nil {
+			cfg.cleanup()
+			return nil, fmt.Errorf("create empty Podman hooks directory: %w", err)
+		}
 		if err := os.WriteFile(cfg.containersConf, []byte(cleanPodmanConf), 0o600); err != nil {
 			cfg.cleanup()
 			return nil, fmt.Errorf("write clean Podman containers.conf: %w", err)
@@ -150,12 +179,43 @@ func probeDocker(ctx context.Context, deps engineDeps, binary string) (*Engine, 
 		deps:     deps,
 	}
 
-	var out, errBuf bytes.Buffer
-	_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, []string{"info", "--format", "{{.ID}}"}, &out, &errBuf))
-	if err != nil {
-		return nil, fmt.Sprintf("Docker: %s", explainEngineError("Docker", errBuf.String(), err))
+	for _, check := range []struct {
+		args   []string
+		reject func(answer string) string
+	}{
+		{[]string{"version", "--format", "{{range .Server.Components}}{{.Name}}\n{{end}}"}, rejectPodmanServer},
+		{[]string{"info", "--format", "{{.Name}}\n{{.KernelVersion}}\n{{.OperatingSystem}}"}, deps.rejectOtherMachine},
+	} {
+		var out, errBuf bytes.Buffer
+		_, err = deps.runner.Run(ctx, eng.isolatedSpec(cfg, check.args, &out, &errBuf))
+		if err != nil {
+			return nil, fmt.Sprintf("Docker: %s", explainEngineError("Docker", errBuf.String(), err))
+		}
+		if reason := check.reject(out.String()); reason != "" {
+			return nil, "Docker: " + reason
+		}
 	}
 	return eng, ""
+}
+
+// rejectPodmanServer refuses Podman behind the Docker command. Its settings
+// belong to the service, so only the podman command can leave them out.
+func rejectPodmanServer(components string) string {
+	if strings.Contains(strings.ToLower(components), "podman") {
+		return "the docker command is connected to Podman"
+	}
+	return ""
+}
+
+// rejectOtherMachine refuses a service that a local socket forwards to another
+// computer. Docker Desktop runs in its own virtual machine on this one.
+func (d engineDeps) rejectOtherMachine(info string) string {
+	fields := strings.SplitN(strings.TrimSpace(info), "\n", 3)
+	host, kernel := d.machine()
+	if len(fields) == 3 && (fields[2] == "Docker Desktop" || fields[0] == host && fields[1] == kernel) {
+		return ""
+	}
+	return "the service behind the local socket isn't on this computer; devex try only uses a local engine"
 }
 
 func resolveDockerEndpoint(ctx context.Context, deps engineDeps, binary string) (string, string) {
@@ -327,11 +387,9 @@ func (e *Engine) isolatedStreamSpec(
 		if cfg != nil && cfg.dir != "" {
 			fullArgs = append(fullArgs, "--config", cfg.dir)
 		}
-		env = stripEnvVars(e.deps.environ(), "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG")
+		env = stripEnvVars(e.deps.environ(), "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_DEFAULT_PLATFORM")
 	case enginePodman:
-		if cfg != nil && cfg.mountsConf != "" {
-			fullArgs = append(fullArgs, "--default-mounts-file", cfg.mountsConf)
-		}
+		fullArgs = append(fullArgs, cfg.podmanArgs()...)
 		env = stripEnvVars(e.deps.environ(),
 			"CONTAINER_HOST",
 			"CONTAINER_CONNECTION",
@@ -364,11 +422,11 @@ func (e *Engine) isolatedStreamSpec(
 func (e *Engine) pullSpec(cfg *engineConfig, imageRef string, stdout, stderr io.Writer) commandSpec {
 	switch e.kind {
 	case engineDocker:
-		args := make([]string, 0, 4)
+		args := make([]string, 0, 6)
 		if e.endpoint != "" {
 			args = append(args, "--host", e.endpoint)
 		}
-		args = append(args, "pull", imageRef)
+		args = append(args, "pull", "--platform", e.platform(), imageRef)
 		return commandSpec{
 			Name:   e.binary,
 			Args:   args,
@@ -377,11 +435,7 @@ func (e *Engine) pullSpec(cfg *engineConfig, imageRef string, stdout, stderr io.
 			Stderr: stderr,
 		}
 	default:
-		args := make([]string, 0, 4)
-		if cfg != nil && cfg.mountsConf != "" {
-			args = append(args, "--default-mounts-file", cfg.mountsConf)
-		}
-		args = append(args, "pull", imageRef)
+		args := append(cfg.podmanArgs(), "pull", "--platform", e.platform(), imageRef)
 		env := stripEnvVars(e.deps.environ(),
 			"CONTAINER_HOST",
 			"CONTAINER_CONNECTION",
@@ -402,6 +456,12 @@ func (e *Engine) pullSpec(cfg *engineConfig, imageRef string, stdout, stderr io.
 			Stderr: stderr,
 		}
 	}
+}
+
+// platform is what images and containers must be built for, whatever the
+// engine's own default is.
+func (e *Engine) platform() string {
+	return "linux/" + e.deps.arch
 }
 
 func stripEnvVars(env []string, names ...string) []string {

@@ -2,6 +2,8 @@ package filelock_test
 
 import (
 	"context"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sync"
 	"time"
@@ -32,6 +34,24 @@ var _ = Describe("Filelock", func() {
 		release2, err := filelock.Try(lockPath)
 		Expect(err).NotTo(HaveOccurred())
 		release2()
+	})
+
+	It("takes only an existing file in TryExisting", func() {
+		_, err := filelock.TryExisting(lockPath)
+		Expect(err).To(MatchError(fs.ErrNotExist))
+		Expect(lockPath).NotTo(BeAnExistingFile())
+
+		release, err := filelock.Try(lockPath)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = filelock.TryExisting(lockPath)
+		Expect(err).To(MatchError(filelock.ErrHeld))
+		release()
+
+		Expect(os.WriteFile(lockPath, nil, 0o600)).To(Succeed())
+		release, err = filelock.TryExisting(lockPath)
+		Expect(err).NotTo(HaveOccurred())
+		release()
+		Expect(lockPath).NotTo(BeAnExistingFile())
 	})
 
 	It("waits in Acquire until released, or fails with ErrHeld on timeout or ctx.Err on cancel", func() {
