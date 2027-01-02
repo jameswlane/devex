@@ -12,6 +12,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/inventory"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -68,6 +69,26 @@ var _ = Describe("Catalog dependency expansion (#721)", func() {
 		apps, _, err = agentapi.SelectApplications(ctx, settings, request)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(appNames(apps)).To(Equal([]string{"tmux", "Rust", "amux"}))
+	})
+	It("includes Homebrew on a fresh system although this computer has it", func(ctx SpecContext) {
+		onPath("brew")
+		DeferCleanup(homebrew.SetForTesting(bin, ""))
+		settings.ApplicationOverrides = append(settings.ApplicationOverrides, apt(homebrew.App, "homebrew"), apt("Brewed", "brewed", homebrew.App))
+
+		request := agentapi.PlanRequest{Names: []string{"Brewed"}}
+		apps, _, err := agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{"Brewed"}))
+
+		request.FreshSystem = true
+		apps, _, err = agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{homebrew.App, "Brewed"}))
+
+		DeferCleanup(homebrew.SetForTesting(bin, "not here"))
+		apps, _, err = agentapi.SelectApplications(ctx, settings, request)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(appNames(apps)).To(Equal([]string{"Brewed"}))
 	})
 	selectNames := func(repo types.Repository, names ...string) []string {
 		apps, _, err := agentapi.SelectApplications(context.Background(), settings, agentapi.PlanRequest{Names: names, Repo: repo})
