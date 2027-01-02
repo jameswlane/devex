@@ -926,6 +926,16 @@ func (b *PluginBootstrap) DescribePluginWithOptions(ctx context.Context, pluginN
 	return desc, nil
 }
 
+// markUnattended tells the plugin process and its request not to prompt when
+// nobody can answer.
+func markUnattended(ctx context.Context, req *sdk.Request) context.Context {
+	if interaction.IsInteractiveMode() && !sdk.IsUnattended(ctx) {
+		return ctx
+	}
+	req.Options.Unattended = true
+	return sdk.WithUnattended(ctx)
+}
+
 // RunPlugin executes a v2 plugin request using standard terminal streams.
 func (b *PluginBootstrap) RunPlugin(ctx context.Context, pluginName string, req sdk.Request) (sdk.Response, error) {
 	return b.RunPluginWithIO(ctx, pluginName, req, sdk.OperationIO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr})
@@ -943,10 +953,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	// the root --offline and --no-cache flags on every request.
 	req.Options.Offline = req.Options.Offline || viper.GetBool("offline")
 	req.Options.NoCache = req.Options.NoCache || viper.GetBool("no-cache")
-	if !interaction.IsInteractiveMode() || sdk.IsUnattended(ctx) {
-		ctx = sdk.WithUnattended(ctx)
-		req.Options.Unattended = true
-	}
+	ctx = markUnattended(ctx, &req)
 	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
@@ -1010,10 +1017,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 // updating it, for previews shown before the user accepts a plan. A plugin
 // built for another protocol version is refused, not replaced.
 func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
-	if !interaction.IsInteractiveMode() || sdk.IsUnattended(ctx) {
-		ctx = sdk.WithUnattended(ctx)
-		req.Options.Unattended = true
-	}
+	ctx = markUnattended(ctx, &req)
 	if err := ValidatePluginName(pluginName); err != nil {
 		return sdk.Response{}, fmt.Errorf("invalid plugin name: %w", err)
 	}
