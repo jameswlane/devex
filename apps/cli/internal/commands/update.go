@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,6 +42,7 @@ type packageMaintenanceOperation struct {
 	command  string
 	packages []string
 	scope    string
+	source   string
 	args     []string
 	// items carries provider-owned catalog items (opt.Config) for providers
 	// whose plugins take structured items; the plugin resolves what to upgrade.
@@ -107,7 +109,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 	if action == "upgrade" {
 		cmd.Short = "Upgrade packages for configured applications"
 		cmd.Example = "  devex upgrade TypeScript\n  devex upgrade --categories \"Programming Languages\" --dry-run\n  devex upgrade --non-interactive"
-		cmd.Long = "Upgrade only packages belonging to selected applications. With no selection, use configured applications (or catalog defaults). An application pinned by the catalog is reinstalled when the installed version differs from the pin. Managers without safe selected-package upgrades fail explicitly; no system-wide upgrade is substituted."
+		cmd.Long = "Upgrade only packages belonging to selected applications. With no selection, use configured applications (or catalog defaults). An application pinned by the catalog is reinstalled when the installed version differs from the pin. On Windows, winget uses the configured source or selects the community repository or Microsoft Store by package ID. Managers without safe selected-package upgrades fail explicitly; no system-wide upgrade is substituted."
 	}
 	cmd.Flags().Bool("non-interactive", false, "Run without interactive prompts")
 	cmd.Flags().StringSlice("categories", nil, "Select applications by category")
@@ -316,14 +318,24 @@ func currentDownloadPin(catalog, installed types.CrossPlatformApp) types.CrossPl
 	if selected.Provider == "winget" && current.SelectedOption().SystemRequirements.DockerDesktop {
 		// An older Docker receipt can predate the winget license safeguard. It
 		// still decides the scope, or winget could look for another copy.
-		_, scope, err := maintenancePackages(selected)
+		_, key, err := maintenancePackages(selected)
 		if err != nil {
 			return installed
 		}
 		current.Install = slices.Clone(current.Install)
 		for i := range current.Install {
 			if strings.EqualFold(current.Install[i].ChannelName(), selected.ChannelName()) {
-				current.Install[i].Scope = strings.TrimPrefix(scope, "--scope=")
+				current.Install[i].Scope = strings.TrimPrefix(key.scope, "--scope=")
+				if key.source != "" {
+					config, options := map[string]any{}, map[string]any{}
+					maps.Copy(config, current.Install[i].Config)
+					if declared, ok := config["options"].(map[string]any); ok {
+						maps.Copy(options, declared)
+					}
+					options["flags"] = []string{"--source=" + key.source}
+					config["options"] = options
+					current.Install[i].Config = config
+				}
 			}
 		}
 		return current
@@ -498,6 +510,7 @@ func maintenanceFailures(action string, failures []error) error {
 type maintenanceGroupKey struct {
 	manager    string
 	scope      string
+	source     string
 	structured bool
 }
 
@@ -550,7 +563,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		// winget upgrades plain packages. Docker Desktop goes as a whole item, so an
 		// installed plugin that does not know leave_terms refuses it.
 		if (policy.UpgradeItem || opt.SystemRequirements.DockerDesktop) && types.HasStructuredProviderFields(opt.Config) {
-			raw, err := installers.BuildProviderItem(app.Name, opt.Config)
+			raw, err := installers.BuildOptionItem(app.Name, opt)
 			if err != nil {
 				failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 				continue
@@ -570,7 +583,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			failures = append(failures, fmt.Errorf("%s: the %s option has no url to upgrade from", app.Name, opt.Provider))
 			continue
 		}
-		packages, scope, err := maintenancePackages(opt)
+		packages, key, err := maintenancePackages(opt)
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", app.Name, err))
 			continue
@@ -589,7 +602,6 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			failures = append(failures, fmt.Errorf("%s: unsafe package identifier", app.Name))
 			continue
 		}
-		key := maintenanceGroupKey{manager: opt.Provider, scope: scope}
 		grouped[key] = append(grouped[key], packages...)
 		maintained[key] = append(maintained[key], maintainedApp{app: app, items: packages})
 	}
@@ -604,6 +616,9 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		if keys[i].scope != keys[j].scope {
 			return keys[i].scope < keys[j].scope
 		}
+		if keys[i].source != keys[j].source {
+			return keys[i].source < keys[j].source
+		}
 		return !keys[i].structured && keys[j].structured
 	})
 	plan := make([]packageMaintenanceOperation, 0, len(keys))
@@ -614,6 +629,9 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 		if key.scope != "" {
 			args = append(args, key.scope)
 			_, scope, _ = strings.Cut(key.scope, "=")
+		}
+		if key.source != "" {
+			args = append(args, "--source="+key.source)
 		}
 		var pkgs []string
 		seen := map[string]bool{}
@@ -629,6 +647,7 @@ func planPackageMaintenance(action string, apps []types.CrossPlatformApp) ([]pac
 			command:  command,
 			packages: pkgs,
 			scope:    scope,
+			source:   key.source,
 			args:     args,
 			items:    structured[key],
 			apps:     maintained[key],
@@ -781,9 +800,12 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 	if op.scope != "" {
 		req.Options.Scope = op.scope
 	}
-	var optMap map[string]any
+	optMap := map[string]any{}
 	if op.scope != "" && providers.Policy(op.manager).ScopeOption != "" {
-		optMap = map[string]any{"scope": op.scope}
+		optMap["scope"] = op.scope
+	}
+	if op.source != "" {
+		optMap["source"] = op.source
 	}
 	if len(op.items) > 0 {
 		req.Items = append(req.Items, op.items...)
@@ -803,36 +825,43 @@ func maintenanceRequest(op packageMaintenanceOperation) (sdk.Request, error) {
 	return req, nil
 }
 
-// maintenancePackages keeps the declared scope and omits install-only
+// maintenancePackages keeps the declared scope and winget source and omits install-only
 // options. A kind selection cannot be expressed by a package name alone.
-func maintenancePackages(opt types.InstallOption) ([]string, string, error) {
+func maintenancePackages(opt types.InstallOption) ([]string, maintenanceGroupKey, error) {
+	group := maintenanceGroupKey{manager: opt.Provider}
 	// Package upgrades omit the provider section, so the plugin cannot enforce this itself.
 	if opt.IsVisualStudio() && opt.Scope != "system" {
-		return nil, "", errors.New("to upgrade Visual Studio, set scope: system on the install option and run DevEx from a terminal opened with Run as administrator")
+		return nil, group, errors.New("to upgrade Visual Studio, set scope: system on the install option and run DevEx from a terminal opened with Run as administrator")
 	}
 	request, err := opt.ResolvePackages()
 	if err != nil {
-		return nil, "", err
+		return nil, group, err
 	}
 	policy := providers.Policy(opt.Provider)
-	var scope string
 	for _, flag := range request.Options {
 		key, value, _ := strings.Cut(flag, "=")
 		if key == policy.Selector {
 			// A kind-specific upgrade cannot safely fall back to a package upgrade.
-			return nil, "", fmt.Errorf("unsafe package identifier: cannot upgrade with %s", key)
+			return nil, group, fmt.Errorf("unsafe package identifier: cannot upgrade with %s", key)
+		}
+		if opt.Provider == "winget" && key == "--source" {
+			if group.source != "" {
+				return nil, group, errors.New("specify only one winget --source")
+			}
+			group.source = value
+			continue
 		}
 		if key != policy.ScopeOption {
 			continue
 		}
-		if scope != "" && scope != flag {
-			_, previous, _ := strings.Cut(scope, "=")
-			return nil, "", fmt.Errorf("conflicting %s values %q and %q", key, previous, value)
+		if group.scope != "" && group.scope != flag {
+			_, previous, _ := strings.Cut(group.scope, "=")
+			return nil, group, fmt.Errorf("conflicting %s values %q and %q", key, previous, value)
 		}
-		scope = flag
+		group.scope = flag
 	}
-	if scope == "" && opt.Scope != "" {
-		scope = "--scope=" + opt.Scope
+	if group.scope == "" && opt.Scope != "" {
+		group.scope = "--scope=" + opt.Scope
 	}
-	return request.Packages, scope, nil
+	return request.Packages, group, nil
 }

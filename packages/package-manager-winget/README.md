@@ -62,11 +62,11 @@ names the package and keeps winget's exit status.
 
 | Command | Native command | Privilege |
 | --- | --- | --- |
-| `install` | `winget install --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` or `--scope=system` |
+| `install` | `winget install --id <id> --exact --source <source> --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --no-upgrade [--scope <scope>]` | user; system with `--scope=machine` or `--scope=system` |
 | `is-installed` | `winget list --id <id> --exact [--scope <scope>] --accept-source-agreements --disable-interactivity`, once for each identifier; reports missing packages with `not_installed` result status | current terminal (regular or elevated) |
 | `uninstall` | `winget uninstall --id <id> --exact --silent --accept-source-agreements --disable-interactivity [--scope <scope>]` | user; system with `--scope=machine` or `--scope=system` |
 | `update` | `winget source update --disable-interactivity`: refreshes source metadata, changes no packages; fails with `--offline` (dry runs still plan) | user |
-| `upgrade` | `winget upgrade --id <id> --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` or `--scope=system` |
+| `upgrade` | `winget upgrade --id <id> --exact --source <source> --silent --accept-package-agreements --accept-source-agreements --disable-interactivity [--scope <scope>]`; only the given packages, never every outdated package | user; system with `--scope=machine` or `--scope=system` |
 | `search` | `winget search --query "<term>..." --accept-source-agreements --disable-interactivity` | user |
 | `list` | `winget list --accept-source-agreements --disable-interactivity` | user |
 
@@ -90,9 +90,16 @@ before it removes anything, because nobody could close that window.
 
 Use the exact `Id` column from `winget search`:
 
-- Community repository identifiers: 2 to 8 dot-separated segments of up to 32
-  characters each, such as `Git.Git` or `Microsoft.VisualStudioCode`.
-- Microsoft Store identifiers, such as `9NBLGGH4NNS1` or `XP89DCGQ3K6VLD`.
+- `winget install --id Git.Git --exact --source winget` selects the community
+  repository for IDs with 2 to 8 dot-separated segments of up to 32 characters.
+- `winget upgrade --id 9NBLGGH4NNS1 --exact --source msstore` selects the
+  Microsoft Store. DevEx recognizes 12-character IDs starting with `9` and
+  14-character IDs starting with `XP` (such as `XP89DCGQ3K6VLD`). Both use
+  uppercase ASCII letters and digits.
+
+To override the source for install and upgrade, set `winget.options.flags` to
+`[--source, Private]`, `[--source=Private]` or `[-s, Private]`. List and uninstall
+can find applications installed outside winget. Search checks all sources.
 
 Display names (`git`), paths, blank values, empty segments, and anything that
 starts with `-` are rejected before winget runs.
@@ -116,6 +123,7 @@ for these results (values from winget's `AppInstallerErrors.h`):
 | `0x8A15010A` | Restart required before installation | Nothing was installed. Restart Windows and retry. |
 | `0x8A150101`, `0x8A150103` | Package or file in use | Close the application and retry. |
 | `0x8A150102`, `0x8A15010F` | Another installation is running or policy blocks the install | Error that identifies the cause |
+| `0x8A15005E` | Source certificate mismatch | Update App Installer from the Microsoft Store and retry. |
 | `0x8A150061` `PACKAGE_ALREADY_INSTALLED`, `0x8A15010D` `INSTALL_ALREADY_INSTALLED` | Already installed | `install` succeeds and says to use `upgrade` |
 | `0x8A15002B` `UPDATE_NOT_APPLICABLE` | No newer version | `upgrade` succeeds as already up to date |
 | `0x8A150014` `NO_APPLICATIONS_FOUND` | No such package | `is-installed` reports `not_installed` (nonzero via `devex plugin run`); other commands name the unknown or absent identifier |

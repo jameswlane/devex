@@ -113,7 +113,7 @@ func NewWingetPlugin() *WingetPlugin {
 			{
 				Name:            sdk.CommandInstall,
 				Description:     "Install packages by winget package identifier",
-				Usage:           "Install packages (winget install --id <id> --exact --no-upgrade ...); scope=machine needs an elevated terminal",
+				Usage:           "Install packages (winget install --id <id> --exact --source <source> --no-upgrade ...); scope=machine needs an elevated terminal",
 				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
@@ -143,7 +143,7 @@ func NewWingetPlugin() *WingetPlugin {
 			{
 				Name:            sdk.CommandUpgrade,
 				Description:     "Upgrade selected packages",
-				Usage:           "Upgrade only the given packages (winget upgrade --id <id> --exact ...); scope=machine needs an elevated terminal",
+				Usage:           "Upgrade only the given packages (winget upgrade --id <id> --exact --source <source> ...); scope=machine needs an elevated terminal",
 				Flags:           map[string]string{"scope": "user or machine (alias system)"},
 				Privilege:       user,
 				ScopePrivileges: machinePrivilege,
@@ -360,8 +360,9 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 			continue
 		}
 		allAlreadyDone := true
+		source, _ := item.Options["source"].(string)
 		for _, id := range item.effectivePackages() {
-			argv := req.changeArgs(command, id)
+			argv := req.changeArgs(command, id, source)
 
 			fmt.Printf("Running winget %s: %s\n", verb, id)
 			if removesDesktop && strings.EqualFold(id, desktopID) {

@@ -142,6 +142,9 @@ var _ = Describe("Checksum files", func() {
 			result, err := fetchFrom(app, ArtifactVerification{Policy: "required", ChecksumURL: info})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(result.ChecksumVerified).To(BeTrue())
+			_, err = fetchFrom(app, ArtifactVerification{ChecksumURL: info})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads).To(Equal(2), "SHA512 alone is not a cache key")
 		})
 
 		It("reads a file from before files were listed", func() {
@@ -169,6 +172,61 @@ var _ = Describe("Checksum files", func() {
 			files[info] = update(entry("App.AppImage", base64.StdEncoding.EncodeToString(wrong[:])), "")
 			_, err := fetchFrom(app, ArtifactVerification{ChecksumURL: info})
 			Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+		})
+	})
+
+	Describe("published SHA256 cache", func() {
+		metadata := ArtifactVerification{ChecksumURL: sums}
+		BeforeEach(func() {
+			files[sums] = digest + "  tool.deb\n"
+			_, err := fetch(metadata)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ArtifactAvailableOffline(context.Background(), ArtifactVerification{SHA256: digest})).To(BeTrue())
+		})
+
+		It("checks the current release once per install, even on a hit", func() {
+			Expect(os.WriteFile(destination, nil, 0o600)).To(Succeed())
+			result, err := fetch(metadata)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(result).To(Equal(VerificationResult{ChecksumVerified: true, Checksum: "sha256:" + digest}))
+			Expect(downloads).To(Equal(1))
+
+			files[sums] = other
+			_, err = fetch(metadata)
+			Expect(err).To(MatchError(ContainSubstring("checksum mismatch")))
+			Expect(downloads).To(Equal(2))
+			Expect(requests).To(Equal([]string{sums, sums, sums}))
+		})
+
+		It("replaces damaged bytes before using them", func() {
+			dir, err := artifactCacheDir()
+			Expect(err).NotTo(HaveOccurred())
+			Expect(os.WriteFile(filepath.Join(dir, digest), []byte("damaged"), 0o600)).To(Succeed())
+			_, err = fetch(metadata)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads).To(Equal(2))
+			Expect(requests).To(Equal([]string{sums, sums}))
+			Expect(ArtifactAvailableOffline(context.Background(), ArtifactVerification{SHA256: digest})).To(BeTrue())
+		})
+
+		It("still requires the detached signature for cached bytes", func() {
+			signed := MiseInstallVerification()
+			signed.ChecksumURL = sums
+			_, err := FetchArtifact(context.Background(), source, destination, signed, ArtifactFetchOptions{}, func(ctx context.Context, src, dest string) error {
+				Expect(requests).To(Equal([]string{sums, sums, signed.SignatureURL}), "check the cached copy before retrying")
+				return download(ctx, src, dest)
+			})
+			Expect(err).To(MatchError(ContainSubstring("signature unavailable")))
+		})
+
+		It("bypasses a hit on request and refuses to guess the release offline", func() {
+			_, err := FetchArtifact(context.Background(), source, destination, metadata, ArtifactFetchOptions{NoCache: true}, download)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(downloads).To(Equal(2))
+			Expect(ArtifactAvailableOffline(context.Background(), metadata)).To(BeFalse())
+			_, err = FetchArtifact(context.Background(), source, destination, metadata, ArtifactFetchOptions{Offline: true}, download)
+			Expect(err).To(MatchError(ContainSubstring("checksum_url cannot be fetched offline")))
+			Expect(requests).To(Equal([]string{sums, sums}))
 		})
 	})
 
