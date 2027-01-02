@@ -186,7 +186,8 @@ func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []She
 	if err != nil {
 		return sdk.Description{}, err
 	}
-	preview, cancel := context.WithTimeout(ctx, modulePreviewTimeout)
+	local := req.action == psActionRemove || len(req.modules) == 0
+	preview, cancel := boundedPreview(ctx, modulePreviewTimeout, !local || allowPartial)
 	defer cancel()
 	editions, err := discoverPowerShellEditions(preview, "module management")
 	if ctx.Err() != nil {
@@ -196,7 +197,7 @@ func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []She
 		if !errors.Is(err, context.DeadlineExceeded) || preview.Err() == nil {
 			return sdk.Description{}, err
 		}
-		if req.action == psActionRemove || len(req.modules) == 0 {
+		if local {
 			return p.pendingEditionCheck(psModulesCommand, append([]string{req.action}, req.targets...)), nil
 		}
 		changes := sdk.NewChanges(true)

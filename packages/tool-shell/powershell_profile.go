@@ -148,6 +148,16 @@ func planPowerShellEdition(ed powershell.Edition, entries, configs []string, cha
 	return psSetupPlan{edition: ed, lines: added}
 }
 
+// boundedPreview limits a preview only when its caller accepts a partial one. A
+// source check must get the full answer, or it refuses a request that
+// downloads nothing.
+func boundedPreview(ctx context.Context, limit time.Duration, bounded bool) (context.Context, context.CancelFunc) {
+	if !bounded {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, limit)
+}
+
 func (p *ShellPlugin) pendingEditionCheck(command string, args []string) sdk.Description {
 	changes := sdk.NewChanges(true)
 	_ = changes.Do(sdk.PlannedAction{Kind: sdk.ActionShell, Target: "PowerShell", Scope: sdk.ScopeUser, Detail: "check installed PowerShell editions (PowerShell edition discovery did not finish in time. Try again)"}, nil)
@@ -156,9 +166,9 @@ func (p *ShellPlugin) pendingEditionCheck(command string, args []string) sdk.Des
 	return desc
 }
 
-func (p *ShellPlugin) describePowerShellSetup(ctx context.Context) (sdk.Description, error) {
+func (p *ShellPlugin) describePowerShellSetup(ctx context.Context, allowPartial bool) (sdk.Description, error) {
 	// Setup allows ten seconds for a profile preview.
-	preview, cancel := context.WithTimeout(ctx, min(modulePreviewTimeout, 7*time.Second))
+	preview, cancel := boundedPreview(ctx, min(modulePreviewTimeout, 7*time.Second), allowPartial)
 	defer cancel()
 	editions, err := discoverPowerShellEditions(preview, "profile setup")
 	if ctx.Err() != nil {

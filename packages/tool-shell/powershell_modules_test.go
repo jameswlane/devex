@@ -648,6 +648,25 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("edition discovery did not finish in time"))))
 	}, Entry("remove", "remove"), Entry("empty apply", "apply"), Entry("profile", "setup"))
 
+	DescribeTable("gives source checks the full answer when discovery is slow (#1791)", func(command string, item ShellItem) {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 10 * time.Millisecond
+		DeferCleanup(powershell.UseForTest(func(ctx context.Context) ([]powershell.Edition, error) {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+				return editions, nil
+			}
+		}))
+		req := sdktest.NewRequest(command).Item(item).Build()
+		desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeFalse())
+		Expect(desc.Downloads).To(BeEmpty())
+	}, Entry("remove", psModulesCommand, ShellItem{ID: "remove"}), Entry("empty apply", psModulesCommand, ShellItem{ID: "apply"}), Entry("profile", "setup", ShellItem{ID: "powershell"}))
+
 	DescribeTable("keeps dependency outcomes distinct when the gallery stalls (#1791)", func(dep, detail string) {
 		editions = editions[:1]
 		env.gallery["appmod"] = []psFoundModule{{Name: "AppMod", Version: "1.0.0", Repository: "PSGallery", Dependencies: psJSONList[string]{dep}}}

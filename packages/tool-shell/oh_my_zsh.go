@@ -750,7 +750,7 @@ func (p *ShellPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext
 		if targetShell != psShellName {
 			return sdk.Description{}, sdk.ErrDescribeUnsupported
 		}
-		return p.describePowerShellSetup(ctx)
+		return p.describePowerShellSetup(ctx, cc.Options.AllowPartial)
 	case psModulesCommand:
 		return p.describePowerShellModules(ctx, items, settings, cc.Options.AllowPartial)
 	default:
