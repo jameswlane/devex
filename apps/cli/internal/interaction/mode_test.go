@@ -1,6 +1,9 @@
 package interaction_test
 
 import (
+	"bytes"
+	"os"
+	"strings"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -50,5 +53,57 @@ var _ = Describe("Interaction mode", func() {
 		}
 		close(start)
 		wg.Wait()
+	})
+
+	Describe("HasTerminal", func() {
+		It("returns false when no controlling terminal is attached (both pipes or non-files)", func() {
+			r, w, err := os.Pipe()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_ = r.Close()
+				_ = w.Close()
+			})
+			Expect(interaction.HasTerminal(r, w)).To(BeFalse())
+			Expect(interaction.HasTerminal(strings.NewReader(""), &bytes.Buffer{})).To(BeFalse())
+		})
+
+		It("returns false when stdout is piped even though stdin is a terminal", func() {
+			in, out, err := os.Pipe()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_ = in.Close()
+				_ = out.Close()
+			})
+			DeferCleanup(interaction.SetTerminalFileCheckForTest(func(f *os.File) bool {
+				return f == in
+			}))
+			Expect(interaction.HasTerminal(in, out)).To(BeFalse())
+		})
+
+		It("returns false when stdin is piped even though stdout is a terminal", func() {
+			in, out, err := os.Pipe()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_ = in.Close()
+				_ = out.Close()
+			})
+			DeferCleanup(interaction.SetTerminalFileCheckForTest(func(f *os.File) bool {
+				return f == out
+			}))
+			Expect(interaction.HasTerminal(in, out)).To(BeFalse())
+		})
+
+		It("returns true only when both stdin and stdout are terminals", func() {
+			in, out, err := os.Pipe()
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func() {
+				_ = in.Close()
+				_ = out.Close()
+			})
+			DeferCleanup(interaction.SetTerminalFileCheckForTest(func(f *os.File) bool {
+				return f == in || f == out
+			}))
+			Expect(interaction.HasTerminal(in, out)).To(BeTrue())
+		})
 	})
 })

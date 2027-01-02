@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
@@ -527,9 +526,10 @@ func contains(slice []string, item string) bool {
 
 // Require both streams to be terminals so redirected stdin or output never starts a TUI.
 func hasInteractiveTerminal(cmd *cobra.Command) bool {
-	input, inputOK := cmd.InOrStdin().(*os.File)
-	output, outputOK := cmd.OutOrStdout().(*os.File)
-	return inputOK && outputOK && term.IsTerminal(int(input.Fd())) && term.IsTerminal(int(output.Fd()))
+	if cmd == nil {
+		return interaction.HasTerminal(nil, nil)
+	}
+	return interaction.HasTerminal(cmd.InOrStdin(), cmd.OutOrStdout())
 }
 
 func printRootNextSteps(cmd *cobra.Command) error {

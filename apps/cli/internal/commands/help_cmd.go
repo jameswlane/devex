@@ -2,13 +2,11 @@ package commands
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/help"
@@ -18,7 +16,7 @@ import (
 )
 
 var isTerminal = func() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	return interaction.HasTerminal(nil, nil)
 }
 
 // showsHelp reports whether cmd only shows help: "devex help", or another

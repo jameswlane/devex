@@ -943,7 +943,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 	// the root --offline and --no-cache flags on every request.
 	req.Options.Offline = req.Options.Offline || viper.GetBool("offline")
 	req.Options.NoCache = req.Options.NoCache || viper.GetBool("no-cache")
-	if !interaction.IsInteractiveMode() {
+	if !interaction.IsInteractiveMode() || sdk.IsUnattended(ctx) {
 		ctx = sdk.WithUnattended(ctx)
 		req.Options.Unattended = true
 	}
@@ -1010,7 +1010,7 @@ func (b *PluginBootstrap) RunPluginWithOptions(ctx context.Context, pluginName s
 // updating it, for previews shown before the user accepts a plan. A plugin
 // built for another protocol version is refused, not replaced.
 func (b *PluginBootstrap) RunInstalledPlugin(ctx context.Context, pluginName string, req sdk.Request, opts sdk.PluginRunOptions) (sdk.Response, error) {
-	if !interaction.IsInteractiveMode() {
+	if !interaction.IsInteractiveMode() || sdk.IsUnattended(ctx) {
 		ctx = sdk.WithUnattended(ctx)
 		req.Options.Unattended = true
 	}

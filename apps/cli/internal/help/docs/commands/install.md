@@ -360,8 +360,12 @@ df -h ~/.cache/devex
 ## Non-interactive automation
 
 Use `devex install --non-interactive --config ./server.yaml` to install without
-opening the TUI or switching the login shell. `DEVEX_NONINTERACTIVE=1`, CI
-environments, and `non-interactive: true` in the config also enable this mode.
+opening the TUI. `DEVEX_NONINTERACTIVE=1`, CI environments, and
+`non-interactive: true` in the config also enable this mode. When stdin or
+stdout is not a terminal, `devex install` prints a one-line notice and uses
+plain output automatically, while stopping before changing anything if a
+question has no safe default. `devex install` never changes your login shell;
+use `devex shell <shell>` to change it explicitly.
 Flags take precedence over environment variables, then config values, then defaults.
 
 The config's `applications` list replaces default applications. Entries can be

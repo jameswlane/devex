@@ -146,6 +146,8 @@ var profileTemplates = []ProfileTemplate{
 	},
 }
 
+var initHasTerminal = hasInteractiveTerminal
+
 // NewInitCmd creates a new init command
 func NewInitCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	var (
@@ -208,7 +210,7 @@ Examples:
 			}
 
 			// Everything below asks questions.
-			if !interactive || !interaction.IsInteractiveMode() {
+			if !interactive || !interaction.IsInteractiveMode() || !initHasTerminal(cmd) {
 				return initNeedsAnswersError(profile)
 			}
 

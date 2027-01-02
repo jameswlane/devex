@@ -17,6 +17,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.opentelemetry.io/otel/trace"
 
@@ -78,7 +79,7 @@ var _ = Describe("Safe channel switches", func() {
 	run := func(ctx context.Context, interactive bool, apps ...types.CrossPlatformApp) error {
 		out.Reset()
 		viper.Set("non-interactive", !interactive)
-		return installSelected(ctx, trace.SpanFromContext(ctx), apps, repo, settings, &out, nil)
+		return installSelected(ctx, trace.SpanFromContext(ctx), nil, apps, repo, settings, &out, nil)
 	}
 	preview := func(app types.CrossPlatformApp) string {
 		GinkgoHelper()
@@ -118,9 +119,10 @@ var _ = Describe("Safe channel switches", func() {
 		repo = mocks.NewMockRepository()
 		remover = &switchRemover{}
 		DeferCleanup(SetUninstallInstallerForTest(func(context.Context, string) types.BaseInstaller { return remover }))
-		oldPrepare := prepareApplicationInstallers
-		DeferCleanup(func() { prepareApplicationInstallers = oldPrepare })
+		oldPrepare, oldTerm := prepareApplicationInstallers, installHasTerminal
+		DeferCleanup(func() { prepareApplicationInstallers, installHasTerminal = oldPrepare, oldTerm })
 		prepareApplicationInstallers = func(context.Context, pluginBootstrapProvider) error { return nil }
+		installHasTerminal = func(*cobra.Command) bool { return true }
 	})
 	DescribeTable("keeps the old install when the plugin refuses a dry request", func(interactive bool, missing bool) {
 		server := httptest.NewServer(http.NotFoundHandler())
@@ -457,7 +459,7 @@ esac
 		app := switching(probe, apt(probe), script("true", "true"))
 		stuck := &undeletableRepository{MockRepository: repo}
 		viper.Set("non-interactive", true)
-		Expect(installSelected(context.Background(), trace.SpanFromContext(context.Background()), []types.CrossPlatformApp{app}, stuck, settings, &out, nil)).To(HaveOccurred())
+		Expect(installSelected(context.Background(), trace.SpanFromContext(context.Background()), nil, []types.CrossPlatformApp{app}, stuck, settings, &out, nil)).To(HaveOccurred())
 		Expect(remover.uninstalled).To(Equal([]string{probe}))
 		Expect(out.String()).To(And(ContainSubstring("DevEx's record of it wasn't"), ContainSubstring("To bring the apt version back: devex install probe --channel apt")))
 	})

@@ -10,6 +10,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/commands"
@@ -138,6 +139,7 @@ var _ = Describe("Setup config flags", func() {
 		script := "#!/bin/sh\necho '{\"name\":\"tool-git\",\"api_version\":2,\"version\":\"0.6.4\"}'\n"
 		Expect(os.WriteFile(filepath.Join(plugins, "devex-plugin-tool-git"), []byte(script), 0o500)).To(Succeed())
 		DeferCleanup(testhelper.FakeSudo(GinkgoT().TempDir(), settings.HomeDir, "alice", os.Geteuid()+100, os.Getegid()+100))
+		DeferCleanup(commands.SetSetupHasTerminalForTest(func(*cobra.Command) bool { return true }))
 
 		cmd := commands.NewSetupCmd(mocks.NewMockRepository(), settings)
 		cmd.SetIn(strings.NewReader("q"))

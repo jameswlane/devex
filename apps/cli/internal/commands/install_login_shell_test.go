@@ -10,6 +10,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"go.opentelemetry.io/otel/trace"
 
@@ -54,8 +55,9 @@ var _ = Describe("Login shell handling during devex install (#1753)", func() {
 			recorder = sdktest.NewRecorder(GinkgoT(), "chsh", "zsh")
 		}
 
-		oldStart := startInteractiveInstall
-		DeferCleanup(func() { startInteractiveInstall = oldStart })
+		oldStart, oldTerm := startInteractiveInstall, installHasTerminal
+		DeferCleanup(func() { startInteractiveInstall, installHasTerminal = oldStart, oldTerm })
+		installHasTerminal = func(*cobra.Command) bool { return true }
 		startInteractiveInstall = func(ctx context.Context, apps []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, _ io.Writer, _ func() error, _ func([]types.CrossPlatformApp) error) error {
 			return tui.NewStreamingInstaller(nil, repo, ctx, settings).InstallApps(ctx, apps, settings)
 		}
@@ -72,7 +74,7 @@ var _ = Describe("Login shell handling during devex install (#1753)", func() {
 			}},
 		}
 		var out bytes.Buffer
-		err := installSelected(context.Background(), trace.SpanFromContext(context.Background()), []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, &out, nil)
+		err := installSelected(context.Background(), trace.SpanFromContext(context.Background()), nil, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{HomeDir: home}, &out, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out.String()).To(ContainSubstring("installed zsh"))
 		Expect(logBuf.String()).NotTo(ContainSubstring("Switching to zsh shell"))

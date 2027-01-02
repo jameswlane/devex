@@ -189,6 +189,9 @@ var _ = Describe("Applications removed from the configuration", func() {
 		Expect(install(drop)).To(Succeed())
 		load(empty)
 		viper.Set(plain, false)
+		oldSetupTerm := setupHasTerminal
+		setupHasTerminal = func(*cobra.Command) bool { return true }
+		DeferCleanup(func() { setupHasTerminal = oldSetupTerm })
 		wizard := NewSetupCmd(repo, settings)
 		wizard.SetIn(strings.NewReader("q"))
 		wizard.SetContext(ctx)

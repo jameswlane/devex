@@ -25,6 +25,8 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/winprereq"
 )
 
+var setupHasTerminal = hasInteractiveTerminal
+
 func NewSetupCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	cmd := &cobra.Command{
 		Annotations: map[string]string{catalogAnnotation: catalogRequired},
@@ -165,7 +167,7 @@ Run 'devex setup' to begin the guided installation process.`,
 					Probe:       winprereq.SystemProbe(),
 					Elevated:    sdk.NewPrivilegeResolver().Elevated,
 					DryRun:      dryRun,
-					Interactive: setup.IsInteractiveMode(),
+					Interactive: setup.IsInteractiveMode() && setupHasTerminal(cmd),
 					Selected:    prerequisites,
 					In:          cmd.InOrStdin(),
 					Out:         out,
@@ -208,10 +210,14 @@ Run 'devex setup' to begin the guided installation process.`,
 					return setup.RunAutomatedApplicationList(ctx, repo, settings, selection.Apps, func(ctx context.Context, hostApps []types.CrossPlatformApp) error {
 						spanCtx, span := tracer.Start(ctx, "install_command")
 						defer span.End()
-						return executeSelection(spanCtx, span, selection, true, dryRun, repo, cmd.OutOrStdout(), nil, hostApps)
+						return executeSelection(spanCtx, span, cmd, selection, true, dryRun, repo, cmd.OutOrStdout(), nil, hostApps)
 					})
 				}
 				return setup.RunAutomatedSetup(ctx, repo, settings)
+			}
+
+			if !setupHasTerminal(cmd) {
+				return fmt.Errorf("devex setup requires an interactive terminal; run it in a terminal or pass --non-interactive for automated setup")
 			}
 
 			// The default model initializes plugins at its plugin step and reuses them

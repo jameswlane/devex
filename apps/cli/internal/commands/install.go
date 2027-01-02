@@ -69,8 +69,11 @@ func NewInstallCmdWithPluginProvider(repo types.Repository, settings config.Cros
 The install command automates the installation of your development environment with:
   • Cross-platform package manager selection (APT, DNF, Pacman, Flatpak, Brew, etc.)
   • Dependency resolution and conflict handling
-  • Post-installation configuration and shell setup
+  • Post-installation configuration and shell startup lines
   • Theme application and desktop environment setup
+
+Installation never changes your login shell. Run 'devex shell <shell>' when you want to change it.
+When stdin or stdout is not a terminal, installation prints a one-line notice and uses plain output (same as --non-interactive).
 
 If applications conflict, choose which to keep or switch to a compatible
 channel. For a shared destination, Enter keeps the last copy. Confirm to
@@ -254,7 +257,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Format:         format,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
-					NonInteractive: nonInteractive,
+					NonInteractive: nonInteractive || !installHasTerminal(cmd),
 					DryRun:         dryRun,
 					Repo:           repo,
 				}, settings, getPluginBootstrap)
@@ -375,7 +378,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 	if len(apps)+len(categories) == 0 {
 		defer reportDroppedApps(out, repo, selection)
 	}
-	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
+	err = executeSelection(ctx, span, cmd, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
 	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
 		for _, c := range agentapi.DetectConflicts(selection.Apps, repo) {
@@ -391,7 +394,7 @@ func reportDroppedApps(out io.Writer, repo types.Repository, selection agentapi.
 
 // policyApps are installed by a later step of the same run: a dry run checks
 // them against the organization policy with the selection, but does not preview them.
-func executeSelection(ctx context.Context, span trace.Span, selection agentapi.SelectionResult, refuseChannelSwitch, dryRun bool, repo types.Repository, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
+func executeSelection(ctx context.Context, span trace.Span, cmd *cobra.Command, selection agentapi.SelectionResult, refuseChannelSwitch, dryRun bool, repo types.Repository, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
 	for _, warning := range selection.Warnings {
 		fmt.Fprintln(out, warning)
 	}
@@ -423,7 +426,7 @@ func executeSelection(ctx context.Context, span trace.Span, selection agentapi.S
 	if len(appsToInstall) == 0 && (len(selection.Warnings) > 0 || interaction.IsInteractiveMode()) {
 		return nil
 	}
-	return installSelected(ctx, span, appsToInstall, repo, settings, out, provider)
+	return installSelected(ctx, span, cmd, appsToInstall, repo, settings, out, provider)
 }
 
 // printAppOrigins says which configuration tier each application comes from.
@@ -632,9 +635,13 @@ func pinExecution(snapshot agentapi.ExecutionSnapshot) error {
 }
 
 // installSelected installs already selected applications.
-func installSelected(ctx context.Context, span trace.Span, appsToInstall []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
+func installSelected(ctx context.Context, span trace.Span, cmd *cobra.Command, appsToInstall []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
 	if !interaction.IsInteractiveMode() {
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
+	}
+	if !installHasTerminal(cmd) {
+		fmt.Fprintln(out, "No interactive terminal detected; using plain output (same as --non-interactive).")
+		return runPlainInstall(sdk.WithUnattended(ctx), out, appsToInstall, repo, settings, provider)
 	}
 
 	// This run includes the channel switches in prepare.

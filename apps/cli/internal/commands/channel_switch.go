@@ -23,6 +23,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/systemduser"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 type channelSwitchPlan struct {
@@ -263,7 +264,7 @@ func (run *channelSwitchRun) prepareChannelSwitches(ctx context.Context, out io.
 // Ask for sudo while every old version is still installed, and only once.
 func (run *channelSwitchRun) removeAuthorizedChannels(ctx context.Context, out io.Writer, repo types.Repository, plans []channelSwitchPlan, failures tui.PreparationErrors) error {
 	var authorized []channelSwitchPlan
-	ask := interaction.IsInteractiveMode()
+	ask := interaction.IsInteractiveMode() && !sdk.IsUnattended(ctx)
 	for _, plan := range plans {
 		err := authorizeApplicationInstall(ctx, []types.CrossPlatformApp{plan.App}, ask)
 		if ctx.Err() != nil {

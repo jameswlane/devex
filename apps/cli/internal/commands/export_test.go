@@ -3,6 +3,8 @@ package commands
 import (
 	"context"
 
+	"github.com/spf13/cobra"
+
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -39,6 +41,12 @@ func SetProcNetUnixPathForTest(path string) func() {
 	previous := procNetUnixPath
 	procNetUnixPath = path
 	return func() { procNetUnixPath = previous }
+}
+
+func SetSetupHasTerminalForTest(check func(*cobra.Command) bool) func() {
+	previous := setupHasTerminal
+	setupHasTerminal = check
+	return func() { setupHasTerminal = previous }
 }
 
 // Preview exposes what a dry run names for the target.
