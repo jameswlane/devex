@@ -10,7 +10,14 @@ import (
 	. "github.com/onsi/gomega"
 	"gopkg.in/yaml.v3"
 
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
+	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -41,6 +48,43 @@ var _ = Describe("Chrome under the ID winget gives Google's own installer (#1499
 		Expect(err).NotTo(HaveOccurred())
 		chrome = types.CrossPlatformApp{}
 		Expect(yaml.Unmarshal(data, &chrome)).To(Succeed())
+		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "windows", Architecture: "amd64"}))
+		chrome, err = chrome.WithChannel("winget")
+		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("keeps a winget receipt for status, upgrade and removal after the vendor becomes default (#1760)", func() {
+		home := GinkgoT().TempDir()
+		testhelper.SetProfileEnv(GinkgoT(), home)
+		repo := mocks.NewMockRepository()
+		catalog := chrome
+		catalog.SelectedOptionID = ""
+		Expect(catalog.SelectedChannel()).To(Equal("vendor"))
+		settings := config.CrossPlatformSettings{HomeDir: home, ApplicationOverrides: []types.CrossPlatformApp{catalog}}
+		Expect(repo.SaveApp(chrome.ToLegacyAppConfig())).To(Succeed())
+		Expect(repo.Set(inventory.ReceiptKey(chrome.Name), `{"manager":"winget","channel":"winget","packages":["Google.Chrome"]}`)).To(Succeed())
+
+		result, err := agentapi.Status(context.Background(), settings, repo, agentapi.StatusRequest{Names: []string{chrome.Name}}, func(_ context.Context, app types.AppConfig) (bool, error) {
+			Expect(app.InstallMethod).To(Equal("winget"))
+			return true, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(HaveExactElements(HaveField("Channel", "winget")))
+
+		saved, err := channels.InstalledDefinition(repo, catalog)
+		Expect(err).NotTo(HaveOccurred())
+		ops, skipped, failures := planPackageMaintenance("upgrade", []types.CrossPlatformApp{currentDownloadPin(catalog, saved)})
+		Expect(failures).To(BeEmpty())
+		Expect(skipped).To(BeEmpty())
+		Expect(ops).To(HaveLen(1))
+		Expect(ops[0].manager).To(Equal("winget"))
+		Expect(ops[0].packages).To(Equal([]string{"Google.Chrome"}))
+		Expect(ops[0].scope).To(Equal("machine"))
+		removal, err := resolveUninstallApp(repo, settings, chrome.Name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(removal.InstallMethod).To(Equal("winget"))
+		Expect(newRemovalTarget(context.Background(), removal).packages).To(Equal([]string{"Google.Chrome"}))
 	})
 
 	DescribeTable("is reported by status", func(listed map[string]bool, want bool, asked ...string) {

@@ -65,6 +65,36 @@ install:
       cask: true
       tap:
         name: stablyai/orca
+  # Orca uses SignPath to sign its NSIS installer and uninstaller.
+  # https://orca.dev/docs/install
+  - provider: vendor
+    platforms: [windows/amd64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://github.com/stablyai/orca/releases/latest/download/orca-windows-setup.exe
+      publisher: SignPath Foundation
+      product: Orca
+      install_args: [/S, /currentuser]
+      uninstall_args: [/S]
+      verification:
+        policy: required
+        checksum_url: https://github.com/stablyai/orca/releases/latest/download/latest.yml
+  - provider: vendor
+    platforms: [windows/arm64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://github.com/stablyai/orca/releases/latest/download/orca-windows-setup-arm64.exe
+      publisher: SignPath Foundation
+      product: Orca
+      install_args: [/S, /currentuser]
+      uninstall_args: [/S]
+      verification:
+        policy: required
+        checksum_url: https://github.com/stablyai/orca/releases/latest/download/latest-arm64.yml
   # Not official: Orca offers only its own download, https://orca.dev/docs/install
   - provider: winget
     platforms: [windows]

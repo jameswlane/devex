@@ -235,9 +235,16 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		Entry("anything else", "Installing Homebrew", false),
 	)
 
+	wingetChrome := func() types.CrossPlatformApp {
+		GinkgoHelper()
+		app, err := shippedApp("browsers/google-chrome.yaml").WithChannel("winget")
+		Expect(err).NotTo(HaveOccurred())
+		return app
+	}
+
 	It("finds the shipped Chrome through winget, whose google-chrome executable Windows never has", func() {
 		pin("windows")
-		chrome := shippedApp("browsers/google-chrome.yaml")
+		chrome := wingetChrome()
 		Expect(installed(chrome)).To(BeEmpty())
 		listed["Google.Chrome"] = true
 		Expect(installed(chrome)).To(HaveKey("Google Chrome"))
@@ -246,7 +253,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 
 	It("finds a Chrome from Google's own installer, at whichever scope it chose (#1499)", func() {
 		pin("windows")
-		chrome := shippedApp("browsers/google-chrome.yaml")
+		chrome := wingetChrome()
 		asked := []query{
 			{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "},
 			{"winget", sdk.CommandIsInstalled, "", "Google.Chrome.EXE "},
@@ -270,7 +277,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		listed["Google.Chrome"] = true
 		docker, err := shippedApp("development/docker.yaml").WithChannel("winget")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(installed(docker, shippedApp("browsers/google-chrome.yaml"))).To(Equal(map[string]bool{"Google Chrome": true}))
+		Expect(installed(docker, wingetChrome())).To(Equal(map[string]bool{"Google Chrome": true}))
 		Expect(queries).To(ConsistOf(
 			query{"winget", sdk.CommandIsInstalled, "", "Docker.DockerDesktop "},
 			query{"winget", sdk.CommandIsInstalled, "machine", "Google.Chrome "},
@@ -280,7 +287,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 	It("keeps Chrome in the plan when winget fails to answer about its other ID (#1499)", func() {
 		pin("windows")
 		failure["Google.Chrome.EXE"] = errors.New("exit status 0x8a150001")
-		Expect(installed(shippedApp("browsers/google-chrome.yaml"))).To(BeEmpty())
+		Expect(installed(wingetChrome())).To(BeEmpty())
 	})
 
 	It("finds the shipped VS Code through its Homebrew cask when code is not on PATH", func() {
@@ -394,7 +401,7 @@ var _ = Describe("Applications their provider lists as installed (#967)", func()
 		failure["Google.Chrome"] = installers.ErrInstalledCheckTimeout
 		failure["Example.Other"] = installers.ErrInstalledCheckTimeout
 		var warned []string
-		apps := []types.CrossPlatformApp{shippedApp("browsers/google-chrome.yaml"), wingetApp("Other", "", map[string]any{"packages": []string{"Example.Other"}})}
+		apps := []types.CrossPlatformApp{wingetChrome(), wingetApp("Other", "", map[string]any{"packages": []string{"Example.Other"}})}
 		Expect(installedApps(context.Background(), apps, func(key, _ string) { warned = append(warned, key) })).To(BeEmpty())
 		Expect(warned).To(ConsistOf("package-manager-winget:Google Chrome", "package-manager-winget:Other"))
 	})

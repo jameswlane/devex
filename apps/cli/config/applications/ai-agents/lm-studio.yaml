@@ -29,6 +29,33 @@ install:
     brew:
       packages: [lm-studio]
       cask: true
+  # The latest link redirects to a versioned NSIS installer. Match the
+  # uninstall key because the display name includes the release number.
+  # https://lmstudio.ai/download
+  - provider: vendor
+    platforms: [windows/amd64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://lmstudio.ai/download/latest/win32/x64
+      format: exe
+      publisher: Element Labs Inc.
+      product: c6dbe996-22a9-5998-b542-7abe33da3b83
+      install_args: [/S, /currentuser]
+      uninstall_args: [/S]
+  - provider: vendor
+    platforms: [windows/arm64]
+    official: true
+    scope: user
+    self_updating: true
+    vendor:
+      url: https://lmstudio.ai/download/latest/win32/arm64
+      format: exe
+      publisher: Element Labs Inc.
+      product: c6dbe996-22a9-5998-b542-7abe33da3b83
+      install_args: [/S, /currentuser]
+      uninstall_args: [/S]
   # Not official: LM Studio offers only its own download, https://lmstudio.ai/download
   - provider: winget
     platforms: [windows]

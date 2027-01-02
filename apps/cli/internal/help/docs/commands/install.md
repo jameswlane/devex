@@ -123,6 +123,13 @@ DevEx selects package managers through plugins based on your platform and channe
 - **vendor** - Checks the Authenticode publisher of .exe and .msi installers, plus any configured checksum or OpenPGP signature
 - **windows-feature** - Windows optional features, and WSL without a Linux distribution
 
+On Windows, Google Chrome, LM Studio, Ollama and Orca install from their vendors
+for your account and manage their own updates. Tailscale installs for everyone
+on this PC. Windows asks for administrator rights in an interactive session
+unless the terminal already has them. Use `--dry-run` to see the download,
+checks and installer switches. Use `--channel winget` to choose winget instead.
+DevEx keeps existing winget installs on that channel.
+
 ### Cross-platform
 - **mise** - Language runtime manager
 - **npm**, **pnpm** - Global JavaScript packages
