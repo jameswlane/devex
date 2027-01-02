@@ -152,6 +152,32 @@ var _ = Describe("Git for Windows", func() {
 		Expect(exit.ExitCode()).To(Equal(42))
 	})
 
+	// The spinner and Git header were captured from winget show --id Git.Git
+	// --exact in a Windows pseudoconsole. Older winget redraws with CR.
+	const header = "\x1b[?25l\x1b]9;4;3;0\x1b\\\x1b[38;2;0;120;212m\x1b[H   - \x1b[m\x1b[H\x1b[K\x1b[160C\x1b]9;4;0;0\x1b\\\x1b[H\x1b[?25h" +
+		"Found \x1b[96mGit \x1b[m[\x1b[96mGit.Git\x1b[m]\x1b[1m\r\nVersion:\x1b[22m 2.56.1.2\x1b[1m\r\n"
+	const download = "   - \r   \\ \r   | \r   / \r  █████▒▒▒▒▒  36.0 MB / 72.0 MB\r  ██████████  100%\r\n"
+
+	It("keeps localized winget diagnostics below the recovery step without redrawing the error", func(ctx SpecContext) {
+		setup.Allowed = true
+		const detail = "失敗 | C:\\Git - test / 50% ███\rÜberprüfung fehlgeschlagen"
+		recorder.Script("winget", wingetArgs, sdktest.Response{ExitCode: 42, Stdout: header + download, Stderr: "\x1b[31m" + detail + "\x1b[0m\r\n"})
+		err := setup.Run(ctx)
+		Expect(err).To(MatchError(HaveSuffix("https://git-scm.com/downloads/win.\nwinget: exit status 42\nFound Git [Git.Git]\nVersion: 2.56.1.2\n失敗 | C:\\Git - test / 50% ███\nÜberprüfung fehlgeschlagen")))
+		Expect(out.String()).NotTo(ContainSubstring("Found Git"))
+		Expect(out.String()).NotTo(MatchRegexp("[\\r\\x1b█▒]"))
+	})
+
+	It("shows live winget progress on a terminal and starts the error on a fresh line", func(ctx SpecContext) {
+		DeferCleanup(winprereq.UseGitTerminal())
+		setup.Allowed = true
+		const progress = "  █████▒▒▒▒▒  50%\r"
+		recorder.Script("winget", wingetArgs, sdktest.Response{ExitCode: 42, Stdout: "Found Git\r\n" + progress, Stderr: "Network unavailable"})
+		err := setup.Run(ctx)
+		Expect(out.String()).To(HaveSuffix(progress + "\n"))
+		Expect(err).To(MatchError(HaveSuffix("exit status 42\nFound Git\nNetwork unavailable")))
+	})
+
 	It("keeps a cancellation and doesn't call Git ready", func() {
 		setup.Allowed = true
 		ctx := recorder.CancelAfter("winget", 1)

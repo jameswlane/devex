@@ -9,7 +9,7 @@ All commands support these global flags:
 - `--config <path>` - Config file (default: `$DEVEX_CONFIG_DIR/config.yaml`)
 - `--dry-run` - Show what would be done without executing
 - `--install-concurrency <int>` - Maximum concurrent installations (at least 1, default: `1`)
-- `--install-git` - On macOS and Windows, install a missing Git without asking
+- `--install-git` - On macOS and Windows, install a missing Git without asking. Windows can still prompt for administrator rights.
 - `--log-level <level>` - Log level (`debug`, `info`, `warn`, `error`; default: `info`)
 - `--no-cache` - Bypass installation artifact and validation caches
 - `--non-interactive` - Run without interactive prompts
