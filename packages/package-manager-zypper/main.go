@@ -12,6 +12,8 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
+var errRPMFile = errors.New("use the rpm plugin to verify and install RPM files and URLs")
+
 var version = "dev" // Set by goreleaser
 
 // ZypperPlugin implements the Zypper package manager over protocol v2.
@@ -287,6 +289,9 @@ func (p *ZypperPlugin) handleUpgrade(ctx context.Context, cc *sdk.CommandContext
 				return nil, fmt.Errorf("invalid package name: %q", item.ID)
 			}
 			for _, pkg := range names {
+				if rpm.IsFile(pkg) {
+					return nil, errRPMFile
+				}
 				if strings.TrimSpace(pkg) == "" || strings.HasPrefix(pkg, "-") {
 					return nil, fmt.Errorf("invalid package name: %q", pkg)
 				}
@@ -425,6 +430,9 @@ func (p *ZypperPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, 
 		}
 		for _, item := range items {
 			for _, name := range item.effectivePackages() {
+				if rpm.IsFile(name) {
+					return sdk.Description{}, errRPMFile
+				}
 				desc.Actions = append(desc.Actions, sdk.PlannedAction{
 					Kind:   sdk.ActionPackage,
 					Target: name,

@@ -116,6 +116,12 @@ func ArtifactAvailableOffline(ctx context.Context, verification ArtifactVerifica
 // A checksum file is fetched before the artifact, and lists it under the file
 // name in source.
 func FetchArtifact(ctx context.Context, source, destination string, verification ArtifactVerification, options ArtifactFetchOptions, download ArtifactDownloader) (VerificationResult, error) {
+	return FetchCheckedArtifact(ctx, source, destination, verification, options, download, func(VerificationResult) error { return nil })
+}
+
+// FetchCheckedArtifact also requires a platform check of destination after the
+// SDK checks, including on cache hits. Only publish a new file after both pass.
+func FetchCheckedArtifact(ctx context.Context, source, destination string, verification ArtifactVerification, options ArtifactFetchOptions, download ArtifactDownloader, check func(VerificationResult) error) (VerificationResult, error) {
 	if err := ctx.Err(); err != nil {
 		return VerificationResult{}, err
 	}
@@ -145,7 +151,7 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 				// Verify the private copy the caller consumes, not the cache file.
 				if err := CopyCachedArtifact(ctx, cached, destination); err == nil {
 					if result, err := verifyArtifact(ctx, destination, verification, published); err == nil {
-						return result, nil
+						return result, check(result)
 					}
 				}
 				// A failed signature or checksum file says nothing about the cache.
@@ -157,9 +163,9 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 	}
 	if options.Offline {
 		if digest == "" {
-			return VerificationResult{}, fmt.Errorf("offline installation of %s needs an artifact pinned by SHA256", source)
+			return VerificationResult{}, fmt.Errorf("offline installation of %s needs an artifact pinned by SHA256", ShownURL(source))
 		}
-		return VerificationResult{}, fmt.Errorf("offline artifact cache miss for %s: install it once online first", source)
+		return VerificationResult{}, fmt.Errorf("offline artifact cache miss for %s: install it once online first", ShownURL(source))
 	}
 	if err := download(ctx, source, destination); err != nil {
 		return VerificationResult{}, err
@@ -167,6 +173,9 @@ func FetchArtifact(ctx context.Context, source, destination string, verification
 	result, err := verifyArtifact(ctx, destination, verification, published)
 	if err != nil {
 		return result, fmt.Errorf("download integrity verification failed: %w", err)
+	}
+	if err := check(result); err != nil {
+		return result, err
 	}
 	if cached != "" && result.ChecksumVerified {
 		storeCachedArtifact(destination, cached)

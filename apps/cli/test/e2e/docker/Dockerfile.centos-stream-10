@@ -6,7 +6,7 @@ FROM quay.io/centos/centos:stream10
 # lifecycle specs do not fetch it again under their command timeouts.
 # Fedora's minimal base supplies curl-minimal, so use --allowerasing for curl.
 # hadolint ignore=DL3041
-RUN dnf install -y --allowerasing ca-certificates curl git gzip procps-ng rpm-build sudo tar unzip xz shadow-utils \
+RUN dnf install -y --allowerasing ca-certificates curl git gnupg2 gzip procps-ng rpm-build rpm-sign sudo tar unzip xz shadow-utils \
     && dnf clean packages \
     && ! rpm -q jq
 

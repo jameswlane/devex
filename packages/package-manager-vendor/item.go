@@ -16,7 +16,7 @@ import (
 type VendorItem struct {
 	sdk.ItemBase
 	URL          string                   `json:"url" devex:"required,source=url,description=HTTPS address of the vendor's .dmg, .pkg, .exe or .msi file"`
-	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Checksum the download must match, next to the signature check that always runs"`
+	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checksum or OpenPGP signature alongside the required publisher signature"`
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
 	PkgID        string                   `json:"pkg_id,omitempty" devex:"description=Receipt the .pkg file leaves, as pkgutil --pkgs lists it (macOS)"`

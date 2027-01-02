@@ -25,6 +25,7 @@ var _ = DescribeTable("RPM files", func(request, name string, isFile bool) {
 	Entry("an encoded URL with a query", "https://example.com/gcc-c%2B%2B-15.1-1.fc44.x86_64.rpm?raw=1", "gcc-c++-15.1-1.fc44.x86_64", true),
 	Entry("a path", "./time-1.9-18.el9.x86_64.rpm", "time-1.9-18.el9.x86_64", true),
 	Entry("a URL without the package's version", "https://example.com/tool_x86_64.rpm", "https://example.com/tool_x86_64.rpm", true),
+	Entry("a URL with an RPM only in the query", "https://example.com/latest?path=/other-1-2.noarch.rpm", "https://example.com/latest?path=/other-1-2.noarch.rpm", true),
 	Entry("a URL without a file name", "https://example.com/latest", "https://example.com/latest", true),
 	Entry("an option", "--nogpgcheck.rpm", "--nogpgcheck.rpm", false),
 )

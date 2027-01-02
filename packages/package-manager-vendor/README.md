@@ -14,11 +14,12 @@ Before installing, DevEx runs two checks:
    Apple's notarization on macOS, or the Authenticode certificate organization
    on Windows.
 
-If either check fails, DevEx installs nothing and removes the temporary
-download. When a configured `sha256` or a SHA256 `checksum_url` passes,
-DevEx keeps that verified copy in the artifact cache; later runs still fetch
-`checksum_url`, check the cached copy again (including the code signature and
-notarization), and download again when `--no-cache` is set.
+If either check fails, DevEx installs nothing, removes the temporary download,
+and writes nothing to the artifact cache. Only when both checks pass and a
+configured `sha256` or a SHA256 `checksum_url` succeeded does DevEx cache that
+verified copy; later runs still fetch `checksum_url`, check the private copy of
+the cached file again (including the code signature and notarization), and
+download again when `--no-cache` is set.
 
 ## Operations
 
@@ -136,8 +137,9 @@ Copy the `O=` (organization) value from the subject line.
     update it; only steps that need an administrator ask. macOS can't ask over
     ssh, so DevEx stops there before the download: run the command in Terminal
     on the Mac itself, or use `sudo` with `scope: system`. An unattended run
-    needs a `sudo` that asks for no password, and stops before the download
-    without one. With `sudo` and `scope: system`, an app that DevEx installed without `sudo`
+    downloads and verifies the installer first without probing `sudo`, then
+    needs passwordless `sudo` when elevation runs and fails without changing
+    anything if `sudo` requires a password. With `sudo` and `scope: system`, an app that DevEx installed without `sudo`
     counts as installed by hand, so an upgrade skips it. An app that an administrator puts in place belongs to
     `root:admin`, or to the owner of the copy it replaces. If macOS reports
     `Operation not permitted`, allow your terminal in **System Settings >
@@ -184,7 +186,8 @@ Copy the `O=` (organization) value from the subject line.
   `skipped`, with the reason.
 - When `verification` has `sha256` or `checksum_url`, DevEx checks whether the
   checksum changed before downloading the installer. Otherwise it downloads the
-  installer and compares the versions.
+  installer and compares the versions. Dry runs plan the upgrade and list the
+  required checks without fetching `checksum_url` or downloading the installer.
 - When the installed app is older than the version DevEx put there (for example,
   somebody copied an old one over it), DevEx installs the download again and
   names the version that it replaces.

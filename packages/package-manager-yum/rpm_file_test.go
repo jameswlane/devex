@@ -5,6 +5,7 @@ import (
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -17,7 +18,10 @@ var _ = Describe("RPM files as package requests", func() {
 
 	It("follows one from install to uninstall by the package it names", func() {
 		const file, name = "https://example.com/tree-1.8.0-10.el9.noarch.rpm", "tree-1.8.0-10.el9.noarch"
-		recorder := sdktest.NewRecorder(GinkgoT(), "yum", "rpm")
+		recorder := sdktest.NewRecorder(GinkgoT(), "yum", "rpm", "rpmkeys")
+		checkedPath := rpmtest.TrackCheckedPath()
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK"})
+		sdktest.Artifacts{file: "\xed\xab\xee\xdbfixture"}.Serve(GinkgoT())
 		status := func(command string) sdk.ResultStatus {
 			resp, err := request(command, file)
 			Expect(err).NotTo(HaveOccurred())
@@ -31,8 +35,12 @@ var _ = Describe("RPM files as package requests", func() {
 		Expect(status(sdk.CommandIsInstalled)).To(Equal(sdk.StatusInstalled))
 		Expect(status(sdk.CommandEnsureInstalled)).To(Equal(sdk.StatusAlreadyInstalled))
 		Expect(status(sdk.CommandUninstall)).To(Equal(sdk.StatusRemoved))
+		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
+		staged := checkedPath()
+		Expect(staged).NotTo(Equal(file))
+		Expect(staged).NotTo(BeAnExistingFile())
 		Expect(recorder.Calls("yum")).To(HaveExactElements(
-			HaveField("Args", []string{"install", "--assumeyes", file}),
+			HaveField("Args", []string{"install", "--assumeyes", staged}),
 			HaveField("Args", []string{"remove", "--assumeyes", name}),
 		))
 	})
@@ -51,3 +59,5 @@ var _ = Describe("RPM files as package requests", func() {
 		Expect(recorder.Calls("rpm")).To(BeEmpty())
 	})
 })
+
+var _ = Describe("Direct RPMs", func() { rpmtest.Specs("yum", func() sdk.RequestHandler { return NewYumPlugin() }) })

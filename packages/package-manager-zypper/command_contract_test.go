@@ -346,3 +346,11 @@ var _ = Describe("ZYPPER command contracts", func() {
 		expectNoNativeCalls()
 	})
 })
+
+var _ = DescribeTable("Rejecting direct RPMs", func(command, source string) {
+	recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+	_, err := sdktest.RunProvider(context.Background(), main.NewZypperPlugin(), buildReq(command, pkgItems(source)...))
+	Expect(err).To(MatchError(ContainSubstring("rpm plugin")))
+	Expect(recorder.Calls("sudo")).To(BeEmpty())
+	Expect(recorder.Calls("zypper")).To(BeEmpty())
+}, Entry("install", sdk.CommandInstall, "tool.rpm"), Entry("upgrade", sdk.CommandUpgrade, "https://vendor.test/tool.rpm"))
