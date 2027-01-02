@@ -29,10 +29,7 @@ install:
     provider: dnf
     platforms: [centos@>=9, rocky@>=9, almalinux@>=9]
     official: true
-    hooks:
-      pre_install:
-        - scope: system
-          shell: dnf install -y epel-release
+    depends_on: [EPEL]
     dnf:
       repo_id: epel
       packages: [yamllint]

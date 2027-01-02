@@ -1,7 +1,12 @@
 package commands_test
 
 import (
+	"context"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -40,6 +45,17 @@ func cliToolHost(name string) platform.DetectionResult {
 }
 
 var _ = Describe("Command-line tools catalog (#853)", func() {
+	It("shows EPEL once before the tools that require it in the confirmation plan (#1784)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(cliToolHost("centos-9")))
+		settings := config.CrossPlatformSettings{ApplicationOverrides: readCatalog()}
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{
+			FreshSystem: true, Names: []string{"bat", "fzf", "Neovim"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"EPEL", "bat", "fzf", "Neovim"}))
+	})
+
 	// Each entry was compared with the distribution's own package list.
 	DescribeTable("selects the option and package each host has",
 		func(app string, want map[string]string) {

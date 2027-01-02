@@ -25,10 +25,7 @@ install:
     provider: dnf
     platforms: [rhel, rocky, almalinux]
     official: true
-    hooks:
-      pre_install:
-        - scope: system
-          shell: dnf install -y epel-release
+    depends_on: [EPEL]
     dnf:
       repo_id: epel
       packages: [btop]

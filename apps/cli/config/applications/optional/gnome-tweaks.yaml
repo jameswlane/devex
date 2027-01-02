@@ -12,9 +12,19 @@ install:
       options:
         uninstall_command: gnome-tweaks
   - provider: dnf
-    platforms: [fedora, centos, rhel]
+    platforms: [fedora@>=1, centos@>=8 <10, rhel@>=8 <10, rocky@>=8 <10, almalinux@>=8 <10]
     official: true
     dnf:
+      packages: [gnome-tweaks]
+      options:
+        uninstall_command: gnome-tweaks
+  - id: dnf-epel
+    provider: dnf
+    platforms: [centos@10.x, rhel@10.x, rocky@10.x, almalinux@10.x]
+    official: true
+    depends_on: [EPEL]
+    dnf:
+      repo_id: epel
       packages: [gnome-tweaks]
       options:
         uninstall_command: gnome-tweaks

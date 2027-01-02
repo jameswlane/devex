@@ -138,41 +138,18 @@ install:
       options:
         uninstall_command: neovim python3-neovim
   - provider: dnf
-    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8, rhel@>=8]
     official: true
-    hooks: &enable-epel
-      pre_install:
-        - scope: system
-          shell: dnf install -y epel-release
+    depends_on: [EPEL]
     dnf: &epel-packages
       repo_id: epel
       packages: [neovim, python3-neovim]
       options:
         uninstall_command: neovim python3-neovim
   - provider: yum
-    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8, rhel@>=8]
     official: true
-    hooks: *enable-epel
-    yum: *epel-packages
-  # RHEL does not ship epel-release. Leave subscription and repository
-  # configuration to the administrator.
-  - provider: dnf
-    platforms: [rhel@>=8]
-    official: true
-    hooks: &check-epel
-      pre_install:
-        - scope: system
-          shell: |-
-            if ! dnf -q repolist --enabled | grep -q '^epel[[:space:]]'; then
-              echo 'Neovim requires EPEL. Enable CodeReady Builder and EPEL for this RHEL release, then retry.' >&2
-              echo 'See https://docs.fedoraproject.org/en-US/epel/getting-started/' >&2
-              exit 1
-            fi
-    dnf: *epel-packages
-  - provider: yum
-    platforms: [rhel@>=8]
-    official: true
-    hooks: *check-epel
+    depends_on: [EPEL]
     yum: *epel-packages
   - provider: pacman
     platforms: [arch, manjaro]
