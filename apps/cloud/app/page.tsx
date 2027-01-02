@@ -33,6 +33,7 @@ import {
 	SiUbuntu,
 	SiZsh,
 } from "react-icons/si";
+import { Account } from "./account";
 import {
 	type AppName,
 	catalog,
@@ -114,6 +115,7 @@ function Header() {
 						<option value="dark">Dark</option>
 					</select>
 				</label>
+				<Account />
 			</div>
 		</header>
 	);

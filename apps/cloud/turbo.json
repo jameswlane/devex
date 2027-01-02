@@ -1,3 +1,26 @@
 {
-	"extends": ["//", "@devex/turbo-next"]
+	"extends": ["//", "@devex/turbo-next"],
+	"tasks": {
+		"build": {
+			"env": [
+				"$TURBO_EXTENDS$",
+				"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+				"CLERK_SECRET_KEY"
+			]
+		},
+		"dev": {
+			"env": [
+				"$TURBO_EXTENDS$",
+				"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+				"CLERK_SECRET_KEY"
+			]
+		},
+		"start": {
+			"env": [
+				"$TURBO_EXTENDS$",
+				"NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY",
+				"CLERK_SECRET_KEY"
+			]
+		}
+	}
 }
