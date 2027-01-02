@@ -232,12 +232,18 @@ echo "GOOS=\${GOOS:-} golangci-lint $*" >> "$FAKE_LOG"
 	}
 
 	function stageCliFiles(files) {
-		for (const rel of files) {
-			const full = path.join("repo/apps/cli", rel);
-			fs.mkdirSync(path.dirname(full), { recursive: true });
-			fs.writeFileSync(full, "package p\n");
-			git(["add", path.posix.join("apps/cli", rel)]);
-		}
+		fs.mkdirSync("repo/apps/cli/test/e2e", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/test/e2e-native", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/test/e2e-try", { recursive: true });
+		fs.mkdirSync("repo/apps/cli/internal/help", { recursive: true });
+		fs.writeFileSync("repo/apps/cli/test/e2e/foo_test.go", "package p\n");
+		fs.writeFileSync(
+			"repo/apps/cli/test/e2e-native/bar_test.go",
+			"package p\n",
+		);
+		fs.writeFileSync("repo/apps/cli/test/e2e-try/baz_test.go", "package p\n");
+		fs.writeFileSync("repo/apps/cli/internal/help/help.go", "package p\n");
+		git(["add", ...files.map((file) => `apps/cli/${file}`)]);
 	}
 
 	it("routes only ./test/e2e to GOOS=linux on Windows", () => {
