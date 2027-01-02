@@ -30,6 +30,7 @@ var _ = Describe("Full-stack catalog applications", func() {
 
 	BeforeEach(func() {
 		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogArchForTesting("amd64"))
 		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{
 			OS:               "linux",
 			Distribution:     "ubuntu",
