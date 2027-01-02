@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
-func (p *YumPlugin) repositoryStatus(ctx context.Context, name string, item YumItem) ([]string, error) {
+func (p *YumPlugin) repositoryStatus(ctx context.Context, _ *sdk.CommandContext, name string, item YumItem, _ YumSettings) ([]string, error) {
 	command, err := p.backend()
 	if err != nil {
 		return nil, err
 	}
-	return rpm.RepositoryStatus(ctx, bareName(name), command, nil, item.RepoID)
+	return rpm.RepositoryStatus(ctx, bareName(name), command, []string{"--cacheonly"}, item.RepoID)
 }

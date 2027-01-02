@@ -111,6 +111,8 @@ var _ = Describe("Provider package queries", func() {
 		Entry("a declared custom repository (#1778)", "team/git>=2.40", sdktest.Response{Stdout: "Repository : team\n"}),
 		Entry("a look-alike repository (#1778)", "team/git", sdktest.Response{Stdout: "Repository : team-extra\n"}, "Package git may be from non-official repository"),
 		Entry("an undeclared repository (#1778)", "git", sdktest.Response{Stdout: "Repository : team\n"}, "Package git may be from non-official repository"),
+		Entry("a later official repository (#1778)", "git", sdktest.Response{Stdout: "Repository : team\nName : git\n\nRepository : core\n"}),
+		Entry("a later declared repository (#1778)", "team/git", sdktest.Response{Stdout: "Repository : other\n\nRepository : team\n"}),
 		Entry("an official one", "git", sdktest.Response{Stdout: "Repository      : extra\n"}),
 		Entry("an official testing one", "git", sdktest.Response{Stdout: "Repository      : core-testing\n"}),
 		Entry("a request with a repository and a version", "extra/git>=2.40", sdktest.Response{Stdout: "Repository      : extra\n"}),

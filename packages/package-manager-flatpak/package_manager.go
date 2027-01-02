@@ -83,7 +83,7 @@ func (f *FlatpakInstaller) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, f.handleInstall)
 	prov.Handle(sdk.CommandUninstall, f.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, f.handleIsInstalled)
-	prov.Handle(sdk.CommandRepositoryStatus, f.handleRepositoryStatus)
+	prov.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", f.handleRepositoryStatus)
 
 	prov.Handle(sdk.CommandUpgrade, f.handleUpgrade)
 	prov.Handle(sdk.CommandList, f.handleList)

@@ -22,16 +22,18 @@ const (
 // are strings, never executable commands. The item ID is the package name.
 // Return an error when a command of the query fails, with any lines found.
 func (p *Provider[Item, Settings]) HandlePackageQuery(command, description string, query func(context.Context, string) ([]string, error)) {
-	p.HandlePackageItemQuery(command, description, func(ctx context.Context, name string, _ Item) ([]string, error) {
+	p.HandlePackageItemQuery(command, description, func(ctx context.Context, _ *CommandContext, name string, _ Item, _ Settings) ([]string, error) {
 		return query(ctx, name)
 	})
 }
 
-// HandlePackageItemQuery also passes the decoded item to queries that need
+// HandlePackageItemQuery passes the command context, decoded item and settings to queries that need
 // more than the package ID, such as the repository declared by an application.
-func (p *Provider[Item, Settings]) HandlePackageItemQuery(command, description string, query func(context.Context, string, Item) ([]string, error)) {
-	p.info.Commands = append(p.info.Commands, PluginCommand{Name: command, Description: description, Privilege: &OperationPrivilege{Scope: ScopeUser}})
-	p.Handle(command, func(ctx context.Context, cc *CommandContext, items []Item, _ Settings) ([]Result, error) {
+func (p *Provider[Item, Settings]) HandlePackageItemQuery(command, description string, query func(context.Context, *CommandContext, string, Item, Settings) ([]string, error)) {
+	if !p.info.HasCommand(command) {
+		p.info.Commands = append(p.info.Commands, PluginCommand{Name: command, Description: description, Privilege: &OperationPrivilege{Scope: ScopeUser}})
+	}
+	p.Handle(command, func(ctx context.Context, cc *CommandContext, items []Item, settings Settings) ([]Result, error) {
 		if len(cc.Request.Items) != 1 || len(items) != 1 {
 			return nil, fmt.Errorf("%s requires one package", command)
 		}
@@ -42,7 +44,7 @@ func (p *Provider[Item, Settings]) HandlePackageItemQuery(command, description s
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lines, err := query(ctx, name, items[0])
+		lines, err := query(ctx, cc, name, items[0], settings)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -74,8 +76,13 @@ func QueryResult(name string, lines []string, queryErr error) ([]Result, error) 
 // status for an answer such as "no updates", so it returns the output and
 // ExitStatus reads the status even then.
 func RunQuery(ctx context.Context, name string, args ...string) (stdout, stderr string, err error) {
+	return RunQueryWithEnv(ctx, nil, name, args...)
+}
+
+// RunQueryWithEnv adds tool-specific settings to a read-only query.
+func RunQueryWithEnv(ctx context.Context, env []string, name string, args ...string) (stdout, stderr string, err error) {
 	cmd := NewCommandContext(ctx, name, args...)
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C")
+	cmd.Env = append(append(cmd.Environ(), env...), "LC_ALL=C")
 	var out, diagnostics bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &diagnostics
 	err = cmd.Run()
@@ -96,4 +103,14 @@ func QueryError(command, reason string, err error) error {
 		return fmt.Errorf("%s: %w: %s", command, err, reason)
 	}
 	return fmt.Errorf("%s: %w", command, err)
+}
+
+// InfoField returns the first matching label from colon-separated package details.
+func InfoField(info, field string) string {
+	for line := range strings.Lines(info) {
+		if label, value, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(label) == field {
+			return strings.TrimSpace(value)
+		}
+	}
+	return ""
 }

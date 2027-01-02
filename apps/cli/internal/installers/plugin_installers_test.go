@@ -499,21 +499,21 @@ func (e *schemaValidatingExecutor) RunPlugin(ctx context.Context, _ string, req 
 }
 
 var _ = Describe("Structured provider item schema validation before dispatch (Item 1)", func() {
-	DescribeTable("keeps repository diagnostics optional for plugins without repo_id (#1778)", func(plugin string) {
+	DescribeTable("reports repo_id when a plugin cannot update to a schema that accepts it (#1778)", func(plugin string) {
 		schema := json.RawMessage(`{"properties":{"item":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"}}}}}`)
 		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), plugin, "1.0.0", schema, nil)
 		checker := pluginschema.NewChecker(exec.Schemas())
 		section := map[string]any{"repo_id": "gh-cli"}
 		provider := strings.TrimPrefix(plugin, "package-manager-")
-		Expect(checker.CheckProviderSection(context.Background(), "gh.yaml", "gh", provider, provider, section)).To(BeEmpty())
+		Expect(checker.CheckProviderSection(context.Background(), "gh.yaml", "gh", provider, provider, section)).To(HaveLen(1))
 		raw, err := BuildProviderItem("gh", section)
 		Expect(err).NotTo(HaveOccurred())
 		req := sdk.NewRequest(sdk.CommandIsInstalled)
 		req.Items = []json.RawMessage{raw}
 		valid, _, failed, err := ValidateProviderRequest(context.Background(), exec, plugin, req)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(failed).To(BeEmpty())
-		Expect(valid.Items).To(HaveExactElements(MatchJSON(`{"id":"gh"}`)))
+		Expect(failed).To(HaveLen(1))
+		Expect(valid.Items).To(BeEmpty())
 		Expect(req.Items[0]).To(MatchJSON(`{"id":"gh","repo_id":"gh-cli"}`))
 	},
 		Entry("YUM", "package-manager-yum"),

@@ -551,20 +551,6 @@ func ValidateProviderRequest(ctx context.Context, executor any, pluginName strin
 		return failAll(msg)
 	}
 
-	if doc.OmitsRepoID() {
-		req.Items = slices.Clone(req.Items)
-		for i, raw := range req.Items {
-			var item map[string]json.RawMessage
-			if json.Unmarshal(raw, &item) == nil && item["repo_id"] != nil {
-				delete(item, "repo_id")
-				req.Items[i], err = json.Marshal(item)
-				if err != nil {
-					return sdk.Request{}, nil, nil, err
-				}
-			}
-		}
-	}
-
 	// The catalog this DevEx ships can use a field that a plugin installed by an
 	// older DevEx does not know yet. An updated plugin has a new schema, so the
 	// whole request is checked again.

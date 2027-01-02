@@ -12,7 +12,6 @@ import (
 	"sort"
 	"sync"
 
-	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
@@ -76,7 +75,7 @@ func (r *Recorder) writeCommand(command string) {
 		Command:  command,
 		BinDir:   r.binDir,
 		LogDir:   r.logDir,
-		EnvKeys:  []string{sdk.UnattendedEnv, "NONINTERACTIVE", "DEBIAN_FRONTEND"},
+		EnvKeys:  recordedEnvKeys,
 		Fallback: r.fallbacks[command],
 		Stdin:    r.stdin[command],
 	}

@@ -23,6 +23,29 @@ var _ = Describe("Provider package queries", func() {
 		Entry("a declared tap", "Team/Tools", "[]"),
 		Entry("a look-alike tap", "team/tool", "third-party"),
 	)
+	DescribeTable("checks the installed Homebrew package with updates disabled (#1778)", func(info, remote, want string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		recorder.Script("brew", []string{"info", "--json=v2", "tool"}, sdktest.Response{Stdout: info})
+		item := BrewItem{PackagesItem: sdk.PackagesItem{ID: "tool"}}
+		if remote != "" {
+			item.Tap = &BrewTap{Name: "team/tools", URL: "https://example.org/team/tools.git"}
+			recorder.Script("brew", []string{"tap-info", "--json", "team/tools"}, sdktest.Response{Stdout: `[{"remote":"` + remote + `"}]`})
+		}
+		analytics := false
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Settings(BrewSettings{Analytics: &analytics}).Item(item).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring(want))
+		for _, key := range []string{"HOMEBREW_NO_AUTO_UPDATE", "HOMEBREW_NO_ANALYTICS"} {
+			Expect(recorder.Environment("brew", key)).To(HaveEach("1"))
+		}
+	},
+		Entry("only the formula is installed", `{"formulae":[{"tap":"homebrew/core","installed":[{}]}],"casks":[{"tap":"other/tools","installed":null}]}`, "", "[]"),
+		Entry("only the cask is installed", `{"formulae":[{"tap":"other/tools","installed":[]}],"casks":[{"tap":"homebrew/cask","installed":"1.0"}]}`, "", "[]"),
+		Entry("a local formula", `{"formulae":[{"tap":null,"installed":[{}]}]}`, "", "not in an installed tap"),
+		Entry("the declared remote", `{"formulae":[{"tap":"team/tools","installed":[{}]}]}`, "https://example.org/team/tools", "[]"),
+		Entry("a different remote", `{"formulae":[{"tap":"team/tools","installed":[{}]}]}`, "https://example.org.evil/team/tools.git", "third-party"),
+	)
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewBrewPlugin()

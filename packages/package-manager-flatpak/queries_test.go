@@ -58,7 +58,7 @@ var _ = Describe("Provider package queries", func() {
 	},
 		Entry("a declared remote (#1778)", "company\thttps://company.example/repo/", true, "company"),
 		Entry("a look-alike remote (#1778)", "company-test\thttps://company.example/repo/", false, "company"),
-		Entry("a look-alike host (#1778)", "flathub\thttps://dl.flathub.org.example/repo/", false),
+		Entry("a look-alike host (#1778)", "flathub\thttps://dl.flathub.org.example/repo/", false, "flathub"),
 		Entry("another repository", "company\thttps://company.example/repo/", false),
 		Entry("another repository with Flathub in its name", "my-flathub\thttps://company.example/repo/", false),
 		Entry("another repository with Flathub's address in its path", "flathub\thttps://company.example/https://dl.flathub.org/repo/", false),

@@ -67,6 +67,7 @@ var _ = Describe("ZYPPER command contracts", func() {
 
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "zypper")
+		recorder.Script("zypper", []string{"--non-interactive", "--no-refresh", "info", "--type", "pattern", "devel_basis"}, sdktest.Response{Stdout: "Vendor : openSUSE\n"})
 		plugin = main.NewZypperPlugin()
 	})
 
@@ -260,7 +261,7 @@ var _ = Describe("ZYPPER command contracts", func() {
 		Entry("is-installed pattern", buildReq(sdk.CommandIsInstalled, patternItems("devel_basis")...),
 			isInstalledArgv("pattern", "devel_basis"), false),
 		Entry("repository-status pattern (#893)", buildReq(sdk.CommandRepositoryStatus, patternItems("devel_basis")...),
-			[]string{"info", "--type", "pattern", "devel_basis"}, false),
+			[]string{"--non-interactive", "--no-refresh", "info", "--type", "pattern", "devel_basis"}, false),
 	)
 
 	Context("is-installed", func() {
