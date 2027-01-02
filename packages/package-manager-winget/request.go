@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -116,8 +117,15 @@ func parseRequest(cc *sdk.CommandContext, items []WingetItem, settings WingetSet
 			if item.VisualStudio != nil {
 				return req, fmt.Errorf("visual_studio does not accept options.%s: use scope: system on the install option and let Visual Studio Installer remove the whole product", k)
 			}
+			if k == "source" {
+				source, ok := v.(string)
+				if !ok || strings.TrimSpace(source) == "" || strings.HasPrefix(source, "-") || strings.ContainsAny(source, "\x00\r\n") {
+					return req, fmt.Errorf("option --source requires one source name")
+				}
+				continue
+			}
 			if k != "scope" {
-				return req, fmt.Errorf("unsupported option %q: only --scope=user or --scope=machine is accepted", k)
+				return req, fmt.Errorf("unsupported option %q: only --scope and --source are accepted", k)
 			}
 			s, ok := v.(string)
 			if !ok || strings.TrimSpace(s) == "" {
@@ -175,9 +183,16 @@ func (r request) scopeArgs() []string {
 	return []string{"--scope", r.scope}
 }
 
-func (r request) changeArgs(command, id string) []string {
+func (r request) changeArgs(command, id, source string) []string {
 	verb := nativeVerb[command]
 	argv := []string{verb, "--id", id, "--exact"}
+	// Inventory and removal must also find applications without a source.
+	if verb == "install" || verb == "upgrade" {
+		if source == "" && storeID.MatchString(id) {
+			source = "msstore"
+		}
+		argv = append(argv, "--source", cmp.Or(source, "winget"))
+	}
 	argv = append(argv, changeFlags(command, id, r.backend)...)
 	if verb == "install" {
 		argv = append(argv, "--no-upgrade")
