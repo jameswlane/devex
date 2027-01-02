@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
@@ -280,15 +281,32 @@ func (m macOS) open(ctx context.Context, item VendorItem, file, checksum string)
 // pkgSigner is the first certificate of a .pkg file's chain.
 var pkgSigner = regexp.MustCompile(`(?m)^\s*1\. Developer ID Installer: .*\(([A-Z0-9]{10})\)\s*$`)
 
+// notarizationWait is the time between two questions. macOS can ask Apple over
+// the internet, and leaves the line out when no answer came.
+var notarizationWait = 2 * time.Second
+
 func openPkg(ctx context.Context, item VendorItem, file string) (*artifact, error) {
-	out, _, err := sdk.RunQuery(ctx, "pkgutil", "--check-signature", file)
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	var out, notarization string
+	var signed bool
+	for attempt := range 3 {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(notarizationWait):
+			}
+		}
+		text, _, err := sdk.RunQuery(ctx, "pkgutil", "--check-signature", file)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		signer := pkgSigner.FindStringSubmatch(text)
+		signed = err == nil && signer != nil && signer[1] == item.Publisher &&
+			strings.HasPrefix(field(text, "Status:"), "signed by a developer certificate issued by Apple")
+		out, notarization = text, field(text, "Notarization:")
+		if !signed || notarization != "" {
+			break
+		}
 	}
-	signer := pkgSigner.FindStringSubmatch(out)
-	signed := err == nil && signer != nil && signer[1] == item.Publisher &&
-		strings.HasPrefix(field(out, "Status:"), "signed by a developer certificate issued by Apple")
-	notarization := field(out, "Notarization:")
 	if signed && notarization == "" {
 		return nil, fmt.Errorf("nothing was installed: Apple team %s signed the download for %s, but macOS did not confirm Apple's notarization; check the internet connection and try again", item.Publisher, item.name())
 	}

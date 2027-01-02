@@ -1466,7 +1466,7 @@ func (si *StreamingInstaller) printRestartNotices(out io.Writer) {
 		if app != "" {
 			check += fmt.Sprintf(" --app %q", app)
 		}
-		fmt.Fprintf(out, "Notice: DevEx stopped, but if you gave administrator rights, that change can still finish. Check in a minute with: %s\n", check)
+		fmt.Fprintf(out, "Notice: DevEx stopped, but if you gave administrator rights, that change can still finish. Check in a few minutes with: %s\n", check)
 	}
 	for _, notice := range si.restartNotices {
 		fmt.Fprintln(out, notice)

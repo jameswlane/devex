@@ -131,7 +131,7 @@ func ownerProblem(known, managed bool, screen, account string) string {
 	case known:
 		return "macOS still lists Homebrew's package as installed, but brew is gone. Run 'sudo pkgutil --forget " + receipt + "', then try again"
 	case managed:
-		return adminChoice + " already chooses which account Homebrew belongs to"
+		return adminChoice + " already chooses which account Homebrew belongs to; ask this Mac's administrator"
 	case screen == "" || screen == "root" || screen == "loginwindow" || screen == "_mbsetupuser":
 		return "Homebrew's package sets it up for the account that is logged in on the Mac's own screen, and nobody is"
 	case account != "" && screen != account:

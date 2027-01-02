@@ -55,7 +55,7 @@ codesign)
   esac ;;
 pkgutil)
   case "$1" in
-  --check-signature) case "$2" in /var/tmp/*) cat "$MAC/signature-of-copy" 2>/dev/null && exit 0 ;; esac; cat "$MAC/signature" ;;
+  --check-signature) [ ! -e "$MAC/offline" ] || { rm "$MAC/offline"; grep -v Notarization: "$MAC/signature"; exit 0; }; case "$2" in /var/tmp/*) cat "$MAC/signature-of-copy" 2>/dev/null && exit 0 ;; esac; cat "$MAC/signature" ;;
   --pkg-info) [ -e "$MAC/receipt" ] || exit 1; echo "version: $(cat "$MAC/receipt")" ;;
   esac ;;
 xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" > "$5/PackageInfo" ;;
@@ -111,6 +111,9 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		adapter := sdk.DefaultPrivilegeAdapter
 		sdk.DefaultPrivilegeAdapter = sdk.UnixSudoAdapter{}
 		DeferCleanup(func() { sdk.DefaultPrivilegeAdapter = adapter })
+		wait := notarizationWait
+		notarizationWait = 0
+		DeferCleanup(func() { notarizationWait = wait })
 		readOnly = false
 		host = macOS{applications: apps, caskrooms: []string{filepath.Join(state, "Caskroom")}, path: bin + ":/usr/bin:/bin", writable: func(string) bool { return !readOnly }}
 		plugin = newPlugin("darwin", host)
@@ -622,6 +625,13 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			flag("gui", "100002")
 			_, err = send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).NotTo(HaveOccurred())
+		})
+
+		It("asks again when macOS has no answer about notarization yet", func() {
+			flag("offline", "")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(log()).To(ContainSubstring("installer -pkg /"))
 		})
 
 		DescribeTable("refuses another signature", func(old, replacement, message string) {
