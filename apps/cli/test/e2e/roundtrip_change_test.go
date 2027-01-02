@@ -227,6 +227,8 @@ func (s changeState) planned(home, version, dryRun string) changeState {
 			Expect(changeMiseBlockRe.Match(readBelow(home, ".bashrc"))).To(BeFalse(), "the dry run lists the mise activation that is already there")
 		} else if m := changePathRe.FindStringSubmatch(line); m != nil && m[2] == bashrc {
 			next.ShellLines = append(next.ShellLines, "PATH "+m[1])
+		} else if entry, ok := strings.CutPrefix(line, "| "); ok && changePathLineRe.MatchString(entry) {
+			Expect(next.ShellLines).To(ContainElement(changeShellLine(entry)), "the PATH command must match the previewed directory")
 		} else if m := changeRemoveLineRe.FindStringSubmatch(line); m != nil && m[1] == bashrc {
 			entry := changeShellLine(m[2])
 			Expect(next.ShellLines).To(ContainElement(entry), "the dry run removes a line that isn't there")

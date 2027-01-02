@@ -250,6 +250,7 @@ var _ = Describe("Configuration round trip", func() {
 						`Post-install hook: umask 027 && printf 'ready\r\n' | dos2unix > "$HOME/roundtrip/post-install"`,
 						"Post-install shell_init: add export DEVEX_ROUNDTRIP=ready to " + home + "/.bashrc",
 						"Post-install PATH: add ~/.local/share/roundtrip/bin to " + home + "/.bashrc",
+						`| case ":$PATH:" in *":$HOME/.local/share/roundtrip/bin:"*) ;; *) export PATH="$HOME/.local/share/roundtrip/bin:$PATH" ;; esac`,
 					}))
 					if command == "setup" {
 						checkKnown(command, useSudo, "dry-run-git", func() {

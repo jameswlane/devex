@@ -104,6 +104,8 @@ type HookStep struct {
 	// Line is the shell_init or alias line or PATH directory that goes into File.
 	Line string `json:"line,omitempty"`
 	File string `json:"file,omitempty"`
+	// For text previews, also show the selected shell's exact PATH statement.
+	pathEntry string
 	// Unchanged means the shell already has Line, so File keeps its content.
 	Unchanged   bool   `json:"unchanged,omitempty"`
 	Source      string `json:"source,omitempty"`
@@ -244,7 +246,7 @@ func (p *HookPreview) stage(ctx context.Context, app, stage string, hooks []type
 		}
 		add := func(step HookStep) {
 			step.Stage, step.Scope = stage, string(privilege.Scope)
-			for _, value := range []*string{&step.Command, &step.Line, &step.File, &step.Source, &step.Destination, &step.Error} {
+			for _, value := range []*string{&step.Command, &step.Line, &step.pathEntry, &step.File, &step.Source, &step.Destination, &step.Error} {
 				*value = redact(*value)
 			}
 			steps = append(steps, step)
@@ -296,7 +298,7 @@ func (p *HookPreview) shellActions(ctx context.Context, hook types.InstallComman
 	for _, action := range preview.Actions {
 		step := HookStep{Action: "shell_init", Line: action.Entry, File: action.File, Unchanged: action.Present}
 		if action.Dir != "" {
-			step.Action, step.Line = "path", action.Dir
+			step.Action, step.Line, step.pathEntry = "path", action.Dir, action.Entry
 		}
 		if action.Alias != "" {
 			step.Action = aliasAction
@@ -364,7 +366,9 @@ func (s HookStep) Lines() []string {
 	}
 	line := fmt.Sprintf("%s %s: add %s to %s", heading, label, printable(s.Line), printable(s.File))
 	if s.Unchanged {
-		line = fmt.Sprintf("%s %s: %s is already set up", heading, label, printable(s.Line))
+		line = fmt.Sprintf("%s %s: %s is already set up in %s", heading, label, printable(s.Line), printable(s.File))
+	} else if s.pathEntry != "" {
+		return []string{line, "    | " + printable(s.pathEntry)}
 	}
 	return []string{line}
 }
