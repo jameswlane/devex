@@ -19,6 +19,8 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
 
+var recordedEnvKeys = []string{sdk.UnattendedEnv, "NONINTERACTIVE", "DEBIAN_FRONTEND", "HOMEBREW_NO_AUTO_UPDATE", "HOMEBREW_NO_ANALYTICS"}
+
 // TestingT is the test environment used by Recorder.
 type TestingT interface {
 	Helper()
@@ -121,6 +123,8 @@ func NewRecorder(t TestingT, commands ...string) *Recorder {
 	t.Setenv(sdk.UnattendedEnv, "")
 	t.Setenv("CI", "")
 	// Recorded execution variables start empty so a spec sees only what plugin code sets.
+	t.Setenv("HOMEBREW_NO_AUTO_UPDATE", "")
+	t.Setenv("HOMEBREW_NO_ANALYTICS", "")
 	t.Setenv("NONINTERACTIVE", "")
 	t.Setenv("DEBIAN_FRONTEND", "")
 	t.Setenv("USER", "devex-test-user")
@@ -341,7 +345,7 @@ func (r *Recorder) Reset() {
 	r.t.Helper()
 
 	for command := range r.responses {
-		for _, key := range []string{sdk.UnattendedEnv, "NONINTERACTIVE", "DEBIAN_FRONTEND"} {
+		for _, key := range recordedEnvKeys {
 			if err := os.Remove(filepath.Join(r.logDir, command+".env."+key)); err != nil && !os.IsNotExist(err) {
 				r.t.Fatalf("reset environment for %q: %v", command, err)
 			}
@@ -528,10 +532,10 @@ func CloseStdin(t TestingT) {
 }
 
 // Environment returns each invocation's value of a recorded execution variable.
-// Recorder captures DEVEX_UNATTENDED, NONINTERACTIVE, and DEBIAN_FRONTEND.
+// Recorder captures the keys in recordedEnvKeys.
 func (r *Recorder) Environment(command, key string) []string {
 	r.t.Helper()
-	if key != sdk.UnattendedEnv && key != "NONINTERACTIVE" && key != "DEBIAN_FRONTEND" {
+	if !slices.Contains(recordedEnvKeys, key) {
 		r.t.Fatalf("unrecorded environment key %q", key)
 	}
 	data, err := os.ReadFile(filepath.Join(r.logDir, command+".env."+key))

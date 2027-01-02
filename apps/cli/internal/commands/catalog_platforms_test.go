@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -27,7 +28,7 @@ var packageManagerPlatforms = map[string][]string{
 	"pacman":   {"arch", "manjaro"},
 	"xbps":     {"void"},
 	"yay":      {"arch"},
-	"yum":      {"centos", "rhel", "amzn@2"},
+	"yum":      {"centos", "rhel", "rocky", "almalinux", "amzn@2"},
 	"zypper":   {"opensuse", "opensuse-leap", "opensuse-tumbleweed", "suse"},
 
 	"brew":   {"macos", "linux:glibc"}, // Homebrew does not support musl
@@ -36,6 +37,7 @@ var packageManagerPlatforms = map[string][]string{
 
 	"appimage":        {"linux"},
 	"flatpak":         {"linux"},
+	"config":          {"linux", "macos", "windows"},
 	"curlpipe":        {"linux", "macos", "windows"},
 	"docker":          {"linux", "macos", "windows"},
 	"mise":            {"linux", "macos", "windows"},
@@ -241,3 +243,31 @@ func catalogApp(name string) types.CrossPlatformApp {
 	Expect(i).To(BeNumerically(">=", 0), name)
 	return apps[i]
 }
+
+var _ = Describe("Catalog repository declarations (#1778)", func() {
+	It("names the source added by a pre-install hook", func() {
+		for _, app := range readCatalog() {
+			for _, raw := range app.Install {
+				opt := app.ResolvedOption(raw)
+				for _, hook := range opt.Hooks.PreInstall {
+					switch opt.Provider {
+					case "dnf", "yum", "zypper":
+						for _, marker := range []string{"addrepo ", "--add-repo ", "copr enable ", "epel-release", "--repofrompath="} {
+							if strings.Contains(hook.Shell, marker) {
+								Expect(opt.Config).To(HaveKeyWithValue("repo_id", Not(BeEmpty())), app.Name)
+							}
+						}
+					case "flatpak":
+						if strings.Contains(hook.Shell, "flatpak remote-add ") {
+							Expect(opt.Config).To(HaveKeyWithValue("remote", "flathub"), app.Name)
+						}
+					case "brew":
+						if strings.Contains(hook.Shell, "brew tap ") {
+							Expect(opt.Config).To(HaveKey("tap"), app.Name)
+						}
+					}
+				}
+			}
+		}
+	})
+})

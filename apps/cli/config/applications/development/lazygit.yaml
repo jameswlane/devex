@@ -53,6 +53,7 @@ install:
         - scope: system
           shell: dnf copr enable -y dejan/lazygit
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:dejan:lazygit
       packages: [lazygit]
       options:
         uninstall_command: lazygit
@@ -68,6 +69,7 @@ install:
         - scope: system
           shell: dnf copr enable -y dejan/lazygit
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:dejan:lazygit
       packages: [lazygit]
       options:
         uninstall_command: lazygit
@@ -86,6 +88,7 @@ install:
         - shell: sudo zypper ar https://download.opensuse.org/repositories/devel:/languages:/go/openSUSE_Factory/devel:languages:go.repo
         - shell: sudo zypper --non-interactive --gpg-auto-import-keys ref
     zypper:
+      repo_id: devel_languages_go
       packages: [lazygit]
       options:
         uninstall_command: lazygit
@@ -98,6 +101,7 @@ install:
         - shell: source /etc/os-release && sudo zypper ar https://download.opensuse.org/repositories/devel:/languages:/go/$VERSION_ID/devel:languages:go.repo
         - shell: sudo zypper --non-interactive --gpg-auto-import-keys ref
     zypper:
+      repo_id: devel_languages_go
       packages: [lazygit]
       options:
         uninstall_command: lazygit

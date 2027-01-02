@@ -20,7 +20,7 @@ type DnfItem struct {
 
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM file or HTTPS download"`
 	URL          string                   `json:"url,omitempty" devex:"source=url"`
-	RepoID       string                   `json:"repo_id,omitempty"`
+	RepoID       string                   `json:"repo_id,omitempty" devex:"description=Repository ID to enable or expect in status checks"`
 	Project      string                   `json:"project,omitempty" devex:"source=repository"`
 	Key          string                   `json:"key,omitempty" devex:"source=key"`
 	Query        string                   `json:"query,omitempty"`
@@ -127,7 +127,7 @@ func (p *DnfPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(repositoryStatus))
+	prov.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin against distribution and declared repositories", repositoryStatus)
 	prov.HandlePackageQuery(sdk.CommandSecurityUpdates, "Check for security updates", byName(securityUpdates))
 	prov.HandlePackageQuery(sdk.CommandPackageInfo, "Read installed package information", byName(rpm.PackageInfo))
 	prov.HandlePackageQuery(sdk.CommandDependents, "List installed reverse dependencies", byName(getDnfDependents))

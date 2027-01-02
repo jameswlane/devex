@@ -1,7 +1,15 @@
 package commands_test
 
 import (
+	"context"
+
+	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/inventory"
+	"github.com/jameswlane/devex/apps/cli/internal/mocks"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
+	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -40,6 +48,28 @@ func cliToolHost(name string) platform.DetectionResult {
 }
 
 var _ = Describe("Command-line tools catalog (#853)", func() {
+	It("rechecks the administrator's EPEL repository after a successful RHEL install", func(ctx SpecContext) {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(platform.DetectionResult{OS: "linux", Distribution: "rhel", Version: "9"}))
+		repo := mocks.NewMockRepository()
+		app := catalogApp("EPEL")
+		Expect(inventory.RegisterInstalled(ctx, repo, app, nil)).To(Succeed())
+		Expect(tui.RecordLifecycle(repo, app.Name, true)).To(Succeed())
+		Expect(tui.CanUpdateInstalled(repo, app)).To(BeTrue())
+		Expect(agentapi.DependencyPresent(repo, app, app.Name)).To(BeFalse())
+	})
+
+	It("shows EPEL once before the tools that require it in the confirmation plan (#1784)", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		DeferCleanup(types.PinCatalogPlatformForTesting(cliToolHost("centos-9")))
+		settings := config.CrossPlatformSettings{ApplicationOverrides: readCatalog()}
+		plan, err := agentapi.PlanInstall(context.Background(), settings, agentapi.PlanRequest{
+			FreshSystem: true, Names: []string{"bat", "fzf", "Neovim"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(plan.DependencyOrder).To(Equal([]string{"EPEL", "bat", "fzf", "Neovim"}))
+	})
+
 	// Each entry was compared with the distribution's own package list.
 	DescribeTable("selects the option and package each host has",
 		func(app string, want map[string]string) {
@@ -175,4 +205,73 @@ var _ = Describe("Command-line tools catalog (#853)", func() {
 		Entry(nil, "uv"),
 		Entry(nil, "Vercel CLI"),
 	)
+})
+
+// Primary executables from dpkg-deb -c on Debian 13 and dnf repoquery -l
+// on Enterprise Linux. Keep the package names independent of the catalog so
+// another application using the same package is checked too.
+var _ = Describe("Catalog command names (#1785)", func() {
+	It("declares commands that cannot be inferred from the package or app name", func() {
+		files := map[string]map[string]string{
+			"apt": {"neovim": "nvim", "ripgrep": "rg", "bat": "batcat", "fd-find": "fdfind", "7zip": "7z"},
+			"dnf": {"neovim": "nvim", "ripgrep": "rg", "fd-find": "fd", "7zip": "7z"},
+			"yum": {"neovim": "nvim"},
+		}
+		var missing []string
+		for _, app := range readCatalog() {
+			for _, opt := range app.Install {
+				for _, pkg := range opt.Packages() {
+					command := files[opt.Provider][pkg]
+					if command == "" || command == app.Name || command == pkg {
+						continue
+					}
+					if app.ResolvedOption(opt).StatusCommand() != command {
+						missing = append(missing, app.Name+" ("+opt.OptionID()+") needs "+command)
+					}
+				}
+			}
+		}
+		Expect(missing).To(BeEmpty())
+	})
+
+	It("finds 7-Zip on each supported package channel", func() {
+		app := catalogApp("7zip")
+		for _, opt := range app.Install {
+			want := "7z"
+			switch opt.Provider {
+			case "nixpkgs", "brew", "emerge":
+				want = "7zz"
+			case "winget":
+				continue // the Windows installer does not add 7-Zip to PATH
+			}
+			Expect(app.ResolvedOption(opt).StatusCommand()).To(Equal(want), opt.OptionID())
+		}
+	})
+
+	It("uses the channel command only for diagnostics (#1785)", func() {
+		for _, test := range []struct{ name, command string }{
+			{"bat", "batcat"}, {"fd-find", "fdfind"}, {"7zip", "7z"}, {"ripgrep", "rg"},
+		} {
+			opt, ok := catalogApp(test.name).SelectedOptionForPlatform("linux", cliToolHost("debian-13"))
+			Expect(ok).To(BeTrue())
+			Expect(opt.StatusCommand()).To(Equal(test.command))
+			Expect(opt.InstalledBinary()).To(BeEmpty())
+			Expect(opt.UninstallCommand()).To(Equal(test.name))
+		}
+	})
+
+	It("resolves every Neovim option to nvim without changing its package or removal target", func() {
+		app := catalogApp("Neovim")
+		for _, opt := range app.Install {
+			Expect(app.ResolvedOption(opt).InstalledBinary()).To(Equal(opt.InstalledBinary()), opt.OptionID())
+			// Pin one option at a time independently of the test host.
+			only := app
+			opt.Platforms = nil
+			only.Install = []types.InstallOption{opt}
+			cfg := only.ToLegacyAppConfig()
+			Expect(cfg.StatusCommand).To(Equal("nvim"))
+			Expect(cfg.UninstallCommand).To(Equal(opt.UninstallCommand()))
+			Expect(cfg.ProviderConfig).To(Equal(opt.Config))
+		}
+	})
 })

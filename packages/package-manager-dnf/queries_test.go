@@ -11,6 +11,26 @@ import (
 )
 
 var _ = Describe("Provider package queries", func() {
+	DescribeTable("checks the declared DNF repository against each installed architecture (#1778)", func(origin, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		recorder.Script("dnf", []string{"--cacheonly", "info", "docker-ce"}, sdktest.Response{Stdout: "From repository : docker-ce-stable\nFrom repository : " + origin + "\n"})
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(map[string]string{"id": "docker-ce>=27", "repo_id": "docker-ce-stable"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring(expected))
+	},
+		Entry("the same ID", "docker-ce-stable", "[]"),
+		Entry("a longer ID", "docker-ce-stable-test", "non-official"),
+		Entry("a different case", "Docker-ce-stable", "non-official"),
+	)
+	It("honors a repository configured in the DNF settings (#1778)", func() {
+		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
+		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{Stdout: "From repo : team\n"})
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Settings(DnfSettings{RepoID: "team"}).Item(sdk.PackagesItem{ID: "git"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewDnfPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.Results[0].Data).To(MatchJSON("[]"))
+	})
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewDnfPlugin()
@@ -69,7 +89,7 @@ var _ = Describe("Provider package queries", func() {
 		}
 		output := "Name         : git\nRepository   : @System\nFrom repo    : " + id + "\nSummary      : " + summary + "\n"
 		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{Stdout: output})
-		issues, err := repositoryStatus(context.Background(), "git")
+		issues, err := repositoryStatus(context.Background(), nil, "git", DnfItem{}, DnfSettings{})
 		Expect(err).NotTo(HaveOccurred())
 		if expected == "" {
 			Expect(issues).To(BeEmpty())
@@ -98,7 +118,7 @@ var _ = Describe("Provider package queries", func() {
 		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{
 			Stdout: "From repository : fedora\n\nFrom repository : vendor\n",
 		})
-		issues, err := repositoryStatus(context.Background(), "git")
+		issues, err := repositoryStatus(context.Background(), nil, "git", DnfItem{}, DnfSettings{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(issues).To(ConsistOf(ContainSubstring("non-official")))
 	})
@@ -213,7 +233,7 @@ ALSA-2026:88459  Critical/Sec.  ca-certificates-2026.2.92_v9.0.319-90.3.el9_8.no
 	It("counts a package that is in no repository as an answer", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: No matching Packages to list\n"})
-		Expect(repositoryStatus(context.Background(), "git")).To(HaveExactElements(ContainSubstring("not in an enabled repository")))
+		Expect(repositoryStatus(context.Background(), nil, "git", DnfItem{}, DnfSettings{})).To(HaveExactElements(ContainSubstring("not in an enabled repository")))
 	})
 
 	It("looks for updates of the request itself when RPM has no such package", func() {

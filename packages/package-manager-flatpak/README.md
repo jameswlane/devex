@@ -119,4 +119,4 @@ Licensed under the [Apache-2.0 License](../../LICENSE).
 
 ## DevEx package queries
 
-Read-only package queries include `repository-status`, which fails, with Flatpak's own message, when `flatpak info` fails. Inventory uses the version from a single-package `is-installed` result.
+Read-only package queries include `repository-status`, which reads the installed application's origin with `flatpak info --show-origin`. It accepts Flathub (always verifying that the remote's URL is Flathub's official URL, even when the remote is named `flathub`) as well as any other remote explicitly declared in the item's `remote`, `options.remote`, `settings.remote`, or `<remote>/<app-id>` identifier (exact remote name match). Undeclared remotes and look-alike `flathub` remotes pointing elsewhere are reported; the query fails, with Flatpak's own message, when `flatpak info` fails. Inventory uses the version from a single-package `is-installed` result.

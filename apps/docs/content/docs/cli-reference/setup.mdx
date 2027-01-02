@@ -142,6 +142,8 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
     **Optional additions:**
     - `Google Chrome`, `Firefox Developer Edition`, `Zen Browser`
     - `Tailscale`, `GNOME Tweaks`, `GNOME Extensions`
+
+    On CentOS Stream, Rocky Linux, AlmaLinux, and RHEL 8–10, default tools (`bat`, `fd-find`, `fzf`, `ripgrep`, `tldr`, and `zoxide` on EL 8–9) and optional EPEL tools (such as `Neovim` and `GNOME Tweaks` on EL 10) share a single `EPEL` dependency, so `EPEL` appears once before them in the plan. On Enterprise Linux 10 (`amd64` and `arm64`), `zoxide` installs from a pinned, SHA-256 verified upstream release archive into `/usr/local/bin/zoxide` instead of EPEL (see [Linux Distributions](/platforms/linux#other-distributions-experimental)).
   </Step>
   
   <Step>
