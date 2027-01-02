@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
@@ -621,6 +622,36 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(parsedMany.Modules).To(HaveLen(2))
 		Expect(parsedMany.Modules[0].Dependencies).To(Equal(psJSONList[string]{"B", "C"}))
 		Expect(parsedMany.Modules[1].Dependencies).To(BeEmpty())
+	})
+
+	It("names modules without promising versions when the gallery stalls (#1791)", func() {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 50 * time.Millisecond
+		var stalled bool
+		psRunScript = func(ctx context.Context, ed powershell.Edition, script string) ([]byte, error) {
+			if strings.Contains(script, "Find-Module") {
+				stalled = true
+				<-ctx.Done()
+				return nil, errors.New("process killed")
+			}
+			return env.run(ctx, ed, script)
+		}
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).
+			Settings(map[string]any{"powershell_modules": []any{"Terminal-Icons", map[string]any{"name": "posh-git", "version": "1.1.0"}}}).Build()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stalled).To(BeTrue())
+		Expect(ctx.Err()).NotTo(HaveOccurred())
+		Expect(desc.Validate()).To(Succeed())
+		Expect(desc.Downloads).To(BeEmpty())
+		Expect(desc.Actions).To(HaveLen(2))
+		for i, name := range []string{"Terminal-Icons", "posh-git"} {
+			Expect(desc.Actions[i].Detail).To(And(ContainSubstring("check PowerShell module "+name), ContainSubstring("PSGallery lookup did not finish in time"), Not(ContainSubstring("1.1.0"))))
+		}
+		Expect(env.installed).To(BeEmpty())
 	})
 
 	It("lists downloads, actions, removals, and refusals in dry run and describe without writing files", func() {

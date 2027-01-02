@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
@@ -188,7 +189,7 @@ func wingetPreviewKey(app types.CrossPlatformApp) string { return "winget:" + ap
 
 func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app types.CrossPlatformApp) pluginPreview {
 	// Leave room for the plugin's 20-second SDK catalog lookup.
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := installpreview.WithTimeout(ctx, installpreview.Timeout)
 	defer cancel()
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {
@@ -196,6 +197,9 @@ func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app 
 	}
 	req.Options.Scope = app.SelectedOption().Scope
 	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
+	if errors.Is(installpreview.DescribeError(ctx, err), context.DeadlineExceeded) {
+		return pluginPreview{reason: installpreview.TimeoutNote(installpreview.Timeout)}
+	}
 	if err != nil {
 		return previewFailure("winget preview unavailable", err)
 	}
@@ -228,6 +232,9 @@ func previewStated(ctx context.Context, plugins *bootstrap.PluginBootstrap, app 
 	}
 	req.Options.Scope = app.SelectedOption().Scope
 	description, err := describeStated(ctx, plugins, plugin, req)
+	if errors.Is(installpreview.DescribeError(ctx, err), context.DeadlineExceeded) {
+		return pluginPreview{reason: installpreview.TimeoutNote(pluginPreviewTimeout)}
+	}
 	if err != nil {
 		return previewFailure("DevEx couldn't check whether this needs administrator rights", err)
 	}
@@ -279,9 +286,14 @@ func ensurePreviewPluginWith(ctx context.Context, plugins *bootstrap.PluginBoots
 }
 
 func describePluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootstrap, homeDir string, step pluginStep) pluginPreview {
-	ctx, cancel := context.WithTimeout(ctx, pluginPreviewTimeout)
+	limit := pluginPreviewTimeout
+	if step.plugin == "tool-shell" && step.command == "powershell-modules" {
+		limit = installpreview.Timeout
+	}
+	ctx, cancel := installpreview.WithTimeout(ctx, limit)
 	defer cancel()
 	description, err := describePluginStep(ctx, plugins, step)
+	err = installpreview.DescribeError(ctx, err)
 	if err == nil {
 		err = checkPreviewPolicy(homeDir, description)
 	}
@@ -293,7 +305,7 @@ func describePluginStepWith(ctx context.Context, plugins *bootstrap.PluginBootst
 	case errors.Is(err, errPluginsNotReady):
 		return pluginPreview{reason: err.Error(), notReady: true}
 	case errors.Is(err, context.DeadlineExceeded):
-		return pluginPreview{reason: "the preview timed out"}
+		return pluginPreview{reason: installpreview.TimeoutNote(limit)}
 	default:
 		return previewFailure("the preview failed", err)
 	}

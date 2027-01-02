@@ -24,6 +24,22 @@ import (
 // Timeout bounds how long a dry run waits for one plugin.
 const Timeout = 30 * time.Second
 
+// WithTimeout starts the clock for a plugin preview. Tests can expire it immediately.
+var WithTimeout = context.WithTimeout
+
+// DescribeError preserves the cause when killing a plugin returned an exit error.
+func DescribeError(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
+// TimeoutNote explains why a dry run has no description.
+func TimeoutNote(limit time.Duration) string {
+	return fmt.Sprintf("the plugin did not answer within %s. Try again", limit)
+}
+
 // ErrOwnInstall marks an app that DevEx installs with its own script or hooks.
 var ErrOwnInstall = errors.New("no plugin installs this application")
 
@@ -93,7 +109,7 @@ func Describe(ctx context.Context, plugins *bootstrap.PreviewPlugins, app types.
 	if err != nil {
 		return sdk.Description{}, info, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	ctx, cancel := WithTimeout(ctx, Timeout)
 	defer cancel()
 	var description sdk.Description
 	if opt.IsVisualStudio() {
@@ -107,7 +123,7 @@ func Describe(ctx context.Context, plugins *bootstrap.PreviewPlugins, app types.
 		description, err = plugins.Source(plugin).DescribePluginWithOptions(ctx, plugin, req, opts)
 	}
 	if err != nil {
-		return sdk.Description{}, info, Refusal(err, redact, app.Name)
+		return sdk.Description{}, info, Refusal(DescribeError(ctx, err), redact, app.Name)
 	}
 	if reason := NotedRefusals(description, redact, app.Name)[app.Name]; reason != "" {
 		return sdk.Description{}, info, &RefusedError{reason}

@@ -88,7 +88,10 @@ var _ = Describe("Windows PowerShell modules", func() {
 
 		By("previewing and installing in the edition that lacks the module")
 		trust("Trusted")
-		Expect(install("--dry-run")).To(ContainSubstring("Would install PowerShell module " + module))
+		Expect(install("--dry-run")).To(Or(
+			ContainSubstring("Would install PowerShell module "+module),
+			And(ContainSubstring("Would check PowerShell module "+module), ContainSubstring("PSGallery lookup did not finish in time")),
+		))
 		Expect(versions(core, module)).To(BeEmpty())
 		install()
 		Expect(versions(core, module)).To(Equal(current))

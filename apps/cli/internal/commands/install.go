@@ -1015,7 +1015,9 @@ func describePlannedInstalls(ctx context.Context, repo types.Repository, snapsho
 			return fmt.Errorf("preview %s hooks: %w", app.Name, hookErr)
 		}
 		planned[i].Hooks = slices.Concat(pre, post)
-		if err != nil && app.SelectedOption().IsVisualStudio() {
+		if errors.Is(err, context.DeadlineExceeded) {
+			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, installpreview.TimeoutNote(installpreview.Timeout)))
+		} else if err != nil && app.SelectedOption().IsVisualStudio() {
 			// The effects stay unknown, as in the text preview, which shows this reason too.
 			snapshot.Plan.Warnings = append(snapshot.Plan.Warnings, fmt.Sprintf("preview %s: %s", app.Name, terminalText(err.Error())))
 		}

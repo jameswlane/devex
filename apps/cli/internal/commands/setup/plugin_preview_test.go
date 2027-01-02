@@ -251,9 +251,16 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		},
 		Entry("plugin without describe support", sdk.ErrDescribeUnsupported, "the plugin can't preview this step"),
 		Entry("plugins not bootstrapped yet", errPluginsNotReady, "plugins are not installed yet"),
-		Entry("slow plugin", context.DeadlineExceeded, "the preview timed out"),
+		Entry("slow plugin", context.DeadlineExceeded, "the plugin did not answer within 10s. Try again"),
 		Entry("broken plugin", errors.New("invalid description JSON"), "the preview failed: invalid description JSON"),
 	)
+
+	It("allows time for a partial PowerShell module preview (#1791)", func() {
+		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, context.DeadlineExceeded }
+		preview := describePluginStepWith(context.Background(), nil, "", pluginStep{plugin: "tool-shell", command: "powershell-modules"})
+		Expect(preview.reason).To(Equal("the plugin did not answer within 30s. Try again"))
+		Expect(preview.failed).To(BeFalse())
+	})
 
 	It("keeps plugin text and failure reasons on one safe line", func() {
 		reply = func(pluginStep) (sdk.Description, error) {

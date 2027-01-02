@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"sort"
@@ -214,7 +215,7 @@ func newPackageMaintenanceCmdWithRepo(action string, repo types.Repository, sett
 		}
 		if viper.GetBool("dry-run") {
 			var refusals []error
-			if plan, refusals, err = acceptedMaintenance(cmd.Context(), action, plan, settings.Plugins); err != nil {
+			if plan, refusals, err = acceptedMaintenance(cmd.Context(), cmd.OutOrStdout(), action, plan, settings.Plugins); err != nil {
 				return err
 			}
 			for _, refusal := range refusals {
@@ -692,7 +693,7 @@ func (p previewMaintenance) RunPluginWithIO(ctx context.Context, name string, re
 // acceptedMaintenance asks the installed plugins about each operation of a dry
 // run. It returns the operations they accept, and why they refuse the others
 // or single items. An operation that no plugin can describe is accepted.
-func acceptedMaintenance(ctx context.Context, action string, plan []packageMaintenanceOperation, settings map[string]map[string]any) (accepted []packageMaintenanceOperation, refusals []error, err error) {
+func acceptedMaintenance(ctx context.Context, out io.Writer, action string, plan []packageMaintenanceOperation, settings map[string]map[string]any) (accepted []packageMaintenanceOperation, refusals []error, err error) {
 	previews, previewErr := bootstrap.NewPreviewPlugins(false)
 	if previewErr != nil {
 		log.Debug("Plugins can't describe this dry run", "error", previewErr)
@@ -704,7 +705,7 @@ func acceptedMaintenance(ctx context.Context, action string, plan []packageMaint
 	}
 	previews.Prepare(ctx, needs)
 	for _, op := range plan {
-		reasons, whole := maintenanceRefusals(ctx, previews, op, settings)
+		reasons, whole := maintenanceRefusals(ctx, out, previews, op, settings)
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -720,7 +721,7 @@ func acceptedMaintenance(ctx context.Context, action string, plan []packageMaint
 
 // maintenanceRefusals returns why op's plugin refuses it, and whether it
 // refuses all of it.
-func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins, op packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
+func maintenanceRefusals(ctx context.Context, out io.Writer, previews *bootstrap.PreviewPlugins, op packageMaintenanceOperation, settings map[string]map[string]any) (reasons []string, whole bool) {
 	meta, err := previews.Metadata(op.plugin(), "")
 	if err != nil || op.step == "" && meta.Catalog == nil {
 		return nil, false // the real run installs or updates it first
@@ -732,11 +733,16 @@ func maintenanceRefusals(ctx context.Context, previews *bootstrap.PreviewPlugins
 	if err != nil {
 		return []string{err.Error()}, true
 	}
-	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
+	ctx, cancel := installpreview.WithTimeout(ctx, installpreview.Timeout)
 	defer cancel()
 	items := installpreview.ItemNames(req)
 	redact := installpreview.Redactor(req, settings)
 	description, err := previews.Describe(ctx, op.plugin(), req)
+	err = installpreview.DescribeError(ctx, err)
+	if errors.Is(err, context.DeadlineExceeded) {
+		fmt.Fprintf(out, "%s: %s\n", op.label(), installpreview.TimeoutNote(installpreview.Timeout))
+		return nil, false
+	}
 	if reason := refusedReason(installpreview.Refusal(err, redact, items...)); reason != "" {
 		return []string{reason}, true
 	}

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/powershell"
@@ -175,11 +176,15 @@ func printPSModuleResults(results []sdk.Result) {
 	}
 }
 
+// Leave time for the CLI to receive a partial preview before its 30s deadline.
+var modulePreviewTimeout = 20 * time.Second
+
 func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []ShellItem, settings ShellSettings) (sdk.Description, error) {
 	req, err := resolvePSModulesRequest(items, settings)
 	if err != nil {
 		return sdk.Description{}, err
 	}
+	deadline := time.Now().Add(modulePreviewTimeout)
 	editions, err := discoverPowerShellEditions(ctx, "module management")
 	if err != nil {
 		return sdk.Description{}, err
@@ -193,7 +198,28 @@ func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []She
 		_, _ = p.runPSModulesRemove(ctx, req, editions, state, changes, true)
 		return changes.Description(p.Info().Name, psModulesCommand, append([]string{psActionRemove}, req.targets...)), nil
 	}
-	_, _ = p.runPSModulesApply(ctx, req, editions, state, changes, true)
+	if len(req.modules) == 0 {
+		// Only local removals are possible. There is no gallery lookup to bound.
+		_, _ = p.runPSModulesApply(ctx, req, editions, state, changes, true)
+		return changes.Description(p.Info().Name, psModulesCommand, []string{psActionApply}), nil
+	}
+	preview, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	_, _ = p.runPSModulesApply(preview, req, editions, state, changes, true)
+	if ctx.Err() != nil {
+		return sdk.Description{}, ctx.Err()
+	}
+	if preview.Err() != nil {
+		// A killed PowerShell process looks like a refusal. Discard the incomplete
+		// plan rather than claiming that any particular version would be installed.
+		changes = sdk.NewChanges(true)
+		for _, spec := range req.modules {
+			_ = changes.Do(sdk.PlannedAction{
+				Kind: sdk.ActionPackage, Target: spec.Name, Scope: sdk.ScopeUser,
+				Detail: fmt.Sprintf("check PowerShell module %s before installing it if needed (%s lookup did not finish in time. Try again)", spec.Name, req.repository),
+			}, nil)
+		}
+	}
 	return changes.Description(p.Info().Name, psModulesCommand, []string{psActionApply}), nil
 }
 

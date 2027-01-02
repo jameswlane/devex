@@ -229,6 +229,17 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(target.removed(true, resp)).To(BeFalse())
 	})
 
+	It("distinguishes a killed uninstall preview from cancellation (#1791)", func() {
+		target := newRemovalTarget(context.Background(), types.AppConfig{Name: "Tool", InstallMethod: types.InstallMethodVendor, ProviderConfig: map[string]any{"url": "https://vendor.test/Tool.dmg"}})
+		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
+		expirePluginPreview()
+		Expect(target.previewRemoval(context.Background(), plugins)).To(ContainSubstring("the plugin did not answer within 30s. Try again"))
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		Expect(target.previewRemoval(ctx, plugins)).NotTo(ContainSubstring("did not answer"))
+	})
+
 	It("shows what a vendor download's plugin says about a removal", func() {
 		ctx := context.Background()
 		target := newRemovalTarget(ctx, types.AppConfig{Name: "Tool", InstallMethod: types.InstallMethodVendor, ProviderConfig: map[string]any{"url": "https://vendor.test/Tool.dmg"}})
@@ -433,6 +444,11 @@ var _ = Describe("Package maintenance commands", func() {
 		By("refusing an operation the plugin does not declare safe")
 		settings.Terminal.Utilities = []types.CrossPlatformApp{app("git", "apt", "git")}
 		Expect(run("update", "git", "--dry-run")).To(MatchError(ContainSubstring("does not declare safe update")))
+
+		By("keeping the upgrade in the plan when its preview times out (#1791)")
+		expirePluginPreview()
+		Expect(preview("git")).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("apt: the plugin did not answer within 30s. Try again"), ContainSubstring(`"upgrade" "git"`)))
 		Expect(initialized).To(BeZero())
 	})
 	It("reports how to update a maintenance plugin still missing catalog metadata", func() {

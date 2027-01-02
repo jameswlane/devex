@@ -23,6 +23,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/mocks"
@@ -585,6 +586,14 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(plan.Digest).NotTo(BeEmpty())
 	})
 
+	It("reports a slow install preview without refusing the app (#1791)", func() {
+		expirePluginPreview()
+		Expect(run("js")).To(ContainSubstring("the plugin did not answer within 30s. Try again"))
+		plan, apps := runJSON("js")
+		Expect(apps["js"].UnknownEffects).To(BeTrue())
+		Expect(plan.Warnings).To(ContainElement("preview js: the plugin did not answer within 30s. Try again"))
+	})
+
 	It("keeps the note for a plugin that crashes instead of answering", func() {
 		Expect(run("crashed")).To(MatchRegexp(`Would install crashed .*; its plugin can't describe its work\)`))
 	})
@@ -708,3 +717,11 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(ready.Digest).To(Equal(plan.Digest))
 	})
 })
+
+func expirePluginPreview() {
+	original := installpreview.WithTimeout
+	DeferCleanup(func() { installpreview.WithTimeout = original })
+	installpreview.WithTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, 0)
+	}
+}

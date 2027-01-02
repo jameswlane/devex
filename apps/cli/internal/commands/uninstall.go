@@ -293,7 +293,7 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 	req := sdk.NewRequest(sdk.CommandUninstall)
 	req.Items = append(req.Items, raw)
 	req.Options.Scope = app.InstallScope
-	ctx, cancel := context.WithTimeout(ctx, describeInstallTimeout)
+	ctx, cancel := installpreview.WithTimeout(ctx, installpreview.Timeout)
 	defer cancel()
 	if plugins == nil {
 		plugins, err = bootstrap.NewPluginBootstrap(true)
@@ -303,6 +303,10 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 	}
 	if !studio {
 		desc, err := plugins.DescribePlugin(ctx, "package-manager-"+app.InstallMethod, req)
+		err = installpreview.DescribeError(ctx, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return target.preview() + "\n  " + installpreview.TimeoutNote(installpreview.Timeout), nil
+		}
 		if err = installpreview.Refusal(err, terminalText, app.Name); refusedReason(err) != "" {
 			return "", err
 		}
@@ -320,6 +324,9 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 		return strings.Join(lines, "\n  "), nil
 	}
 	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
+	if errors.Is(installpreview.DescribeError(ctx, err), context.DeadlineExceeded) {
+		return "", errors.New(installpreview.TimeoutNote(installpreview.Timeout))
+	}
 	if err != nil {
 		return "", err
 	}

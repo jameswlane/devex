@@ -19,8 +19,6 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
-const describeInstallTimeout = installpreview.Timeout
-
 // installDescriber asks each app's plugin what installing it changes here.
 type installDescriber struct {
 	plugins *bootstrap.PreviewPlugins
@@ -90,7 +88,7 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	changes.notes = dockerdesktop.InstallNotes(app)
 	changes.sideLines = slices.Clone(changes.notes)
 	if err != nil {
-		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" {
+		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" && !errors.Is(err, context.DeadlineExceeded) {
 			changes.sideLines = []string{terminalText(err.Error())}
 		}
 		log.Debug("A plugin did not describe its install", "app", app.Name, "plugin", plugin.Name, "error", err)
@@ -201,6 +199,8 @@ func undescribedNote(err error) string {
 	switch {
 	case err == nil:
 		return ""
+	case errors.Is(err, context.DeadlineExceeded):
+		return "; " + installpreview.TimeoutNote(installpreview.Timeout)
 	case errors.Is(err, installpreview.ErrOwnInstall):
 		return "; what its script changes is unknown"
 	default:

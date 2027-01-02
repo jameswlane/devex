@@ -460,6 +460,9 @@ func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, setting
 		if dependency := installpreview.FailedDependency(app.Name, dependencies, names); dependency != "" {
 			err = fmt.Errorf("dependency %s cannot be installed", dependency)
 		} else if _, _, err = installpreview.Describe(ctx, plugins, app, settings, false); !errors.As(err, &refused) {
+			if errors.Is(err, context.DeadlineExceeded) {
+				fmt.Printf("%s: %s\n", app.Name, installpreview.TimeoutNote(installpreview.Timeout))
+			}
 			continue
 		}
 		names = append(names, app.Name)
