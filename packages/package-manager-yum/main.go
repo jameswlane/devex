@@ -19,6 +19,7 @@ const backendUnavailable = "no yum or dnf executable found on PATH; package-mana
 type YumItem struct {
 	sdk.PackagesItem `devex:"operands=install:url|ensure-installed:url|upgrade:url|add-repository:url"`
 
+	RepoID       string                   `json:"repo_id,omitempty" devex:"description=Expected repository ID for status checks"`
 	Verification sdk.ArtifactVerification `json:"verification,omitempty" devex:"description=Additional checks for one signed RPM file or HTTPS download"`
 	URL          string                   `json:"url,omitempty" devex:"source=url"`
 	Query        string                   `json:"query,omitempty"`
@@ -105,7 +106,7 @@ func (p *YumPlugin) initProvider(info sdk.PluginInfo) {
 	prov.Handle(sdk.CommandInstall, p.handleInstall)
 	prov.Handle(sdk.CommandUninstall, p.handleUninstall)
 	prov.Handle(sdk.CommandIsInstalled, p.handleIsInstalled)
-	prov.HandlePackageQuery(sdk.CommandRepositoryStatus, "Check package origin and repository status", byName(p.repositoryStatus))
+	prov.HandlePackageItemQuery(sdk.CommandRepositoryStatus, "Check package origin against distribution and declared repositories", p.repositoryStatus)
 
 	prov.Handle(sdk.CommandUpgrade, p.handleUpgrade)
 	prov.Handle(sdk.CommandList, p.handleList)

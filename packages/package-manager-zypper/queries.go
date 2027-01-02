@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -12,8 +13,7 @@ import (
 )
 
 // handleRepositoryStatus reports problems with where one package or pattern
-// comes from. It is not an sdk package query, because those do not receive the
-// item, whose type decides whether zypper looks for a package or a pattern.
+// comes from. Both settings and the item can select the resolvable type.
 func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []ZypperItem, settings ZypperSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -29,7 +29,7 @@ func handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []
 	if err != nil {
 		return nil, err
 	}
-	issues, err := repositoryStatus(ctx, sel.kind, bareName(name))
+	issues, err := repositoryStatus(ctx, sel.kind, bareName(name), items[0].RepoID)
 	return sdk.QueryResult(name, issues, err)
 }
 
@@ -40,10 +40,10 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 	}
 }
 
-// repositoryStatus says when the package or pattern does not come from SUSE.
+// repositoryStatus says when the package or pattern comes from an unexpected source.
 // Zypper skips a repository that it can't read, and then still describes what
 // it found elsewhere, so a finding can come with an error.
-func repositoryStatus(ctx context.Context, kind, packageName string) ([]string, error) {
+func repositoryStatus(ctx context.Context, kind, packageName, declared string) ([]string, error) {
 	args := []string{"info"}
 	if kind == kindPattern { // zypper looks for packages unless told otherwise
 		args = append(args, "--type", kind)
@@ -59,21 +59,38 @@ func repositoryStatus(ctx context.Context, kind, packageName string) ([]string, 
 	if officialSource(output, err != nil) {
 		return nil, err
 	}
+	// "info" prints the display name, which can differ from the alias.
+	// Ask Zypper whether the alias has the installed version. Without
+	// --details the search also matches a different version of the package.
+	// --repo also accepts repository numbers. Those are positions in a
+	// changing list, so only pass aliases.
+	if exactName.MatchString(declared) && strings.Trim(declared, "0123456789") != "" {
+		_, _, searchErr := sdk.RunQuery(ctx, "zypper", "--no-refresh", "search", "--installed-only", "--details", "--match-exact", "--type", kind, "--repo", declared, "--", packageName)
+		switch sdk.ExitStatus(searchErr) {
+		case 0:
+			return nil, err
+		case 3, exitNotFound: // unknown repository or no installed match
+		default:
+			err = cmp.Or(err, searchErr)
+		}
+	}
 	return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, err
 }
+
+// Match distribution names, including the release suffix on Leap. A vendor
+// repository can mention openSUSE anywhere in its display name.
+var distroRepository = regexp.MustCompile(`^(?:repo-(?:oss|non-oss|update)(?: \([0-9.]+\))?|opensuse(?:-(?:tumbleweed|leap(?:-[0-9.]+)?)-(?:oss|non-oss|update))?)$`)
 
 // officialSource reads the vendor in "zypper info" output, or the repository
 // when it names no vendor. Output without either, and a package whose own
 // repository may be among the skipped ones, give no reason for a warning.
 func officialSource(info string, skipped bool) bool {
 	if vendor := strings.ToLower(infoField(info, "Vendor")); vendor != "" {
-		return strings.HasPrefix(vendor, "opensuse") || strings.HasPrefix(vendor, "suse")
+		return vendor == "opensuse" || vendor == "suse" || vendor == "suse llc" || vendor == "suse llc <https://www.suse.com/>"
 	}
 	repository := strings.ToLower(infoField(info, "Repository"))
 	return repository == "" || (skipped && repository == "@system") ||
-		slices.ContainsFunc([]string{"opensuse", "repo-oss", "repo-non-oss", "repo-update"}, func(name string) bool {
-			return strings.Contains(repository, name)
-		})
+		distroRepository.MatchString(repository)
 }
 
 // infoField returns a field of "zypper info" output printed in English.

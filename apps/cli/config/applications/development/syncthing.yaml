@@ -55,6 +55,7 @@ install:
         - systemd_user:
             unit: syncthing.service
     dnf:
+      repo_id: epel
       packages: [syncthing]
       options:
         uninstall_command: syncthing

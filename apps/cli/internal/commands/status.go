@@ -79,6 +79,11 @@ Examples:
 Without --app, --all, or --category, status checks every application DevEx
 has recorded as installed.
 
+Status checks the package source against distribution repositories and
+sources declared by the application. Use repo_id for DNF, YUM and Zypper,
+tap for Homebrew, remote for Flatpak, and repo/package for Pacman. Pacman
+reports which repository carries the package now.
+
 Exit codes:
   0  every checked application is healthy, has warnings, or cannot be checked (unknown)
   1  at least one checked application is not installed or reported an error,

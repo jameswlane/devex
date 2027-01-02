@@ -139,6 +139,17 @@ func (c *Checker) CheckPluginCommand(ctx context.Context, file, app, field, comm
 	return findings
 }
 
+// OmitsRepoID reports whether an item should omit the optional repository
+// hint. YUM and Zypper use it only for diagnostics, so a plugin without that
+// field can still install and inspect the package.
+func (d *Doc) OmitsRepoID() bool {
+	if d.Plugin != "package-manager-yum" && d.Plugin != "package-manager-zypper" {
+		return false
+	}
+	properties, _ := d.Item["properties"].(map[string]any)
+	return properties["repo_id"] == nil
+}
+
 // CheckProviderSection validates the provider-owned section of a catalog
 // install option against that provider plugin's item schema. When the plugin is
 // not installed yet, the section is reported as unvalidated, as
@@ -160,7 +171,11 @@ func (c *Checker) CheckProviderSection(ctx context.Context, file, app, field, pr
 		return []Finding{unvalidated(plugin, file, app, field, fmt.Errorf("%w: plugin %s declares no item schema", ErrUnavailable, plugin))}
 	}
 	var findings []Finding
-	for _, issue := range ValidateShape(doc.Item, toAny(types.WithoutInstalledIDs(section))) {
+	item := types.WithoutInstalledIDs(section)
+	if doc.OmitsRepoID() {
+		delete(item, "repo_id")
+	}
+	for _, issue := range ValidateShape(doc.Item, toAny(item)) {
 		findings = append(findings, Finding{
 			Plugin:  plugin,
 			File:    file,

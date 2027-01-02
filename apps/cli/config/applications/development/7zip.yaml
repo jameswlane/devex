@@ -40,6 +40,7 @@ install:
         - scope: system
           shell: dnf install -y epel-release
     dnf:
+      repo_id: epel
       packages: [7zip]
       options:
         uninstall_command: 7zip

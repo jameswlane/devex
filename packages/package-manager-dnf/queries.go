@@ -10,10 +10,10 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
+func repositoryStatus(ctx context.Context, name string, item DnfItem) ([]string, error) {
 	// --cacheonly reads the system metadata cache. A non-root status check
 	// would otherwise download full repository metadata into its own cache.
-	return rpm.RepositoryStatus(ctx, packageName, "dnf", "--cacheonly")
+	return rpm.RepositoryStatus(ctx, bareName(name), "dnf", []string{"--cacheonly"}, item.RepoID)
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {

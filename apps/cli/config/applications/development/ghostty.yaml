@@ -85,6 +85,7 @@ install:
         - scope: system
           shell: dnf copr enable -y scottames/ghostty
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:scottames:ghostty
       packages: [ghostty]
       options:
         uninstall_command: ghostty

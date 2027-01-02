@@ -8,6 +8,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -437,6 +438,7 @@ var _ = Describe("Plugin installation discovery", func() {
 })
 
 type schemaValidatingExecutor struct {
+	pluginName     string
 	version        string
 	schemaJSON     json.RawMessage
 	schemaErr      error
@@ -458,6 +460,7 @@ func (e *schemaValidatingExecutor) PluginSettings(pluginName string) map[string]
 
 func newSchemaValidatingExecutor(homeDir, pluginName, version string, schemaJSON json.RawMessage, schemaErr error) *schemaValidatingExecutor {
 	e := &schemaValidatingExecutor{
+		pluginName: pluginName,
 		version:    version,
 		schemaJSON: schemaJSON,
 		schemaErr:  schemaErr,
@@ -470,9 +473,9 @@ func (e *schemaValidatingExecutor) Schemas() *pluginschema.Store { return e.stor
 
 func (e *schemaValidatingExecutor) InstalledPlugins(_ context.Context) map[string]sdk.PluginMetadata {
 	return map[string]sdk.PluginMetadata{
-		"package-manager-apt": {
-			PluginInfo: sdk.PluginInfo{Name: "package-manager-apt", Version: e.version},
-			Path:       "/fake/devex-plugin-package-manager-apt",
+		e.pluginName: {
+			PluginInfo: sdk.PluginInfo{Name: e.pluginName, Version: e.version},
+			Path:       "/fake/devex-plugin-" + e.pluginName,
 		},
 	}
 }
@@ -496,6 +499,27 @@ func (e *schemaValidatingExecutor) RunPlugin(ctx context.Context, _ string, req 
 }
 
 var _ = Describe("Structured provider item schema validation before dispatch (Item 1)", func() {
+	DescribeTable("keeps repository diagnostics optional for plugins without repo_id (#1778)", func(plugin string) {
+		schema := json.RawMessage(`{"properties":{"item":{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"}}}}}`)
+		exec := newSchemaValidatingExecutor(GinkgoT().TempDir(), plugin, "1.0.0", schema, nil)
+		checker := pluginschema.NewChecker(exec.Schemas())
+		section := map[string]any{"repo_id": "gh-cli"}
+		provider := strings.TrimPrefix(plugin, "package-manager-")
+		Expect(checker.CheckProviderSection(context.Background(), "gh.yaml", "gh", provider, provider, section)).To(BeEmpty())
+		raw, err := BuildProviderItem("gh", section)
+		Expect(err).NotTo(HaveOccurred())
+		req := sdk.NewRequest(sdk.CommandIsInstalled)
+		req.Items = []json.RawMessage{raw}
+		valid, _, failed, err := ValidateProviderRequest(context.Background(), exec, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(failed).To(BeEmpty())
+		Expect(valid.Items).To(HaveExactElements(MatchJSON(`{"id":"gh"}`)))
+		Expect(req.Items[0]).To(MatchJSON(`{"id":"gh","repo_id":"gh-cli"}`))
+	},
+		Entry("YUM", "package-manager-yum"),
+		Entry("Zypper", "package-manager-zypper"),
+	)
+
 	It("fails items with unknown fields against an old cached plugin schema without dispatching them", func() {
 		// Simulate an older package-manager-apt that only knows id, packages, and options.
 		oldSchema := json.RawMessage(`{

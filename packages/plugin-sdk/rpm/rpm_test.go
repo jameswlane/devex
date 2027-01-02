@@ -29,8 +29,8 @@ var _ = DescribeTable("RPM files", func(request, name string, isFile bool) {
 	Entry("an option", "--nogpgcheck.rpm", "--nogpgcheck.rpm", false),
 )
 
-var _ = DescribeTable("Repository of an installed package", func(info, issue string) {
-	issues := rpm.RepositoryIssues("git", info)
+var _ = DescribeTable("Repository of an installed package", func(info, issue string, declared ...string) {
+	issues := rpm.RepositoryIssues("git", info, declared...)
 	if issue == "" {
 		Expect(issues).To(BeEmpty())
 		return
@@ -40,13 +40,15 @@ var _ = DescribeTable("Repository of an installed package", func(info, issue str
 	Entry("official", "From repo : appstream\nSummary : epel tools\n", ""),
 	Entry("EPEL", "From repository : epel\n", "EPEL"),
 	Entry("another one", "From repo : copr:user:fedora\n", "non-official"),
+	Entry("a declared repository", "From repo : epel\n", "", "epel"),
+	Entry("a look-alike", "From repo : epel-next\n", "EPEL", "epel"),
 	Entry("only available", "Repository : copr:user:fedora\n", ""),
 )
 
 var _ = DescribeTable("A failed info command", func(stderr string, answer bool) {
 	recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 	recorder.Script("dnf", []string{"--cacheonly", "info", "git"}, sdktest.Response{ExitCode: 1, Stderr: stderr})
-	issues, err := rpm.RepositoryStatus(context.Background(), "git", "dnf", "--cacheonly")
+	issues, err := rpm.RepositoryStatus(context.Background(), "git", "dnf", []string{"--cacheonly"}, "")
 	if answer {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(issues).To(HaveExactElements("Package git is not installed and not in an enabled repository"))

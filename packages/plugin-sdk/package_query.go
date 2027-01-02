@@ -22,9 +22,17 @@ const (
 // are strings, never executable commands. The item ID is the package name.
 // Return an error when a command of the query fails, with any lines found.
 func (p *Provider[Item, Settings]) HandlePackageQuery(command, description string, query func(context.Context, string) ([]string, error)) {
+	p.HandlePackageItemQuery(command, description, func(ctx context.Context, name string, _ Item) ([]string, error) {
+		return query(ctx, name)
+	})
+}
+
+// HandlePackageItemQuery also passes the decoded item to queries that need
+// more than the package ID, such as the repository declared by an application.
+func (p *Provider[Item, Settings]) HandlePackageItemQuery(command, description string, query func(context.Context, string, Item) ([]string, error)) {
 	p.info.Commands = append(p.info.Commands, PluginCommand{Name: command, Description: description, Privilege: &OperationPrivilege{Scope: ScopeUser}})
-	p.Handle(command, func(ctx context.Context, cc *CommandContext, _ []Item, _ Settings) ([]Result, error) {
-		if len(cc.Request.Items) != 1 {
+	p.Handle(command, func(ctx context.Context, cc *CommandContext, items []Item, _ Settings) ([]Result, error) {
+		if len(cc.Request.Items) != 1 || len(items) != 1 {
 			return nil, fmt.Errorf("%s requires one package", command)
 		}
 		name := requestItemID(cc.Request.Items[0])
@@ -34,7 +42,7 @@ func (p *Provider[Item, Settings]) HandlePackageQuery(command, description strin
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		lines, err := query(ctx, name)
+		lines, err := query(ctx, name, items[0])
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

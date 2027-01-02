@@ -12,6 +12,17 @@ import (
 )
 
 var _ = Describe("Provider package queries", func() {
+	DescribeTable("compares the full Homebrew tap name (#1778)", func(tap, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "brew")
+		recorder.Script("brew", []string{"info", "--json=v2", "tool"}, sdktest.Response{Stdout: `{"casks":[{"tap":"team/tools"}]}`})
+		item := BrewItem{PackagesItem: sdk.PackagesItem{ID: "tool"}, Tap: &BrewTap{Name: tap}}
+		resp, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(item).Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring(expected))
+	},
+		Entry("a declared tap", "Team/Tools", "[]"),
+		Entry("a look-alike tap", "team/tool", "third-party"),
+	)
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewBrewPlugin()

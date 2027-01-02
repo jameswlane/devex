@@ -24,8 +24,12 @@ func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.C
 		return nil, fmt.Errorf("invalid package name %q", name)
 	}
 
+	declared, appID := installSource(items[0], settings, name)
+	if appID == "" || strings.HasPrefix(appID, "-") {
+		return nil, fmt.Errorf("invalid application ID %q", appID)
+	}
 	chooser := newInstallationChooser(cc, settings)
-	target, output, args, err := chooser.originOf(ctx, items[0].Options, name)
+	target, output, args, err := chooser.originOf(ctx, items[0].Options, appID)
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -37,7 +41,11 @@ func (f *FlatpakInstaller) handleRepositoryStatus(ctx context.Context, cc *sdk.C
 		}
 		return nil, sdk.QueryError("flatpak "+strings.Join(args, " "), reason, err)
 	}
-	official, err := chooser.fromFlathub(ctx, target, strings.TrimSpace(output))
+	origin := strings.TrimSpace(output)
+	if declared != "" && origin == declared {
+		return sdk.QueryResult(name, nil, nil)
+	}
+	official, err := chooser.fromFlathub(ctx, target, origin)
 	if err != nil {
 		return nil, err
 	}

@@ -5,14 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // handleRepositoryStatus reports problems with where one package comes from.
-// It is not an sdk package query, because those do not receive the item, whose
-// cask or formula field decides which of two same-named packages is meant.
+// Both settings and the item can select a package kind and declare taps.
 func (p *BrewPlugin) handleRepositoryStatus(ctx context.Context, _ *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -31,7 +31,11 @@ func (p *BrewPlugin) handleRepositoryStatus(ctx context.Context, _ *sdk.CommandC
 	if err := p.ensureBrew(); err != nil {
 		return nil, err
 	}
-	issues, err := p.repositoryStatus(ctx, selector, name)
+	declared := settings.Taps
+	if tap := items[0].Tap; tap != nil {
+		declared = append(slices.Clone(declared), *tap)
+	}
+	issues, err := p.repositoryStatus(ctx, selector, name, declared)
 	return sdk.QueryResult(name, issues, err)
 }
 
@@ -49,7 +53,7 @@ type brewInfo struct {
 // unavailable matches Homebrew's answer for a package that no tap has.
 var unavailable = regexp.MustCompile(`(?m)^Error: (?:No available formula|No available formula or cask) with the name |: No Cask with this name exists\.`)
 
-func (p *BrewPlugin) repositoryStatus(ctx context.Context, selector, packageName string) ([]string, error) {
+func (p *BrewPlugin) repositoryStatus(ctx context.Context, selector, packageName string, declared []BrewTap) ([]string, error) {
 	args := selectionArgs("info", selector, []string{"--json=v2", packageName})
 	output, stderr, err := sdk.RunQuery(ctx, p.brew, args...)
 	if err != nil {
@@ -73,9 +77,12 @@ func (p *BrewPlugin) repositoryStatus(ctx context.Context, selector, packageName
 		return nil, fmt.Errorf("brew info %s: no formula or cask in the output", packageName)
 	}
 	for _, tap := range taps {
-		switch normalizeTapName(tap) {
+		source := normalizeTapName(tap)
+		switch source {
 		case "", "homebrew/core", "homebrew/cask":
-		default:
+			continue
+		}
+		if !slices.ContainsFunc(declared, func(t BrewTap) bool { return normalizeTapName(t.Name) == source }) {
 			return []string{fmt.Sprintf("Package %s installed from third-party tap", packageName)}, nil
 		}
 	}

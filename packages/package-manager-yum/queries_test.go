@@ -21,23 +21,27 @@ var _ = Describe("Provider package queries", func() {
 			Expect(err).To(HaveOccurred())
 		}
 	})
-	It("returns native findings without elevation", func() {
+	DescribeTable("checks the exact YUM repository without elevation (#1778)", func(declared, expected string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
 		args := []string{"info", "git"}
 		recorder.Script("yum", args, sdktest.Response{Stdout: "From repo : epel"})
-		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(sdk.PackagesItem{ID: "git", Packages: []string{"git"}}).Build()
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(map[string]string{"id": "git", "repo_id": declared}).Build()
 		resp, err := sdktest.RunProvider(context.Background(), NewYumPlugin(), req)
 		Expect(err).NotTo(HaveOccurred())
 		result, ok := resp.ResultFor("git")
 		Expect(ok).To(BeTrue())
-		Expect(string(result.Data)).To(ContainSubstring("EPEL"))
+		Expect(string(result.Data)).To(ContainSubstring(expected))
 		Expect(recorder.Calls("yum")).To(Equal([]sdktest.Call{{Args: args}}))
-	})
+	},
+		Entry("no declaration", "", "EPEL"),
+		Entry("the declared repository", "epel", "[]"),
+		Entry("a different ID", "epel-next", "EPEL"),
+	)
 	It("reads the repository ID, not the whole text (#1573)", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "yum")
 		issuesOf := func(info string) string {
 			recorder.Script("yum", []string{"info", "tree"}, sdktest.Response{Stdout: info})
-			issues, err := NewYumPlugin().repositoryStatus(context.Background(), "tree")
+			issues, err := NewYumPlugin().repositoryStatus(context.Background(), "tree", YumItem{})
 			Expect(err).NotTo(HaveOccurred())
 			return strings.Join(issues, "; ")
 		}
@@ -59,14 +63,14 @@ var _ = Describe("Provider package queries", func() {
 		)))
 
 		recorder.Script("yum", []string{"info", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: No matching Packages to list\n"})
-		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git")
+		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git", YumItem{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(issues).To(HaveExactElements(ContainSubstring("not in an enabled repository")))
 	})
 	It("asks DNF on a system without yum", func() {
 		recorder := sdktest.NewRecorder(GinkgoT(), "dnf")
 		recorder.Script("dnf", []string{"info", "git"}, sdktest.Response{Stdout: "From repo : epel\n"})
-		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git")
+		issues, err := NewYumPlugin().repositoryStatus(context.Background(), "git", YumItem{})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(issues).To(HaveExactElements(ContainSubstring("EPEL")))
 	})

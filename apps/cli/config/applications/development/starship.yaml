@@ -64,6 +64,7 @@ install:
           shell: dnf copr enable -y atim/starship
       post_install: *starship-init
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:atim:starship
       packages: [starship]
       options:
         uninstall_command: starship

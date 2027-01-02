@@ -13,6 +13,19 @@ import (
 )
 
 var _ = Describe("Provider package queries", func() {
+	DescribeTable("looks for the installed version in the declared Zypper repository (#1778)", func(code int, expected string) {
+		recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
+		recorder.Script("zypper", []string{"info", "gh"}, sdktest.Response{Stdout: "Repository : packages for the GitHub CLI\nInstalled : Yes\n"})
+		recorder.Script("zypper", []string{"--no-refresh", "search", "--installed-only", "--details", "--match-exact", "--type", "package", "--repo", "gh-cli", "--", "gh"}, sdktest.Response{ExitCode: code})
+		req := sdktest.NewRequest(sdk.CommandRepositoryStatus).Item(map[string]string{"id": "gh", "repo_id": "gh-cli"}).Build()
+		resp, err := sdktest.RunProvider(context.Background(), NewZypperPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(resp.Results[0].Data)).To(ContainSubstring(expected))
+	},
+		Entry("the repository alias matches", 0, "[]"),
+		Entry("only a different version is available", 104, "non-official"),
+		Entry("the repository was removed", 3, "non-official"),
+	)
 	It("rejects option-like package IDs before invoking a native tool", func() {
 		GinkgoT().Setenv("PATH", GinkgoT().TempDir())
 		plugin := NewZypperPlugin()
@@ -204,7 +217,7 @@ i  | openSUSE-Leap-16.0-2277 | Security update for git | patch
 	DescribeTable("reads where a package comes from", func(response sdktest.Response, failure string, expected ...string) {
 		recorder := sdktest.NewRecorder(GinkgoT(), "zypper")
 		recorder.Script("zypper", []string{"info", "git"}, response)
-		issues, err := repositoryStatus(context.Background(), kindPackage, "git")
+		issues, err := repositoryStatus(context.Background(), kindPackage, "git", "")
 		if failure == "" {
 			Expect(err).NotTo(HaveOccurred())
 		} else {
@@ -214,6 +227,8 @@ i  | openSUSE-Leap-16.0-2277 | Security update for git | patch
 	},
 		Entry("Leap", sdktest.Response{Stdout: "Repository     : repo-oss (16.0)\nVendor         : SUSE LLC <https://www.suse.com/>\n"}, ""),
 		Entry("Tumbleweed", sdktest.Response{Stdout: "Repository     : openSUSE-Tumbleweed-Oss\nVendor         : openSUSE\n"}, ""),
+		Entry("a look-alike repository (#1778)", sdktest.Response{Stdout: "Repository : vendor-repo-oss\n"}, "", "Package git may be from non-official repository"),
+		Entry("a look-alike vendor (#1778)", sdktest.Response{Stdout: "Vendor : openSUSE-tools\n"}, "", "Package git may be from non-official repository"),
 		Entry("a removed official repository", sdktest.Response{Stdout: "Repository     : @System\nVendor         : openSUSE\n"}, ""),
 		Entry("the Open Build Service, in output that names openSUSE", // Leap 16.0
 			sdktest.Response{Stdout: "Refreshing service 'openSUSE'.\nRepository     : third\nVendor         : obs://build.opensuse.org/devel:tools\n"}, "",

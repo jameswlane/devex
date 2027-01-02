@@ -24,7 +24,12 @@ func byName(query func(context.Context, string) ([]string, error)) func(context.
 // repositoryStatus says when the installed package is not in one of Arch
 // Linux's repositories. Pacman does not record where a package came from, so
 // this asks which repository has it now.
-func repositoryStatus(ctx context.Context, packageName string) ([]string, error) {
+func repositoryStatus(ctx context.Context, request string) ([]string, error) {
+	packageName := bareName(request)
+	var declared string
+	if repo, _, ok := strings.Cut(request, "/"); ok {
+		declared = repo
+	}
 	installed, _, err := sdk.RunQuery(ctx, "pacman", "-Qi", packageName)
 	if err != nil {
 		return nil, err
@@ -39,7 +44,7 @@ func repositoryStatus(ctx context.Context, packageName string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	if repository := infoField(info, "Repository"); !officialRepository.MatchString(repository) {
+	if repository := infoField(info, "Repository"); !officialRepository.MatchString(repository) && (declared == "" || repository != declared) {
 		return []string{fmt.Sprintf("Package %s may be from non-official repository", packageName)}, nil
 	}
 	return nil, nil

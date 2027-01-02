@@ -41,13 +41,6 @@ func bareName(pkg string) string {
 	return rpm.PackageOf(pkg)
 }
 
-// byName runs query for the requested package without its version relation.
-func byName(query func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
-	return func(ctx context.Context, pkg string) ([]string, error) {
-		return query(ctx, bareName(pkg))
-	}
-}
-
 func validPackage(pkg string) bool {
 	return rpmPackageName.MatchString(pkg) || versionRelation.MatchString(pkg) || rpm.IsFile(pkg)
 }
