@@ -50,11 +50,12 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 	if !ask {
 		selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, request)
 		if err == nil && !dryRun {
-			err = selection.Homebrew.Refusal()
+			err = selection.Refusal()
 		}
 		return selection, err == nil, err
 	}
-	homebrewAgreed := false
+	agreed := map[string]bool{}
+rebuild:
 	for {
 		selection, conflicts, err := agentapi.PendingSelection(ctx, settings, request)
 		if err != nil {
@@ -96,16 +97,22 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			request.Backends = map[string]string{app.Name: backend}
 			continue
 		}
-		if need := selection.Homebrew; len(need.Apps) > 0 && !homebrewAgreed {
-			answer, err := askHomebrew(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), need)
+		for _, need := range selection.Prerequisites {
+			if agreed[need.Name] {
+				continue
+			}
+			answer, err := askPrerequisite(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), need)
 			if err != nil || answer == "" {
 				return selection, false, providerCancellation(cmd, err)
 			}
-			if homebrewAgreed = answer == "yes"; !homebrewAgreed {
-				reportWithoutHomebrew(cmd.OutOrStdout(), selection)
-				request.WithoutHomebrew = true
+			if answer == "yes" {
+				agreed[need.Name] = true
+				continue
 			}
-			continue
+			reportDeclined(cmd.OutOrStdout(), selection, need)
+			delete(request.AppChannels, need.Name)
+			request.DeclinedPrerequisites = append(request.DeclinedPrerequisites, need.Name)
+			continue rebuild
 		}
 		if len(request.AppChannels)+len(request.Choices)+len(chosenBackends(selection.Apps, request)) == 0 {
 			selection = withoutDeclined(selection)

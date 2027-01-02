@@ -78,6 +78,10 @@ back up the YAML configuration and save conflict_choices and channels.
 Without prompts, unresolved application conflicts stop installation and
 shared files use the last copy with a warning. --dry-run saves nothing.
 
+In a terminal, DevEx asks before adding a prerequisite such as Homebrew
+or a third-party repository. Decline to skip the apps that need it.
+Without prompts, name the prerequisite explicitly or install it first.
+
 On macOS, the progress screen pauses during a Homebrew install so you can
 answer an administrator password prompt. Press Ctrl+C to cancel.
 
@@ -820,7 +824,7 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	if err != nil {
 		return err
 	}
-	if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
+	if err := requireTemplatePrerequisites(os.Stderr, plan.Steps, opts.DryRun); err != nil {
 		return err
 	}
 

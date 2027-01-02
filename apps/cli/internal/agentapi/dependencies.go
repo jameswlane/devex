@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
@@ -15,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
+	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
 
 // expandDependencies adds the catalog applications that the selected apps
@@ -131,6 +133,9 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 }
 
 func dependencyPresent(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, declared string) bool {
+	if repository := app.ThirdPartyRepository; repository != nil && app.SelectedOption().Provider != types.InstallMethodConfig {
+		return repositoryEnabled(ctx, app.SelectedOption().Provider, repository.ID)
+	}
 	if homebrew.IsApp(app.Name) {
 		return homebrew.Present() // also where PATH doesn't have it yet
 	}
@@ -215,4 +220,24 @@ func DependencyCommands(name string, opt types.InstallOption, declared string) [
 	}
 	add(declared)
 	return commands
+}
+
+// A release package can be present while the administrator has disabled its
+// repository, or the repository can be enabled without that package.
+func repositoryEnabled(ctx context.Context, provider, id string) bool {
+	if provider != "dnf" && provider != "yum" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	output, err := sdk.NewCommandContext(ctx, provider, "-q", "--cacheonly", "repolist", "--enabled").Output()
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(output)) {
+		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == id {
+			return true
+		}
+	}
+	return false
 }

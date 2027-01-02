@@ -173,6 +173,55 @@ var _ = Describe("Uninstall Command", func() {
 		os.RemoveAll(tempDir)
 	})
 
+	Context("repository removal (#1793)", func() {
+		var installer *recordingInstaller
+		var out bytes.Buffer
+		run := func(args ...string) error {
+			out.Reset()
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetOut(&out)
+			cmd.SetErr(&out)
+			cmd.SetArgs(args)
+			return cmd.Execute()
+		}
+		BeforeEach(func() {
+			settings.ApplicationOverrides = testhelper.EPELApps(GinkgoT())
+			installer = &recordingInstaller{}
+			useRecordingInstaller(installer)
+			for _, app := range settings.ApplicationOverrides[:3] {
+				Expect(mockRepo.AddApp(app.Name)).To(Succeed())
+				data, err := json.Marshal(app)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(mockRepo.Set("installed-app-definition:"+strings.ToLower(app.Name), string(data))).To(Succeed())
+			}
+			Expect(mockRepo.Set(inventory.ReceiptKey("EPEL"), `{"manager":"dnf","packages":["epel-release"],"repository_added":true}`)).To(Succeed())
+		})
+		It("holds the repository and names both users", func() {
+			Expect(run("--app", "EPEL")).To(HaveOccurred())
+			Expect(out.String()).To(And(ContainSubstring("bat"), ContainSubstring("fzf"), ContainSubstring("--force")))
+			Expect(installer.uninstallCommands).To(BeEmpty())
+		})
+		It("removes both users first even when the repository was listed first", func() {
+			Expect(run("--apps", "EPEL,bat,fzf")).To(Succeed())
+			Expect(installer.uninstallCommands).To(HaveExactElements(ContainSubstring("bat"), ContainSubstring("fzf"), ContainSubstring("epel-release")))
+		})
+		It("rechecks users if one removal failed", func() {
+			installer.uninstallErrors = map[string]error{"bat": errors.New("busy")}
+			Expect(run("--apps", "EPEL,bat,fzf")).To(HaveOccurred())
+			Expect(installer.uninstallCommands).NotTo(ContainElement(ContainSubstring("epel-release")))
+		})
+		It("allows force to override a hold and still puts selected users first", func() {
+			Expect(run("--apps", "EPEL,bat", "--force")).To(Succeed())
+			Expect(installer.uninstallCommands).To(HaveExactElements(ContainSubstring("bat"), ContainSubstring("epel-release")))
+		})
+		DescribeTable("keeps a repository DevEx did not add", func(receipt string) {
+			Expect(mockRepo.Set(inventory.ReceiptKey("EPEL"), receipt)).To(Succeed())
+			Expect(run("--app", "EPEL")).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("DevEx did not install"))
+			Expect(installer.uninstallCommands).To(BeEmpty())
+		}, Entry("missing receipt", ""), Entry("pre-existing package", `{"manager":"dnf","packages":["epel-release"]}`))
+	})
+
 	It("runs the built-in plugin step's uninstall command without probing package-manager-plugin", func() {
 		if runtime.GOOS == "windows" {
 			Skip("POSIX plugin fixture")

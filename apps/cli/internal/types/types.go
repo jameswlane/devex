@@ -27,9 +27,10 @@ type BaseConfig struct {
 
 // AppConfig defines the configuration for an application, including its installation method, dependencies, and optional post-install steps.
 type AppConfig struct {
-	StatusCommand        string   `mapstructure:"-" yaml:"-" json:"-"`
-	Packages             []string `mapstructure:"packages" yaml:"packages,omitempty"`
-	Options              []string `mapstructure:"options" yaml:"options,omitempty"`
+	ThirdPartyRepository *ThirdPartyRepository `mapstructure:"third_party_repository" yaml:"third_party_repository,omitempty" json:"third_party_repository,omitempty"`
+	StatusCommand        string                `mapstructure:"-" yaml:"-" json:"-"`
+	Packages             []string              `mapstructure:"packages" yaml:"packages,omitempty"`
+	Options              []string              `mapstructure:"options" yaml:"options,omitempty"`
 	BaseConfig           `yaml:",inline" mapstructure:",squash"`
 	Default              bool               `mapstructure:"default" yaml:"default"`
 	Channel              string             `mapstructure:"channel" yaml:"channel,omitempty"`
@@ -348,9 +349,10 @@ func AppSlug(name string) string {
 // CrossPlatformApp defines an application with shared base fields and an
 // ordered list of installation options.
 type CrossPlatformApp struct {
-	Name        string `mapstructure:"name" yaml:"name"`
-	Description string `mapstructure:"description" yaml:"description"`
-	Category    string `mapstructure:"category" yaml:"category"`
+	ThirdPartyRepository *ThirdPartyRepository `mapstructure:"third_party_repository" yaml:"third_party_repository,omitempty" json:"third_party_repository,omitempty"`
+	Name                 string                `mapstructure:"name" yaml:"name"`
+	Description          string                `mapstructure:"description" yaml:"description"`
+	Category             string                `mapstructure:"category" yaml:"category"`
 	// Role names the kind of app (runtimes, js-packages, desktop-apps, ...),
 	// so a user's `stack:` entry for that role picks its install provider.
 	Role                 string             `mapstructure:"role" yaml:"role,omitempty"`
@@ -720,6 +722,7 @@ func (app *CrossPlatformApp) ToLegacyAppConfig() AppConfig {
 			Description: app.Description,
 			Category:    app.Category,
 		},
+		ThirdPartyRepository: app.ThirdPartyRepository,
 		StatusCommand:        opt.StatusCommand(),
 		Default:              app.Default,
 		Channel:              opt.OptionID(),
@@ -833,4 +836,10 @@ func isValidVersionString(version string) bool {
 	return len(version) > 0 && (version == "latest" ||
 		(len(version) >= 3 && (version[0] >= '0' && version[0] <= '9') ||
 			version[0] == '>' || version[0] == '<' || version[0] == '^' || version[0] == '~'))
+}
+
+// ThirdPartyRepository describes the repository an application enables.
+type ThirdPartyRepository struct {
+	ID          string `mapstructure:"id" yaml:"id" json:"id"`
+	Explanation string `mapstructure:"explanation" yaml:"explanation" json:"explanation"`
 }

@@ -45,6 +45,9 @@ The setup process includes:
   • Automated plugin installation
 
 On Confirmation, use Space or c on a conflict to choose a resolution.
+Use the same keys to accept or decline Homebrew or a third-party repository.
+Declining skips the applications that need it. Automated setup stops if a
+required repository is missing unless you explicitly select it.
 Starting installation saves changed choices with your stack and channels.
 Automated setup stops on application conflicts and warns about shared files.
 
@@ -200,7 +203,7 @@ Run 'devex setup' to begin the guided installation process.`,
 						return err
 					}
 					hostApps, hostErr := setup.GitHostApps(repo, settings)
-					if err := requireSetupHomebrew(&selection, hostApps, repo, dryRun); err != nil {
+					if err := requireSetupPrerequisites(&selection, hostApps, repo, dryRun); err != nil {
 						return err
 					}
 					if hostErr == nil {

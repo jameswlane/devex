@@ -197,7 +197,7 @@ func (m *SetupModel) handleSpace() (*SetupModel, tea.Cmd) {
 	case StepTheme:
 		m.selections.selectedTheme = m.cursor
 	case StepConfirmation:
-		if row := m.confirmationRow(m.installPlan()); row.group == planConflict || row.group == planBackend || row.group == planHomebrew {
+		if row := m.confirmationRow(m.installPlan()); row.group == planConflict || row.group == planBackend || row.group == planPrerequisite {
 			return m, m.cycleConfirmationChannel()
 		}
 		apps := m.getDefaultApps()

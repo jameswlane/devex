@@ -23,7 +23,7 @@ const (
 	planSelected                    // chosen by the user
 	planConflict
 	planBackend
-	planHomebrew
+	planPrerequisite
 )
 
 // planItem is one app in the install plan.

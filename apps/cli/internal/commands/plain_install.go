@@ -175,6 +175,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 			skipped[name] = true
 		}
 	}
+	ctx = inventory.BeforeInstall(ctx, apps)
 	ctx = state.WithInstallationAudit(ctx, "plain", struct {
 		Apps     []types.CrossPlatformApp
 		Settings config.CrossPlatformSettings

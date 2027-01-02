@@ -52,20 +52,23 @@ func (m *SetupModel) hostRequirements(existing map[string]bool) []planItem {
 	return items
 }
 
-// hostAppsLeftOut returns what the Git host needs and the plan leaves out
-// without Homebrew.
-func (m *SetupModel) hostAppsLeftOut() []string {
-	choice := m.selections.homebrew
-	if m.git.automated || len(choice.need.Apps) == 0 || choice.need.Planned && choice.answer != "no" {
-		return nil
-	}
+// missingHostPrerequisite names the Git host tools omitted with a prerequisite.
+func (m *SetupModel) missingHostPrerequisite() (string, []string) {
 	var missing []string
-	for _, item := range m.hostRequirements(map[string]bool{}) {
-		if slices.Contains(choice.dropped, item.app.Name) {
-			missing = append(missing, item.app.Name)
+	for _, choice := range m.selections.prerequisites {
+		if m.git.automated || !choice.declined() {
+			continue
+		}
+		for _, item := range m.hostRequirements(map[string]bool{}) {
+			if slices.Contains(choice.dropped, item.app.Name) {
+				missing = append(missing, item.app.Name)
+			}
+		}
+		if len(missing) > 0 {
+			return displayText(choice.need.Name), missing
 		}
 	}
-	return missing
+	return "", nil
 }
 
 // homebrewOnPath lets plugins find what Homebrew installed in this run: this
@@ -85,8 +88,8 @@ func (m *SetupModel) hostPreview() string {
 	if name == "" {
 		return ""
 	}
-	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
-		return fmt.Sprintf("  • %s: not set up, because Homebrew is needed for %s\n", name, displayText(strings.Join(missing, ", ")))
+	if dependency, missing := m.missingHostPrerequisite(); len(missing) > 0 {
+		return fmt.Sprintf("  • %s: not set up, because %s is needed for %s\n", name, dependency, displayText(strings.Join(missing, ", ")))
 	}
 	auth := "auth (sign in if needed)"
 	if m.git.automated || !hostTerminal(m.ctx) {
@@ -121,8 +124,8 @@ func (m *SetupModel) configureVCSHost(ctx context.Context, plugins configuration
 	if !ok {
 		return fmt.Errorf("no vcs-host plugin provides %q", name)
 	}
-	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
-		m.git.hostHints = append(m.git.hostHints, fmt.Sprintf("%s isn't set up, because Homebrew is needed for %s. Run 'devex setup' again to change that.", name, displayText(strings.Join(missing, ", "))))
+	if dependency, missing := m.missingHostPrerequisite(); len(missing) > 0 {
+		m.git.hostHints = append(m.git.hostHints, fmt.Sprintf("%s isn't set up, because %s is needed for %s. Run 'devex setup' again to change that.", name, dependency, displayText(strings.Join(missing, ", "))))
 		return nil
 	}
 	defer homebrewOnPath()()

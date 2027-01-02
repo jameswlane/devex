@@ -3,6 +3,10 @@ description: Add the Extra Packages for Enterprise Linux repository
 category: Utilities
 role: system-packages
 default: false
+third_party_repository:
+  id: epel
+  explanation: >-
+    EPEL is a third-party repository maintained by the Fedora Project. It supplies packages and updates outside the standard Enterprise Linux repositories. Installing epel-release enables it system-wide.
 verify:
   recheck_config: true
 desktop_environments:

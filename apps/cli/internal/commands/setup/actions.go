@@ -233,8 +233,10 @@ func (ae *ActionExecutor) planningModel(ctx context.Context) *SetupModel {
 func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel, state *types.SetupState) error {
 	plan := model.installPlan()
 	// A custom flow has no question for it, so it stops before this step changes anything.
-	if err := model.selections.homebrew.need.Refusal(); err != nil {
-		return err
+	for _, choice := range model.selections.prerequisites {
+		if err := choice.need.Refusal(); err != nil {
+			return err
+		}
 	}
 	if err := model.selections.conflicts.err; err != nil {
 		return err

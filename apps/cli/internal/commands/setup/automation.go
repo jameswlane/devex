@@ -233,7 +233,8 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 	if err := joinPlanChannelErrors(plan); err != nil {
 		return err
 	}
-	if need := model.selections.homebrew.need; len(need.Apps) > 0 {
+	for _, choice := range model.selections.prerequisites {
+		need := choice.need
 		if !viper.GetBool("dry-run") || !need.Planned {
 			return fmt.Errorf("%w. To leave out a default tool, use --skip-default", need.Refusal())
 		}
@@ -508,6 +509,7 @@ func installAutomatedApps(ctx context.Context, apps []types.CrossPlatformApp, al
 			pending = append(pending, app)
 		}
 	}
+	ctx = inventory.BeforeInstall(ctx, pending)
 	batch, batchErr := preparePackageBatch(ctx, pending, repo, settings)
 	if batchErr != nil {
 		if ctx.Err() != nil {

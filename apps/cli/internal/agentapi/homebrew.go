@@ -13,15 +13,50 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
-// HomebrewNeed is what a plan needs of a Homebrew that isn't there.
-type HomebrewNeed struct {
-	// Apps are the planned applications that come from Homebrew, or that name it
-	// as a dependency.
-	Apps []string
-	// Planned is set when the plan installs Homebrew first. Otherwise Problem
-	// says why it can't.
-	Planned bool
-	Problem string
+// Prerequisite is an extra installation that needs a separate decision.
+type Prerequisite struct {
+	Name        string
+	Apps        []string
+	Planned     bool
+	Problem     string
+	Explanation string
+}
+
+// Prerequisites lists implicit additions that need consent.
+func Prerequisites(apps []types.CrossPlatformApp, repo types.Repository, requested func(string) bool) []Prerequisite {
+	var needs []Prerequisite
+	if !requested(homebrew.App) {
+		if brew := HomebrewNeedOf(apps, repo); len(brew.Apps) > 0 {
+			needs = append(needs, brew)
+		}
+	}
+	var dependencies map[string][]string
+	for _, app := range apps {
+		repository := app.ThirdPartyRepository
+		if repository == nil || requested(app.Name) || app.SelectedOption().Provider == types.InstallMethodConfig {
+			continue
+		}
+		if dependencies == nil {
+			dependencies = types.InRunDependencies(apps)
+		}
+		need := Prerequisite{Name: app.Name, Planned: true, Explanation: repository.Explanation}
+		for _, other := range apps {
+			if slices.Contains(dependencies[other.Name], app.Name) {
+				need.Apps = append(need.Apps, other.Name)
+			}
+		}
+		if len(need.Apps) > 0 {
+			needs = append(needs, need)
+		}
+	}
+	return needs
+}
+
+func (n Prerequisite) Facts() []homebrew.Fact {
+	if homebrew.IsApp(n.Name) {
+		return homebrew.Facts()
+	}
+	return []homebrew.Fact{{Title: "What it is", Text: n.Explanation}}
 }
 
 // needsHomebrew reports whether app, which depends on Homebrew, can only be
@@ -49,8 +84,8 @@ func KeptWithoutHomebrew(repo types.Repository, app types.CrossPlatformApp) bool
 // isn't there: those it installs, and those that name it as a dependency. Where
 // DevEx can't install Homebrew, such a dependency is left out of the plan, as
 // any other is that has no installer for the system.
-func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) HomebrewNeed {
-	var need HomebrewNeed
+func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) Prerequisite {
+	need := Prerequisite{Name: homebrew.App}
 	dependencies := types.InRunDependencies(apps)
 	needs := func(app types.CrossPlatformApp) bool {
 		return app.SelectedOption().Provider == "brew" || slices.ContainsFunc(dependencies[app.Name], homebrew.IsApp)
@@ -66,7 +101,7 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) Homebr
 		}
 	}
 	if len(need.Apps) == 0 {
-		return HomebrewNeed{}
+		return Prerequisite{}
 	}
 	if !need.Planned {
 		if need.Problem = homebrew.Problem(); need.Problem == "" {
@@ -76,17 +111,17 @@ func HomebrewNeedOf(apps []types.CrossPlatformApp, repo types.Repository) Homebr
 	return need
 }
 
-// WithoutHomebrew returns the applications that are left when Homebrew isn't
+// Without returns the applications that are left when this prerequisite isn't
 // installed, and the names of those that go with it: the ones that need it, and
 // the ones that need those. What only they needed isn't installed either.
 // requested reports which applications were asked for themselves.
-func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested func(name string) bool) (kept []types.CrossPlatformApp, dropped []string) {
+func (n Prerequisite) Without(apps []types.CrossPlatformApp, requested func(name string) bool) (kept []types.CrossPlatformApp, dropped []string) {
 	drop := slices.Clone(n.Apps)
 	dependencies := types.InRunDependencies(apps)
 	names := map[string]string{}
 	for _, app := range apps {
 		names[normalizeInstallLookup(app.Name)] = app.Name
-		if homebrew.IsApp(app.Name) {
+		if strings.EqualFold(app.Name, n.Name) {
 			drop = append(drop, app.Name)
 		}
 	}
@@ -97,9 +132,9 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested f
 			}
 		}
 	}
-	// An application that needs Homebrew and isn't in n.Apps is there already.
+	// An application that needs this prerequisite and isn't in n.Apps is there already.
 	for _, app := range apps {
-		dependencies[app.Name] = slices.DeleteFunc(slices.Clone(dependencies[app.Name]), homebrew.IsApp)
+		dependencies[app.Name] = slices.DeleteFunc(slices.Clone(dependencies[app.Name]), func(name string) bool { return strings.EqualFold(name, n.Name) })
 	}
 	for grew := true; grew; {
 		grew = false
@@ -113,7 +148,7 @@ func (n HomebrewNeed) WithoutHomebrew(apps []types.CrossPlatformApp, requested f
 	for _, app := range apps {
 		if !slices.Contains(drop, app.Name) {
 			kept = append(kept, app)
-		} else if !homebrew.IsApp(app.Name) {
+		} else if !strings.EqualFold(app.Name, n.Name) {
 			dropped = append(dropped, app.Name)
 		}
 	}
@@ -136,18 +171,22 @@ func withoutUnused(apps []types.CrossPlatformApp, gone []string, dependencies ma
 	}
 }
 
-// Warning says for a dry run that the plan installs Homebrew too.
-func (n HomebrewNeed) Warning() string {
-	return fmt.Sprintf("Homebrew isn't installed, and this plan needs it for %s. In a terminal, DevEx says what Homebrew changes and asks before it installs it.", nameList(n.Apps))
+// Warning describes the extra installation in a dry run.
+func (n Prerequisite) Warning() string {
+	return strings.TrimSpace(fmt.Sprintf("%s isn't installed, and this plan needs it for %s. In a terminal, DevEx says what %s changes and asks before it installs it. %s", n.Name, nameList(n.Apps), n.Name, n.Explanation))
 }
 
-// Refusal is the error of a run that needs Homebrew and can't ask, or nil.
-func (n HomebrewNeed) Refusal() error {
+// Refusal stops an unattended run before it makes any changes.
+func (n Prerequisite) Refusal() error {
 	switch {
 	case len(n.Apps) == 0:
 		return nil
 	case n.Planned:
-		return fmt.Errorf("Homebrew isn't installed, and this plan needs it for %s, so nothing was changed. Install it first with 'devex install homebrew', or as %s describes", nameList(n.Apps), homebrew.Website) //nolint:staticcheck // Starts with a name.
+		advice := ". " + n.Explanation
+		if homebrew.IsApp(n.Name) {
+			advice = ", or as " + homebrew.Website + " describes"
+		}
+		return fmt.Errorf("%s isn't installed, and this plan needs it for %s, so nothing was changed. Install it first with 'devex install %s'%s", n.Name, nameList(n.Apps), strings.ToLower(n.Name), advice)
 	}
 	needs, them, have := "needs", "it", "it has"
 	if len(n.Apps) > 1 {
