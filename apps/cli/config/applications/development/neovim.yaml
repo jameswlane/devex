@@ -119,7 +119,7 @@ install:
       options:
         uninstall_command: neovim
   - provider: dnf
-    platforms: [fedora@>=25, centos@>=8, rhel@>=8]
+    platforms: [fedora@>=25]
     official: true
     dnf:
       packages: [neovim, python3-neovim]
@@ -133,20 +133,47 @@ install:
         - scope: system
           shell: dnf copr enable -y agriffis/neovim-nightly
     dnf:
+      repo_id: copr:copr.fedorainfracloud.org:agriffis:neovim-nightly
+      packages: [neovim, python3-neovim]
+      options:
+        uninstall_command: neovim python3-neovim
+  - provider: dnf
+    platforms: [centos@>=8, rocky@>=8, almalinux@>=8]
+    official: true
+    hooks: &enable-epel
+      pre_install:
+        - scope: system
+          shell: dnf install -y epel-release
+    dnf: &epel-packages
+      repo_id: epel
       packages: [neovim, python3-neovim]
       options:
         uninstall_command: neovim python3-neovim
   - provider: yum
-    platforms: [centos@>=8, rhel@>=8]
+    platforms: [centos@>=8]
     official: true
-    hooks:
+    hooks: *enable-epel
+    yum: *epel-packages
+  # RHEL does not ship epel-release. Leave subscription and repository
+  # configuration to the administrator.
+  - provider: dnf
+    platforms: [rhel@>=8]
+    official: true
+    hooks: &check-epel
       pre_install:
         - scope: system
-          shell: yum install -y https://dl.fedoraproject.org/pub/epel/epel-release-latest-8.noarch.rpm
-    yum:
-      packages: [neovim]
-      options:
-        uninstall_command: neovim
+          shell: |-
+            if ! dnf -q repolist --enabled | grep -q '^epel[[:space:]]'; then
+              echo 'Neovim requires EPEL. Enable CodeReady Builder and EPEL for this RHEL release, then retry.' >&2
+              echo 'See https://docs.fedoraproject.org/en-US/epel/getting-started/' >&2
+              exit 1
+            fi
+    dnf: *epel-packages
+  - provider: yum
+    platforms: [rhel@>=8]
+    official: true
+    hooks: *check-epel
+    yum: *epel-packages
   - provider: pacman
     platforms: [arch, manjaro]
     official: true

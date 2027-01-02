@@ -52,6 +52,37 @@ var _ = Describe("Shipped catalog official Linux install methods", func() {
 		Entry("curl on Linux Mint", "curl", "linuxmint", "22", "apt", "ubuntu", "debian"),
 	)
 
+	DescribeTable("installs Neovim and its Python provider from the matching EPEL release (#1777)", func(distro, version, channel string) {
+		app := load("neovim")
+		if channel == "yum" {
+			app.SelectedOptionID = channel
+		}
+		opt, ok := app.SelectedOptionForPlatform("linux", platform.DetectionResult{
+			Distribution: distro, DistributionLike: []string{"rhel", "fedora"}, Version: version, Architecture: "amd64",
+		})
+		Expect(ok).To(BeTrue())
+		Expect(opt.Provider).To(Equal(channel))
+		Expect(opt.Packages()).To(Equal([]string{"neovim", "python3-neovim"}))
+		Expect(opt.UninstallCommand()).To(Equal("neovim python3-neovim"))
+		Expect(opt.Hooks.PreInstall).To(HaveLen(1))
+		hook := opt.Hooks.PreInstall[0]
+		Expect(hook.Scope).To(Equal("system"))
+		if distro == "rhel" {
+			Expect(hook.Shell).To(And(ContainSubstring("repolist --enabled"), ContainSubstring("Enable CodeReady Builder and EPEL"), Not(ContainSubstring(".rpm"))))
+		} else {
+			Expect(hook.Shell).To(Equal("dnf install -y epel-release"))
+		}
+		Expect(opt.Config).To(HaveKeyWithValue("repo_id", "epel"))
+	},
+		Entry("CentOS Stream 9", "centos", "9", "dnf"),
+		Entry("CentOS Stream 10", "centos", "10", "dnf"),
+		Entry("the yum channel on Stream 10", "centos", "10", "yum"),
+		Entry("RHEL 8", "rhel", "8.10", "dnf"),
+		Entry("the yum channel on RHEL 9", "rhel", "9.7", "yum"),
+		Entry("Rocky Linux 8", "rocky", "8.10", "dnf"),
+		Entry("AlmaLinux 9", "almalinux", "9.7", "dnf"),
+	)
+
 	It("adds the openSUSE Go repository for LazyGit at the path each release publishes", func() {
 		app := load("lazygit")
 		for distro, repo := range map[string]string{
