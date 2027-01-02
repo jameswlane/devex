@@ -227,6 +227,7 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 	}
 
 	var runErr error
+	var stopped func() bool
 	if privilege != nil {
 		dir := opts.Dir
 		if dir == "" {
@@ -263,6 +264,9 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 			Env:        opts.Env,
 			Dir:        dir,
 		})
+		if req.Command == CommandDescribe {
+			stopped = TrackCancellation(cmd)
+		}
 		runErr = runPreparedCommand(cmd, streams)
 	}
 	closeRedactors()
@@ -280,10 +284,13 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 		redactResponse(&resp, redactor)
 	}
 
-	// A completed describe refusal can race the deadline while we decode it.
-	// Preserve the plugin's reason when it exited normally with a failure.
-	if ctx.Err() != nil && (req.Command != CommandDescribe || ExitStatus(runErr) <= 0 || len(resp.FailedResults()) == 0) {
-		return resp, ctx.Err()
+	// Serve can write failed results on SIGTERM. Only keep an independent
+	// exit (including unsupported describe) that raced the deadline.
+	if cause := ctx.Err(); cause != nil {
+		var exit *exec.ExitError
+		if !errors.Is(cause, context.DeadlineExceeded) || stopped == nil || stopped() || !errors.As(runErr, &exit) {
+			return resp, cause
+		}
 	}
 	// The plugin itself succeeded; a background process it started, such as a
 	// daemon, still holds its output.

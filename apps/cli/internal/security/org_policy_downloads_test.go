@@ -45,7 +45,7 @@ var _ = Describe("URLs a plugin downloads only for some requests (#1540)", func(
 		}
 	})
 
-	It("requires complete module sources for both policy lists and plans (#1791)", func() {
+	It("defers missing module descriptions until the mandatory source check (#1791)", func() {
 		req := sdk.NewRequest("powershell-modules")
 		req.Options.AllowPartial = true
 		plugins.docs["tool-shell"] = &pluginschema.Doc{Item: map[string]any{sdk.AnnotationDescribedSources: []any{req.Command}}}
@@ -54,7 +54,8 @@ var _ = Describe("URLs a plugin downloads only for some requests (#1540)", func(
 		DeferCleanup(func() { SetSchemaLoader(nil) })
 		for _, policy := range []*OrgPolicy{deny, allow} {
 			Expect(policy.CheckDescription(sdk.Description{Partial: true})).To(HaveOccurred())
-			Expect(policy.CheckPlannedDownloads(ctx, "tool-shell", req, sdk.PluginRunOptions{})).To(MatchError(ContainSubstring("incomplete lookup")))
+			Expect(policy.CheckPlannedDownloads(ctx, "tool-shell", req, sdk.PluginRunOptions{})).To(Succeed())
+			Expect(policy.CheckRequestDownloads(ctx, plugins, "tool-shell", req, sdk.PluginRunOptions{})).To(MatchError(ContainSubstring("incomplete lookup")))
 			Expect(plugins.described[0].Options.AllowPartial).To(BeFalse())
 		}
 	})

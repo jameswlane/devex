@@ -141,7 +141,10 @@ func main() {
 		time.Sleep(10 * time.Millisecond)
 		fmt.Fprint(os.Stderr, secret[half:])
 		os.Exit(7)
-	case "refused-preview":
+	case "unsupported-preview":
+ writeResponse("{\"type\":\"progress\",\"message\":\"checked\"}\n")
+ os.Exit(3)
+ case "refused-preview":
  writeResponse("{\"type\":\"progress\",\"message\":\"checked\"}\n{\"type\":\"result\",\"item\":\"tool\",\"status\":\"failed\",\"error\":\"refused by plugin\"}\n")
  os.Exit(1)
  case "events-and-data":
@@ -207,6 +210,16 @@ func buildTransportFixture() (string, error) {
 	return transportFixtureBin, errTransportFixture
 }
 
+// Expire the test deadline while decoding an already exited process.
+type decodingDeadline struct{ context.Context }
+
+func (d decodingDeadline) Err() error {
+	if d.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 var _ = Describe("RunBinary output redaction boundary", func() {
 	const secret = "S3cr3tToken987654"
 	var bin string
@@ -217,16 +230,28 @@ var _ = Describe("RunBinary output redaction boundary", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("preserves a completed describe refusal when cancellation races decoding (#1791)", func() {
+	DescribeTable("distinguishes cancellation from a deadline after describe exits (#1791)", func(mode string, deadline bool, code int) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
+		if deadline {
+			ctx = decodingDeadline{ctx}
+		}
 		_, err := sdk.RunBinary(ctx, bin, sdk.NewRequest(sdk.CommandDescribe), nil, sdk.PluginRunOptions{
-			Env:        []string{"FIXTURE_MODE=refused-preview"},
+			Env:        []string{"FIXTURE_MODE=" + mode},
 			OnProgress: func(sdk.ProgressEvent) { cancel() },
 		})
-		Expect(ctx.Err()).To(MatchError(context.Canceled))
-		Expect(err).To(MatchError(ContainSubstring("refused by plugin")))
-	})
+		Expect(ctx.Err()).To(HaveOccurred())
+		if !deadline {
+			Expect(err).To(MatchError(context.Canceled))
+			return
+		}
+		var exit *exec.ExitError
+		Expect(errors.As(err, &exit)).To(BeTrue())
+		Expect(exit.ExitCode()).To(Equal(code))
+		if code == 1 {
+			Expect(err).To(MatchError(ContainSubstring("refused by plugin")))
+		}
+	}, Entry("cancelled", "refused-preview", false, 0), Entry("refused", "refused-preview", true, 1), Entry("unsupported", "unsupported-preview", true, 3))
 
 	It("redacts split writes on stdout and stderr and flushes held tails on close", func() {
 		var stdout, stderr bytes.Buffer

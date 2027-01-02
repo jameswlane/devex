@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -42,22 +41,10 @@ func Run(parent context.Context, limit time.Duration, describe func(context.Cont
 	if parent.Err() != nil {
 		return sdk.Description{}, parent.Err()
 	}
-	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && interrupted(err) {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded) {
 		return sdk.Description{}, ErrTimeout
 	}
 	return desc, err
-}
-
-func interrupted(err error) bool {
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
-		if len(exit.Stderr) > 0 || strings.Contains(err.Error(), exit.Error()+": ") {
-			return false
-		}
-		// CommandContext terminates the process with status 1 on Windows.
-		return exit.ProcessState == nil || exit.ExitCode() < 0 || (runtime.GOOS == "windows" && exit.ExitCode() == 1)
-	}
-	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // TimeoutNote explains why a dry run has no description.

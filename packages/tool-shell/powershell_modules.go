@@ -54,7 +54,7 @@ type psInstallPlan struct {
 
 type psEditionPlan struct {
 	needed       []psModuleSpec
-	pending      []psModuleSpec
+	pending      map[string]bool
 	dryRun       bool
 	edition      powershell.Edition
 	policyErr    string
@@ -186,19 +186,18 @@ func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []She
 	if err != nil {
 		return sdk.Description{}, err
 	}
-	preview := ctx
-	if req.action == psActionApply && len(req.modules) > 0 {
-		var cancel context.CancelFunc
-		preview, cancel = context.WithTimeout(ctx, modulePreviewTimeout)
-		defer cancel()
-	}
+	preview, cancel := context.WithTimeout(ctx, modulePreviewTimeout)
+	defer cancel()
 	editions, err := discoverPowerShellEditions(preview, "module management")
 	if ctx.Err() != nil {
 		return sdk.Description{}, ctx.Err()
 	}
 	if err != nil {
-		if preview.Err() == nil {
+		if !errors.Is(err, context.DeadlineExceeded) || preview.Err() == nil {
 			return sdk.Description{}, err
+		}
+		if req.action == psActionRemove || len(req.modules) == 0 {
+			return p.pendingEditionCheck(psModulesCommand, append([]string{req.action}, req.targets...)), nil
 		}
 		changes := sdk.NewChanges(true)
 		recordPendingModules(changes, req.modules, "PowerShell edition discovery")
@@ -287,8 +286,16 @@ func (p *ShellPlugin) runPSModulesApply(ctx context.Context, req psModulesReques
 	}
 	for _, plan := range plans {
 		plan.resolveGallery(ctx, req, state, configured)
-		recordPendingModules(changes, plan.pending, req.repository+" lookup")
 	}
+	// Keep configuration order and name each module once across editions.
+	var pending []psModuleSpec
+	for _, spec := range req.modules {
+		key := strings.ToLower(spec.Name)
+		if slices.ContainsFunc(plans, func(plan *psEditionPlan) bool { return plan.pending[key] }) {
+			pending = append(pending, spec)
+		}
+	}
+	recordPendingModules(changes, pending, req.repository+" lookup")
 	if ctx.Err() == nil {
 		promoteIncompatibleModules(req.modules, plans)
 	}

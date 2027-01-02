@@ -1,12 +1,14 @@
 package sdk_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,6 +17,15 @@ import (
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/testhost"
 )
+
+type cancelOnReady struct{ cancel context.CancelFunc }
+
+func (w cancelOnReady) Write(data []byte) (int, error) {
+	if bytes.Contains(data, []byte("ready")) {
+		w.cancel()
+	}
+	return len(data), nil
+}
 
 var _ = Describe("Sample provider plugin", func() {
 	var (
@@ -35,6 +46,20 @@ var _ = Describe("Sample provider plugin", func() {
 		output, err := buildCmd.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), "failed to build sample provider: %s", string(output))
 	})
+
+	DescribeTable("recognizes a stopped sdk.Serve description (#1791)", func(manual bool) {
+		req := sdktest.NewRequest(sdk.CommandDescribe).TargetCommand("stall-preview").Item(sdk.PackagesItem{ID: "slow"}).DryRun(true).Build()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		opts := sdk.PluginRunOptions{}
+		want := context.DeadlineExceeded
+		if manual {
+			opts.IO.Stderr = cancelOnReady{cancel}
+			want = context.Canceled
+		}
+		_, err := sdktest.RunBinary(ctx, binaryPath, req, opts)
+		Expect(err).To(MatchError(want))
+	}, Entry("at its deadline", false), Entry("when cancelled", true))
 
 	It("advertises the documented protocol v2 manifest via --plugin-info", func() {
 		info, err := sdktest.PluginInfo(context.Background(), binaryPath)

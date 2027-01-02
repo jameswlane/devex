@@ -384,6 +384,11 @@ func handleDescribe(ctx context.Context, _ *sdk.CommandContext, targetCommand st
 	if err := ctx.Err(); err != nil {
 		return sdk.Description{}, err
 	}
+	if targetCommand == "stall-preview" {
+		fmt.Fprintln(os.Stderr, "ready")
+		<-ctx.Done()
+		return sdk.Description{}, ctx.Err()
+	}
 	if targetCommand != sdk.CommandInstall && targetCommand != sdk.CommandEnsureInstalled {
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}

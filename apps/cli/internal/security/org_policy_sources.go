@@ -204,8 +204,7 @@ func (e *undescribedError) Unwrap() error { return e.error }
 
 // CheckPlannedDownloads is CheckRequestDownloads for a plan, before anything
 // runs. The run checks the request again, so a plugin that can't answer yet is
-// left to that check. A module lookup that could not establish the gallery
-// source must also block the plan.
+// left to that check.
 func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, req sdk.Request, opts sdk.PluginRunOptions) error {
 	plugins := PlanDescriber()
 	if plugins == nil {
@@ -213,7 +212,7 @@ func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, re
 	}
 	err := p.CheckRequestDownloads(ctx, plugins, plugin, req, opts)
 	var undescribed *undescribedError
-	if errors.As(err, &undescribed) && (plugin != "tool-shell" || req.Command != "powershell-modules") {
+	if errors.As(err, &undescribed) {
 		return nil
 	}
 	return err

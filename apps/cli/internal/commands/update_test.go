@@ -230,7 +230,7 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(target.removed(true, resp)).To(BeFalse())
 
 		By("not promising a removal when winget is too slow to describe it (#1791)")
-		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, context.DeadlineExceeded }
 		expirePluginPreview()
 		preview, err = target.previewRemoval(ctx, plugins)
 		Expect(preview).To(BeEmpty())
@@ -240,9 +240,11 @@ var _ = Describe("Package maintenance commands", func() {
 	It("distinguishes a killed uninstall preview from cancellation (#1791)", func() {
 		target := newRemovalTarget(context.Background(), types.AppConfig{Name: "Tool", InstallMethod: types.InstallMethodVendor, ProviderConfig: map[string]any{"url": "https://vendor.test/Tool.dmg"}})
 		plugins := testhelper.NewWingetSource(GinkgoT().TempDir(), true)
-		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, context.DeadlineExceeded }
 		expirePluginPreview()
 		Expect(target.previewRemoval(context.Background(), plugins)).To(ContainSubstring("the plugin did not answer within 30s. Try again"))
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
+		Expect(target.previewRemoval(context.Background(), plugins)).To(ContainSubstring("could not be asked"))
 		if runtime.GOOS != "windows" {
 			exit := exec.CommandContext(context.Background(), "/bin/sh", "-c", "exit 1").Run()
 			Expect(exit).To(HaveOccurred())
