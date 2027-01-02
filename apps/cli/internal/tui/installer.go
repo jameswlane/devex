@@ -825,6 +825,12 @@ func (si *StreamingInstaller) executeInstallCommand(ctx context.Context, app typ
 	if batchErr := si.batch.errorFor(app.Name); batchErr != nil {
 		return batchErr
 	}
+	return si.withInstallTerminal(ctx, opt.Provider, func(ctx context.Context) error {
+		return si.runInstallCommand(ctx, app, opt)
+	})
+}
+
+func (si *StreamingInstaller) runInstallCommand(ctx context.Context, app types.CrossPlatformApp, opt *types.InstallOption) error {
 	// Hook-driven curlpipe definitions install through their own hooks.
 	if opt.IsHookDrivenCurlpipe() {
 		si.sendLog("INFO", fmt.Sprintf("Installing %s via install hooks", app.Name))

@@ -78,6 +78,9 @@ back up the YAML configuration and save conflict_choices and channels.
 Without prompts, unresolved application conflicts stop installation and
 shared files use the last copy with a warning. --dry-run saves nothing.
 
+During a Homebrew install, the progress screen pauses so you can answer
+an administrator password prompt. Press Ctrl+C to cancel.
+
 Exit code 3 means all attempted installs succeeded and some remain.
 Follow the printed commands for apps waiting for Docker on macOS or Windows
 or requiring another Windows terminal.

@@ -48,6 +48,9 @@ On Confirmation, use Space or c on a conflict to choose a resolution.
 Starting installation saves changed choices with your stack and channels.
 Automated setup stops on application conflicts and warns about shared files.
 
+During a Homebrew install, the progress screen pauses so you can answer
+an administrator password prompt. Press Ctrl+C to cancel.
+
 Exit code 3 means applications are waiting for Docker on macOS or Windows,
 or need another Windows terminal.
 Use the printed commands in order to finish installing them.
