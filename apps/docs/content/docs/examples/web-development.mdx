@@ -87,13 +87,13 @@ Visual Studio Code and Google Chrome can be installed on Linux, macOS, and Windo
 
 - **Debian and Ubuntu:** official APT repositories for Visual Studio Code, Google Chrome (`amd64` only), and Firefox Developer Edition.
 - **macOS:** Homebrew casks `visual-studio-code` and `google-chrome`.
-- **Windows:** `winget` packages `Microsoft.VisualStudioCode` (user scope) and `Google.Chrome` (machine scope). Installing Node.js on Windows plans `mise` first through `https://mise.run/powershell` (with `--channel winget` available as an alternative). Firefox Developer Edition is Linux-only.
+- **Windows:** `winget` package `Microsoft.VisualStudioCode` (user scope) and Google's signed per-user offline installer for Google Chrome through `vendor` (self-updating; use `--channel winget` for the machine-scope `Google.Chrome` package, and existing winget installs keep that channel). Installing Node.js on Windows plans `mise` first through `https://mise.run/powershell` (with `--channel winget` available as an alternative). Firefox Developer Edition is Linux-only.
 
 ```bash
 devex install "Visual Studio Code" "Google Chrome" --non-interactive
 ```
 
-On Windows, run that same command from a regular terminal. DevEx installs Visual Studio Code, exits `3`, and prints the command to run in a terminal opened with **Run as administrator** for Google Chrome (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals)).
+On Windows, run that same command from a regular terminal: both Visual Studio Code and Google Chrome install for your account without administrator rights. If you select `--channel winget`, DevEx installs Visual Studio Code, exits `3`, and prints the command to run in a terminal opened with **Run as administrator** for `Google.Chrome` (see [Installs that need two terminals](/platforms/windows#installs-that-need-two-terminals)).
 
 ## Smoke procedure
 

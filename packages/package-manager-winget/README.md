@@ -176,6 +176,13 @@ in `winget.options.flags` takes precedence over the option's `scope`. The CLI
 uses the resolved scope for installation, installed-state checks, upgrades, and
 removal (installed-state checks also work from a regular terminal).
 
+In the shipped Windows catalog, Google Chrome, Tailscale, LM Studio, Ollama,
+Orca, and Docker Desktop default to their vendors' own signed downloads through
+`package-manager-vendor`. Their `winget` entries remain available with
+`--channel winget` (or under `channels:` in `config.yaml`), and any copy DevEx
+already installed with winget keeps the `winget` channel for `devex status`,
+`devex upgrade`, and `devex uninstall`.
+
 When another installer registers an app in winget under a different identifier,
 list those identifiers in `installed_ids` beside `packages` (not under
 `options`). This field requires exactly one entry in `packages`:
@@ -184,7 +191,6 @@ list those identifiers in `installed_ids` beside `packages` (not under
 install:
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Google.Chrome]
       installed_ids: [Google.Chrome.EXE]
