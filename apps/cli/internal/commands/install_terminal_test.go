@@ -10,6 +10,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
 	"github.com/jameswlane/devex/apps/cli/internal/catalog"
@@ -21,6 +22,36 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 )
+
+// configFileApp installs by copying one file, so it needs no package manager.
+func configFileApp(name, source, destination string, conflicts ...string) types.CrossPlatformApp {
+	return types.CrossPlatformApp{
+		Name:        name,
+		Description: "Headless install probe",
+		Category:    "Utilities",
+		Conflicts:   conflicts,
+		Install: []types.InstallOption{{
+			Provider:    types.InstallMethodConfig,
+			Platforms:   []string{"linux"},
+			ConfigFiles: []types.ConfigFile{{Source: source, Destination: destination}},
+		}},
+	}
+}
+
+// runWithoutTerminal runs cmd with no terminal and returns its error, which
+// must not come from the full-screen interface.
+func runWithoutTerminal(cmd *cobra.Command, args ...string) error {
+	GinkgoHelper()
+	var out bytes.Buffer
+	cmd.SetIn(strings.NewReader(""))
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(append([]string{}, args...)) // nil would read the arguments of the test run
+	err := cmd.Execute()
+	Expect(err).To(HaveOccurred())
+	Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
+	return err
+}
 
 var _ = Describe("Headless terminal handling (#1754)", func() {
 	var (
@@ -49,51 +80,14 @@ var _ = Describe("Headless terminal handling (#1754)", func() {
 		source := filepath.Join(home, "probe.conf")
 		Expect(os.WriteFile(source, []byte("ok=1\n"), 0o600)).To(Succeed())
 
-		probeApp := types.CrossPlatformApp{
-			Name:        "probe-app",
-			Description: "Headless install probe",
-			Category:    "Utilities",
-			Install: []types.InstallOption{{
-				Provider:  types.InstallMethodConfig,
-				Platforms: []string{"linux"},
-				ConfigFiles: []types.ConfigFile{{
-					Source:      source,
-					Destination: "~/probe-installed.conf",
-				}},
-			}},
-		}
-		conflictA := types.CrossPlatformApp{
-			Name:        "conflict-a",
-			Description: "Conflict A",
-			Category:    "Utilities",
-			Conflicts:   []string{"conflict-b"},
-			Install: []types.InstallOption{{
-				Provider:  types.InstallMethodConfig,
-				Platforms: []string{"linux"},
-				ConfigFiles: []types.ConfigFile{{
-					Source:      source,
-					Destination: "~/conflict-a.conf",
-				}},
-			}},
-		}
-		conflictB := types.CrossPlatformApp{
-			Name:        "conflict-b",
-			Description: "Conflict B",
-			Category:    "Utilities",
-			Conflicts:   []string{"conflict-a"},
-			Install: []types.InstallOption{{
-				Provider:  types.InstallMethodConfig,
-				Platforms: []string{"linux"},
-				ConfigFiles: []types.ConfigFile{{
-					Source:      source,
-					Destination: "~/conflict-b.conf",
-				}},
-			}},
-		}
 		settings = config.CrossPlatformSettings{
 			HomeDir: home,
 			Catalog: &catalog.Result{
-				Apps:   []types.CrossPlatformApp{probeApp, conflictA, conflictB},
+				Apps: []types.CrossPlatformApp{
+					configFileApp("probe-app", source, "~/probe-installed.conf"),
+					configFileApp("conflict-a", source, "~/conflict-a.conf", "conflict-b"),
+					configFileApp("conflict-b", source, "~/conflict-b.conf", "conflict-a"),
+				},
 				Source: "bundled",
 			},
 		}
@@ -150,75 +144,30 @@ var _ = Describe("Headless terminal handling (#1754)", func() {
 			return nil
 		}
 
-		var out bytes.Buffer
-		cmd := NewInstallCmdWithPluginProvider(repo, settings, nil)
-		cmd.SetIn(strings.NewReader(""))
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"conflict-a", "conflict-b"})
-
-		err := cmd.Execute()
-		Expect(err).To(HaveOccurred())
+		err := runWithoutTerminal(NewInstallCmdWithPluginProvider(repo, settings, nil), "conflict-a", "conflict-b")
 		Expect(err.Error()).To(ContainSubstring("conflict"))
-		Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
 		Expect(tuiStarted).To(BeFalse())
 		Expect(filepath.Join(home, "conflict-a.conf")).NotTo(BeAnExistingFile())
 		Expect(filepath.Join(home, "conflict-b.conf")).NotTo(BeAnExistingFile())
 	})
 
 	It("stops devex setup without a terminal and names --non-interactive", func() {
-		var out bytes.Buffer
-		cmd := NewSetupCmd(repo, settings)
-		cmd.SetIn(strings.NewReader(""))
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{})
-
-		err := cmd.Execute()
-		Expect(err).To(HaveOccurred())
+		err := runWithoutTerminal(NewSetupCmd(repo, settings))
 		Expect(err.Error()).To(ContainSubstring("--non-interactive"))
-		Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
 	})
 
 	It("stops devex remove without arguments and without a terminal before opening a TUI", func() {
-		var out bytes.Buffer
-		cmd := NewRemoveCmdWithPluginProvider(repo, settings, nil)
-		cmd.SetIn(strings.NewReader(""))
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{})
-
-		err := cmd.Execute()
-		Expect(err).To(HaveOccurred())
+		err := runWithoutTerminal(NewRemoveCmdWithPluginProvider(repo, settings, nil))
 		Expect(err.Error()).To(ContainSubstring("devex remove <app>"))
-		Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
 	})
 
 	It("stops devex add without arguments and without a terminal before opening a TUI", func() {
-		var out bytes.Buffer
-		cmd := NewAddCmd(repo, settings)
-		cmd.SetIn(strings.NewReader(""))
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{})
-
-		err := cmd.Execute()
-		Expect(err).To(HaveOccurred())
+		err := runWithoutTerminal(NewAddCmd(repo, settings))
 		Expect(err.Error()).To(ContainSubstring("specify an application name"))
-		Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
 	})
 
 	It("stops devex init without a terminal and names the non-interactive flags", func() {
-		var out bytes.Buffer
-		cmd := NewInitCmd(repo, settings)
-		cmd.SetIn(strings.NewReader(""))
-		cmd.SetOut(&out)
-		cmd.SetErr(&out)
-		cmd.SetArgs([]string{"--templates"})
-
-		err := cmd.Execute()
-		Expect(err).To(HaveOccurred())
+		err := runWithoutTerminal(NewInitCmd(repo, settings), "--templates")
 		Expect(err.Error()).To(ContainSubstring("--profile"))
-		Expect(err.Error()).NotTo(ContainSubstring("bubbletea"))
 	})
 })
