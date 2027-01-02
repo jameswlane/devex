@@ -1,6 +1,6 @@
 # Download verification
 
-Direct downloads (`curlpipe`, `deb`, and `appimage`) accept `url` and
+Direct downloads (`curlpipe`, `deb`, `appimage`, `rpm`, `dnf`, `yum`, and `vendor`) accept `url` and
 integrity metadata (`verification`) directly in each install option's provider
 section:
 
@@ -207,8 +207,40 @@ applies). The default checksum verification path remains enabled. Explicit
 bypassed checks are never marked verified. Signature-enabled SDK downloads
 reverify the payload even when an executable and matching install record exist.
 
-Other platform-specific direct download managers (RPM, DMG, PKG, Windows
-installers) are deferred; this change does not introduce their metadata contracts.
+## Signed RPMs and vendor installers
+
+For a direct RPM, set `url` to an HTTPS address or supply a local `.rpm` path
+in `packages`. Use one file per item when setting `verification`. For example,
+
+```yaml
+install:
+  - provider: rpm
+    platforms: [fedora]
+    rpm:
+      packages: [tool]
+      url: https://vendor.example/tool.rpm
+      verification:
+        policy: required
+        checksum_url: https://vendor.example/SHA256SUMS
+```
+
+The rpm, dnf and yum plugins check private copies before passing them to
+an elevated installer. They require `rpmkeys --checksig` to succeed and report
+a signature trusted by RPM, even when no extra metadata was supplied. Digests
+alone cannot satisfy that check. DevEx imports no signing keys automatically.
+Repository packages keep the distribution's signature policy. The zypper
+plugin accepts repository selections. Use rpm for direct files on openSUSE.
+
+The vendor plugin requires an HTTPS `url` and a `publisher`. For a DMG it
+checks the app inside the mounted image. For a PKG it checks the installer.
+Both must be notarized by Apple and signed by the configured Apple Team ID.
+For EXE and MSI installers, Windows must report a valid Authenticode signature
+with the configured publisher organization.
+
+These checks always run alongside all supplied `verification` checks. An
+explicit `policy: required` still needs a checksum or OpenPGP signature.
+`sdk.FetchCheckedArtifact` applies the platform check to fresh downloads
+before caching and to private copies of cache hits before use.
 
 ## Artifact cache and upgrade pins
 

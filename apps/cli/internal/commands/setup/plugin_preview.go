@@ -421,5 +421,9 @@ func describeVerification(download sdk.PlannedDownload) string {
 	if len(checks) == 0 {
 		return "not verified"
 	}
-	return "verified by " + strings.Join(checks, " and ")
+	result := "verified by " + strings.Join(checks, " and ")
+	if download.Detail != "" {
+		result += ", " + download.Detail
+	}
+	return result
 }
