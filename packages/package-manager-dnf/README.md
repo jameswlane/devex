@@ -95,12 +95,9 @@ installed version by DNF's rules: a missing epoch is 0 and a missing release
 matches any. `uninstall` removes the package by name when the installed version
 matches, and fails otherwise. The read-only queries below use the bare name.
 
-A package can also be the URL or path of an RPM file. `is-installed`,
-`ensure-installed` and `uninstall` then look for the package in the file name,
-such as `git-2.47.3-1.el9.x86_64` for `git-2.47.3-1.el9.x86_64.rpm`. When a URL
-has another name, `is-installed` answers `not_installed` rather than download
-the file, so DevEx installs it again. Use the package's name to uninstall such a
-file.
+A package can also be a local `.rpm` path or an HTTPS URL (in `packages` or in the item's `url` field). For `install`, `ensure-installed`, and `upgrade`, DevEx copies local files or downloads HTTPS URLs into a private temporary directory before elevating. Non-HTTPS URLs are refused. DevEx checks the RPM header, runs any configured `verification` checks (one file or URL per item), and requires `rpmkeys --checksig` to report a signature trusted by RPM. Digests alone do not pass, and DevEx never imports signing keys automatically; import the publisher's key first with `sudo rpmkeys --import <key>` or `dnf import-key`. Verified HTTPS downloads with a `sha256` pin or SHA-256 `checksum_url` are cached only after all checks pass, and cache hits are re-checked with `rpmkeys --checksig` before use. Repository packages installed by name keep DNF's repository signature policy.
+
+For `is-installed`, `ensure-installed`, and `uninstall`, a direct RPM path or URL looks for the package in the file name, such as `git-2.47.3-1.el9.x86_64` for `git-2.47.3-1.el9.x86_64.rpm`. When a URL has another name, `is-installed` answers `not_installed` rather than download the file, so DevEx installs it again. Use the package's name to uninstall such a file.
 
 Repository commands accept exactly one argument:
 

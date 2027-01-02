@@ -338,14 +338,18 @@ install:
         checksum_url: https://downloads.example.com/mac/SHA256SUMS
 ```
 
-- **Checksum and signature checks.** DevEx checks the vendor's checksum when
-  `verification` is set, and always checks the Apple Team ID (`publisher`) and
-  Apple's notarization before installing. A mismatch installs nothing.
+- **Checksum and signature checks.** DevEx checks any configured `verification`
+  checksum or OpenPGP signature, and always checks the Apple Team ID
+  (`publisher`) and Apple's notarization before caching or installing. Cache
+  hits are checked again. A mismatch installs nothing and leaves nothing in the
+  cache.
 - **Administrator rights.** A `.dmg` copies into `/Applications` without
   administrator rights when your account can write there. DevEx asks once when
   your account cannot write to `/Applications` (or does not own an existing
-  copy), when `scope: system` is set, or for any `.pkg` file. If macOS blocks
-  changing an app, allow your terminal in
+  copy), when `scope: system` is set, or for any `.pkg` file. Unattended runs
+  download and verify the installer first without probing `sudo`, then need
+  passwordless `sudo` when elevation runs. If macOS blocks changing an app,
+  allow your terminal in
   **System Settings > Privacy & Security > App Management**.
 - **Licenses and running apps.** Disk images that ask you to accept a license
   stop instead of being accepted. A running `.app` is not replaced or removed;

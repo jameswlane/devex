@@ -673,11 +673,12 @@ install:
         checksum_url: https://downloads.example.com/win/SHA256SUMS
 ```
 
-- **Checksum and signature checks.** DevEx checks the vendor's checksum when
-  `verification` is set, and always checks that the download has a valid
+- **Checksum and signature checks.** DevEx checks any configured `verification`
+  checksum or OpenPGP signature, and always checks that the download has a valid
   Authenticode signature whose certificate organization (`O=`) matches
-  `publisher`. It locks the downloaded file until the installer exits. A
-  mismatch installs nothing.
+  `publisher` before caching or installing. Cache hits are checked again. It
+  locks the downloaded file until the installer exits. A mismatch installs
+  nothing and leaves nothing in the cache.
 - **Administrator rights.** The default `scope: user` installs for your account
   without a prompt and refuses an administrator terminal. With `scope: system`,
   an administrator terminal runs without a prompt, an interactive regular

@@ -548,7 +548,7 @@ git commit -m "feat!: redesign configuration system"
 - **Universal**: flatpak, snap, appimage, docker, pip, mise, npm, pnpm
 - **Cross-platform**: brew (macOS/Linux)
 - **Nix**: nixpkgs, nixflake
-- **Binary & Scripts**: curlpipe (Bash on Linux/macOS, PowerShell on Windows), rpm, deb
+- **Binary & Scripts**: curlpipe (Bash on Linux/macOS, PowerShell on Windows), rpm (signed local files or HTTPS downloads, verified before installation), deb
 
 ### Desktop Environments
 - **GNOME**, **KDE Plasma**, **XFCE**, **MATE**, **Cinnamon**

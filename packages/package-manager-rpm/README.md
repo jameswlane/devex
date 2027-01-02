@@ -20,7 +20,7 @@ Red Hat Package Manager (RPM) plugin for DevEx. Provides low-level package manag
 Run plugin operations through `devex plugin run`; the [Operations](#operations) table lists the native command behind each one. Native manager flags are not passed through.
 
 ```bash
-# Install package files (dependencies are not resolved)
+# Install signed local or HTTPS package files (dependencies are not resolved)
 devex plugin run package-manager-rpm install ./example-1.0-1.x86_64.rpm
 
 # Check, uninstall, and list installed packages
@@ -31,22 +31,26 @@ devex plugin run package-manager-rpm list
 
 ## Operations
 
-Low-level RPM operations on package files and the local database. RPM has no repositories, so repository operations are rejected with guidance to use the dnf or zypper plugin.
+Low-level RPM operations on signed package files and the local database. RPM has no repositories, so repository operations are rejected with guidance to use the dnf or zypper plugin.
 
 | Command | Native command | Privilege |
 | --- | --- | --- |
-| `install` | `rpm --install --nomanifest <files>`; arguments must be existing, regular local `.rpm` files (`--nomanifest` stops rpm from reading a non-package file as a manifest of URLs), and dependencies are not resolved | system |
+| `install` | Verify each private copy with `rpmkeys --checksig` and configured checks, then `rpm --install --nomanifest <staged-files>`; dependencies are not resolved | system |
+| `ensure-installed` | Verify each private copy, skip packages already present in the RPM database, then `rpm --install --nomanifest <staged-files>` | system |
+| `upgrade` | Verify each private copy, then `rpm --upgrade --nomanifest <staged-files>` | system |
 | `is-installed` | `rpm --query <package>` for each package name; reports missing packages with `not_installed` result status | user |
 | `uninstall` | `rpm --erase <packages>` | system |
 | `update` | Unsupported: rpm has no repositories to refresh | n/a (no native call) |
 | `search` | Unsupported: rpm has no repository search; use `list` for installed packages | n/a (no native call) |
 | `list` | `rpm --query --all` | user |
 
-Package arguments that are empty or start with `-` are rejected before any native command runs. Install paths must exist, be regular files, and end in `.rpm` (case-insensitive).
+Package arguments that are empty or start with `-` are rejected before any native command runs. Install and upgrade accept existing, regular local `.rpm` files (case-insensitive) or HTTPS URLs (in `url` or `packages`). Non-HTTPS URLs such as `http://` and `file://` are rejected, and redirects must stay on HTTPS (up to 10 hops) and public addresses.
 
-Remote URLs are rejected because this low-level plugin does not download or verify artifacts. Download and verify the RPM yourself, then pass the local file, or use the dnf or zypper plugin, which can install URLs. If RPM reports `Failed dependencies`, install dependencies with dnf or zypper instead (for example, `dnf install ./file.rpm`); RPM's native diagnostic is preserved.
+Before elevation, DevEx copies local files or downloads HTTPS URLs into a private temporary directory, checks the RPM file header so manifests are never passed to `rpmkeys`, applies any configured `verification` checks (`sha256`, `checksum_url`, `signature_url`, `public_key`, `fingerprint`), and requires `rpmkeys --checksig` to confirm a trusted RPM signature. Digests alone do not satisfy this check. Use one file or URL per item when setting `verification`.
 
-RPM 6 can refuse unsigned packages, and Fedora 45 does so by default: `package example does not verify: no signature`. Install a signed package, and import its publisher's key first with `sudo rpmkeys --import <key>`. The plugin does not turn the check off.
+DevEx never imports signing keys automatically. Import the publisher's public key into RPM first with `sudo rpmkeys --import <key>`. Verified HTTPS downloads with a configured `sha256` or SHA-256 `checksum_url` are cached only after all checks pass; cache hits and `--offline` runs re-check the private copy with `rpmkeys --checksig` before installation.
+
+The plugin declares `item` and `settings` schemas. Use this plugin for direct RPM files on openSUSE as well, because the zypper plugin accepts repository selections only. If RPM reports `Failed dependencies`, install dependencies with dnf or zypper instead (for example, `dnf install ./file.rpm`); RPM's native diagnostic is preserved.
 
 For `is-installed`, a native `package <name> is not installed` answer produces a per-item `not_installed` result (which `devex plugin run` exits nonzero on). Missing RPM executables, database failures, cancellation, and other native errors remain query failures rather than being treated as absence.
 

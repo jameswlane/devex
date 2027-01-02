@@ -40,11 +40,22 @@ systems and runs nothing. Other distributions are not supported; use
   it on as `git >= 2.40`, and `is-installed` compares the installed version by
   YUM's rules: a missing epoch is 0 and a missing release matches any.
   `uninstall` removes the package by name when the installed version matches.
-- A package can also be the URL or path of an RPM file. `is-installed`,
-  `ensure-installed` and `uninstall` look for the package its file name gives,
-  such as `git-1.8.3.1-25.el7_9.x86_64.rpm`. A URL with another name counts as
-  not installed, because rpm would have to download it, so DevEx installs it
-  again. `uninstall` refuses such a file and asks for the package's name.
+- A package can also be a local `.rpm` path or an HTTPS URL (in `packages` or in
+  the item's `url` field). For `install`, `ensure-installed`, and `upgrade`,
+  DevEx copies local files or downloads HTTPS URLs into a private temporary
+  directory before elevating. Non-HTTPS URLs are refused. DevEx checks the RPM
+  header, runs any configured `verification` checks (one file or URL per item),
+  and requires `rpmkeys --checksig` to report a signature trusted by RPM.
+  Digests alone do not pass, and DevEx never imports signing keys automatically.
+  Verified HTTPS downloads with a `sha256` pin or SHA-256 `checksum_url` are
+  cached only after all checks pass, and cache hits are re-checked before use.
+  Repository packages installed by name keep YUM/DNF's repository signature
+  policy.
+- For `is-installed`, `ensure-installed`, and `uninstall`, a direct RPM path or
+  URL looks for the package its file name gives, such as
+  `git-1.8.3.1-25.el7_9.x86_64.rpm`. A URL with another name counts as not
+  installed, because rpm would have to download it, so DevEx installs it again.
+  `uninstall` refuses such a file and asks for the package's name.
 - `add-repository` needs `yum-config-manager` from `yum-utils` (RHEL/CentOS 7)
   or `dnf-plugins-core` (RHEL 8+); the plugin says so when it is missing.
 - The item and settings schemas annotate `url` with `x-devex-source: url`, and
