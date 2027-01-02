@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -183,9 +185,10 @@ var _ = Describe("Homebrew in the setup wizard (#1731)", func() {
 		Expect(model.renderInstallPlan()).To(ContainSubstring("Not installed: Fd, Finder. They need Homebrew, which DevEx can't install here: no Intel."))
 	})
 	It("stops an automated setup before the first change", func() {
-		DeferCleanup(types.PinCatalogOSForTesting("linux"))
+		// An automated setup plans for the system it runs on.
+		DeferCleanup(types.PinCatalogOSForTesting(runtime.GOOS))
 		for i := range model.settings.ApplicationOverrides {
-			model.settings.ApplicationOverrides[i].Install[0].Platforms = []string{"linux"}
+			model.settings.ApplicationOverrides[i].Install[0].Platforms = []string{strings.Replace(runtime.GOOS, "darwin", "macos", 1)}
 		}
 		Expect(RunAutomatedSetup(context.Background(), model.repo, model.settings)).To(MatchError(And(
 			ContainSubstring("this plan needs it for Fd, so nothing was changed"), ContainSubstring("devex install homebrew"), ContainSubstring("--skip-default"))))
