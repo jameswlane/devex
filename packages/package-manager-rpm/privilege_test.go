@@ -139,14 +139,14 @@ var _ = Describe("RPM execution boundary", func() {
 		})
 
 		It("reads the private verified copy as its owner before querying the installed package as the user", func() {
-			query := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}"}
 			recorder.Fallback("rpm", sdktest.Response{Stdout: "git"})
 			installed := []string{"-n", "-H", "-u", "builder", "--", "env", "HOME=" + home, "USER=builder", "LOGNAME=builder", "LC_ALL=C", "rpm", "--query", "git"}
 			recorder.Script("sudo", installed, sdktest.Response{})
 			resp, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandEnsureInstalled, "testdata/git.rpm"))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.Results[0].Status).To(Equal(sdk.StatusAlreadyInstalled))
-			Expect(recorder.Calls("rpm")).To(HaveExactElements(sdktest.Call{Args: append(query, checkedPath())}))
+			query := []string{"--query", "--package", "--nomanifest", "--noglob", "--queryformat", "%{NAME}", checkedPath()}
+			Expect(recorder.Calls("rpm")).To(HaveExactElements(sdktest.Call{Args: query}))
 			Expect(recorder.Calls("sudo")).To(HaveExactElements(sdktest.Call{Args: installed}))
 		})
 
