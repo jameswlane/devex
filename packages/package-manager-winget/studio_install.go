@@ -57,7 +57,7 @@ func (i WingetItem) replanStudio(ctx context.Context, command string, plan studi
 
 func (i WingetItem) planStudio(ctx context.Context, command string, offline bool) (studioPlan, error) {
 	req := request{scope: "machine"}
-	plan := studioPlan{studioCommand: studioCommand{"winget", req.changeArgs(command, i.effectivePackages()[0])}}
+	plan := studioPlan{studioCommand: studioCommand{"winget", req.changeArgs(command, i.effectivePackages()[0], "")}}
 	if command == sdk.CommandUpgrade {
 		return plan, nil
 	}

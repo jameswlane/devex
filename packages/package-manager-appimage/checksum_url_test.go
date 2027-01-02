@@ -62,6 +62,19 @@ var _ = Describe("AppImages with a checksum file (#852)", func() {
 		Entry("electron-builder", "latest-linux.yml", "files:\n  - url: Tool.AppImage\n    sha512: "+base64.StdEncoding.EncodeToString(sum[:])+"\n"),
 	)
 
+	It("restores a cached AppImage when the published digest is unchanged", func() {
+		const sums = "https://vendor.test/SHA256SUMS"
+		files[sums] = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
+		install := request(sdk.CommandInstall, sums)
+		_, err := sdktest.RunProvider(context.Background(), NewAppimagePlugin(), install)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(installed)).To(Succeed())
+		delete(files, url)
+		_, err = sdktest.RunProvider(context.Background(), NewAppimagePlugin(), install)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(installed).To(BeAnExistingFile())
+	})
+
 	DescribeTable("keeps the installed AppImage when the check fails", func(content, message string) {
 		testhost.SkipOnWindows(GinkgoT(), "AppImages are recognized by their POSIX executable bit")
 		Expect(os.MkdirAll(filepath.Dir(installed), 0o755)).To(Succeed())

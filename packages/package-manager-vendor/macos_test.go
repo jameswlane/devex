@@ -197,6 +197,16 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		onlyApp("Tool.app")
 	})
 
+	It("requires notarization on a cached disk image", func() {
+		site.publish(image, "Tool.app 2.0 "+team+" no\n")
+		for range 2 {
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("notarized")))
+		}
+		Expect(site.requested).To(Equal([]string{sums, image, sums}))
+		onlyApp()
+	})
+
 	DescribeTable("installs nothing that the vendor didn't publish", func(message string, prepare func()) {
 		prepare()
 		resp, err := send(plugin, sdk.CommandInstall, "", tool)
@@ -371,14 +381,17 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		})
 
 		It("tries again later when it can't compare the versions", func() {
+			site.publish(image, "Tool.app next "+team+" yes\n")
+			site.requested = nil
 			for range 2 {
-				site.publish(image, "Tool.app next "+team+" yes\n")
-				site.requested = nil
+				opened := strings.Count(log(), "hdiutil attach")
 				resp, err := send(plugin, sdk.CommandUpgrade, "", tool)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results[0].Status).To(Equal(sdk.StatusSkipped))
-				Expect(site.requested).To(ContainElement(image))
+				Expect(strings.Count(log(), "hdiutil attach")).To(Equal(opened + 1))
 			}
+			Expect(site.requested).To(ContainElements(sums, sums))
+			Expect(strings.Count(strings.Join(site.requested, "\n"), image)).To(Equal(1))
 			Expect(installed()).To(Equal("2.0"))
 		})
 

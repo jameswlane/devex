@@ -108,6 +108,9 @@ func ResolvePackageInstall(method, command string, packages, options []string) (
 			continue
 		}
 		name, value, inline := strings.Cut(token, "=")
+		if method == "winget" && strings.EqualFold(name, "--source") {
+			name = "--source"
+		}
 		if long := policy.Short[name]; long != "" {
 			name = long
 		}

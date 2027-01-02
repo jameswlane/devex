@@ -290,10 +290,14 @@ func actionEntries(a Actions, shell, home string) []string {
 func EntryKey(file, entry string) string { return managed.ForPath(file).Key(entry) }
 
 func shellKeyForEntry(shell, entry string) string {
-	if shell == PowerShell {
-		return managed.ForPath(ProfileName).Key(entry)
+	switch shell {
+	case PowerShell:
+		return EntryKey(ProfileName, entry)
+	case "fish":
+		return EntryKey(startupFile("", shell), entry)
+	default:
+		return managed.Key(entry)
 	}
-	return managed.Key(entry)
 }
 
 // aliasEntry returns the startup line that defines an alias in shell. The value
