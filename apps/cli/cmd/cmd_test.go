@@ -418,6 +418,90 @@ var _ = Describe("Runtime logging CLI output", func() {
 		Expect(verboseStderr.String()).To(ContainSubstring("Retrieving app via repository"))
 		Expect(verboseStderr.String()).To(ContainSubstring("App not found"))
 	})
+
+	It("omits stored application definitions from upgrade, uninstall, and status output (#1750)", func(ctx SpecContext) {
+		const marker = "stored-definition-marker-1750"
+		home := GinkgoT().TempDir()
+		_, env := isolatedGoRunEnv(home)
+		stateDir := filepath.Join(home, "state")
+		Expect(os.MkdirAll(stateDir, 0o700)).To(Succeed())
+		env = append(env, "NO_COLOR=1", "DEVEX_STATE_DIR="+stateDir)
+		_, err := testhelper.SeedProviderIndex(env)
+		Expect(err).NotTo(HaveOccurred())
+
+		provider := "apt"
+		platformName := "linux"
+		switch runtime.GOOS {
+		case "darwin":
+			provider = "macports" // DevEx does not upgrade Homebrew packages
+			platformName = "macos"
+		case "windows":
+			provider = "winget"
+			platformName = "windows"
+		}
+
+		db, err := datastore.NewSQLiteContext(ctx, filepath.Join(stateDir, "datastore.db"))
+		Expect(err).NotTo(HaveOccurred())
+		repo := repository.NewRepository(db)
+		Expect(repo.AddApp("docker")).To(Succeed())
+		definition, err := json.Marshal(types.CrossPlatformApp{
+			Name:        "docker",
+			Description: marker,
+			Category:    "Development Tools",
+			Install: []types.InstallOption{{
+				Provider:  provider,
+				Platforms: []string{platformName},
+				Config:    map[string]any{"packages": []string{"docker-ce"}},
+			}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repo.Set("installed-app-definition:docker", string(definition))).To(Succeed())
+		Expect(db.Close()).To(Succeed())
+
+		run := func(args ...string) (string, string, error) {
+			cmd := cliCommand(ctx, args...)
+			cmd.Env = env
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			runErr := cmd.Run()
+			return stdout.String(), stderr.String(), runErr
+		}
+
+		noise := []string{
+			marker,
+			"Retrieving system configuration",
+			"System configuration retrieved successfully",
+			"Retrieving all system configurations",
+			"System configurations retrieved successfully",
+			"Retrieving app via repository",
+			"Listing all apps from repository",
+		}
+
+		upgradeOut, upgradeErr, err := run("upgrade", "docker", "--dry-run")
+		Expect(err).NotTo(HaveOccurred(), "stdout=%s\nstderr=%s", upgradeOut, upgradeErr)
+		Expect(upgradeOut + upgradeErr).To(ContainSubstring("Plugin invocation:"))
+		for _, line := range noise {
+			Expect(upgradeOut+upgradeErr).NotTo(ContainSubstring(line), "stdout=%s\nstderr=%s", upgradeOut, upgradeErr)
+		}
+
+		uninstallOut, uninstallErr, err := run("uninstall", "--app", "docker", "--dry-run")
+		Expect(err).NotTo(HaveOccurred(), "stdout=%s\nstderr=%s", uninstallOut, uninstallErr)
+		Expect(uninstallOut + uninstallErr).To(ContainSubstring("Would uninstall docker"))
+		for _, line := range noise {
+			Expect(uninstallOut+uninstallErr).NotTo(ContainSubstring(line), "stdout=%s\nstderr=%s", uninstallOut, uninstallErr)
+		}
+
+		statusOut, statusErr, _ := run("status")
+		for _, line := range noise {
+			Expect(statusOut+statusErr).NotTo(ContainSubstring(line), "stdout=%s\nstderr=%s", statusOut, statusErr)
+		}
+
+		verboseOut, verboseErr, err := run("upgrade", "docker", "--dry-run", "--verbose")
+		Expect(err).NotTo(HaveOccurred(), "stdout=%s\nstderr=%s", verboseOut, verboseErr)
+		Expect(verboseErr).To(ContainSubstring("System configuration retrieved successfully"))
+		Expect(verboseErr).To(ContainSubstring("installed-app-definition:docker"))
+		Expect(verboseOut + verboseErr).NotTo(ContainSubstring(marker))
+	})
 })
 
 var _ = Describe("Config apply startup", func() {

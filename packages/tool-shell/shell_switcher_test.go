@@ -84,15 +84,54 @@ var _ = Describe("Shell Switcher", func() {
 				Expect(err.Error()).To(ContainSubstring("target shell"))
 			})
 
-			It("honors dry_run for a valid shell", func() {
+			It("honors dry_run for a valid shell and explains the password prompt", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+				recorder.Script("which", []string{"zsh"}, sdktest.Response{Stdout: "/usr/bin/zsh\n"})
 				req := sdktest.NewRequest("switch").
 					Settings(map[string]any{"shell": "zsh"}).
 					DryRun(true).
 					Build()
-				resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+				var resp sdk.Response
+				var err error
+				out := sdktest.CaptureStdout(GinkgoT(), func() {
+					resp, err = sdktest.RunProvider(context.Background(), plugin, req)
+				})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resp.Results).To(HaveLen(1))
 				Expect(resp.Results[0].Status).To(Equal(sdk.StatusPlanned))
+				Expect(out).To(ContainSubstring("Would change the login shell"))
+				Expect(out).To(ContainSubstring("/usr/bin/zsh"))
+				Expect(out).To(ContainSubstring("password"))
+				Expect(recorder.Calls("chsh")).To(BeEmpty())
+			})
+
+			It("describes a login shell change and password prompt without running chsh", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+				recorder.Script("which", []string{"zsh"}, sdktest.Response{Stdout: "/usr/bin/zsh\n"})
+				req := sdktest.NewRequest("switch").
+					Settings(map[string]any{"shell": "zsh"}).
+					Build()
+				desc, err := sdktest.DescribeProvider(context.Background(), plugin, req)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(desc.Validate()).To(Succeed())
+				Expect(desc.Actions).To(HaveLen(1))
+				Expect(desc.Actions[0].Kind).To(Equal(sdk.ActionShell))
+				Expect(desc.Actions[0].Target).To(Equal("/usr/bin/zsh"))
+				Expect(desc.Actions[0].Detail).To(ContainSubstring("change login shell"))
+				Expect(desc.Notes).To(ContainElement(ContainSubstring("password")))
+				Expect(recorder.Calls("chsh")).To(BeEmpty())
+			})
+
+			It("refuses describe and dry-run switch when the target shell is not installed", func() {
+				recorder := sdktest.NewRecorder(GinkgoT(), "which", "chsh")
+				recorder.Script("which", []string{"fish"}, sdktest.Response{ExitCode: 1})
+
+				_, err := sdktest.DescribeProvider(context.Background(), plugin, sdktest.NewRequest("switch").Settings(map[string]any{"shell": "fish"}).Build())
+				Expect(err).To(MatchError(ContainSubstring("shell fish is not installed")))
+
+				_, err = sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest("switch").Settings(map[string]any{"shell": "fish"}).DryRun(true).Build())
+				Expect(err).To(MatchError(ContainSubstring("shell fish is not installed")))
+				Expect(recorder.Calls("chsh")).To(BeEmpty())
 			})
 		})
 

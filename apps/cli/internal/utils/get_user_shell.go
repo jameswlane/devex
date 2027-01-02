@@ -12,16 +12,6 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 )
 
-// loginShell returns the login shell that the system has on record for username,
-// or "" when it doesn't say.
-var loginShell = func(ctx context.Context, username string) string {
-	if runtime.GOOS == "darwin" {
-		return directoryShell(ctx, username)
-	}
-	shell, _ := passwdShell(username)
-	return shell
-}
-
 // directoryShell asks macOS, which doesn't list people in /etc/passwd.
 func directoryShell(ctx context.Context, username string) string {
 	ctx, cancel := context.WithTimeout(ctx, loginShellLookupTimeout)

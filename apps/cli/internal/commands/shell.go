@@ -78,7 +78,7 @@ func executeShellSwitch(ctx context.Context, targetShell string, verbose, dryRun
 	}
 
 	if dryRun {
-		fmt.Printf("Would change the login shell to %s\n", shellPath)
+		fmt.Printf("Would change the login shell to %s with chsh (the system may ask for your account password)\n", shellPath)
 		return nil
 	}
 
@@ -120,6 +120,7 @@ func performShellSwitch(ctx context.Context, targetShell, shellPath string, verb
 	}
 
 	// Inform user about the process
+	fmt.Printf("Changing login shell for %s to %s with chsh (the system may ask for your account password)...\n", currentUser, shellPath)
 	log.Info("Switching shell", "from", currentShell, "to", shellPath)
 
 	// Use chsh interactively so user can enter password

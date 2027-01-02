@@ -40,7 +40,7 @@ var _ = Describe("Registered plugin commands", func() {
 	script := func(name, version string) []byte {
 		info, err := json.Marshal(sdk.PluginInfo{APIVersion: sdk.APIVersion, Name: name, Version: version, Description: "recorder", Commands: []sdk.PluginCommand{{Name: "record"}, {Name: "fail"}, {Name: "wait"}, {Name: "env"}, {Name: sdk.CommandIsInstalled}}})
 		Expect(err).NotTo(HaveOccurred())
-		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\ncase \"$CMD\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\n schema) printf '{\"type\":\"result\",\"item\":\"schema\",\"status\":\"installed\",\"data\":{\"ok\":true}}\\n' >> \"$4\"; exit 0;;\n is-installed) for id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"not_installed\"}\\n' \"$id\" >> \"$4\"; done; exit 0;;\nesac\ncat \"$REQ\"\nprintf '\\n'\ncat\necho diagnostic >&2\nfor id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"installed\"}\\n' \"$id\" >> \"$4\"; done\n")
+		return []byte("#!/bin/sh\nif [ \"$1\" = --plugin-info ]; then\n printf '%s\\n' '" + string(info) + "'\n exit 0\nfi\nREQ=\"$2\"\nCMD=$(sed -n 's/.*\"command\":\"\\([^\"]*\\)\".*/\\1/p' \"$REQ\")\ncase \"$CMD\" in\n fail) echo failure >&2; exit 23;;\n wait) exec sleep 30;;\n env) echo \"DEVEX_DRY_RUN=$DEVEX_DRY_RUN\"; exit 0;;\n schema) printf '{\"type\":\"result\",\"item\":\"schema\",\"status\":\"installed\",\"data\":{\"ok\":true}}\\n' >> \"$4\"; exit 0;;\n describe) if grep -q '\"target_command\":\"switch\"' \"$REQ\"; then echo 'Error: cannot describe \"switch\"' >&2; exit 3; fi;;\n is-installed) for id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"not_installed\"}\\n' \"$id\" >> \"$4\"; done; exit 0;;\nesac\ncat \"$REQ\"\nprintf '\\n'\ncat\necho diagnostic >&2\nfor id in $(grep -o '\"id\":\"[^\"]*\"' \"$REQ\" | cut -d'\"' -f4); do printf '{\"type\":\"result\",\"item\":\"%s\",\"status\":\"installed\"}\\n' \"$id\" >> \"$4\"; done\n")
 	}
 	install := func(name, version string) string {
 		path := filepath.Join(dir, "devex-plugin-"+name)
@@ -264,6 +264,15 @@ echo '{"type":"result","item":"widget","status":"planned","data":{"packages":["c
 		Expect(execute(context.Background(), "run", "recorder", "describe", "record", "git")).To(Succeed())
 		Expect(stdout.String()).To(ContainSubstring(`"target_command":"record"`))
 		Expect(stdout.String()).To(ContainSubstring(`"id":"git"`))
+	})
+	It("tells the user to update the plugin when describe returns exit code 3", func() {
+		install("tool-shell", "0.4.1")
+		err := execute(context.Background(), "run", "tool-shell", "describe", "switch", "--shell=zsh")
+		Expect(err).To(MatchError(And(
+			ContainSubstring("tool-shell (0.4.1)"),
+			ContainSubstring("describe switch"),
+			ContainSubstring("devex plugin update tool-shell"),
+		)))
 	})
 	It("preserves child exit status and cancellation", func() {
 		install("recorder", "1.0.0")

@@ -69,8 +69,11 @@ func NewInstallCmdWithPluginProvider(repo types.Repository, settings config.Cros
 The install command automates the installation of your development environment with:
   • Cross-platform package manager selection (APT, DNF, Pacman, Flatpak, Brew, etc.)
   • Dependency resolution and conflict handling
-  • Post-installation configuration and shell setup
+  • Post-installation configuration and shell startup lines
   • Theme application and desktop environment setup
+
+Installation never changes your login shell. Run 'devex shell <shell>' when you want to change it.
+When stdin or stdout is not a terminal, installation prints a one-line notice and uses plain output (same as --non-interactive).
 
 If applications conflict, choose which to keep or switch to a compatible
 channel. For a shared destination, Enter keeps the last copy. Confirm to
@@ -119,6 +122,25 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			dryRun := viper.GetBool("dry-run")
+			// Decide headless mode once before planning or execution so template
+			// installs, rollback batches, confirmed plans, and normal installs all
+			// run plugins unattended when no interactive terminal is attached.
+			headless := interaction.IsInteractiveMode() && !installHasTerminal(cmd)
+			if !interaction.IsInteractiveMode() || headless {
+				ctx = sdk.WithUnattended(ctx)
+			}
+			headlessNoticeWritten := false
+			announceHeadless := func(out io.Writer) {
+				if !headless || dryRun || headlessNoticeWritten {
+					return
+				}
+				headlessNoticeWritten = true
+				fmt.Fprintln(out, headlessPlainNotice)
+			}
 			// Sections plugins own are checked before anything is planned, so
 			// a misconfigured provider fails the dry run rather than an
 			// install already under way.
@@ -202,7 +224,6 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 
 			// Get configuration from Viper (respects hierarchy)
 			verbose := viper.GetBool("verbose")
-			dryRun := viper.GetBool("dry-run")
 			categories := viper.GetStringSlice("categories")
 
 			if approvalFile != "" && expectPlan == "" {
@@ -235,6 +256,11 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				if err != nil {
 					return err
 				}
+				noticeOut := cmd.OutOrStdout()
+				if snapshot.Policy.RollbackOnFailure {
+					noticeOut = cmd.ErrOrStderr()
+				}
+				announceHeadless(noticeOut)
 				return executeSnapshot(ctx, cmd, snapshot, verbose, repo, getPluginBootstrap)
 			}
 
@@ -257,7 +283,8 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 					Format:         format,
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
-					NonInteractive: nonInteractive,
+					NonInteractive: nonInteractive || headless,
+					HeadlessNotice: headless && !dryRun && format != "json",
 					DryRun:         dryRun,
 					Repo:           repo,
 				}, settings, getPluginBootstrap)
@@ -283,6 +310,7 @@ Configuration files are located in $DEVEX_DATA_DIR/config/:
 				if len(selection.Apps) == 0 {
 					return ctx.Err()
 				}
+				announceHeadless(cmd.ErrOrStderr())
 				fmt.Fprintln(cmd.ErrOrStderr(), rollbackEnabledNotice)
 				return runRollbackBatch(ctx, cmd.ErrOrStderr(), selection.Apps, repo, selection.Settings, getPluginBootstrap)
 			}
@@ -378,7 +406,7 @@ func executeInstallWithChannelPolicy(ctx context.Context, cmd *cobra.Command, ap
 	if len(apps)+len(categories) == 0 {
 		defer reportDroppedApps(out, repo, selection)
 	}
-	err = executeSelection(ctx, span, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
+	err = executeSelection(ctx, span, cmd, selection, refuseChannelSwitch, dryRun, repo, out, provider, nil)
 	if (err == nil || errors.Is(err, tui.ErrPendingInstalls)) && dryRun && asksForProviders(settings) {
 		printProviderChoices(out, agentapi.OpenProviderChoices(ctx, selection, request))
 		for _, c := range agentapi.DetectConflicts(selection.Apps, repo) {
@@ -394,7 +422,7 @@ func reportDroppedApps(out io.Writer, repo types.Repository, selection agentapi.
 
 // policyApps are installed by a later step of the same run: a dry run checks
 // them against the organization policy with the selection, but does not preview them.
-func executeSelection(ctx context.Context, span trace.Span, selection agentapi.SelectionResult, refuseChannelSwitch, dryRun bool, repo types.Repository, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
+func executeSelection(ctx context.Context, span trace.Span, cmd *cobra.Command, selection agentapi.SelectionResult, refuseChannelSwitch, dryRun bool, repo types.Repository, out io.Writer, provider pluginBootstrapProvider, policyApps []types.CrossPlatformApp) error {
 	for _, warning := range selection.Warnings {
 		fmt.Fprintln(out, warning)
 	}
@@ -426,7 +454,7 @@ func executeSelection(ctx context.Context, span trace.Span, selection agentapi.S
 	if len(appsToInstall) == 0 && (len(selection.Warnings) > 0 || interaction.IsInteractiveMode()) {
 		return nil
 	}
-	return installSelected(ctx, span, appsToInstall, repo, settings, out, provider)
+	return installSelected(ctx, span, cmd, appsToInstall, repo, settings, out, provider)
 }
 
 // printAppOrigins says which configuration tier each application comes from.
@@ -634,14 +662,19 @@ func pinExecution(snapshot agentapi.ExecutionSnapshot) error {
 	return nil
 }
 
+const headlessPlainNotice = "No interactive terminal detected; using plain output (same as --non-interactive)."
+
 // installSelected installs already selected applications.
-func installSelected(ctx context.Context, span trace.Span, appsToInstall []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
+func installSelected(ctx context.Context, span trace.Span, cmd *cobra.Command, appsToInstall []types.CrossPlatformApp, repo types.Repository, settings config.CrossPlatformSettings, out io.Writer, provider pluginBootstrapProvider) error {
 	if !interaction.IsInteractiveMode() {
 		return runPlainInstall(ctx, out, appsToInstall, repo, settings, provider)
 	}
+	if !installHasTerminal(cmd) {
+		fmt.Fprintln(out, headlessPlainNotice)
+		return runPlainInstall(sdk.WithUnattended(ctx), out, appsToInstall, repo, settings, provider)
+	}
 
-	// This run includes the channel switches in prepare. It ends before
-	// switchToZsh, which can wait for a password.
+	// This run includes the channel switches in prepare.
 	ctx, release := keepawake.NewRun(ctx)
 	var initErr error
 	initialize := func() error {
@@ -673,18 +706,6 @@ func installSelected(ctx context.Context, span trace.Span, appsToInstall []types
 		return fmt.Errorf("installation failed: %w", err)
 	}
 
-	if !slices.ContainsFunc(outcomes.Results(), func(r tui.AppResult) bool { return r.Outcome.Installed() }) {
-		return nil
-	}
-	// Switch to zsh as the final step (after all installations are complete)
-	log.Info("Switching to zsh shell as final step")
-	// TODO: Update switchToZsh to accept context parameter
-	if err := switchToZsh(); err != nil { //nolint:contextcheck
-		reportZshSwitchFailure(runtime.GOOS, err)
-	} else {
-		log.Info("Successfully switched to zsh shell. Please restart your terminal or run 'exec zsh' to use the new shell.")
-	}
-
 	span.SetStatus(codes.Ok, "Installation completed successfully")
 	return nil
 }
@@ -712,6 +733,7 @@ type templateInstallOptions struct {
 	Answers        []string
 	AnswerFiles    []string
 	NonInteractive bool
+	HeadlessNotice bool
 	DryRun         bool
 	Repo           types.Repository
 }
@@ -822,6 +844,9 @@ func executeTemplateInstall(ctx context.Context, idOrPath string, opts templateI
 	}
 	if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
 		return err
+	}
+	if opts.HeadlessNotice {
+		fmt.Fprintln(opts.Out, headlessPlainNotice)
 	}
 
 	var store state.StateStore
@@ -1379,28 +1404,6 @@ func formatDryRunChannelDetail(app types.CrossPlatformApp) string {
 		return fmt.Sprintf(" via channel %s (channels: %s)", selected, offered)
 	}
 	return fmt.Sprintf(" via channel %s", selected)
-}
-
-// switchToZsh attempts to switch the user's shell to zsh
-func switchToZsh() error {
-	if runtime.GOOS == "windows" {
-		return utils.ChangeUserShell("zsh") // says what to do instead, with or without zsh
-	}
-	// Get the full path to zsh
-	zshPath, err := utils.GetShellPath("zsh")
-	if err != nil {
-		return err
-	}
-
-	// Change the user's shell to zsh
-	return utils.ChangeUserShell(zshPath)
-}
-
-func reportZshSwitchFailure(goos string, err error) {
-	log.Warn("Failed to switch to zsh shell", "error", err)
-	if goos != "windows" {
-		log.Info("You can manually switch to zsh later with: chsh -s $(which zsh)")
-	}
 }
 
 // Bind the installed apps' host-specific changes to the same digest for the

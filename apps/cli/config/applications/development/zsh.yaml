@@ -3,6 +3,7 @@ description: A powerful shell with many features
 category: System Utilities
 role: shell
 default: false
+setup_hint: "To make zsh your login shell, run 'devex shell zsh' (the system may ask for your account password)."
 install:
   - provider: apt
     platforms: [debian, ubuntu]

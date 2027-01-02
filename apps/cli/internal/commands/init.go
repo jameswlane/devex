@@ -146,6 +146,23 @@ var profileTemplates = []ProfileTemplate{
 	},
 }
 
+var initHasTerminal = hasInteractiveTerminal
+
+func checkInitTerminal(cmd *cobra.Command) error {
+	validate, _ := cmd.Flags().GetBool("validate")
+	export, _ := cmd.Flags().GetBool("export")
+	importFile, _ := cmd.Flags().GetString("import")
+	profile, _ := cmd.Flags().GetString("profile")
+	if validate || export || importFile != "" || (profile != "" && profile != "custom") {
+		return nil
+	}
+	interactive, _ := cmd.Flags().GetBool("interactive")
+	if !interactive || !interaction.IsInteractiveMode() || !initHasTerminal(cmd) {
+		return initNeedsAnswersError(profile)
+	}
+	return nil
+}
+
 // NewInitCmd creates a new init command
 func NewInitCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	var (
@@ -208,8 +225,8 @@ Examples:
 			}
 
 			// Everything below asks questions.
-			if !interactive || !interaction.IsInteractiveMode() {
-				return initNeedsAnswersError(profile)
+			if err := checkInitTerminal(cmd); err != nil {
+				return err
 			}
 
 			// Use new template system if requested

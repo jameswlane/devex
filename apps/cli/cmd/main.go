@@ -19,7 +19,6 @@ import (
 
 	devexpaths "github.com/jameswlane/devex/packages/plugin-sdk/paths"
 	"github.com/spf13/pflag"
-	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
@@ -925,7 +924,7 @@ func canAsk(args []string) bool {
 }
 
 var hasTerminal = func() bool {
-	return term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
+	return interaction.HasTerminal(nil, nil)
 }
 
 // gitApplication is the catalog name and install method that organization

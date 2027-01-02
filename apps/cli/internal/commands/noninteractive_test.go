@@ -714,6 +714,14 @@ non-interactive: true
 
 		// pick selects the only app in the interactive list.
 		pick := func(args ...string) error {
+			oldRemoveTerm := removeHasTerminal
+			oldNonInteractive := viper.GetBool("non-interactive")
+			removeHasTerminal = func(*cobra.Command) bool { return true }
+			viper.Set("non-interactive", false)
+			defer func() {
+				removeHasTerminal = oldRemoveTerm
+				viper.Set("non-interactive", oldNonInteractive)
+			}()
 			cmd := NewRemoveCmdWithPluginProvider(repo, settings, nil)
 			cmd.SetIn(strings.NewReader("\r"))
 			return run(cmd, args...)

@@ -407,6 +407,19 @@ func calculateRemovalRisks(app types.AppConfig, dependentApps []string) []string
 	return risks
 }
 
+var removeHasTerminal = hasInteractiveTerminal
+
+func checkRemoveTerminal(cmd *cobra.Command, args []string) error {
+	templateID, _ := cmd.Flags().GetString("template")
+	if templateID != "" || len(args) > 0 {
+		return nil
+	}
+	if !interaction.IsInteractiveMode() || !removeHasTerminal(cmd) {
+		return fmt.Errorf("interactive removal requires an interactive terminal; specify one or more application names (for example 'devex remove <app>')")
+	}
+	return nil
+}
+
 func NewRemoveCmdWithPluginProvider(repo types.Repository, settings config.CrossPlatformSettings, getPluginBootstrap pluginBootstrapProvider) *cobra.Command {
 	var (
 		force          bool
@@ -461,7 +474,7 @@ Examples:
 					Out:            cmd.OutOrStdout(),
 					Answers:        answers,
 					AnswerFiles:    answerFiles,
-					NonInteractive: nonInteractive,
+					NonInteractive: nonInteractive || !removeHasTerminal(cmd),
 					DryRun:         dryRun,
 					Force:          force,
 					Format:         format,
@@ -472,6 +485,10 @@ Examples:
 			opts := removeOptions{force: force, noBackup: noBackup, cascade: cascade, dryRun: dryRun}
 			if len(args) > 0 {
 				return removeApplications(cmd, args, settings, repo, opts, getPluginBootstrap)
+			}
+
+			if err := checkRemoveTerminal(cmd, args); err != nil {
+				return err
 			}
 
 			// Interactive mode

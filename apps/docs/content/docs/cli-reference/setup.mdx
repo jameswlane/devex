@@ -198,9 +198,11 @@ previews the steps.
 ### Basic Setup
 
 ```bash
-# Start interactive guided setup
+# Start interactive guided setup (requires a terminal on stdin and stdout)
 devex setup
 ```
+
+Running `devex setup` without a terminal (and without `--non-interactive` or `--dry-run`) stops before making changes and tells you to pass `--non-interactive` for automated setup.
 
 ### Non-Interactive Setup
 

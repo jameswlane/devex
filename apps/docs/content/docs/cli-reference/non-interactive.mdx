@@ -13,7 +13,7 @@ For Visual Studio on Windows, `restart needed <name>: restart Windows to finish`
 devex install --non-interactive --config ./devex.yaml
 ```
 
-DevEx continues after individual installation failures, then exits unsuccessfully and names the failed applications. Successful installations are recorded for `devex list installed`. Non-interactive installation does not change your login shell, and `--dry-run` still previews the operation without installing packages.
+DevEx continues after individual installation failures, then exits unsuccessfully and names the failed applications. Successful installations are recorded for `devex list installed`. `devex install` never changes your login shell, and `--dry-run` still previews the operation without installing packages.
 
 ## Application lists
 
@@ -73,6 +73,8 @@ devex install --config ./devex.yaml
 ```
 
 DevEx also runs non-interactively, whatever the setting says, when it detects CI (`CI`, `GITHUB_ACTIONS` or `GITLAB_CI` is set) or a dumb terminal (`TERM=dumb`). Outside those environments, `--non-interactive=false` overrides `DEVEX_NONINTERACTIVE` and the configuration file.
+
+When either standard input or standard output is not a terminal (for example over non-interactive SSH, `devex install ripgrep | tee install.log`, or piped stdin), `devex install` prints a one-line notice and runs unattended with plain output, the same as `--non-interactive` (including with `--rollback-on-failure`, `--expect-plan`, and `--template`). Questions with no safe default (such as unresolved application conflicts, missing Homebrew, or missing template inputs) still stop before anything changes and name the flag or configuration needed. Interactive-only commands without a terminal stop before downloading plugins, creating plugin state, or changing Windows prerequisites (`devex setup` names `--non-interactive`, `devex init` names `--profile` / `--import` / `--export` / `--validate`, and `devex add` / `devex remove` require application names).
 
 Whenever non-interactive mode is on (through `--non-interactive`, `DEVEX_NONINTERACTIVE=1`, `config.yaml`, CI, or `TERM=dumb`), missing required template inputs fail instead of prompting on `devex template plan` and on `install`, `status`, `maintain`, and `remove` with `--template`.
 

@@ -10,7 +10,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/agentsandbox"
@@ -120,6 +119,11 @@ All installations are configurable via YAML files in $DEVEX_DATA_DIR/config/`,
 				if f := cmd.Flags().Lookup("format"); f != nil && f.Value.String() == "json" {
 					return writeAPIJSON(cmd, nil, agentapi.APIError(agentapi.ConfigError(err)))
 				}
+				return err
+			}
+			// Refuse commands that require an interactive terminal before loading
+			// catalogs, starting update checks, or creating plugin state.
+			if err := refuseHeadlessInteractiveCommand(cmd, args); err != nil {
 				return err
 			}
 			warnIgnoredSections(cmd, settings)
@@ -527,9 +531,30 @@ func contains(slice []string, item string) bool {
 
 // Require both streams to be terminals so redirected stdin or output never starts a TUI.
 func hasInteractiveTerminal(cmd *cobra.Command) bool {
-	input, inputOK := cmd.InOrStdin().(*os.File)
-	output, outputOK := cmd.OutOrStdout().(*os.File)
-	return inputOK && outputOK && term.IsTerminal(int(input.Fd())) && term.IsTerminal(int(output.Fd()))
+	if cmd == nil {
+		return interaction.HasTerminal(nil, nil)
+	}
+	return interaction.HasTerminal(cmd.InOrStdin(), cmd.OutOrStdout())
+}
+
+// refuseHeadlessInteractiveCommand stops commands that require an interactive
+// terminal before PersistentPreRunE loads catalogs or initializes plugins.
+func refuseHeadlessInteractiveCommand(cmd *cobra.Command, args []string) error {
+	if cmd == nil || cmd.Parent() != cmd.Root() {
+		return nil
+	}
+	switch cmd.Name() {
+	case "setup":
+		return checkSetupTerminal(cmd)
+	case "remove":
+		return checkRemoveTerminal(cmd, args)
+	case "add":
+		return checkAddTerminal(cmd, args)
+	case "init":
+		return checkInitTerminal(cmd)
+	default:
+		return nil
+	}
 }
 
 func printRootNextSteps(cmd *cobra.Command) error {

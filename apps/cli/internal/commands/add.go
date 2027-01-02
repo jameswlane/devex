@@ -342,6 +342,20 @@ func (c configChange) run(settings config.CrossPlatformSettings, change func() e
 	return changeErr
 }
 
+var addHasTerminal = hasInteractiveTerminal
+
+func checkAddTerminal(cmd *cobra.Command, args []string) error {
+	custom, _ := cmd.Flags().GetBool("custom")
+	if custom || len(args) > 0 {
+		return nil
+	}
+	format, _ := cmd.Flags().GetString("format")
+	if !interaction.IsInteractiveMode() || !addHasTerminal(cmd) || format == "json" || viper.GetString("add.format") == "json" {
+		return fmt.Errorf("specify an application name in unattended mode or when running without an interactive terminal")
+	}
+	return nil
+}
+
 // NewAddCmd creates a new add command
 func NewAddCmd(repo types.Repository, settings config.CrossPlatformSettings) *cobra.Command {
 	var (
@@ -416,8 +430,8 @@ Examples:
 				return runAdd(cmd, args[0], settings, dryRun, viper.GetBool("add.yes"), viper.GetString("add.format"))
 			}
 
-			if !interaction.IsInteractiveMode() || viper.GetString("add.format") == "json" {
-				return fmt.Errorf("specify an application name in unattended mode")
+			if err := checkAddTerminal(cmd, args); err != nil {
+				return err
 			}
 			// Interactive mode
 			model := NewAddModel(settings)
