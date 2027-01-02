@@ -85,6 +85,8 @@ section.
 | `publisher` | Yes | Expected signer. On macOS, a 10-character Apple Team ID (uppercase letters and digits). On Windows, the exact organization (`O=`) in the Authenticode certificate. |
 | `app` | macOS `.dmg` | Application bundle name in `/Applications`, such as `Example.app`. |
 | `pkg_id` | macOS `.pkg` | Receipt ID the `.pkg` leaves, as `pkgutil --pkgs` lists it. |
+| `account_file` | macOS `.pkg` | Set it for a `.pkg` that sets itself up for the account on the Mac's own screen, such as Homebrew's: the property list, directly in `/var/tmp`, in which an administrator can name another account. DevEx stops before the download if that file exists, and right before it runs the installer if that file exists or the account on the screen isn't the one that runs DevEx. It then names the account that runs DevEx in that file until the installer ends, so the package can't choose another one. |
+| `account_key` | With `account_file` | Key in that property list that holds the account's name. |
 | `product` | Windows | Application name (or Uninstall registry key name) in Windows **Installed apps**. |
 | `install_args` | No (Windows) | Arguments passed to the vendor's `.exe` installer, or added to `msiexec /i <file> /qn /norestart` for an `.msi`. Quotation marks, line breaks, license-accepting arguments, and spaces for an `.msi` are refused. |
 | `upgrade_args` | No (Windows) | Arguments used instead of `install_args` when the installer replaces an older version. Use it to leave out choices that only the first install makes. |
@@ -128,8 +130,10 @@ Copy the `O=` (organization) value from the subject line.
     all users with administrator rights. Under `sudo`, DevEx runs as the
     invoking user, unless `scope: system` is set, so you own the app and can
     update it; only steps that need an administrator ask. macOS can't ask over
-    ssh: there, run the command in Terminal on the Mac itself, or use `sudo`
-    with `scope: system`. There, an app that DevEx installed without `sudo`
+    ssh, so DevEx stops there before the download: run the command in Terminal
+    on the Mac itself, or use `sudo` with `scope: system`. An unattended run
+    needs a `sudo` that asks for no password, and stops before the download
+    without one. With `sudo` and `scope: system`, an app that DevEx installed without `sudo`
     counts as installed by hand, so an upgrade skips it. An app that an administrator puts in place belongs to
     `root:admin`, or to the owner of the copy it replaces. If macOS reports
     `Operation not permitted`, allow your terminal in **System Settings >
@@ -156,7 +160,8 @@ Copy the `O=` (organization) value from the subject line.
   copy before moving it into `/Applications`, keeping the old app until the new
   one is ready, and installs a `.pkg` from a copy that only an administrator can
   change. If you stop DevEx while it copies an app with administrator rights,
-  macOS can still finish that copy. On Windows, DevEx locks the downloaded file from before the signature
+  macOS can still finish that copy. Stopping DevEx doesn't stop Apple's
+  `installer` either, so a `.pkg` can still be installed after Ctrl-C. On Windows, DevEx locks the downloaded file from before the signature
   check until the installer exits so another program cannot change it. If you
   stop DevEx while an installer with administrator rights runs, the installer can
   stop halfway (Ctrl-C reaches some installers, Docker Desktop's among them) or go
@@ -197,6 +202,7 @@ Copy the `O=` (organization) value from the subject line.
 ### Uninstall
 
 - DevEx removes the application you name, also when it was installed by hand.
+  The plan then says that DevEx did not install it.
 - On macOS, DevEx removes `.dmg` bundles from `/Applications`. It does not
   remove a running `.app` or one signed by another Apple Team ID.
 - On macOS, DevEx never removes an application installed by Homebrew. It stops
