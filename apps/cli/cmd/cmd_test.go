@@ -433,7 +433,7 @@ var _ = Describe("Runtime logging CLI output", func() {
 		platformName := "linux"
 		switch runtime.GOOS {
 		case "darwin":
-			provider = "brew"
+			provider = "macports" // DevEx does not upgrade Homebrew packages
 			platformName = "macos"
 		case "windows":
 			provider = "winget"
