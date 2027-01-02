@@ -179,100 +179,51 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 			return server.URL, &calls
 		}
 
-		It("retries once and succeeds when a new release publishes between artifact and signed-message downloads", func() {
-			v1 := []byte("#!/bin/sh\necho v1\n")
-			v2 := []byte("#!/bin/sh\necho v2\n")
-			sigV2 := signMessage(signer, v2)
-			sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return http.StatusOK, sigV2 })
-
+		// fetch downloads body(n) on the nth try, and returns the file it left,
+		// how many tries it made and what FetchArtifact said.
+		fetch := func(sigURL, signerFingerprint string, body func(n int32) []byte) ([]byte, int32, sdk.VerificationResult, error) {
 			var downloads atomic.Int32
-			dest := filepath.Join(dir, "rollover.sh")
+			dest := filepath.Join(dir, "artifact.sh")
 			Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
 			result, err := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
-				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: fingerprint},
+				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: signerFingerprint},
 				sdk.ArtifactFetchOptions{NoCache: true},
 				func(_ context.Context, _, target string) error {
-					if downloads.Add(1) == 1 {
-						return os.WriteFile(target, v1, 0o600)
-					}
-					return os.WriteFile(target, v2, 0o600)
+					return os.WriteFile(target, body(downloads.Add(1)), 0o600)
 				})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.SignatureVerified).To(BeTrue())
-			Expect(downloads.Load()).To(Equal(int32(2)))
-			Expect(sigCalls.Load()).To(Equal(int32(2)))
-			got, readErr := fs.ReadFile(os.DirFS(dir), "rollover.sh")
+			got, readErr := fs.ReadFile(os.DirFS(dir), "artifact.sh")
 			Expect(readErr).NotTo(HaveOccurred())
-			Expect(got).To(Equal(v2))
-		})
+			return got, downloads.Load(), result, err
+		}
+		release := func(n int32) []byte { return []byte(fmt.Sprintf("#!/bin/sh\necho v%d\n", n)) }
 
-		It("retries once and succeeds when a new release publishes between artifact and detached-signature downloads", func() {
-			v1 := []byte("#!/bin/sh\necho detached-v1\n")
-			v2 := []byte("#!/bin/sh\necho detached-v2\n")
-			sigV2 := signDetached(signer, v2)
-			sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return http.StatusOK, sigV2 })
+		DescribeTable("retries once and succeeds when a new release publishes between the two downloads",
+			func(sign func(*openpgp.Entity, []byte) []byte) {
+				sigV2 := sign(signer, release(2))
+				sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return http.StatusOK, sigV2 })
+				got, downloads, result, err := fetch(sigURL, fingerprint, release)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(result.SignatureVerified).To(BeTrue())
+				Expect(got).To(Equal(release(2)))
+				Expect(downloads).To(Equal(int32(2)))
+				Expect(sigCalls.Load()).To(Equal(int32(2)))
+			},
+			Entry("signed message", signMessage),
+			Entry("detached signature", signDetached),
+		)
 
-			var downloads atomic.Int32
-			dest := filepath.Join(dir, "detached.sh")
-			Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
-			result, err := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
-				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: fingerprint},
-				sdk.ArtifactFetchOptions{NoCache: true},
-				func(_ context.Context, _, target string) error {
-					if downloads.Add(1) == 1 {
-						return os.WriteFile(target, v1, 0o600)
-					}
-					return os.WriteFile(target, v2, 0o600)
-				})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(result.SignatureVerified).To(BeTrue())
-			Expect(downloads.Load()).To(Equal(int32(2)))
-			Expect(sigCalls.Load()).To(Equal(int32(2)))
-			got, readErr := fs.ReadFile(os.DirFS(dir), "detached.sh")
-			Expect(readErr).NotTo(HaveOccurred())
-			Expect(got).To(Equal(v2))
-		})
-
-		It("refuses a tampered artifact after the second try and bounds requests", func() {
-			sigOrig := signMessage(signer, content)
-			sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return http.StatusOK, sigOrig })
-
-			var downloads atomic.Int32
-			dest := filepath.Join(dir, "tampered.sh")
-			Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
-			result, err := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
-				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: fingerprint},
-				sdk.ArtifactFetchOptions{NoCache: true},
-				func(_ context.Context, _, target string) error {
-					downloads.Add(1)
-					return os.WriteFile(target, []byte("#!/bin/sh\necho tampered\n"), 0o600)
-				})
-			Expect(err).To(MatchError(sdk.ErrSignatureMismatch))
-			Expect(result.SignatureVerified).To(BeFalse())
-			Expect(downloads.Load()).To(Equal(int32(2)))
-			Expect(sigCalls.Load()).To(Equal(int32(2)))
-		})
-
-		It("stops after two attempts when every request sees a newer release", func() {
-			sigURL, sigCalls := serveCounted(func(n int32) (int, []byte) {
-				return http.StatusOK, signMessage(signer, []byte(fmt.Sprintf("#!/bin/sh\necho v%d\n", n+1)))
-			})
-
-			var downloads atomic.Int32
-			dest := filepath.Join(dir, "moving.sh")
-			Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
-			result, err := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
-				sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: fingerprint},
-				sdk.ArtifactFetchOptions{NoCache: true},
-				func(_ context.Context, _, target string) error {
-					n := downloads.Add(1)
-					return os.WriteFile(target, []byte(fmt.Sprintf("#!/bin/sh\necho v%d\n", n)), 0o600)
-				})
-			Expect(err).To(MatchError(sdk.ErrSignatureMismatch))
-			Expect(result.SignatureVerified).To(BeFalse())
-			Expect(downloads.Load()).To(Equal(int32(2)))
-			Expect(sigCalls.Load()).To(Equal(int32(2)))
-		})
+		DescribeTable("gives up after two tries",
+			func(body, signed func(n int32) []byte) {
+				sigURL, sigCalls := serveCounted(func(n int32) (int, []byte) { return http.StatusOK, signMessage(signer, signed(n)) })
+				_, downloads, result, err := fetch(sigURL, fingerprint, body)
+				Expect(err).To(MatchError(sdk.ErrSignatureMismatch))
+				Expect(result.SignatureVerified).To(BeFalse())
+				Expect(downloads).To(Equal(int32(2)))
+				Expect(sigCalls.Load()).To(Equal(int32(2)))
+			},
+			Entry("on a tampered artifact", func(int32) []byte { return []byte("#!/bin/sh\necho tampered\n") }, func(int32) []byte { return release(1) }),
+			Entry("when every signature is from a newer release", release, func(n int32) []byte { return release(n + 1) }),
+		)
 
 		It("does not retry on an untrusted signer, wrong fingerprint, or unavailable signature", func() {
 			other, err := openpgp.NewEntity("Attacker", "", "attacker@example.com", nil)
@@ -289,18 +240,9 @@ var _ = Describe("OpenPGP signed-message artifact signatures", func() {
 				{name: "HTTP 404", status: http.StatusNotFound},
 			} {
 				sigURL, sigCalls := serveCounted(func(int32) (int, []byte) { return tc.status, tc.sig })
-				var downloads atomic.Int32
-				dest := filepath.Join(dir, "noretry.sh")
-				Expect(os.WriteFile(dest, nil, 0o600)).To(Succeed())
-				_, fetchErr := sdk.FetchArtifact(context.Background(), "https://example.test/install.sh", dest,
-					sdk.ArtifactVerification{Policy: "required", SignatureURL: sigURL, PublicKeyPath: keyPath, Fingerprint: tc.fingerprint},
-					sdk.ArtifactFetchOptions{NoCache: true},
-					func(_ context.Context, _, target string) error {
-						downloads.Add(1)
-						return os.WriteFile(target, content, 0o600)
-					})
+				_, downloads, _, fetchErr := fetch(sigURL, tc.fingerprint, func(int32) []byte { return content })
 				Expect(fetchErr).To(HaveOccurred(), tc.name)
-				Expect(downloads.Load()).To(Equal(int32(1)), tc.name)
+				Expect(downloads).To(Equal(int32(1)), tc.name)
 				Expect(sigCalls.Load()).To(Equal(int32(1)), tc.name)
 			}
 		})
