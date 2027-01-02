@@ -205,6 +205,17 @@ const (
 	Denied       Status = "Access to the Docker engine was denied. Check your Docker permissions and context."
 )
 
+// IsActionable reports whether issue is a Docker Desktop next-step message
+// that asks the user to act.
+func IsActionable(issue string) bool {
+	switch Status(issue) {
+	case Starting, FirstStart, NeedsStart, NeedsRestart, NewTerminal, NoEngine, NotInstalled, Denied:
+		return true
+	default:
+		return false
+	}
+}
+
 func State(ctx context.Context) Status { return host().state(ctx) }
 
 func (p probes) state(ctx context.Context) Status {

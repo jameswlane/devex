@@ -234,6 +234,45 @@ var _ = Describe("Brew formula and Cask selection", func() {
 			Expect(exitCode).To(Equal(1))
 		})
 
+		DescribeTable("reports the installed version from brew list --versions (#1756)", func(cask, formula bool, tap, pkg, selector, queryPkg, stdout, want string) {
+			if selector == "--cask" && !cask && !formula {
+				recorder.Script("brew", []string{"list", "--versions", "--formula", pkg}, absent)
+			}
+			recorder.Script("brew", []string{"list", "--versions", selector, queryPkg}, sdktest.Response{Stdout: stdout})
+			item := BrewItem{PackagesItem: sdk.PackagesItem{ID: pkg, Packages: []string{pkg}}, Cask: cask, Formula: formula}
+			if tap != "" {
+				item.Tap = &BrewTap{Name: tap}
+			}
+			resp, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandIsInstalled).Item(item).Build())
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{{Item: pkg, Status: sdk.StatusInstalled, Version: want}}))
+		},
+			Entry("formula", false, true, "", "git", "--formula", "git", "git 2.47.0\n", "2.47.0"),
+			Entry("versioned formula with revision", false, true, "", "python@3.12", "--formula", "python@3.12", "python@3.12 3.12.7_1\n", "3.12.7_1"),
+			Entry("formula with multiple versions in Cellar", false, true, "", "git", "--formula", "git", "git 2.46.0 2.47.0\n", "2.47.0"),
+			Entry("tap-qualified formula", false, true, "acme/tools", "acme/tools/cli", "--formula", "acme/tools/cli", "cli 1.2.3\n", "1.2.3"),
+			Entry("cask", true, false, "", "docker-desktop", "--cask", "docker-desktop", "docker-desktop 4.37.1,178610\n", "4.37.1,178610"),
+			Entry("cask discovered without selector", false, false, "", "ghostty", "--cask", "ghostty", "ghostty 1.0.1\n", "1.0.1"),
+			Entry("warning line before version", true, false, "", "firefox", "--cask", "firefox", "Warning: Treating firefox as a cask.\nfirefox 134.0.1\n", "134.0.1"),
+		)
+
+		It("leaves version empty for multi-package items and absent packages (#1756)", func() {
+			recorder.Script("brew", []string{"list", "--versions", "--formula", "git"}, sdktest.Response{Stdout: "git 2.47.0\n"})
+			recorder.Script("brew", []string{"list", "--versions", "--formula", "jq"}, sdktest.Response{Stdout: "jq 1.7.1\n"})
+			recorder.Script("brew", []string{"list", "--versions", "--formula", "missing"}, absent)
+			recorder.Script("brew", []string{"list", "--versions", "--cask", "missing"}, absent)
+			req := sdktest.NewRequest(sdk.CommandIsInstalled).
+				Item(BrewItem{PackagesItem: sdk.PackagesItem{ID: "tools", Packages: []string{"git", "jq"}}, Formula: true}).
+				Item(BrewItem{PackagesItem: sdk.PackagesItem{ID: "missing", Packages: []string{"missing"}}}).
+				Build()
+			resp, err := sdktest.RunProvider(context.Background(), plugin, req)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.Results).To(Equal([]sdk.Result{
+				{Item: "tools", Status: sdk.StatusInstalled},
+				{Item: "missing", Status: sdk.StatusNotInstalled},
+			}))
+		})
+
 		It("propagates real brew probe errors during uninstall instead of treating them as absent", func() {
 			recorder.Script("brew", []string{"list", "--versions", "--formula", "git"}, sdktest.Response{ExitCode: 1, Stderr: "Error: broken Homebrew\n"})
 			var stdout, stderr bytes.Buffer

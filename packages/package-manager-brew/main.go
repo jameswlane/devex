@@ -516,14 +516,15 @@ func (p *BrewPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandC
 	var missingIdx []int
 
 	for i, item := range resolved {
-		installed, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
+		installed, version, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
 		if err != nil {
 			return nil, err
 		}
 		if installed {
 			results[i] = sdk.Result{
-				Item:   item.id,
-				Status: sdk.StatusAlreadyInstalled,
+				Item:    item.id,
+				Status:  sdk.StatusAlreadyInstalled,
+				Version: version,
 			}
 		} else {
 			missingItems = append(missingItems, items[i])
@@ -794,50 +795,61 @@ func (p *BrewPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContex
 
 	results := make([]sdk.Result, 0, len(resolved))
 	for _, item := range resolved {
-		installed, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
+		installed, version, err := p.arePackagesInstalled(ctx, settings, item.selector, item.packages)
 		if err != nil {
 			return results, err
 		}
 		status := sdk.StatusInstalled
 		if !installed {
 			status = sdk.StatusNotInstalled
+			version = ""
 		}
 		results = append(results, sdk.Result{
-			Item:   item.id,
-			Status: status,
+			Item:    item.id,
+			Status:  status,
+			Version: version,
 		})
 	}
 	return results, nil
 }
 
 func (p *BrewPlugin) isPackageInstalled(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
+	found, _, err := p.packageVersion(ctx, settings, selector, pkg)
+	return found, err
+}
+
+func (p *BrewPlugin) packageVersion(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, string, error) {
 	selectors := []string{selector}
 	if selector == "" {
 		selectors = []string{"--formula", "--cask"}
 	}
 	for _, kind := range selectors {
-		found, err := p.listed(ctx, settings, kind, pkg)
+		found, version, err := p.listed(ctx, settings, kind, pkg)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if found {
-			return true, nil
+			return true, version, nil
 		}
 	}
-	return false, nil
+	return false, "", nil
 }
 
-func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSettings, selector string, packages []string) (bool, error) {
+func (p *BrewPlugin) arePackagesInstalled(ctx context.Context, settings BrewSettings, selector string, packages []string) (bool, string, error) {
+	version := ""
 	for _, pkg := range packages {
-		installed, err := p.isPackageInstalled(ctx, settings, selector, pkg)
+		installed, v, err := p.packageVersion(ctx, settings, selector, pkg)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		if !installed {
-			return false, nil
+			return false, "", nil
+		}
+		if len(packages) == 1 {
+			version = v
 		}
 	}
-	return true, nil
+	return true, version, nil
 }
 
 // caskToken returns the bare cask token (last path segment) for a tap-qualified
@@ -853,7 +865,28 @@ func caskToken(pkg string) string {
 	return pkg
 }
 
-func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, error) {
+// parseBrewListedVersion extracts the installed version from `brew list --versions`
+// output, whose lines read "<name> <version>[ <version>...]". Homebrew lists
+// versions oldest to newest, so the last token is the current version.
+func parseBrewListedVersion(output, pkg string) string {
+	want := caskToken(pkg)
+	fallback := ""
+	for line := range strings.Lines(output) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.HasSuffix(fields[0], ":") {
+			continue
+		}
+		if strings.EqualFold(fields[0], want) || strings.EqualFold(fields[0], pkg) {
+			return fields[len(fields)-1]
+		}
+		if fallback == "" {
+			fallback = fields[len(fields)-1]
+		}
+	}
+	return fallback
+}
+
+func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector, pkg string) (bool, string, error) {
 	queryPkg := pkg
 	if selector == "--cask" {
 		queryPkg = caskToken(pkg)
@@ -867,16 +900,16 @@ func (p *BrewPlugin) listed(ctx context.Context, settings BrewSettings, selector
 	}, sdk.OperationIO{Stdout: &stdout, Stderr: &stderr})
 	if err == nil {
 		_, _ = os.Stdout.Write(stdout.Bytes())
-		return true, nil
+		return true, parseBrewListedVersion(stdout.String(), pkg), nil
 	}
 	var exitErr *exec.ExitError
 	// Homebrew uses status 1 both for absence and for failures; only a silent
 	// status 1 means the query ran and found nothing.
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && strings.TrimSpace(stderr.String()) == "" {
-		return false, nil
+		return false, "", nil
 	}
 	_, _ = os.Stderr.Write(stderr.Bytes())
-	return false, fmt.Errorf("homebrew query failed for %q: %w", pkg, err)
+	return false, "", fmt.Errorf("homebrew query failed for %q: %w", pkg, err)
 }
 
 func (p *BrewPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, items []BrewItem, settings BrewSettings) ([]sdk.Result, error) {
