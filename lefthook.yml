@@ -41,16 +41,17 @@ pre-commit:
       root: 'apps/cli/'
       glob: '*.go'
       run: |
-        pkgs=$(echo {staged_files} | xargs -n1 dirname | sort -u | awk '{print ($1 == "." ? "." : "./" $1)}')
-        # e2e specs build only with the e2e tag and use Unix syscalls.
+        pkgs=$(echo {staged_files} | xargs -n1 dirname \
+          | sed 's|^\./||' | sort -u | awk '{print ($1 == "." ? "." : "./" $1)}')
+        # e2e specs build only with the e2e tag; only ./test/e2e uses Unix syscalls.
         if [ "$(go env GOOS)" = "windows" ]; then
           native_pkgs=$(printf '%s\n' $pkgs | grep -vE '^\./test/e2e(/|$)' || true)
-          e2e_pkgs=$(printf '%s\n' $pkgs | grep -E '^\./test/e2e(/|$)' || true)
+          linux_e2e_pkgs=$(printf '%s\n' $pkgs | grep -E '^\./test/e2e(/|$)' || true)
           if [ -n "$native_pkgs" ]; then
-            golangci-lint run --fix $native_pkgs || exit 1
+            golangci-lint run --fix --build-tags=e2e $native_pkgs || exit 1
           fi
-          if [ -n "$e2e_pkgs" ]; then
-            GOOS=linux golangci-lint run --fix --build-tags=e2e $e2e_pkgs || exit 1
+          if [ -n "$linux_e2e_pkgs" ]; then
+            GOOS=linux golangci-lint run --fix --build-tags=e2e $linux_e2e_pkgs || exit 1
           fi
         else
           golangci-lint run --fix --build-tags=e2e $pkgs

@@ -308,7 +308,8 @@ captures build and suite output, including failures before JUnit can be
 created; command transcripts, failure state and `junit.xml` are uploaded by
 the existing always-run artifact step. To lint these build-tagged specs, run
 `task --force lint` (on Linux and macOS it passes `--build-tags=e2e`; on Windows
-it runs native `golangci-lint run` followed by
+it runs native `golangci-lint run`, native
+`golangci-lint run --build-tags=e2e ./test/e2e-native ./test/e2e-try`, and
 `GOOS=linux golangci-lint run --build-tags=e2e`); normal `task test` excludes the sandbox
 suite. A quick registry-overlay regression check can run without Docker using
 a fresh temporary HOME, `DEVEX_E2E_SANDBOX=1`, and Ginkgo's `registry` label;

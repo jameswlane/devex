@@ -39,7 +39,8 @@ apps/cli/
 │   ├── types/             # Core data structures
 │   └── config/            # Viper configuration
 ├── config/                # Default YAML configurations
-└── migrations/            # Database schema migrations
+├── migrations/            # Database schema migrations
+└── docs/                  # Authored CLI design and configuration notes
 ```
 
 ### Command Design Patterns
@@ -338,9 +339,10 @@ func executeShellCommand(ctx context.Context, command string) error {
 
 ### CLI Documentation
 
-CLI documentation is authored directly; there is no `docgen` tool or `apps/cli/docs/` directory.
+CLI documentation is authored directly; there is no `internal/tools/docgen` generator or `apps/cli/docs/cli/` tree.
 
 - **Authored embedded help**: `apps/cli/internal/help/docs/` (`*.md` and `commands/*.md`), embedded into the CLI binary via `//go:embed` in `apps/cli/internal/help/help.go`.
+- **Authored CLI notes**: `apps/cli/docs/` (design and configuration Markdown notes).
 - **Authored website CLI reference**: `apps/docs/content/docs/cli-reference/` (Fumadocs MDX pages).
 - **Generated files** (do not hand-edit): `apps/web/app/generated` (regenerated with `pnpm generate` from `apps/cli/config/applications/**/*.yaml`) and plugin `.goreleaser.yml` files (regenerated with `pnpm release:generate` and checked with `pnpm release:check`).
 
