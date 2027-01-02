@@ -2,6 +2,7 @@ package main_test
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,18 @@ import (
 )
 
 var _ = Describe("Managed shell setup", func() {
+	It("preserves app hooks with distinct quoted spacing during setup", func() {
+		home := GinkgoT().TempDir()
+		testhost.SetHome(GinkgoT(), home)
+		GinkgoT().Setenv("SHELL", "/bin/bash")
+		path := filepath.Join(home, ".bashrc")
+		const hooks = "source 'a  b'\nsource 'a b'\n"
+		Expect(os.WriteFile(path, []byte("# >>> devex >>>\n"+hooks+"# <<< devex <<<\n"), 0o600)).To(Succeed())
+		_, err := sdktest.RunProvider(context.Background(), main.NewShellPlugin(), sdktest.NewRequest("setup").Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fs.ReadFile(os.DirFS(home), ".bashrc")).To(ContainSubstring(hooks))
+	})
+
 	It("migrates the old block without overriding user settings or app hooks", func() {
 		home := GinkgoT().TempDir()
 		testhost.SetHome(GinkgoT(), home)
