@@ -5,11 +5,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"runtime"
 
 	tea "charm.land/bubbletea/v2"
+	"golang.org/x/term"
 
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+)
+
+var (
+	brewTerminalOS                              = runtime.GOOS
+	installTerminalIn interface{ Fd() uintptr } = os.Stdin
 )
 
 // brewTerminal holds Bubble Tea's event loop while the installer worker runs
@@ -29,10 +37,17 @@ func (brewTerminal) SetStdin(io.Reader)  {}
 func (brewTerminal) SetStdout(io.Writer) {}
 func (brewTerminal) SetStderr(io.Writer) {}
 
+// handsOverTerminal reports whether installing from provider pauses the
+// full-screen interface. Only macOS casks ask for a password; Linux installs
+// run unattended.
+func (si *StreamingInstaller) handsOverTerminal(provider string) bool {
+	return provider == "brew" && si.program != nil && brewTerminalOS == "darwin"
+}
+
 // Homebrew runs as the user, but a cask can invoke sudo at any point, even
 // after a download outlasts cached credentials. sudo opens /dev/tty itself.
 func (si *StreamingInstaller) withInstallTerminal(ctx context.Context, provider string, install func(context.Context) error) (result error) {
-	if provider != "brew" || si.program == nil {
+	if !si.handsOverTerminal(provider) {
 		return install(ctx)
 	}
 
@@ -49,7 +64,14 @@ func (si *StreamingInstaller) withInstallTerminal(ctx context.Context, provider 
 	case err := <-restored: // Release failed, so Run never started.
 		return err
 	case <-terminal.ready:
+		// A prompt that is killed leaves echo off. Restore the terminal before
+		// Bubble Tea saves its state again, or DevEx would exit with echo off.
+		fd := int(installTerminalIn.Fd())
+		saved, stateErr := term.GetState(fd)
 		defer func() {
+			if stateErr == nil {
+				result = errors.Join(result, term.Restore(fd, saved))
+			}
 			close(terminal.resume)
 			result = errors.Join(result, <-restored)
 		}()

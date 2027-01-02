@@ -410,7 +410,7 @@ func (si *StreamingInstaller) InstallApps(ctx context.Context, apps []types.Cros
 	si.postInstallMutex.Unlock()
 	defer si.finishStartupCleanup(ctx, settings)
 	skipped := map[string]bool{}
-	lanesErr := runInstallLanes(ctx, apps, prepare, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
+	lanesErr := runInstallLanes(ctx, apps, prepare, si.handsOverTerminal, func(ctx context.Context, i int, app types.CrossPlatformApp) error {
 		if si.batch.has(si.batch.preinstalled, app.Name) {
 			finishMutex.Lock()
 			skipped[app.Name] = true

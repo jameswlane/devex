@@ -178,6 +178,9 @@ screen during each Homebrew install transaction:
    Mac password, type it and press Enter, or press `Ctrl+C` to cancel.
 3. When Homebrew finishes, the progress screen resumes for any remaining steps.
 
+With `--install-concurrency` above 1, nothing else installs while the progress
+screen is paused.
+
 If `sudo` already has cached credentials, does not need a password, or the
 package needs no administrator rights, Homebrew installs without asking and the
 progress screen resumes when it finishes. Runs without the full-screen progress

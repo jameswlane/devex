@@ -6,8 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"syscall"
 	"time"
@@ -44,7 +46,44 @@ fi
 printf 'received <%s>\n' "$answer"
 `
 
+// useInstallTerminal makes tty the terminal a macOS install hands to Homebrew.
+func useInstallTerminal(tty *os.File) {
+	goos, in, run, writer := brewTerminalOS, installTerminalIn, runProviderRequest, tuiErrWriter
+	DeferCleanup(func() { brewTerminalOS, installTerminalIn, runProviderRequest, tuiErrWriter = goos, in, run, writer })
+	brewTerminalOS, installTerminalIn, tuiErrWriter = "darwin", tty, io.Discard
+}
+
 var _ = Describe("Homebrew terminal handoff", func() {
+	It("turns echo back on after a killed password prompt", func() {
+		master, tty, err := pty.Open()
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() { _, _ = master.Close(), tty.Close() })
+		before, err := term.GetState(int(tty.Fd()))
+		Expect(err).NotTo(HaveOccurred())
+		useInstallTerminal(tty)
+		runProviderRequest = func(ctx context.Context, _ string, _ sdk.Request) (sdk.Response, error) {
+			stty := exec.CommandContext(ctx, "stty", "-echo", "-icanon")
+			stty.Stdin = tty
+			Expect(stty.Run()).To(Succeed())
+			return sdk.Response{}, errors.New("signal: killed")
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		DeferCleanup(cancel)
+		app := providerApp("Docker", "brew", "docker-desktop")
+		app.Install[0].Config["cask"] = true
+		model := NewModel([]types.CrossPlatformApp{app})
+		p := tea.NewProgram(model, tea.WithContext(ctx), tea.WithInput(tty), tea.WithOutput(io.Discard), tea.WithoutSignalHandler())
+		si := &StreamingInstaller{program: p, ctx: ctx, repo: &MockRepository{}, config: DefaultInstallerConfig()}
+		Expect(runInstallationProgram(ctx, cancel, model, p, func() error {
+			return si.executeInstallCommand(ctx, app, &app.Install[0])
+		})).To(MatchError(ContainSubstring("signal: killed")))
+
+		after, err := term.GetState(int(tty.Fd()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(before))
+	})
+
 	DescribeTable("leaves the password prompt alone and restores the terminal", func(batch, interrupt bool) {
 		master, tty, err := pty.Open()
 		Expect(err).NotTo(HaveOccurred())
@@ -75,8 +114,7 @@ var _ = Describe("Homebrew terminal handoff", func() {
 		})
 
 		var progress bytes.Buffer
-		original, writer := runProviderRequest, tuiErrWriter
-		DeferCleanup(func() { runProviderRequest, tuiErrWriter = original, writer })
+		useInstallTerminal(tty)
 		tuiErrWriter = &progress
 		var received string
 		var atPrompt *term.State
