@@ -75,7 +75,7 @@ var _ = Describe("RPM execution boundary", func() {
 
 	Context("with the default sudo adapter", func() {
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
 			plugin = main.NewRpmPlugin()
 		})
 
@@ -119,7 +119,7 @@ var _ = Describe("RPM execution boundary", func() {
 		var home string
 
 		BeforeEach(func() {
-			recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+			recorder = rpmRecorder()
 			plugin = main.NewRpmPlugin()
 			home = GinkgoT().TempDir()
 			GinkgoT().Setenv("SUDO_USER", "builder")

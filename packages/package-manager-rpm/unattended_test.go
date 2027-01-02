@@ -12,7 +12,7 @@ import (
 
 var _ = Describe("Unattended rpm execution", func() {
 	It("completes mutating operations with stdin closed", func() {
-		recorder := sdktest.NewRecorder(GinkgoT(), "rpm")
+		recorder := rpmRecorder()
 		sdktest.CloseStdin(GinkgoT())
 		GinkgoT().Setenv("DEVEX_UNATTENDED", "1")
 		plugin := main.NewRpmPlugin()

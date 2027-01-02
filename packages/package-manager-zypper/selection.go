@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 // Selection kinds the plugin passes to zypper's --type option.
@@ -138,6 +139,9 @@ func parseSelection(items []ZypperItem, settings ZypperSettings) (selection, err
 		valid = exactName
 	}
 	for _, name := range sel.names {
+		if rpm.IsFile(name) {
+			return sel, errRPMFile
+		}
 		if !valid.MatchString(name) {
 			return sel, fmt.Errorf("invalid %s name: %q", sel.kind, name)
 		}

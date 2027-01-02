@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 
@@ -16,6 +17,32 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
 )
+
+// rpmRecorder normalizes only the checked temporary path so existing argv
+// contracts can script the native command using the fixture name.
+func rpmRecorder() *sdktest.Recorder {
+	GinkgoHelper()
+	recorder := sdktest.NewRecorder(GinkgoT(), "rpm", "rpmkeys")
+	recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "git.rpm: digests signatures OK\n"})
+	GinkgoT().Chdir(GinkgoT().TempDir())
+	Expect(os.Mkdir("testdata", 0o700)).To(Succeed())
+	Expect(os.WriteFile("testdata/git.rpm", []byte("\xed\xab\xee\xdbfixture"), 0o600)).To(Succeed())
+	original := sdk.NewCommandContext
+	var checked string
+	sdk.NewCommandContext = func(ctx context.Context, name string, args ...string) *exec.Cmd {
+		if name == "rpmkeys" {
+			checked = args[len(args)-1]
+			Expect(checked).NotTo(Equal("testdata/git.rpm"))
+			Expect(checked).To(BeAnExistingFile())
+		} else if checked != "" && len(args) > 0 && args[len(args)-1] == checked {
+			args = slices.Clone(args)
+			args[len(args)-1] = "testdata/git.rpm"
+		}
+		return original(ctx, name, args...)
+	}
+	DeferCleanup(func() { sdk.NewCommandContext = original })
+	return recorder
+}
 
 func rpmReq(command string, pkgs ...string) sdk.Request {
 	b := sdktest.NewRequest(command)
@@ -57,7 +84,7 @@ var _ = Describe("RPM command contracts", func() {
 	)
 
 	BeforeEach(func() {
-		recorder = sdktest.NewRecorder(GinkgoT(), "rpm")
+		recorder = rpmRecorder()
 		plugin = main.NewRpmPlugin()
 	})
 
@@ -236,14 +263,10 @@ var _ = Describe("RPM command contracts", func() {
 		expectNoNativeCalls()
 	})
 
-	It("rejects remote URLs with safe alternatives and no native call", func() {
-		file := "https://example.test/pkg.RPM?token=signed#download"
-		_, err := sdktest.RunProvider(context.Background(), plugin, rpmReq(sdk.CommandInstall, file))
-		Expect(err).To(MatchError(And(
-			ContainSubstring("remote RPM URLs are not supported"),
-			ContainSubstring("download and verify"),
-			ContainSubstring("dnf or zypper"),
-		)))
+	It("rejects insecure RPM URLs without exposing credentials", func() {
+		file := "http://example.test/pkg.RPM?token=signed#download"
+		_, err := sdktest.RunProvider(context.Background(), plugin, sdktest.NewRequest(sdk.CommandInstall).Item(sdk.PackagesItem{ID: "tool", Packages: []string{file}}).Build())
+		Expect(err).To(MatchError(And(ContainSubstring("HTTPS"), Not(ContainSubstring("token")))))
 		expectNoNativeCalls()
 	})
 

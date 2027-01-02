@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
+	"github.com/jameswlane/devex/packages/plugin-sdk/rpm"
 )
 
 func (p *RpmPlugin) checkSingleInstalled(ctx context.Context, pkg string) (bool, error) {
@@ -77,10 +78,10 @@ func rpmPackageAbsent(pkg string, err error, stdout, stderr string) bool {
 
 // Query and removal use the NAME tag, never the path or a guessed filename.
 func (p *RpmPlugin) packageName(ctx context.Context, pkg string) (string, error) {
-	if !strings.HasSuffix(strings.ToLower(pkg), ".rpm") {
+	if !rpm.IsFile(pkg) {
 		return pkg, nil
 	}
-	if err := validateRPMFile(pkg); err != nil {
+	if err := rpm.ValidateLocal(pkg); err != nil {
 		return "", fmt.Errorf("%w; set uninstall_command to the package name", err)
 	}
 	var out bytes.Buffer

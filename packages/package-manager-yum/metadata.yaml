@@ -33,7 +33,9 @@ provides:
 roles:
   - system-packages
 requires: []
-schemas: []
+schemas:
+  - item
+  - settings
 # Dependencies & Conflicts
 dependencies: []
 conflicts: []
