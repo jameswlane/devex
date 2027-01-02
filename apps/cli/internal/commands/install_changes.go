@@ -57,12 +57,20 @@ func (d *installDescriber) prepare(ctx context.Context, apps []types.CrossPlatfo
 type installChanges struct {
 	// system is whether any change is system-wide, listed below or not.
 	system bool
+	// scope is where a vendor download installs: its plugin finds out whether
+	// this account needs an administrator, so its manifest can't say it.
+	scope sdk.OperationScope
 	// actions are the changes no earlier app in the plan already makes, with
 	// sensitive values redacted.
 	actions []sdk.PlannedAction
 	// sideLines describe the actions beside the app itself, and the checksum
 	// files and signatures its downloads are checked against.
 	sideLines []string
+	// notes are what the plugin says about the install, such as why it needs
+	// administrator rights.
+	notes []string
+	// downloads are the files of a vendor download, and who must have signed them.
+	downloads []string
 	// checksumFiles and signatures are the addresses of those files.
 	checksumFiles []string
 	signatures    []string
@@ -89,9 +97,11 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		return action.Kind == sdk.ActionPackage && action.Scope == sdk.ScopeUser
 	})
 	redact := installpreview.Redactor(app.SelectedOption(), d.settings)
-	if app.SelectedOption().IsVisualStudio() {
+	if opt := app.SelectedOption(); opt.IsVisualStudio() || opt.Provider == types.InstallMethodVendor {
 		for _, note := range description.Notes {
-			changes.sideLines = append(changes.sideLines, terminalText(redact(note)))
+			note = terminalText(redact(note))
+			changes.notes = append(changes.notes, note)
+			changes.sideLines = append(changes.sideLines, note)
 		}
 	}
 	showCheck := func(line string) {
@@ -101,6 +111,14 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		}
 	}
 	for _, download := range description.Downloads {
+		if app.SelectedOption().Provider == types.InstallMethodVendor {
+			line := shownURL(download.URL, redact)
+			if download.Detail != "" {
+				line += ", which " + terminalText(redact(download.Detail))
+			}
+			changes.downloads = append(changes.downloads, line)
+			changes.sideLines = append(changes.sideLines, "Would download "+line)
+		}
 		if checksums := download.Verification.ChecksumURL; checksums != "" {
 			checksums = shownURL(checksums, redact)
 			changes.checksumFiles = append(changes.checksumFiles, checksums)
@@ -118,6 +136,9 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 	}
 	actions, refusal := moduleRefusal(description, redact)
 	for _, action := range actions {
+		if action.Kind == sdk.ActionPackage && app.SelectedOption().Provider == types.InstallMethodVendor {
+			changes.scope = action.Scope
+		}
 		changes.system = changes.system || action.Scope == sdk.ScopeSystem
 		if d.listed[action] {
 			continue

@@ -394,6 +394,14 @@ esac
 		Expect(err).To(Equal(context.Canceled))
 	}, Entry("checking", "check"), Entry("authorizing", "authorize"), Entry("removing", "remove"))
 
+	It("keeps Docker Desktop on Windows, whose uninstaller deletes data", func() {
+		DeferCleanup(types.PinCatalogOSForTesting("windows"))
+		plan := channelSwitchPlan{App: types.CrossPlatformApp{Name: "Docker"}, OldChannel: "winget", NewChannel: "vendor", CanRemove: true,
+			OldConfig: types.AppConfig{BaseConfig: types.BaseConfig{Name: "Docker"}, InstallMethod: "winget"}}
+		Expect(plan.check(context.Background(), settings, true, nil)).To(MatchError(And(
+			ContainSubstring("set 'docker: winget' under channels"), ContainSubstring("run 'devex uninstall --app Docker'"))))
+	})
+
 	It("redacts secrets from plugin settings and the recorded uninstall definition", func() {
 		old := apt(probe)
 		old.Config["password"] = "old-value"

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
 	"fmt"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
@@ -15,15 +17,46 @@ var version = "dev" // Set by goreleaser
 
 const errMissingWinget = "winget is not installed or not on PATH; install or update App Installer from the Microsoft Store (https://aka.ms/getwinget), then open a new terminal and retry"
 
-// Replace the manifest switches so Docker asks the user to accept its terms.
-const desktopOverride = "install --quiet --backend=wsl-2 --no-windows-containers"
+// desktopOverride replaces the manifest switches, so Docker asks the user to
+// accept its terms. An upgrade names no backend: Docker Desktop then keeps the
+// one it uses, and its images, containers and volumes stay there.
+func desktopOverride(command, backend string) string {
+	if command == sdk.CommandUpgrade {
+		return "install --quiet --no-windows-containers"
+	}
+	return "install --quiet --backend=" + cmp.Or(backend, defaultBackend) + " --no-windows-containers"
+}
 
-func changeFlags(command, id string) []string {
+// backendDetail says in a plan which backend Docker Desktop gets.
+func backendDetail(verb, id, backend string) string {
+	switch {
+	case !strings.EqualFold(id, desktopID):
+	case verb == "install":
+		return ", with the " + cmp.Or(backend, defaultBackend) + " backend; for all users, Docker's installer also turns on Hyper-V if this Windows has it"
+	case verb == "upgrade":
+		return ", which keeps the backend it uses"
+	}
+	return ""
+}
+
+// architecture is the processor of this PC.
+var architecture = runtime.GOARCH
+
+// checkBackend refuses a backend that Docker's installer would replace with WSL
+// 2 without saying so.
+func checkBackend(arch, backend string) error {
+	if arch == "arm64" && backend != "" && backend != defaultBackend {
+		return fmt.Errorf("backend: Docker Desktop has only %s on Windows for Arm, not %s", defaultBackend, backend)
+	}
+	return nil
+}
+
+func changeFlags(command, id, backend string) []string {
 	if command == sdk.CommandUninstall {
 		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity"}
 	}
 	if strings.EqualFold(id, desktopID) {
-		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", desktopOverride}
+		return []string{"--silent", "--accept-source-agreements", "--disable-interactivity", "--override", desktopOverride(command, backend)}
 	}
 	return packageChange
 }
@@ -258,6 +291,11 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 	if err != nil {
 		return studioRefusals(items, err), err
 	}
+	if command == sdk.CommandInstall {
+		if err := checkBackend(architecture, req.backend); err != nil {
+			return nil, err
+		}
+	}
 	verb := nativeVerb[command]
 	plans, failed, err := planStudioChanges(ctx, items, command, req.offline)
 	if err != nil {
@@ -270,11 +308,13 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 				results = append(results, plan.preview(item))
 				continue
 			}
-			results = append(results, sdk.Result{
-				Item:    item.itemID(),
-				Status:  sdk.StatusPlanned,
-				Changes: wingetChanges(item.effectivePackages(), verb),
-			})
+			changes := wingetChanges(item.effectivePackages(), verb)
+			for n, change := range changes {
+				if verb == "install" && strings.EqualFold(change.Name, desktopID) {
+					changes[n].Detail = map[string]any{"backend": cmp.Or(req.backend, defaultBackend)}
+				}
+			}
+			results = append(results, sdk.Result{Item: item.itemID(), Status: sdk.StatusPlanned, Changes: changes})
 		}
 		return results, nil
 	}
@@ -286,6 +326,11 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 			fmt.Sprintf("unattended winget %s requires an explicit --scope so winget never raises a UAC prompt; pass --scope=user for user-scope installers or run from an elevated terminal with --scope=machine", command),
 			nil,
 		)
+	}
+
+	removesDesktop := command == sdk.CommandUninstall && slices.ContainsFunc(req.ids, func(id string) bool { return strings.EqualFold(id, desktopID) })
+	if removesDesktop && sdk.IsUnattended(ctx) {
+		return nil, fmt.Errorf("nothing was removed: Docker Desktop's uninstaller waits until somebody closes its window; run this command in a terminal on this PC, or remove it in Settings > Apps > Installed apps")
 	}
 
 	doneStatus := sdk.StatusInstalled
@@ -319,6 +364,9 @@ func (p *WingetPlugin) handleChange(ctx context.Context, cc *sdk.CommandContext,
 			argv := req.changeArgs(command, id)
 
 			fmt.Printf("Running winget %s: %s\n", verb, id)
+			if removesDesktop && strings.EqualFold(id, desktopID) {
+				fmt.Fprintln(os.Stderr, "Docker's uninstaller opens a window, also in a quiet run. Close it when it says that it's done.")
+			}
 			err := p.run(ctx, req.privilege(), argv...)
 			if wingetRestart(err) {
 				restartNotice(id)
@@ -440,6 +488,11 @@ func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 			return sdk.Description{}, err
 		}
 		verb := nativeVerb[targetCommand]
+		if verb == "install" {
+			if err := checkBackend(architecture, req.backend); err != nil {
+				return sdk.Description{}, err
+			}
+		}
 		if hasStudio(items) {
 			return describeStudio(ctx, desc, req, items)
 		}
@@ -448,7 +501,7 @@ func (p *WingetPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContex
 				Kind:   sdk.ActionPackage,
 				Target: id,
 				Scope:  req.privilege(),
-				Detail: fmt.Sprintf("winget %s %s", verb, id),
+				Detail: fmt.Sprintf("winget %s %s", verb, id) + backendDetail(verb, id, req.backend),
 			})
 		}
 		return desc, nil

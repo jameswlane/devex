@@ -20,6 +20,8 @@ type VendorItem struct {
 	Publisher    string                   `json:"publisher" devex:"required,description=Who must have signed the download: the Apple Team ID on macOS or the organization in the certificate on Windows"`
 	App          string                   `json:"app,omitempty" devex:"description=Application bundle in /Applications, such as Docker.app (macOS)"`
 	PkgID        string                   `json:"pkg_id,omitempty" devex:"description=Receipt the .pkg file leaves, as pkgutil --pkgs lists it (macOS)"`
+	AccountFile  string                   `json:"account_file,omitempty" devex:"description=Set it for a .pkg that sets itself up for the account on the Mac's screen: the property list in /var/tmp in which an administrator can name another one. DevEx installs the package only for the account that runs DevEx, and names it there while the installer runs (macOS)"`
+	AccountKey   string                   `json:"account_key,omitempty" devex:"description=Key in account_file that holds the account's name (macOS)"`
 	Product      string                   `json:"product,omitempty" devex:"description=Name of the application in the Installed apps list (Windows)"`
 	InstallArgs  []string                 `json:"install_args,omitempty" devex:"description=Arguments for the vendor's installer (Windows)"`
 	// UpgradeArgs leave out what only the first install decides, such as the
@@ -85,6 +87,9 @@ var (
 	acceptsTerms = regexp.MustCompile(`(?i)(accept|agree).*(licen[cs]e|eula|terms|agreement)|(licen[cs]e|eula|terms).*(accept|agree)`)
 )
 
+// accountFolder belongs to root, and only the owner of a file in it can replace it.
+const accountFolder = "/var/tmp"
+
 // validate checks the item for this system before anything is downloaded.
 func (i VendorItem) validate(goos string) error {
 	if i.id() == "" {
@@ -112,6 +117,12 @@ func (i VendorItem) validate(goos string) error {
 		problem = "a .pkg file needs pkg_id, the receipt it leaves"
 	case kind == ".pkg" && i.App != "":
 		problem = "a .pkg file takes pkg_id, not app"
+	case i.AccountFile != "" && (kind != ".pkg" || path.Clean(i.AccountFile) != i.AccountFile || path.Dir(i.AccountFile) != accountFolder):
+		// An administrator writes and removes it, so nobody else may be able to
+		// replace its folder or the file.
+		problem = "account_file is a file in " + accountFolder + " that a .pkg reads"
+	case (i.AccountFile == "") != (i.AccountKey == ""):
+		problem = "account_file and account_key belong together"
 	case (kind == ".exe" || kind == ".msi") && strings.TrimSpace(i.Product) == "":
 		problem = "an installer needs product, its name in the Installed apps list"
 	}
@@ -125,9 +136,19 @@ func (i VendorItem) validate(goos string) error {
 		if strings.ContainsAny(arg, "\"\x00\r\n") {
 			return fmt.Errorf("%s: installer arguments can't contain quotation marks or line breaks: %q", i.id(), arg)
 		}
-		// msiexec wants quotation marks inside them: NAME="a value".
-		if i.kind() == ".msi" && strings.ContainsAny(arg, " \t") {
-			return fmt.Errorf("%s: arguments for an .msi file can't contain spaces: %q", i.id(), arg)
+	}
+	if i.kind() == ".msi" {
+		return i.checkMSI(slices.Concat(i.InstallArgs, i.UpgradeArgs, i.UninstallArgs))
+	}
+	return nil
+}
+
+// checkMSI refuses what msiexec only takes with quotation marks inside an
+// argument: NAME="a value".
+func (i VendorItem) checkMSI(args []string) error {
+	for _, arg := range args {
+		if strings.ContainsAny(arg, " \t") {
+			return fmt.Errorf("%s: arguments for Windows Installer can't contain spaces: %q", i.id(), arg)
 		}
 	}
 	return nil

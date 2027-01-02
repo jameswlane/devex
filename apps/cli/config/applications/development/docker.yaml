@@ -29,8 +29,8 @@ install:
   #
   # The Docker plugin's manifest `requires: [docker]`, so every plan that runs a
   # container (the databases) installs this entry first on every platform: apt on
-  # Debian/Ubuntu, the Docker plugin on Fedora/RHEL/Arch, Docker Desktop through
-  # brew or winget.
+  # Debian/Ubuntu, the Docker plugin on Fedora/RHEL/Arch, Docker's own download
+  # of Docker Desktop on macOS and Windows.
   #
   # Docker Engine does not update itself, so `devex upgrade Docker` upgrades its
   # packages. A plugin step names the command that does so in upgrade_command.
@@ -124,9 +124,75 @@ install:
         flags: [--add-user]
         uninstall_command: package-manager-docker@0.1.10 remove-engine
         upgrade_command: package-manager-pacman upgrade docker docker-buildx docker-compose
+  # Docker Desktop comes from Docker's own download, which Docker's install pages
+  # link to for macOS and Windows. The address always holds the newest release,
+  # with its checksum beside it. Its license terms stay with the user: the entry
+  # never passes --accept-license, and DevEx never opens Docker Desktop.
+  # https://docs.docker.com/desktop/setup/install/mac-install/
+  # https://docs.docker.com/desktop/setup/install/windows-install/
+  - provider: vendor
+    platforms: [macos/arm64]
+    official: true
+    system_requirements:
+      docker_desktop: true
+    vendor:
+      url: https://desktop.docker.com/mac/main/arm64/Docker.dmg
+      publisher: 9BNSXJN65R
+      app: Docker.app
+      verification:
+        policy: required
+        checksum_url: https://desktop.docker.com/mac/main/arm64/checksums.txt
+  - provider: vendor
+    platforms: [macos/amd64]
+    official: true
+    system_requirements:
+      docker_desktop: true
+    vendor:
+      url: https://desktop.docker.com/mac/main/amd64/Docker.dmg
+      publisher: 9BNSXJN65R
+      app: Docker.app
+      verification:
+        policy: required
+        checksum_url: https://desktop.docker.com/mac/main/amd64/checksums.txt
+  # Docker recommends the per-user mode, which needs no administrator rights.
+  - provider: vendor
+    platforms: [windows/amd64]
+    official: true
+    scope: user
+    system_requirements:
+      docker_desktop: true
+    vendor:
+      url: https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe
+      publisher: Docker Inc
+      product: Docker Desktop
+      install_args: [install, --quiet, --user, --backend=wsl-2]
+      # Without --backend, an upgrade keeps the one Docker Desktop uses.
+      upgrade_args: [install, --quiet, --user]
+      uninstall_args: [uninstall, --quiet]
+      verification:
+        policy: required
+        checksum_url: https://desktop.docker.com/win/main/amd64/checksums.txt
+  - provider: vendor
+    platforms: [windows/arm64]
+    official: true
+    scope: user
+    system_requirements:
+      docker_desktop: true
+    vendor:
+      url: https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe
+      publisher: Docker Inc
+      product: Docker Desktop
+      install_args: [install, --quiet, --user, --backend=wsl-2]
+      # Without --backend, an upgrade keeps the one Docker Desktop uses.
+      upgrade_args: [install, --quiet, --user]
+      uninstall_args: [uninstall, --quiet]
+      verification:
+        policy: required
+        checksum_url: https://desktop.docker.com/win/main/arm64/checksums.txt
+  # Homebrew and winget repackage the same download. They are not Docker's own
+  # channels, so they are used only when the config or --channel asks for them.
   - provider: brew
     platforms: [macos]
-    official: true
     system_requirements:
       docker_desktop: true
     brew:
@@ -134,7 +200,6 @@ install:
       cask: true
   - provider: winget
     platforms: [windows]
-    official: true
     system_requirements:
       docker_desktop: true
     winget:

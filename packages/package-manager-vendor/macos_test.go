@@ -25,7 +25,8 @@ echo "$(basename "$0") $*" >> "$MAC/log"
 for last; do :; done
 case "$(basename "$0")" in
 sudo)
-  while [ "$1" != "--" ]; do shift; done
+  [ ! -e "$MAC/no-sudo" ] || { echo "sudo: a password is required" >&2; exit 1; }
+  while [ "$1" != "--" ]; do [ $# -gt 0 ] || exit 0; shift; done
   shift
   exec "$@" ;;
 hdiutil)
@@ -61,7 +62,14 @@ xar) printf '<pkg-info identifier="com.tool.pkg" version="%s"/>' "$(cat "$3")" >
 shasum)
   [ ! -e "$MAC/swapped" ] || { cat > /dev/null; exit 1; }
   while read -r sum file; do [ "$(sha256sum < "$file" 2>/dev/null || /usr/bin/shasum -a 256 < "$file")" = "$sum  -" ] || exit 1; done ;;
-installer) cat "$2" > "$MAC/receipt" ;;
+stat) [ ! -e "$MAC/races" ] || ln -s "$(cat "$MAC/races")" "$CHOSEN"; cat "$MAC/screen" ;;
+launchctl)
+  case "$1 $2" in
+  "print gui/"*) [ -e "$MAC/gui" ] || exit 113; printf 'gui/501 = {\n\tasid = %s\n}\n' "$(cat "$MAC/gui")" ;;
+  "print pid/"*) printf 'pid/1 = {\n\tasid = 100002\n}\n' ;;
+  *) cat "$MAC/session" 2>/dev/null || echo Aqua ;;
+  esac ;;
+installer) [ ! -e "$CHOSEN" ] || cp -p "$CHOSEN" "$MAC/pinned"; ls -l "$CHOSEN" | awk '{print $2}' > "$MAC/names"; cat "$2" > "$MAC/receipt" ;;
 esac
 `
 
@@ -92,7 +100,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 		state, apps = GinkgoT().TempDir(), filepath.Join(GinkgoT().TempDir(), "Applications")
 		Expect(os.Mkdir(apps, 0o755)).To(Succeed())
 		bin := GinkgoT().TempDir()
-		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv"} {
+		for _, name := range []string{"sudo", "hdiutil", "plutil", "ps", "ditto", "codesign", "pkgutil", "xar", "installer", "shasum", "mv", "stat", "launchctl"} {
 			Expect(os.WriteFile(filepath.Join(bin, name), []byte(fakeMac), 0o755)).To(Succeed())
 		}
 		GinkgoT().Setenv("PATH", bin+":/usr/bin:/bin")
@@ -179,7 +187,7 @@ var _ = Describe("Vendor downloads on macOS", func() {
 	It("asks for an administrator once when the account can't write to Applications", func() {
 		readOnly = true
 		install()
-		Expect(strings.Count(log(), "sudo ")).To(Equal(1))
+		Expect(strings.Count(log(), "sudo ") - strings.Count(log(), "/bin/sh -c :\n")).To(Equal(1))
 		onlyApp("Tool.app")
 	})
 
@@ -541,6 +549,72 @@ var _ = Describe("Vendor downloads on macOS", func() {
 			_, err := send(plugin, sdk.CommandInstall, "", tool)
 			Expect(err).To(MatchError(ContainSubstring("the download is not signed by Apple team ABCDE12345")))
 			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+		})
+
+		It("installs a package that chooses an account only for the one that runs DevEx", func() {
+			chosen, err := os.CreateTemp("/var/tmp", ".devex-test-*")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(chosen.Close()).To(Succeed())
+			DeferCleanup(os.RemoveAll, chosen.Name())
+			tool.AccountFile, tool.AccountKey = chosen.Name(), "TOOL_USER"
+			GinkgoT().Setenv("CHOSEN", tool.AccountFile)
+			Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			install := func() error {
+				_, err := send(plugin, sdk.CommandInstall, "", tool)
+				return err
+			}
+			flag("screen", "somebody-else\n")
+			Expect(install()).To(MatchError(ContainSubstring("set itself up for another account than " + accountName())))
+			flag("screen", accountName()+"\n")
+			Expect(os.WriteFile(tool.AccountFile, nil, 0o600)).To(Succeed())
+			requested := len(site.requested)
+			Expect(install()).To(MatchError(ContainSubstring(tool.AccountFile + " already chooses an account")))
+			Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+			_, err = describe(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("already chooses an account")))
+			Expect(site.requested).To(HaveLen(requested), "before the download")
+			Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			for _, target := range []string{"/dev/null", state} {
+				flag("races", target)
+				Expect(install()).NotTo(Succeed(), "a link that another program made after the check")
+				Expect(log()).NotTo(ContainSubstring("installer -pkg /"))
+				Expect(os.Readlink(tool.AccountFile)).To(Equal(target))
+				Expect(os.Remove(tool.AccountFile)).To(Succeed())
+			}
+			Expect(os.Remove(filepath.Join(state, "races"))).To(Succeed())
+			Expect(install()).To(Succeed())
+			Expect(log()).To(ContainSubstring("installer -pkg /"))
+			pinned := filepath.Join(state, "pinned")
+			Expect(os.ReadFile(pinned)).To(ContainSubstring("<key>TOOL_USER</key><string>" + accountName() + "</string>"))
+			info, err := os.Stat(pinned)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(info.Mode().Perm()).To(Equal(os.FileMode(0o600)))
+			Expect(os.ReadFile(filepath.Join(state, "names"))).To(BeEquivalentTo("1\n"))
+			Expect(tool.AccountFile).NotTo(BeAnExistingFile())
+		})
+
+		DescribeTable("stops before the download when nobody can be asked for an administrator", func(unattended, file, content, message string) {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", unattended)
+			GinkgoT().Setenv("CI", "")
+			flag(file, content)
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring(message)))
+			Expect(site.requested).To(BeEmpty())
+		},
+			Entry("over ssh", "", "session", "Background\n", "can't ask for one in this session"),
+			Entry("unattended, when sudo needs a password", "1", "no-sudo", "", "this run can't ask for one"),
+		)
+
+		It("asks in tmux started on the Mac's own screen, but not in another session", func() {
+			GinkgoT().Setenv("DEVEX_UNATTENDED", "")
+			GinkgoT().Setenv("CI", "")
+			flag("session", "Background\n")
+			flag("gui", "100035")
+			_, err := send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).To(MatchError(ContainSubstring("can't ask for one in this session")))
+			flag("gui", "100002")
+			_, err = send(plugin, sdk.CommandInstall, "", tool)
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		DescribeTable("refuses another signature", func(old, replacement string) {

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 	"golang.org/x/text/encoding/unicode"
 )
 
@@ -37,12 +38,22 @@ func check(name string, ok bool, fix string) Check {
 
 func unknown(name string) Check { return Check{name, Warning, "Could not check " + name + "."} }
 
-// administrator says beforehand that someone has to answer a prompt.
-func administrator(prompt string) Check { return Check{"administrator", Warning, prompt} }
+// administrator says beforehand that someone has to answer a prompt. The vendor
+// plugin says it itself, because it knows whether this account needs one.
+func administrator(provider, prompt string) []Check {
+	if provider == types.InstallMethodVendor {
+		return nil
+	}
+	return []Check{{"administrator", Warning, prompt}}
+}
 
-func CheckPrerequisites(ctx context.Context) []Check { return host().check(ctx) }
+// CheckPrerequisites checks this computer for a Docker Desktop that provider
+// installs.
+func CheckPrerequisites(ctx context.Context, provider string) []Check {
+	return host().check(ctx, provider)
+}
 
-func (p probes) check(ctx context.Context) []Check {
+func (p probes) check(ctx context.Context, provider string) []Check {
 	if p.os != "darwin" && p.os != "windows" {
 		return nil
 	}
@@ -58,12 +69,12 @@ func (p probes) check(ctx context.Context) []Check {
 		if err == nil && parseErr == nil {
 			version = check("macOS", n >= 14, "Update to macOS 14 or later in System Settings > General > Software Update.")
 		}
-		return []Check{version, arch, administrator("Homebrew and the first start of Docker Desktop can ask for an administrator password.")}
+		return append([]Check{version, arch}, administrator(provider, "Homebrew and the first start of Docker Desktop can ask for an administrator password.")...)
 	}
 	if p.arch == "arm64" {
 		arch = Check{arch.Name, Warning, "Docker Desktop for Windows on Arm is in early access."}
 	}
-	return append(p.windowsChecks(ctx, arch), administrator("Windows asks for administrator approval during the install."))
+	return append(p.windowsChecks(ctx, arch), administrator(provider, "Windows asks for administrator approval during the install.")...)
 }
 
 // Collect nullable fields independently so one unavailable CIM class cannot

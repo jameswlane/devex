@@ -102,6 +102,53 @@ func Installed() bool {
 	return false
 }
 
+// Data returns the folder with Docker Desktop's images, containers and volumes
+// that its Windows uninstaller deletes, or "" when there is none. Each backend
+// has its own, and a user can move it. A place that can't be read counts as
+// data. On a Mac the data stays when the application is removed.
+func Data() string {
+	if types.CatalogOS() != "windows" {
+		return ""
+	}
+	var folders []string
+	unknown := ""
+	for _, folder := range []struct{ variable, path string }{
+		{"LOCALAPPDATA", "Docker/vm-data"},
+		{"LOCALAPPDATA", "Docker/wsl"},
+		{"ProgramData", "DockerDesktop/vm-data"},
+	} {
+		if root := os.Getenv(folder.variable); root != "" {
+			folders = append(folders, filepath.Join(root, filepath.FromSlash(folder.path)))
+		} else {
+			unknown = folder.variable + " isn't set"
+		}
+	}
+	if os.Getenv("APPDATA") == "" {
+		unknown = "APPDATA isn't set"
+	}
+	var moved struct{ CustomWslDistroDir, DataFolder string }
+	data, err := readSettings()
+	if err == nil {
+		err = json.Unmarshal(data, &moved)
+	}
+	for _, folder := range append(folders, moved.CustomWslDistroDir, moved.DataFolder) {
+		if folder == "" {
+			continue
+		}
+		info, err := fs.Stat(os.DirFS(filepath.Dir(folder)), filepath.Base(folder))
+		if err == nil && info.IsDir() || err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return folder
+		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		unknown = "it can't read Docker Desktop's settings"
+	}
+	if unknown != "" {
+		return "a folder that DevEx can't look up, because " + unknown
+	}
+	return ""
+}
+
 func binary(root, path string) bool {
 	if root == "" {
 		return false
@@ -124,7 +171,12 @@ func readSettings() ([]byte, error) {
 		}
 		dir = filepath.Join(home, "Library", "Group Containers", "group.com.docker")
 	}
-	return fs.ReadFile(os.DirFS(dir), "settings-store.json")
+	data, err := fs.ReadFile(os.DirFS(dir), "settings-store.json")
+	if errors.Is(err, fs.ErrNotExist) {
+		// Its name before Docker Desktop 4.35.
+		data, err = fs.ReadFile(os.DirFS(dir), "settings.json")
+	}
+	return data, err
 }
 
 type Status string

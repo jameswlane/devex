@@ -210,6 +210,10 @@ func splitTerminalInstalls(apps []types.CrossPlatformApp, elevated bool, plugins
 		var scope sdk.OperationScope
 		if priv := InstallPrivilege(opt, plugins[name].PluginInfo); priv != nil && !opt.IsHookDrivenCurlpipe() {
 			scope = priv.Scope
+		} else if opt.Provider == types.InstallMethodVendor && installScope(opt) != string(sdk.ScopeSystem) {
+			// An installer for one account would use the administrator's account.
+			// For all users, either terminal works: the plugin lets Windows ask.
+			scope = sdk.ScopeUser
 		}
 		hook, err := utils.WindowsHookScope(opt.Hooks, scope)
 		if hook != "" {

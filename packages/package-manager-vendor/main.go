@@ -220,6 +220,15 @@ func olderThanRecord(item VendorItem, found *installation) bool {
 	return err == nil && recorded.Version != "" && known && order < 0
 }
 
+// foreignCopy says that an uninstall removes a copy DevEx did not install, or
+// returns "".
+func foreignCopy(item VendorItem, found *installation) string {
+	if left, err := leftAlone(item, found); err != nil || left == "" {
+		return ""
+	}
+	return fmt.Sprintf("DevEx did not install %s. This removes the copy that is there.", item.name())
+}
+
 // leftAlone says why upgrade doesn't change an application, or returns "".
 func leftAlone(item VendorItem, found *installation) (string, error) {
 	if found.manager != "" {
@@ -236,6 +245,9 @@ func leftAlone(item VendorItem, found *installation) (string, error) {
 func (p *vendorPlugin) fetch(ctx context.Context, cc *sdk.CommandContext, item VendorItem, found *installation) (sdk.Result, error) {
 	scope, _ := p.host.scope(item, sdk.OperationScope(cc.Options.Scope))
 	if cc.Options.DryRun {
+		if err := accountTaken(item); err != nil {
+			return sdk.Result{}, err
+		}
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "install", "", nil)}, nil
 	}
 	if err := p.host.ready(ctx, item, found, scope); err != nil {
@@ -403,6 +415,9 @@ func (p *vendorPlugin) uninstall(ctx context.Context, cc *sdk.CommandContext, it
 	if err := item.removable(); err != nil {
 		return sdk.Result{}, err
 	}
+	if foreign := foreignCopy(item, found); foreign != "" {
+		cc.Progress(item.id(), foreign, 0)
+	}
 	if cc.Options.DryRun {
 		return sdk.Result{Status: sdk.StatusPlanned, Changes: change(item, "remove", found.version, nil)}, nil
 	}
@@ -440,7 +455,7 @@ func change(item VendorItem, action, version string, detail map[string]any) []sd
 // noteRestart comes right after the installer, so no later error hides it.
 func noteRestart(item VendorItem, restart bool) {
 	if restart {
-		fmt.Fprintf(os.Stderr, "Restart Windows to finish with %s. DevEx does not restart it for you.\n", item.name())
+		fmt.Fprintf(os.Stderr, "Notice: Restart Windows to finish with %s. DevEx does not restart it for you.\n", item.name())
 	}
 }
 
@@ -488,11 +503,17 @@ func (p *vendorPlugin) describe(ctx context.Context, cc *sdk.CommandContext, com
 			if err := item.removable(); err != nil {
 				return sdk.Description{}, err
 			}
+			if foreign := foreignCopy(item, found); foreign != "" {
+				changes.Note(foreign)
+			}
 			detail = "remove"
 		default:
 			return sdk.Description{}, sdk.ErrDescribeUnsupported
 		}
 		if command != sdk.CommandUninstall {
+			if err := accountTaken(item); err != nil {
+				return sdk.Description{}, err
+			}
 			verification, err := sdk.VerificationFromOptions(item.Verification, item.Options)
 			if err != nil {
 				return sdk.Description{}, err

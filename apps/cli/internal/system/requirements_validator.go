@@ -75,7 +75,7 @@ func (rv *RequirementsValidator) ValidateRequirementsContext(ctx context.Context
 	results := make([]ValidationResult, 0, 20)
 
 	if requirements.DockerDesktop {
-		for _, check := range dockerdesktop.CheckPrerequisites(ctx) {
+		for _, check := range dockerdesktop.CheckPrerequisites(ctx, requirements.DesktopProvider) {
 			status := ValidationWarning
 			switch check.Outcome {
 			case dockerdesktop.Passed:

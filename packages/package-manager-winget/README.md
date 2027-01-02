@@ -74,9 +74,17 @@ names the package and keeps winget's exit status.
 `upgrade` to update it. `update` only refreshes metadata.
 
 For `Docker.DockerDesktop`, `install` and `upgrade` always omit
-`--accept-package-agreements` and pass
-`--override "install --quiet --backend=wsl-2 --no-windows-containers"` (leaving
-out `--accept-license`), so Docker Desktop asks the user to accept its terms.
+`--accept-package-agreements` and `--accept-license`, so neither accepts
+Docker's terms. The user accepts them in Docker Desktop. A new `install` passes
+`--override "install --quiet --backend=<backend> --no-windows-containers"`
+(`wsl-2` by default, or `docker-vmm` or `hyper-v` when `backend` is set). An
+`upgrade` passes `--override "install --quiet --no-windows-containers"`,
+without a backend, so Docker Desktop keeps the backend it already uses. Images,
+containers, and volumes do not move between backends.
+
+An `uninstall` of Docker Desktop opens the window of Docker's own uninstaller,
+also in a quiet run, and goes on when you close it. An unattended run stops
+before it removes anything, because nobody could close that window.
 
 ### Package identifiers
 
@@ -193,13 +201,12 @@ upgrade, and uninstall always use the ID in `packages`, so DevEx never
 installs, upgrades, or removes a copy under another ID.
 
 A `winget` section can also set `leave_terms: true` beside `packages` (used by
-the shipped Docker entry):
+the optional `winget` channel of the shipped Docker entry):
 
 ```yaml
 install:
   - provider: winget
     platforms: [windows]
-    official: true
     winget:
       packages: [Docker.DockerDesktop]
       leave_terms: true
@@ -209,6 +216,29 @@ install:
 ID fails with `leave_terms: no installer override for <id>`. An older winget
 plugin that does not know `leave_terms` rejects the unknown field instead of
 accepting Docker's terms.
+
+For `Docker.DockerDesktop`, a `winget` section can also set an optional
+`backend` beside `packages` and `leave_terms`: `docker-vmm`, `wsl-2` (the
+default), or `hyper-v`. It chooses how a new Docker Desktop runs Linux
+containers:
+
+```yaml
+install:
+  - provider: winget
+    platforms: [windows]
+    winget:
+      packages: [Docker.DockerDesktop]
+      leave_terms: true
+      backend: docker-vmm
+```
+
+Any other value, or setting `backend` on another package, fails before winget
+runs. A new install passes
+`--override "install --quiet --backend=<backend> --no-windows-containers"`. An
+upgrade passes `--override "install --quiet --no-windows-containers"`, without
+a backend, so Docker Desktop keeps the backend it already uses. Images,
+containers, and volumes do not move between backends. Neither accepts Docker's
+terms; the user accepts them in Docker Desktop.
 
 ## Visual Studio workloads, SDKs, and extensions
 

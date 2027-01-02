@@ -1,6 +1,6 @@
 ---
 title: Windows Support
-description: Native Windows support through winget, Chocolatey, Scoop, vendor downloads, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
+description: Native Windows support through winget, Chocolatey, Scoop, vendor downloads, Windows features, PowerShell install scripts (curlpipe), and mise. WSL uses Linux support levels.
 ---
 
 # Windows Support
@@ -13,7 +13,9 @@ the
 [Scoop plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-scoop),
 the
 [vendor plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
-for verified vendor installers, and the
+for verified vendor installers, the
+[windows-feature plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
+for Windows optional features and WSL, and the
 [curlpipe plugin](https://github.com/jameswlane/devex/tree/main/packages/package-manager-curlpipe)
 for vendor PowerShell scripts. The shipped catalog has no entries for Chocolatey or
 Scoop. A provider is known only when a plugin declaring it is in the CLI's
@@ -231,13 +233,21 @@ is not listed, these commands and `devex status` check each `installed_ids`
 entry at any scope, because another installer chose that copy's scope. Install,
 upgrade, and uninstall still use only the ID in `packages`.
 
-A `winget` section can also set `leave_terms: true` beside `packages`. It is
-valid only for `Docker.DockerDesktop`; any other ID fails with
-`leave_terms: no installer override for <id>`. A winget plugin too old to know
-the field refuses the install instead of accepting Docker's terms. The winget
-plugin always installs and upgrades `Docker.DockerDesktop` with
-`--override "install --quiet --backend=wsl-2 --no-windows-containers"`, and
-leaves out `--accept-license` and `--accept-package-agreements`.
+A `winget` section can also set `leave_terms: true` and an optional `backend`
+beside `packages`. Both are valid only for `Docker.DockerDesktop`. For
+`leave_terms: true`, any other ID fails with
+`leave_terms: no installer override for <id>`, and a winget plugin too old to
+know the field refuses the install instead of accepting Docker's terms.
+`backend` chooses how a new Docker Desktop runs Linux containers: `docker-vmm`,
+`wsl-2` (the default), or `hyper-v`. Another value, or `backend` on another
+package, fails before winget runs. For `Docker.DockerDesktop`, the winget
+plugin leaves out `--accept-license` and `--accept-package-agreements`, so
+neither an install nor an upgrade accepts Docker's terms; you accept them in
+Docker Desktop. A new install passes
+`--override "install --quiet --backend=<backend> --no-windows-containers"`. An
+upgrade passes `--override "install --quiet --no-windows-containers"`, without
+a backend, so Docker Desktop keeps the backend it already uses. Images,
+containers, and volumes do not move between backends.
 
 If a winget installed check fails with `0x8A150001`, DevEx makes up to three
 attempts (with 150 ms and 300 ms pauses) within the check's deadline. If the
@@ -693,11 +703,61 @@ See the
 [plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-vendor)
 for every field, how to find `publisher` and every exit code.
 
+## Windows features and WSL: experimental
+
+The `package-manager-windows-feature` plugin turns on Windows optional features,
+or installs Windows Subsystem for Linux (WSL). Each is an application of its own,
+so you see it in the plan and can undo it:
+
+```yaml
+# applications/system/vm-platform.yaml
+name: Virtual machine platform
+description: Windows features that virtual machines need
+category: System Utilities
+role: system-packages
+install:
+  - provider: windows-feature
+    platforms: [windows]
+    windows-feature:
+      features: [VirtualMachinePlatform, HypervisorPlatform]
+```
+
+Use `wsl: true` instead of `features` to install WSL. DevEx never installs a
+Linux distribution, and leaves a WSL that is there alone.
+
+- **Administrator rights.** Changes need an administrator. From a regular
+  terminal, Windows asks once per application. An unattended run without these
+  rights stops before it changes anything. Checks and previews need no rights.
+- **Restart.** DevEx never restarts Windows. It tells you when a restart is
+  needed and reports `restart_required`.
+- **Uninstall.** DevEx turns off only the features it turned on. It never
+  removes WSL, because every account on the PC uses the same one. To remove it
+  yourself, run `wsl --uninstall`.
+
+See the
+[plugin README](https://github.com/jameswlane/devex/tree/main/packages/package-manager-windows-feature)
+for every field and limit.
+
 ## Docker Desktop
 
-On Windows, `devex install docker` installs Docker Desktop through `winget`
-(`Docker.DockerDesktop`). Linux installs Docker Engine instead (see the
+On Windows, `devex install docker` installs Docker Desktop from Docker's own
+download through the `vendor` provider:
+
+- x64: `https://desktop.docker.com/win/main/amd64/Docker%20Desktop%20Installer.exe`
+- Arm64: `https://desktop.docker.com/win/main/arm64/Docker%20Desktop%20Installer.exe`
+
+DevEx runs the per-user install (Docker's recommended mode, in
+`%LOCALAPPDATA%\Programs\DockerDesktop`) with the WSL 2 backend, from a regular
+terminal, without administrator rights. Linux installs Docker Engine (see the
 [Linux guide](/platforms/linux)).
+
+The download always carries the newest release. Before installing, DevEx checks
+the file against Docker's `checksums.txt` beside it and the Windows Authenticode
+signature for organization `Docker Inc`. A mismatch installs nothing.
+
+In a dry run (`devex install docker --dry-run`), DevEx prints
+`Would download <address>, which must have <signer>` and, when administrator
+rights are needed, `<app> needs administrator rights: <reason>.`.
 
 Before installing Docker Desktop, DevEx checks these prerequisites:
 
@@ -716,15 +776,30 @@ turn it on, without changing Windows settings itself. A pending Windows restart
 or a check that cannot run (`Could not check <name>.`) only warns and does not
 block installation.
 
-Windows asks for administrator approval during the install. DevEx says so
-before it starts.
+The winget package (`Docker.DockerDesktop`) is selectable with `--channel winget`
+or under `channels:` in your configuration. It repackages the same download, is
+not marked official, and is never chosen by default. Only with the `winget`
+channel does DevEx warn beforehand that Windows asks for administrator approval
+during the install.
 
 An existing Docker Desktop installation, or any existing `docker` command, is
-left alone.
+left alone. A Docker Desktop installed with winget keeps the `winget` channel
+for upgrade and uninstall. `devex upgrade` upgrades only a Docker Desktop that
+DevEx installed from Docker's download, and never installs an older version than
+the app updated itself to.
 
-DevEx never accepts Docker's terms. After installation, open Docker Desktop once
-and accept its terms if asked (`Open Docker Desktop and accept its terms if asked.`).
-If you install container applications while Docker Desktop is starting, DevEx prints
+Docker Desktop's uninstaller also deletes its images, containers and volumes.
+When DevEx finds such data, `devex uninstall --app Docker` stops and names the
+folder. Back up what you need, then add `--remove-docker-data`.
+
+For the same reason, DevEx never removes Docker Desktop to switch its channel on
+Windows. `devex install` stops and keeps the installed copy. To keep it for good,
+set `docker: <its channel>` under `channels:`. To switch, uninstall it first.
+
+DevEx never accepts Docker's terms and never opens Docker Desktop. After
+installation, open Docker Desktop once and accept its terms if asked
+(`Open Docker Desktop and accept its terms if asked.`). If you install container
+applications while Docker Desktop is starting, DevEx prints
 `Waiting up to 90 seconds for the Docker engine to start...` and waits up to 90
 seconds for `docker info` to succeed. Until `docker info` succeeds, container
 applications (and apps that depend on them) are left to do, printed under
