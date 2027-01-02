@@ -163,9 +163,9 @@ func FetchCheckedArtifact(ctx context.Context, source, destination string, verif
 	}
 	if options.Offline {
 		if digest == "" {
-			return VerificationResult{}, fmt.Errorf("offline installation of %s needs an artifact pinned by SHA256", source)
+			return VerificationResult{}, fmt.Errorf("offline installation of %s needs an artifact pinned by SHA256", ShownURL(source))
 		}
-		return VerificationResult{}, fmt.Errorf("offline artifact cache miss for %s: install it once online first", source)
+		return VerificationResult{}, fmt.Errorf("offline artifact cache miss for %s: install it once online first", ShownURL(source))
 	}
 	if err := download(ctx, source, destination); err != nil {
 		return VerificationResult{}, err
