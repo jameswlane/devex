@@ -204,10 +204,11 @@ function Preview({ yaml }: { yaml: string }) {
 						</p>
 						<p>
 							To make this list your default, save it as{" "}
-							<code>~/.config/devex/config.yaml</code>. A plain{" "}
-							<code>devex install</code> then installs these apps instead of
-							DevEx&apos;s default apps. If you already have that file, copy the{" "}
-							<code>applications</code> list into it instead of replacing it.
+							<code>config.yaml</code> in your DevEx config folder, normally{" "}
+							<code>~/.config/devex</code>. A plain <code>devex install</code>{" "}
+							then installs these apps instead of DevEx&apos;s default apps. If
+							you already have that file, copy the <code>applications</code>{" "}
+							list into it instead of replacing it.
 						</p>
 					</div>
 				</>

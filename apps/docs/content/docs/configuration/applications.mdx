@@ -33,9 +33,9 @@ devex install --config ./config.yaml
 
 DevEx installs the listed apps plus any dependencies they need, such as `mise` for Go, Python, or Rust. That run reads the exported file instead of your own `config.yaml`, and neither your `config.yaml` nor the default install changes.
 
-To make the list your default, save the file as `$DEVEX_CONFIG_DIR/config.yaml` (normally `~/.config/devex/config.yaml`). A plain `devex install` then installs only the apps in that list and their dependencies, instead of DevEx's default applications. If you already have a `config.yaml`, copy the `applications:` list into it, because saving over the file removes your other settings. Remove the `applications:` key to return to the catalog defaults.
+To make the list your default, save the file as `config.yaml` in your DevEx config folder: `$DEVEX_CONFIG_DIR`, else `$XDG_CONFIG_HOME/devex`, else `~/.config/devex`. A plain `devex install` then installs only the apps in that list and their dependencies, instead of DevEx's default applications. If you already have a `config.yaml`, copy the `applications:` list into it, because saving over the file removes your other settings. Remove the `applications:` key to return to the catalog defaults.
 
-`devex config validate` validates the exported `config.yaml` with no deprecation warnings.
+To check the exported file, run `devex config validate --config ./config.yaml`.
 
 ## Application definition
 

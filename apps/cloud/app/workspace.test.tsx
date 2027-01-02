@@ -1,5 +1,3 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
 import {
 	act,
 	cleanup,
@@ -71,29 +69,20 @@ it("exports catalog application names for config.yaml without redefining entries
 });
 
 it("keeps every editor app name and provider in step with the CLI catalog", () => {
-	const configRoot = resolve(__dirname, "../../cli/config");
-	const appDirs = [
-		join(configRoot, "applications"),
-		join(configRoot, "environments", "programming-languages"),
-		join(configRoot, "environments", "shell"),
-	];
 	type CatalogInstall = { provider?: string; platforms?: string[] };
 	type CatalogEntry = { name?: string; install?: CatalogInstall[] };
-	const cliApps = new Map<string, CatalogEntry>();
-	function collect(dir: string) {
-		for (const item of readdirSync(dir, { withFileTypes: true })) {
-			const fullPath = join(dir, item.name);
-			if (item.isDirectory()) {
-				collect(fullPath);
-				continue;
-			}
-			if (!item.name.endsWith(".yaml") && !item.name.endsWith(".yml")) continue;
-			const parsed = load(readFileSync(fullPath, "utf8")) as CatalogEntry;
-			if (parsed?.name) cliApps.set(parsed.name, parsed);
-		}
-	}
-	for (const dir of appDirs) {
-		if (existsSync(dir)) collect(dir);
+	const files = import.meta.glob<string>(
+		[
+			"../../cli/config/applications/**/*.yaml",
+			"../../cli/config/environments/programming-languages/**/*.yaml",
+			"../../cli/config/environments/shell/**/*.yaml",
+		],
+		{ eager: true, import: "default", query: "?raw" },
+	);
+	const cliApps = new Map<string | undefined, CatalogEntry>();
+	for (const file of Object.values(files)) {
+		const parsed = load(file) as CatalogEntry;
+		cliApps.set(parsed.name, parsed);
 	}
 
 	const matchesPlatform = (
@@ -149,8 +138,8 @@ it("saves edits, reloads the browser and copies the selected YAML", async () => 
 	render(<Page />);
 	expect(screen.queryByRole("button", { name: "Remove git" })).toBeNull();
 	expect(
-		(screen.getByLabelText("Target platform") as HTMLSelectElement).value,
-	).toBe("debian");
+		screen.getByRole("option", { name: "Debian", selected: true }),
+	).toBeTruthy();
 	await user.click(button("Copy YAML"));
 	const text = await navigator.clipboard.readText();
 	expect(text).toContain("  - Go");
@@ -158,31 +147,29 @@ it("saves edits, reloads the browser and copies the selected YAML", async () => 
 	expect(text).toBe(toYaml(restore(localStorage.getItem(storageKey) ?? "")[0]));
 });
 
-it("downloads config.yaml and explains how to install it without changing the default install", async () => {
-	const user = userEvent.setup();
+it("downloads config.yaml and explains how to install it without changing the default install", () => {
 	const createObjectURL = vi
 		.spyOn(URL, "createObjectURL")
 		.mockReturnValue("blob:config");
 	vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
-	const clicks: string[] = [];
-	vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
-		this: HTMLAnchorElement,
-	) {
-		clicks.push(this.download);
-	});
 	render(<Page />);
+	const link = document.createElement("a");
+	const click = vi.spyOn(link, "click").mockImplementation(() => undefined);
 	expect(screen.getByRole("heading", { name: "config.yaml" })).toBeTruthy();
 	const steps = screen.getAllByRole("listitem").map((item) => item.textContent);
 	expect(steps).toContain(
 		"Preview with devex install --config ./config.yaml --dry-run.",
 	);
 	expect(steps).toContain("Install with devex install --config ./config.yaml.");
-	expect(steps.join()).not.toContain("~/.config/devex/config.yaml");
+	expect(steps.join()).not.toContain("~/.config/devex");
 	expect(screen.getByText(/the default install stay as they are/)).toBeTruthy();
-	expect(screen.getByText("~/.config/devex/config.yaml")).toBeTruthy();
-	await user.click(button("Download config.yaml"));
+	expect(screen.getByText("~/.config/devex")).toBeTruthy();
+	const download = button("Download config.yaml");
+	vi.spyOn(document, "createElement").mockReturnValueOnce(link);
+	fireEvent.click(download);
 	expect(createObjectURL).toHaveBeenCalledTimes(1);
-	expect(clicks).toEqual(["config.yaml"]);
+	expect(click).toHaveBeenCalledTimes(1);
+	expect(link.download).toBe("config.yaml");
 });
 
 it("creates a tagged setup, selects apps, finds it and deletes it with confirmation", async () => {
