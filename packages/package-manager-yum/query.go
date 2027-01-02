@@ -68,7 +68,7 @@ func (p *YumPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 	}
 	for _, pkg := range packages {
 		if !validPackage(pkg) {
-			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", sdk.ShownOperand(pkg))
 		}
 	}
 	if _, err := p.backend(); err != nil {
@@ -104,7 +104,7 @@ func (p *YumPlugin) handleIsInstalled(ctx context.Context, _ *sdk.CommandContext
 // packages, otherwise the exact name, then a provided capability.
 func requireInstalledMatch(ctx context.Context, spec string) error {
 	if strings.HasPrefix(spec, "-") {
-		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+		return fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 	}
 	if versionRelation.MatchString(spec) {
 		installed, err := rpmIsInstalled(ctx, spec)
@@ -119,7 +119,7 @@ func requireInstalledMatch(ctx context.Context, spec string) error {
 	// rpm would read the file and find its package, but yum remove does not: it
 	// removes nothing and still exits 0.
 	if spec = rpm.PackageOf(spec); rpm.IsFile(spec) {
-		return fmt.Errorf("cannot remove package %q: use the name of the package in this file", spec)
+		return fmt.Errorf("cannot remove package %q: use the name of the package in this file", sdk.ShownOperand(spec))
 	}
 	failure := fmt.Sprintf("cannot remove package %q: RPM query failed", spec)
 	if strings.ContainsAny(spec, "*?[") {

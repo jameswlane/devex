@@ -11,6 +11,7 @@ import (
 	main "github.com/jameswlane/devex/packages/package-manager-rpm"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest"
+	"github.com/jameswlane/devex/packages/plugin-sdk/sdktest/rpmtest"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 )
@@ -24,7 +25,7 @@ var _ = Describe("Direct RPM verification", func() {
 	var cache string
 	BeforeEach(func() {
 		recorder = sdktest.NewRecorder(GinkgoT(), "rpm", "rpmkeys")
-		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
+		recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: OK\n"})
 		cache = GinkgoT().TempDir()
 		DeferCleanup(sdk.SetArtifactDirsForTesting(cache, GinkgoT().TempDir()))
 		files = sdktest.Artifacts{source: body}
@@ -35,6 +36,7 @@ var _ = Describe("Direct RPM verification", func() {
 		return sdktest.NewRequest(command).DryRun(dry).Item(map[string]any{"id": "tool", "url": source, "verification": verification}).Build()
 	}
 	DescribeTable("installs only the checked private copy", func(command, flag string) {
+		checkedPath := rpmtest.TrackCheckedPath()
 		verification.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
 		resp, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), request(command, false))
 		Expect(err).NotTo(HaveOccurred())
@@ -42,7 +44,7 @@ var _ = Describe("Direct RPM verification", func() {
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(1))
 		check := recorder.Calls("rpmkeys")[0]
 		Expect(check.ElevationRequested).To(BeFalse())
-		file := check.Args[len(check.Args)-1]
+		file := checkedPath()
 		Expect(file).NotTo(Equal(source))
 		Expect(recorder.Calls("rpm")).To(ContainElement(sdktest.Call{Args: []string{flag, "--nomanifest", file}, ElevationRequested: true}))
 		Expect(file).NotTo(BeAnExistingFile())
@@ -60,10 +62,10 @@ var _ = Describe("Direct RPM verification", func() {
 		Entry("missing required metadata", func() { verification = sdk.ArtifactVerification{Policy: "required"} }, "required verification metadata"),
 		Entry("unsigned package with good digests", func() {
 			verification.SHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(body)))
-			recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "    Header SHA256 digest: OK\n"})
+			recorder.Fallback("rpmkeys", sdktest.Response{Stdout: "./package.rpm:\n    Header SHA256 digest: OK\n"})
 		}, "trusted RPM signature"),
 		Entry("damaged package", func() {
-			recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: BAD"})
+			recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: BAD"})
 		}, "RPM signature"))
 	It("checks RPM trust again on an offline cache hit", func() {
 		verification = sdk.ArtifactVerification{SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(body)))}
@@ -72,13 +74,24 @@ var _ = Describe("Direct RPM verification", func() {
 		Expect(err).NotTo(HaveOccurred())
 		clear(files)
 		req.Options.Offline = true
-		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "    Header V4 RSA/SHA256 Signature, key ID e6420c42: NOKEY"})
+		recorder.Fallback("rpmkeys", sdktest.Response{ExitCode: 1, Stdout: "./package.rpm:\n    Header V4 RSA/SHA256 Signature, key ID e6420c42: NOKEY"})
 		_, err = sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
 		Expect(err).To(MatchError(ContainSubstring("NOKEY")))
 		Expect(recorder.Calls("rpmkeys")).To(HaveLen(2))
 		Expect(recorder.Calls("rpm")).To(HaveLen(1))
 	})
 
+	It("checks the source basename in a checksum list before installing the fixed private name", func() {
+		checkedPath := rpmtest.TrackCheckedPath()
+		path := filepath.Join(GinkgoT().TempDir(), "tool.rpm")
+		Expect(os.WriteFile(path, []byte(body), 0o600)).To(Succeed())
+		files[source+".sums"] = fmt.Sprintf("%x  tool.rpm\n", sha256.Sum256([]byte(body)))
+		req := sdktest.NewRequest(sdk.CommandInstall).Item(map[string]any{"id": "tool", "packages": []string{path}, "verification": sdk.ArtifactVerification{ChecksumURL: source + ".sums"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), main.NewRpmPlugin(), req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recorder.Calls("rpm")).To(HaveExactElements(HaveField("Args", []string{"--install", "--nomanifest", checkedPath()})))
+		Expect(path).To(BeAnExistingFile())
+	})
 	It("applies option checks to local files and keeps the original on failure", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "local.rpm")
 		Expect(os.WriteFile(path, []byte(body), 0o600)).To(Succeed())

@@ -22,7 +22,9 @@ curl -fsSL https://get.devex.sh/install | bash -s -- --no-setup
 
 ### Windows (Experimental)
 
-DevEx offers to install Git with winget when a command needs it. Installs to `%LOCALAPPDATA%\Programs\DevEx\bin\devex.exe` and adds it to your user `PATH`:
+DevEx offers to install Git with winget when a command needs it. During the download, DevEx shows progress in the terminal and reports when it is still waiting. If the install fails, the next step appears above winget's messages.
+
+The installer saves DevEx as `%LOCALAPPDATA%\Programs\DevEx\bin\devex.exe` and adds it to your user `PATH`:
 
 ```powershell
 irm https://get.devex.sh/install.ps1 | iex

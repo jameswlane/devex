@@ -20,10 +20,16 @@ func ItemID(id string, packages []string, fallback ...string) string {
 		}
 		id = value
 	}
-	if strings.Contains(id, "://") {
-		return sdk.ShownURL(id)
+	return sdk.ShownOperand(id)
+}
+
+// RemovalMessage gives progress events and terminal output the same safe text.
+func RemovalMessage(specs []string) string {
+	shown := make([]string, len(specs))
+	for i, spec := range specs {
+		shown[i] = sdk.ShownOperand(spec)
 	}
-	return id
+	return "Removing packages: " + strings.Join(shown, ", ")
 }
 
 // InstallItem separates package names used in database queries from the URL

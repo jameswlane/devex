@@ -14,7 +14,11 @@ import (
 func repositoryStatus(ctx context.Context, _ *sdk.CommandContext, name string, item DnfItem, settings DnfSettings) ([]string, error) {
 	// --cacheonly reads the system metadata cache. A non-root status check
 	// would otherwise download full repository metadata into its own cache.
-	return rpm.RepositoryStatus(ctx, bareName(name), "dnf", []string{"--cacheonly"}, cmp.Or(item.RepoID, settings.RepoID))
+	pkg, err := queryName(name)
+	if err != nil {
+		return nil, err
+	}
+	return rpm.RepositoryStatus(ctx, pkg, "dnf", []string{"--cacheonly"}, cmp.Or(item.RepoID, settings.RepoID))
 }
 
 func securityUpdates(ctx context.Context, packageName string) ([]string, error) {

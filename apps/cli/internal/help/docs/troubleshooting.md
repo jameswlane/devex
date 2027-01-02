@@ -398,12 +398,12 @@ mas account
 ### Windows Issues
 
 #### Windows Package Manager (winget) Problems
-**Problem**: winget commands fail.
+If winget reports a certificate mismatch (`0x8A15005E`), update App Installer in the Microsoft Store and try again.
 
 **Solutions**:
 ```powershell
 # Update winget
-winget upgrade --id Microsoft.AppInstaller
+winget upgrade --id Microsoft.AppInstaller --exact --source winget
 
 # Check winget version
 winget --version

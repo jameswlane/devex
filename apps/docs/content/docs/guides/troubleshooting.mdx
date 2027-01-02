@@ -449,9 +449,13 @@ devex install --config /path/to/config.yaml --dry-run
 <Tabs items={['Package Managers', 'PowerShell Execution', 'UAC Issues', 'Windows Defender']}>
   <Tab value="Package Managers">
     **Winget Issues:**
+    If winget fails with a source certificate mismatch (`0x8A15005E`), update
+    **App Installer** from the Microsoft Store (or upgrade it from the `winget`
+    source below) and try again.
+
     ```powershell
-    # Update winget
-    winget upgrade --id Microsoft.AppInstaller
+    # Update App Installer (winget)
+    winget upgrade --id Microsoft.AppInstaller --exact --source winget
     
     # Reset winget sources
     winget source reset

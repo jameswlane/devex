@@ -193,7 +193,7 @@ func (p *YumPlugin) handleEnsureInstalled(ctx context.Context, cc *sdk.CommandCo
 	}
 	for _, pkg := range packages {
 		if !validPackage(pkg) {
-			return nil, fmt.Errorf("invalid RPM package name %q", pkg)
+			return nil, fmt.Errorf("invalid RPM package name %q", sdk.ShownOperand(pkg))
 		}
 	}
 	if _, err := p.backend(); err != nil {
@@ -258,7 +258,7 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 	}
 	for _, spec := range specs {
 		if strings.HasPrefix(spec, "-") {
-			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", spec)
+			return nil, fmt.Errorf("cannot remove package %q: package specifications must not start with '-'", sdk.ShownOperand(spec))
 		}
 	}
 	if cc.Options.DryRun {
@@ -267,7 +267,7 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 			results = append(results, sdk.Result{
 				Item:    item.itemID(),
 				Status:  sdk.StatusPlanned,
-				Changes: packageChanges(item.effectivePackages(), "remove"),
+				Changes: rpm.Files(nil).Changes(item.effectivePackages(), "remove"),
 			})
 		}
 		return results, nil
@@ -283,8 +283,9 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 			return nil, err
 		}
 	}
-	cc.Progress("", fmt.Sprintf("Removing packages: %s", strings.Join(specs, ", ")), 50)
-	fmt.Printf("Removing packages: %s\n", strings.Join(specs, ", "))
+	message := rpm.RemovalMessage(specs)
+	cc.Progress("", message, 50)
+	fmt.Println(message)
 	// DNF 5 removes nothing for a version relation and still exits 0.
 	cmdArgs := []string{"remove", "--assumeyes"}
 	for _, spec := range specs {
@@ -298,7 +299,7 @@ func (p *YumPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		results = append(results, sdk.Result{
 			Item:    item.itemID(),
 			Status:  sdk.StatusRemoved,
-			Changes: packageChanges(item.effectivePackages(), "removed"),
+			Changes: rpm.Files(nil).Changes(item.effectivePackages(), "removed"),
 		})
 	}
 	return results, nil
@@ -376,6 +377,9 @@ func (p *YumPlugin) handleSearch(ctx context.Context, cc *sdk.CommandContext, it
 	if err != nil {
 		return nil, err
 	}
+	for i, term := range terms {
+		terms[i] = sdk.ShownOperand(term)
+	}
 	searchTerm := strings.Join(terms, " ")
 	fmt.Printf("Searching for: %s\n", searchTerm)
 	if err := sdk.ExecCommandWithContext(ctx, false, backend, append([]string{"search"}, terms...)...); err != nil {
@@ -441,6 +445,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 			return sdk.Description{}, err
 		}
 		for _, pkg := range pkgs {
+			pkg = sdk.ShownOperand(pkg)
 			desc.Actions = append(desc.Actions, sdk.PlannedAction{
 				Kind:   sdk.ActionPackage,
 				Target: pkg,
@@ -492,6 +497,7 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 		if err := validateRepoURL(value); err != nil {
 			return sdk.Description{}, err
 		}
+		value = sdk.ShownOperand(value)
 		desc.Actions = append(desc.Actions, sdk.PlannedAction{
 			Kind:   sdk.ActionRepository,
 			Target: value,
@@ -502,18 +508,6 @@ func (p *YumPlugin) handleDescribe(_ context.Context, _ *sdk.CommandContext, tar
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}
-}
-
-func packageChanges(packages []string, action string) []sdk.Change {
-	changes := make([]sdk.Change, 0, len(packages))
-	for _, pkg := range packages {
-		changes = append(changes, sdk.Change{
-			Kind:   "package",
-			Action: action,
-			Name:   pkg,
-		})
-	}
-	return changes
 }
 
 func main() {
