@@ -114,7 +114,7 @@ var _ = Describe("Homebrew question (#1731)", func() {
 	It("doesn't ask for an application that is there", func() {
 		DeferCleanup(homebrew.SetForTesting("", ""))
 		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
-		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(os.WriteFile(testhelper.Executable(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
 		Expect(run("", "Fd")).To(Succeed())
 		Expect(out.String()).NotTo(ContainSubstring(question))
 	})
@@ -148,12 +148,12 @@ var _ = Describe("Homebrew question (#1731)", func() {
 	})
 	It("needs Homebrew for a program that is there when a rollback run installs everything", func() {
 		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
-		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(os.WriteFile(testhelper.Executable(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
 		Expect(run("", "--non-interactive", "--rollback-on-failure", "Fd")).To(MatchError(ContainSubstring("needs it for Fd, so nothing was changed")))
 	})
 	It("keeps what depends on a program that is there", func() {
 		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
-		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(os.WriteFile(testhelper.Executable(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
 		settings.ApplicationOverrides = append(settings.ApplicationOverrides, app("Rg", "brew", map[string]any{"packages": []any{"rg"}}))
 		Expect(run("n\n", "Fd", "Finder", "Rg")).To(Succeed())
 		Expect(out.String()).To(ContainSubstring("Not installed without Homebrew: Rg."))
@@ -191,7 +191,7 @@ var _ = Describe("Homebrew question (#1731)", func() {
 	})
 	It("asks before it replaces a copy from another channel", func() {
 		settings.ApplicationOverrides[1].Install[0].Verify.Binary = "fd"
-		Expect(os.WriteFile(filepath.Join(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
+		Expect(os.WriteFile(testhelper.Executable(home, "fd"), []byte("#!/bin/sh\n"), 0o700)).To(Succeed()) //nolint:gosec // an executable
 		Expect(repo.Set(inventory.ReceiptKey("Fd"), `{"manager":"mise","channel":"mise"}`)).To(Succeed())
 		need := agentapi.HomebrewNeedOf([]types.CrossPlatformApp{settings.ApplicationOverrides[1]}, repo)
 		Expect(need.Apps).To(Equal([]string{"Fd"}))
