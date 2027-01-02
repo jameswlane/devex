@@ -330,7 +330,7 @@ func (p *DnfPlugin) handleUninstall(ctx context.Context, cc *sdk.CommandContext,
 		cmdArgs = append(cmdArgs, bareName(spec))
 	}
 	if err := sdk.ExecCommandWithContext(ctx, true, "dnf", cmdArgs...); err != nil {
-		return nil, err
+		return nil, rpm.CommandError("remove", specs, err)
 	}
 
 	results := make([]sdk.Result, 0, len(items))

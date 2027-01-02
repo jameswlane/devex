@@ -30,6 +30,15 @@ func Specs(backend string, plugin func() sdk.RequestHandler) {
 			gomega.Expect(rec.Calls(backend)).To(gomega.ContainElement(gomega.HaveField("Args", []string{"remove", "--assumeyes", "tool-1-1.x86_64"})))
 		}
 	}, ginkgo.Entry("dry run", true), ginkgo.Entry("real removal", false))
+	ginkgo.DescribeTable("names the packages of a failed command", func(command, native string) {
+		rec := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm")
+		rec.Fallback(backend, sdktest.Response{Stdout: "tool-1-1.x86_64\n"})
+		rec.Script(backend, []string{native, "--assumeyes", "first-tool", "second-tool"}, sdktest.Response{ExitCode: 1})
+		req := sdktest.NewRequest(command).Item(sdk.PackagesItem{ID: "My App", Packages: []string{"first-tool", "second-tool"}}).Build()
+		_, err := sdktest.RunProvider(context.Background(), plugin(), req)
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring(native + " first-tool, second-tool: exit status 1")))
+		gomega.Expect(sdk.ExitStatus(err)).To(gomega.Equal(1))
+	}, ginkgo.Entry("install", sdk.CommandInstall, "install"), ginkgo.Entry("upgrade", sdk.CommandUpgrade, "upgrade"), ginkgo.Entry("uninstall", sdk.CommandUninstall, "remove"))
 	ginkgo.DescribeTable("redacts errors for unnamed downloads", func(command string) {
 		rec := sdktest.NewRecorder(ginkgo.GinkgoT(), backend, "rpm")
 		source := privateURL("/tool.rpm")
