@@ -7,6 +7,8 @@ import {
 import { clerkConfig } from "./app/auth.server";
 
 export default function proxy(request: NextRequest, event: NextFetchEvent) {
+	// Uptime checks must get a plain answer, never a Clerk session redirect.
+	if (request.nextUrl.pathname === "/api/health") return NextResponse.next();
 	const options = clerkConfig();
 	if (!options) return NextResponse.next();
 	return clerkMiddleware(options)(request, event);

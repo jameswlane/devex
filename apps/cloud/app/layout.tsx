@@ -27,6 +27,7 @@ export default function Layout({ children }: { children: ReactNode }) {
 				{options ? (
 					<ClerkProvider
 						{...options}
+						dynamic
 						signInFallbackRedirectUrl="/"
 						signUpFallbackRedirectUrl="/"
 						afterSignOutUrl="/"
