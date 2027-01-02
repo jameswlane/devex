@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -181,7 +182,6 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 			shown = pluginschema.NewChecker(store).RedactKnownSecrets(ctx, s.commandLine())
 		}
 		Expect(shown).To(Equal("tool-demo install --token=[redacted] '--label=two words'"))
-		Expect(s.String()).To(Equal(shown))
 	}, Entry("schema available", true), Entry("schema unavailable", false))
 
 	It("installs or updates the step's plugin before previewing it, except in a dry run", func() {
@@ -263,6 +263,15 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		expire()
 		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, errPluginsNotReady }
 		Expect(describePluginStepWith(context.Background(), nil, "", step).notReady).To(BeTrue())
+	})
+	It("hides every flag value of a step whose preview was stopped (#1791)", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		licensed := pluginStep{plugin: "tool-shell", command: "setup", args: []string{"--license=abc-123"}}
+		preview := previewPluginStepWith(ctx, nil, "", licensed)
+		shown := strings.Join(renderPluginPreview(licensed, preview), "\n")
+		Expect(shown).To(ContainSubstring("--license="))
+		Expect(shown).NotTo(ContainSubstring("abc-123"))
 	})
 	It("stops on an expired parent (#1791)", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 0)

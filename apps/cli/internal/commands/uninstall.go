@@ -312,6 +312,10 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 		return "", ctx.Err()
 	}
 	if errors.Is(err, installpreview.ErrTimeout) {
+		if studio {
+			// Only winget knows the exact removal command.
+			return "", errors.New(installpreview.TimeoutNote(installpreview.Timeout))
+		}
 		return target.preview() + "\n  " + installpreview.TimeoutNote(installpreview.Timeout), nil
 	}
 	if !studio {

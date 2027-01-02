@@ -228,6 +228,13 @@ var _ = Describe("Package maintenance commands", func() {
 		Expect(target.removed(false, resp)).To(BeTrue())
 		resp.Results[0].Status = sdk.StatusNotInstalled
 		Expect(target.removed(true, resp)).To(BeFalse())
+
+		By("not promising a removal when winget is too slow to describe it (#1791)")
+		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
+		expirePluginPreview()
+		preview, err = target.previewRemoval(ctx, plugins)
+		Expect(preview).To(BeEmpty())
+		Expect(err).To(MatchError("the plugin did not answer within 30s. Try again"))
 	})
 
 	It("distinguishes a killed uninstall preview from cancellation (#1791)", func() {

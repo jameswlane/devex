@@ -39,10 +39,6 @@ func (s pluginStep) key() string {
 	return strings.Join(append([]string{s.plugin + "@" + s.minVersion, s.command}, s.args...), "\x00")
 }
 
-func (s pluginStep) String() string {
-	return displayText(pluginschema.RedactLikelySecrets(s.commandLine()))
-}
-
 // commandLine is the command line the step runs.
 func (s pluginStep) commandLine() string {
 	return types.JoinCommandWords(append([]string{s.plugin, s.command}, s.args...))
@@ -379,10 +375,11 @@ func displayText(text string) string {
 // catalog entry, or one line saying the step was not previewed.
 func renderPluginPreview(step pluginStep, preview pluginPreview) []string {
 	// The preview carries the command with its secret values already
-	// replaced; a step that was never previewed falls back to its own text.
+	// replaced. A step whose preview was stopped has no such text, and its
+	// schema can't be asked here, so every flag value stays hidden.
 	shown := displayText(preview.display)
 	if preview.display == "" {
-		shown = step.String()
+		shown = displayText(pluginschema.RedactFlagValues(step.commandLine()))
 	}
 	description := preview.description
 	if description == nil {
