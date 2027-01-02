@@ -159,18 +159,21 @@ func (pd *PlatformDetector) detectDesktopEnvironment() string {
 	return "unknown"
 }
 
-// Prefer the first recognized session in e.g. Budgie:GNOME. Only desktop
-// names count here, not display-manager session IDs such as "default".
+// Prefer the first recognized session in e.g. Budgie:GNOME. Names can have a
+// suffix, such as plasmawayland or budgie-desktop. Display-manager session IDs
+// such as "default" don't count.
 // Platform detection runs before the plugin index is available.
 func sessionDesktop() string {
 	for _, key := range []string{"XDG_CURRENT_DESKTOP", "DESKTOP_SESSION"} {
 		for value := range strings.SplitSeq(strings.ToLower(os.Getenv(key)), ":") {
 			name := strings.TrimPrefix(value, "x-")
-			switch name {
-			case "budgie", "cinnamon", "cosmic", "gnome", "kde", "lxde", "lxqt", "mate", "pantheon", "unity", "xfce":
-				return name
-			case "plasma":
+			if strings.HasPrefix(name, "plasma") {
 				return "kde"
+			}
+			for _, desktop := range []string{"budgie", "cinnamon", "cosmic", "gnome", "kde", "lxde", "lxqt", "mate", "pantheon", "unity", "xfce"} {
+				if strings.HasPrefix(name, desktop) {
+					return desktop
+				}
 			}
 		}
 	}

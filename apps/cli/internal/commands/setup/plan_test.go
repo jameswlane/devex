@@ -389,6 +389,7 @@ var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func
 				Platforms: []string{"ubuntu"},
 				Official:  true,
 				Config:    map[string]any{"packages": []string{"docker-ce", "docker-ce-cli"}},
+				Hooks:     types.Hooks{PostInstall: []types.InstallCommand{{Shell: "usermod -aG docker demo"}}},
 			}},
 		}
 		postgres := types.CrossPlatformApp{
@@ -458,7 +459,7 @@ var _ = Describe("Docker repair preview on the Confirmation screen (#777)", func
 		Expect(view).To(ContainSubstring("plugin: package-manager-docker ensure-installed --add-user"))
 		Expect(view).To(ContainSubstring("Service: docker — enable and start (system, needs sudo)"))
 		Expect(view).To(ContainSubstring("Group: docker — add you to the group (system, needs sudo)"))
-		Expect(view).NotTo(ContainSubstring("docker-ce"))
+		Expect(view).NotTo(Or(ContainSubstring("docker-ce"), ContainSubstring("usermod")))
 	})
 
 	It("keeps showing 'already installed, will skip' when Docker is satisfied even if dockerd exists", func() {

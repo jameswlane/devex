@@ -112,6 +112,9 @@ var _ = Describe("Platform Detection", func() {
 			linuxSession("Linux with a generic session", "DESKTOP_SESSION", "default", "unknown"),
 			linuxSession("Linux with Budgie before GNOME", "XDG_CURRENT_DESKTOP", "Budgie:GNOME", "budgie"),
 			linuxSession("Linux with an LXQt session", "XDG_CURRENT_DESKTOP", "LXQt", "lxqt"),
+			linuxSession("Linux with a distribution name before GNOME", "DESKTOP_SESSION", "ubuntu:GNOME", "gnome"),
+			linuxSession("Linux with a Plasma Wayland session", "DESKTOP_SESSION", "plasmawayland", "kde"),
+			linuxSession("Linux with a Budgie session", "DESKTOP_SESSION", "budgie-desktop", "budgie"),
 			Entry("Linux with GNOME",
 				"linux", "amd64",
 				func() {

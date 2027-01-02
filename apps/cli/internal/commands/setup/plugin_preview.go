@@ -123,6 +123,11 @@ func computeInstalledChanges(ctx context.Context, repo types.Repository, setting
 		if item.channelErr != nil || skip[item.app.Name] {
 			continue
 		}
+		// Repairing an existing Docker runs only the plugin step, without the
+		// hooks of the option that would install it.
+		if item.pluginStep != nil && item.app.SelectedOption().Provider != types.InstallMethodPlugin {
+			continue
+		}
 		pre, post, err := hooks.Steps(ctx, item.app, settings.Plugins)
 		if err != nil {
 			pending[item.app.Name] = []string{"      Cannot preview hooks: " + displayText(err.Error())}
