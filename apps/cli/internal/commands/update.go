@@ -733,13 +733,11 @@ func maintenanceRefusals(ctx context.Context, out io.Writer, previews *bootstrap
 	if err != nil {
 		return []string{err.Error()}, true
 	}
-	ctx, cancel := installpreview.WithTimeout(ctx, installpreview.Timeout)
-	defer cancel()
+
 	items := installpreview.ItemNames(req)
 	redact := installpreview.Redactor(req, settings)
-	description, err := previews.Describe(ctx, op.plugin(), req)
-	err = installpreview.DescribeError(ctx, err)
-	if errors.Is(err, context.DeadlineExceeded) {
+	description, err := installpreview.Run(ctx, installpreview.Timeout, func(ctx context.Context) (sdk.Description, error) { return previews.Describe(ctx, op.plugin(), req) })
+	if errors.Is(err, installpreview.ErrTimeout) {
 		fmt.Fprintf(out, "%s: %s\n", op.label(), installpreview.TimeoutNote(installpreview.Timeout))
 		return nil, false
 	}

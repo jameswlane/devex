@@ -27,7 +27,7 @@ func settlePSPending(ed powershell.Edition, userRoot string, local []psLocalModu
 	return savePSModuleState(state)
 }
 
-func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershell.Edition, state *psModuleState, changes *sdk.Changes, dryRun bool) *psEditionPlan {
+func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershell.Edition, state *psModuleState, changes *sdk.Changes, dryRun bool, configured map[string]psModuleSpec) *psEditionPlan {
 	plan := &psEditionPlan{
 		dryRun:     dryRun,
 		edition:    ed,
@@ -43,6 +43,10 @@ func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershel
 	names := collectInspectionNames(req.modules, state.ownedForEdition(edKey))
 	userRoot, local, err := listLocalModules(ctx, ed, names)
 	if err != nil {
+		if dryRun && ctx.Err() != nil {
+			plan.pending = req.modules
+			return plan
+		}
 		plan.policyErr = err.Error()
 		return plan
 	}
@@ -53,17 +57,21 @@ func planApplyForEdition(ctx context.Context, req psModulesRequest, ed powershel
 		return plan
 	}
 
-	configured := make(map[string]psModuleSpec, len(req.modules))
-	for _, spec := range req.modules {
-		configured[strings.ToLower(spec.Name)] = spec
-	}
 	plan.removals = findDroppedOwned(state.ownedForEdition(edKey), configured, local)
-	needed := classifyConfiguredModules(req.modules, local, plan)
-	if len(needed) == 0 || !checkEditionRepoForInstall(ctx, ed, req.repository, plan) {
-		return plan
-	}
-	resolveNeededModules(ctx, req, plan, state, configured, needed)
+	plan.needed = classifyConfiguredModules(req.modules, local, plan)
 	return plan
+}
+
+func (plan *psEditionPlan) resolveGallery(ctx context.Context, req psModulesRequest, state *psModuleState, configured map[string]psModuleSpec) {
+	if len(plan.needed) == 0 {
+		return
+	}
+	if (!plan.dryRun || ctx.Err() == nil) && checkEditionRepoForInstall(ctx, plan.edition, req.repository, plan) {
+		resolveNeededModules(ctx, req, plan, state, configured, plan.needed)
+	} else if plan.dryRun && ctx.Err() != nil {
+		plan.repoErr = ""
+		plan.pending = plan.needed
+	}
 }
 
 // findDroppedOwned lists DevEx's modules that the configuration no longer asks
@@ -142,7 +150,11 @@ func checkEditionRepoForInstall(ctx context.Context, ed powershell.Edition, repo
 }
 
 func resolveNeededModules(ctx context.Context, req psModulesRequest, plan *psEditionPlan, state *psModuleState, configured map[string]psModuleSpec, needed []psModuleSpec) {
-	for _, spec := range needed {
+	for i, spec := range needed {
+		if plan.dryRun && ctx.Err() != nil {
+			plan.pending = append(plan.pending, needed[i:]...)
+			break
+		}
 		resolveOneNeededModule(ctx, req.repository, plan, state, spec)
 	}
 	depsByModule := make(map[string][]string)
@@ -150,6 +162,11 @@ func resolveNeededModules(ctx context.Context, req psModulesRequest, plan *psEdi
 	for key, inst := range plan.installs {
 		deps, err := checkModuleDependencies(ctx, plan, inst, configured)
 		if err != nil {
+			if plan.dryRun && ctx.Err() != nil {
+				plan.pending = append(plan.pending, inst.spec)
+				delete(plan.installs, key)
+				continue
+			}
 			refused[key] = err.Error()
 			continue
 		}
@@ -168,6 +185,10 @@ func resolveOneNeededModule(ctx context.Context, repo string, plan *psEditionPla
 	key := strings.ToLower(spec.Name)
 	found, err := queryFindModule(ctx, plan, spec, repo)
 	if err != nil {
+		if plan.dryRun && ctx.Err() != nil {
+			plan.pending = append(plan.pending, spec)
+			return
+		}
 		plan.moduleErrs[key] = err.Error()
 		return
 	}

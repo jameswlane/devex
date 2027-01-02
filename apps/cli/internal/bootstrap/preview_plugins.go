@@ -8,6 +8,7 @@ import (
 
 	"github.com/Masterminds/semver/v3"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
+	"github.com/jameswlane/devex/apps/cli/internal/security"
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/spf13/viper"
 )
@@ -142,6 +143,15 @@ func (p *PreviewPlugins) Metadata(name, minVersion string) (sdk.PluginMetadata, 
 
 // Source returns the exact installed or cached plugin source selected for a preview.
 func (p *PreviewPlugins) Source(name string) *PluginBootstrap { return p.sources[name].plugins }
+
+// CheckPartial checks an incomplete preview against the invoking user's policy.
+func (p *PreviewPlugins) CheckPartial(description sdk.Description) error {
+	policy, err := security.LoadOrgPolicyCached(p.installed.homeDir)
+	if err != nil {
+		return err
+	}
+	return policy.CheckDescription(description)
+}
 
 // Describe asks a plugin that Prepare found what req would change here.
 func (p *PreviewPlugins) Describe(ctx context.Context, name string, req sdk.Request) (sdk.Description, error) {

@@ -293,20 +293,28 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 	req := sdk.NewRequest(sdk.CommandUninstall)
 	req.Items = append(req.Items, raw)
 	req.Options.Scope = app.InstallScope
-	ctx, cancel := installpreview.WithTimeout(ctx, installpreview.Timeout)
-	defer cancel()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if plugins == nil {
 		plugins, err = bootstrap.NewPluginBootstrap(true)
 		if err != nil {
 			return "", err
 		}
 	}
-	if !studio {
-		desc, err := plugins.DescribePlugin(ctx, "package-manager-"+app.InstallMethod, req)
-		err = installpreview.DescribeError(ctx, err)
-		if errors.Is(err, context.DeadlineExceeded) {
-			return target.preview() + "\n  " + installpreview.TimeoutNote(installpreview.Timeout), nil
+	desc, err := installpreview.Run(ctx, installpreview.Timeout, func(ctx context.Context) (sdk.Description, error) {
+		if studio {
+			return installers.DescribeVisualStudio(ctx, plugins, req)
 		}
+		return plugins.DescribePlugin(ctx, "package-manager-"+app.InstallMethod, req)
+	})
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if errors.Is(err, installpreview.ErrTimeout) {
+		return target.preview() + "\n  " + installpreview.TimeoutNote(installpreview.Timeout), nil
+	}
+	if !studio {
 		if err = installpreview.Refusal(err, terminalText, app.Name); refusedReason(err) != "" {
 			return "", err
 		}
@@ -322,10 +330,6 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 			lines = append(lines, terminalText(note))
 		}
 		return strings.Join(lines, "\n  "), nil
-	}
-	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
-	if errors.Is(installpreview.DescribeError(ctx, err), context.DeadlineExceeded) {
-		return "", errors.New(installpreview.TimeoutNote(installpreview.Timeout))
 	}
 	if err != nil {
 		return "", err
@@ -673,6 +677,9 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 				continue
 			}
 			command, previewErr := target.previewRemoval(ctx, nil)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if previewErr != nil {
 				fmt.Fprintf(out, "Would not remove %s: %v\n", app.Name, previewErr)
 				failures = append(failures, previewErr)

@@ -240,8 +240,9 @@ DevEx block, `hooks` lists them as `post_install` steps with
 the packages, and beside them the system packages the application needs and the
 lines added to a shell startup file. A change that an earlier entry already
 lists is not repeated, and neither is one that is already in place. When the
-plugin answered, `unknown_effects` is `false` and `privileges` is `system` if any
+plugin gives a complete answer, `unknown_effects` is `false` and `privileges` is `system` if any
 change is system-wide, including one an earlier entry lists, otherwise `user`.
+A partial PowerShell module preview lists known changes and keeps `unknown_effects` set to `true`.
 Sensitive values are redacted as in `hooks`. When a plugin does not answer within
 30 seconds, `unknown_effects` stays `true` and `warnings` includes
 `preview <app>: the plugin did not answer within 30s. Try again`. When it can't

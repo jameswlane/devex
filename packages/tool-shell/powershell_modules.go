@@ -53,6 +53,8 @@ type psInstallPlan struct {
 }
 
 type psEditionPlan struct {
+	needed       []psModuleSpec
+	pending      []psModuleSpec
 	dryRun       bool
 	edition      powershell.Edition
 	policyErr    string
@@ -177,17 +179,30 @@ func printPSModuleResults(results []sdk.Result) {
 }
 
 // Leave time for the CLI to receive a partial preview before its 30s deadline.
-var modulePreviewTimeout = 20 * time.Second
+var modulePreviewTimeout = 15 * time.Second
 
-func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []ShellItem, settings ShellSettings) (sdk.Description, error) {
+func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []ShellItem, settings ShellSettings, allowPartial bool) (sdk.Description, error) {
 	req, err := resolvePSModulesRequest(items, settings)
 	if err != nil {
 		return sdk.Description{}, err
 	}
-	deadline := time.Now().Add(modulePreviewTimeout)
-	editions, err := discoverPowerShellEditions(ctx, "module management")
+	preview := ctx
+	if req.action == psActionApply && len(req.modules) > 0 {
+		var cancel context.CancelFunc
+		preview, cancel = context.WithTimeout(ctx, modulePreviewTimeout)
+		defer cancel()
+	}
+	editions, err := discoverPowerShellEditions(preview, "module management")
+	if ctx.Err() != nil {
+		return sdk.Description{}, ctx.Err()
+	}
 	if err != nil {
-		return sdk.Description{}, err
+		if preview.Err() == nil {
+			return sdk.Description{}, err
+		}
+		changes := sdk.NewChanges(true)
+		recordPendingModules(changes, req.modules, "PowerShell edition discovery")
+		return p.moduleDescription(changes, true, allowPartial)
 	}
 	state, err := loadPSModuleState()
 	if err != nil {
@@ -198,29 +213,28 @@ func (p *ShellPlugin) describePowerShellModules(ctx context.Context, items []She
 		_, _ = p.runPSModulesRemove(ctx, req, editions, state, changes, true)
 		return changes.Description(p.Info().Name, psModulesCommand, append([]string{psActionRemove}, req.targets...)), nil
 	}
-	if len(req.modules) == 0 {
-		// Only local removals are possible. There is no gallery lookup to bound.
-		_, _ = p.runPSModulesApply(ctx, req, editions, state, changes, true)
-		return changes.Description(p.Info().Name, psModulesCommand, []string{psActionApply}), nil
-	}
-	preview, cancel := context.WithDeadline(ctx, deadline)
-	defer cancel()
 	_, _ = p.runPSModulesApply(preview, req, editions, state, changes, true)
 	if ctx.Err() != nil {
 		return sdk.Description{}, ctx.Err()
 	}
-	if preview.Err() != nil {
-		// A killed PowerShell process looks like a refusal. Discard the incomplete
-		// plan rather than claiming that any particular version would be installed.
-		changes = sdk.NewChanges(true)
-		for _, spec := range req.modules {
-			_ = changes.Do(sdk.PlannedAction{
-				Kind: sdk.ActionPackage, Target: spec.Name, Scope: sdk.ScopeUser,
-				Detail: fmt.Sprintf("check PowerShell module %s before installing it if needed (%s lookup did not finish in time. Try again)", spec.Name, req.repository),
-			}, nil)
-		}
+	return p.moduleDescription(changes, preview.Err() != nil, allowPartial)
+}
+
+// Older callers also use describe to enforce source rules before making changes.
+func (p *ShellPlugin) moduleDescription(changes *sdk.Changes, partial, allowPartial bool) (sdk.Description, error) {
+	if partial && !allowPartial {
+		return sdk.Description{}, errors.New("PowerShell module preview timed out before all download sources could be verified. Try again")
 	}
-	return changes.Description(p.Info().Name, psModulesCommand, []string{psActionApply}), nil
+	desc := changes.Description(p.Info().Name, psModulesCommand, []string{psActionApply})
+	desc.Partial = partial
+	return desc, nil
+}
+
+func recordPendingModules(changes *sdk.Changes, modules []psModuleSpec, lookup string) {
+	for _, spec := range modules {
+		_ = changes.Do(sdk.PlannedAction{Kind: sdk.ActionPackage, Target: spec.Name, Scope: sdk.ScopeUser,
+			Detail: fmt.Sprintf("check PowerShell module %s before installing it if needed (%s did not finish in time. Try again)", spec.Name, lookup)}, nil)
+	}
 }
 
 func listLocalModules(ctx context.Context, ed powershell.Edition, names []string) (string, []psLocalModule, error) {
@@ -262,11 +276,22 @@ func collectInspectionNames(specs []psModuleSpec, owned []psModuleRecord) []stri
 }
 
 func (p *ShellPlugin) runPSModulesApply(ctx context.Context, req psModulesRequest, editions []powershell.Edition, state *psModuleState, changes *sdk.Changes, dryRun bool) ([]sdk.Result, error) {
+	configured := make(map[string]psModuleSpec, len(req.modules))
+	for _, spec := range req.modules {
+		configured[strings.ToLower(spec.Name)] = spec
+	}
+	// Inspect both editions locally before a gallery lookup can exhaust the budget.
 	plans := make([]*psEditionPlan, 0, len(editions))
 	for _, ed := range editions {
-		plans = append(plans, planApplyForEdition(ctx, req, ed, state, changes, dryRun))
+		plans = append(plans, planApplyForEdition(ctx, req, ed, state, changes, dryRun, configured))
 	}
-	promoteIncompatibleModules(req.modules, plans)
+	for _, plan := range plans {
+		plan.resolveGallery(ctx, req, state, configured)
+		recordPendingModules(changes, plan.pending, req.repository+" lookup")
+	}
+	if ctx.Err() == nil {
+		promoteIncompatibleModules(req.modules, plans)
+	}
 
 	var results []sdk.Result
 	var errs []error

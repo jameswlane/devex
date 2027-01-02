@@ -141,7 +141,10 @@ func main() {
 		time.Sleep(10 * time.Millisecond)
 		fmt.Fprint(os.Stderr, secret[half:])
 		os.Exit(7)
-	case "events-and-data":
+	case "refused-preview":
+ writeResponse("{\"type\":\"progress\",\"message\":\"checked\"}\n{\"type\":\"result\",\"item\":\"tool\",\"status\":\"failed\",\"error\":\"refused by plugin\"}\n")
+ os.Exit(1)
+ case "events-and-data":
 		writeResponse(fmt.Sprintf(
 			"{\"type\":\"progress\",\"item\":\"item-%s\",\"message\":\"progress %s\",\"percent\":50}\n"+
 				"{\"type\":\"result\",\"item\":\"item-%s\",\"status\":\"failed\",\"version\":\"1.0-%s\",\"changes\":[{\"kind\":\"file\",\"action\":\"write\",\"name\":\"cfg\",\"detail\":{\"val\":%q}}],\"data\":{\"keep\":%q},\"error\":\"failed with %s\"}\n",
@@ -212,6 +215,17 @@ var _ = Describe("RunBinary output redaction boundary", func() {
 		var err error
 		bin, err = buildTransportFixture()
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("preserves a completed describe refusal when cancellation races decoding (#1791)", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		_, err := sdk.RunBinary(ctx, bin, sdk.NewRequest(sdk.CommandDescribe), nil, sdk.PluginRunOptions{
+			Env:        []string{"FIXTURE_MODE=refused-preview"},
+			OnProgress: func(sdk.ProgressEvent) { cancel() },
+		})
+		Expect(ctx.Err()).To(MatchError(context.Canceled))
+		Expect(err).To(MatchError(ContainSubstring("refused by plugin")))
 	})
 
 	It("redacts split writes on stdout and stderr and flushes held tails on close", func() {

@@ -321,9 +321,10 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 		return !slices.Contains(terminal.Other, app.Name) && !slices.ContainsFunc(terminal.Ready, func(ready types.CrossPlatformApp) bool { return ready.Name == app.Name })
 	})
 	apps = terminal.Ready
+	slow := map[string]pluginPreview{}
 	var refused []string
 	if viper.GetBool("dry-run") {
-		refusals := previewRefusals(ctx, pendingApps(asked, model.selections.alreadyInstalled), settings.Plugins)
+		refusals := previewRefusals(ctx, pendingApps(asked, model.selections.alreadyInstalled), settings.Plugins, slow)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -344,7 +345,10 @@ func RunAutomatedSetup(ctx context.Context, repo types.Repository, settings conf
 			}
 		}()
 	}
-	model.refreshPluginPreviews(ctx, plan)
+	model.refreshWithPreviews(ctx, plan, slow)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 
 	// Display the planned installation to the user
 	printAutomatedSetupPlan(model)
@@ -445,7 +449,10 @@ func (is *InstallationState) refusal(name string) error {
 // previewRefusals asks the installed plugins about apps, and returns the ones
 // that they refuse or that need a refused one. A dry run of setup fetches no
 // plugin, so it can't tell for an app whose plugin is not installed yet.
-func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, settings map[string]map[string]any) []tui.AppResult {
+func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, settings map[string]map[string]any, slow map[string]pluginPreview) []tui.AppResult {
+	if ctx.Err() != nil {
+		return nil
+	}
 	plugins, err := bootstrap.NewPreviewPlugins(false)
 	if err != nil {
 		log.Debug("Plugins can't describe this dry run", "error", err)
@@ -456,12 +463,20 @@ func previewRefusals(ctx context.Context, apps []types.CrossPlatformApp, setting
 	var names []string
 	var refusals []tui.AppResult
 	for _, app := range apps {
+		if ctx.Err() != nil {
+			break
+		}
+		var desc sdk.Description
 		var refused *installpreview.RefusedError
 		if dependency := installpreview.FailedDependency(app.Name, dependencies, names); dependency != "" {
 			err = fmt.Errorf("dependency %s cannot be installed", dependency)
-		} else if _, _, err = installpreview.Describe(ctx, plugins, app, settings, false); !errors.As(err, &refused) {
-			if errors.Is(err, context.DeadlineExceeded) {
-				fmt.Printf("%s: %s\n", app.Name, installpreview.TimeoutNote(installpreview.Timeout))
+		} else if desc, _, err = installpreview.Describe(ctx, plugins, app, settings, false); !errors.As(err, &refused) {
+			if errors.Is(err, installpreview.ErrTimeout) {
+				reason := installpreview.TimeoutNote(installpreview.Timeout)
+				slow[app.Name] = pluginPreview{reason: reason}
+				fmt.Printf("%s: %s\n", app.Name, reason)
+			} else if desc.Partial {
+				slow[app.Name] = pluginPreview{description: &desc}
 			}
 			continue
 		}

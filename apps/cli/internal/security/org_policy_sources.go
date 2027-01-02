@@ -184,6 +184,7 @@ func (p *OrgPolicy) CheckRequestDownloads(ctx context.Context, plugins RequestDe
 	if !slices.Contains(texts(doc.Item[sdk.AnnotationDescribedSources]), req.Command) {
 		return nil
 	}
+	req.Options.AllowPartial = false
 	description, err := plugins.DescribePlugin(ctx, plugin, req, opts)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -203,7 +204,8 @@ func (e *undescribedError) Unwrap() error { return e.error }
 
 // CheckPlannedDownloads is CheckRequestDownloads for a plan, before anything
 // runs. The run checks the request again, so a plugin that can't answer yet is
-// left to that check.
+// left to that check. A module lookup that could not establish the gallery
+// source must also block the plan.
 func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, req sdk.Request, opts sdk.PluginRunOptions) error {
 	plugins := PlanDescriber()
 	if plugins == nil {
@@ -211,7 +213,7 @@ func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, re
 	}
 	err := p.CheckRequestDownloads(ctx, plugins, plugin, req, opts)
 	var undescribed *undescribedError
-	if errors.As(err, &undescribed) {
+	if errors.As(err, &undescribed) && (plugin != "tool-shell" || req.Command != "powershell-modules") {
 		return nil
 	}
 	return err
@@ -222,6 +224,9 @@ func (p *OrgPolicy) CheckPlannedDownloads(ctx context.Context, plugin string, re
 func (p *OrgPolicy) CheckDescription(description sdk.Description) error {
 	if p == nil {
 		return nil
+	}
+	if description.Partial && p.HasSourceRules() {
+		return fmt.Errorf("organization policy %s cannot verify download sources from a partial preview", p.DisplayName())
 	}
 	for _, download := range description.Downloads {
 		for _, url := range []string{download.URL, download.Verification.ChecksumURL, download.Verification.SignatureURL} {

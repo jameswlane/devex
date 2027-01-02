@@ -280,7 +280,9 @@ func RunBinary(ctx context.Context, binaryPath string, req Request, privilege *O
 		redactResponse(&resp, redactor)
 	}
 
-	if ctx.Err() != nil {
+	// A completed describe refusal can race the deadline while we decode it.
+	// Preserve the plugin's reason when it exited normally with a failure.
+	if ctx.Err() != nil && (req.Command != CommandDescribe || ExitStatus(runErr) <= 0 || len(resp.FailedResults()) == 0) {
 		return resp, ctx.Err()
 	}
 	// The plugin itself succeeded; a background process it started, such as a

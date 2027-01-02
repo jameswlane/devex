@@ -138,10 +138,10 @@ plugins:
   or replaced by a newly pinned version (in reverse installation order). Skips
   editions whose PowerShell version is below a module's `PowerShellVersion`
   requirement, and fails if no installed edition satisfies it. During `describe`
-  previews (such as `devex install --dry-run` and `devex setup`), gallery
-  lookups are bounded to 20 seconds; if the gallery is slower, the preview lists
-  each configured module name with a note that the lookup did not finish in time
-  and asks you to try again, without promising versions.
+  previews (such as `devex install --dry-run` and `devex setup`), edition discovery and
+  gallery lookups share a 15-second limit. A partial preview keeps known changes and lists
+  each unresolved module with a note that the lookup did not finish in time
+  and asks you to try again, without promising versions. Source policy checks require a complete description.
 - **`powershell-modules remove [module...]`**: Uninstalls DevEx-managed modules
   (all of them, or the named ones) in reverse installation order. Modules not
   installed by DevEx are left alone. If the same version is also installed outside

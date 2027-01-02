@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -27,12 +28,36 @@ const Timeout = 30 * time.Second
 // WithTimeout starts the clock for a plugin preview. Tests can expire it immediately.
 var WithTimeout = context.WithTimeout
 
-// DescribeError preserves the cause when killing a plugin returned an exit error.
-func DescribeError(ctx context.Context, err error) error {
-	if err != nil && ctx.Err() != nil {
-		return ctx.Err()
+// ErrTimeout means only the preview expired. The caller may still continue.
+var ErrTimeout = errors.New("plugin preview timed out")
+
+// Run distinguishes the preview deadline from parent cancellation and plugin errors.
+func Run(parent context.Context, limit time.Duration, describe func(context.Context) (sdk.Description, error)) (sdk.Description, error) {
+	if err := parent.Err(); err != nil {
+		return sdk.Description{}, err
 	}
-	return err
+	ctx, cancel := WithTimeout(parent, limit)
+	defer cancel()
+	desc, err := describe(ctx)
+	if parent.Err() != nil {
+		return sdk.Description{}, parent.Err()
+	}
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && interrupted(err) {
+		return sdk.Description{}, ErrTimeout
+	}
+	return desc, err
+}
+
+func interrupted(err error) bool {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		if len(exit.Stderr) > 0 || strings.Contains(err.Error(), exit.Error()+": ") {
+			return false
+		}
+		// CommandContext terminates the process with status 1 on Windows.
+		return exit.ProcessState == nil || exit.ExitCode() < 0 || (runtime.GOOS == "windows" && exit.ExitCode() == 1)
+	}
+	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // TimeoutNote explains why a dry run has no description.
@@ -109,21 +134,28 @@ func Describe(ctx context.Context, plugins *bootstrap.PreviewPlugins, app types.
 	if err != nil {
 		return sdk.Description{}, info, err
 	}
-	ctx, cancel := WithTimeout(ctx, Timeout)
-	defer cancel()
-	var description sdk.Description
-	if opt.IsVisualStudio() {
-		description, err = installers.DescribeVisualStudio(ctx, plugins.Source(plugin), req)
-	} else {
+	description, err := Run(ctx, Timeout, func(ctx context.Context) (sdk.Description, error) {
+		if ctx.Err() != nil {
+			return sdk.Description{}, ctx.Err()
+		}
+		if opt.IsVisualStudio() {
+			return installers.DescribeVisualStudio(ctx, plugins.Source(plugin), req)
+		}
 		var opts sdk.PluginRunOptions
 		if len(opt.Hooks.PreInstall) > 0 {
-			// A hook can still change the files that a refusal would be about.
+			// A hook may still change files that a refusal would be about.
 			opts.Env = []string{"DEVEX_PRE_INSTALL_HOOKS=1"}
 		}
-		description, err = plugins.Source(plugin).DescribePluginWithOptions(ctx, plugin, req, opts)
-	}
+		req.Options.AllowPartial = true
+		return plugins.Source(plugin).DescribePluginWithOptions(ctx, plugin, req, opts)
+	})
 	if err != nil {
-		return sdk.Description{}, info, Refusal(DescribeError(ctx, err), redact, app.Name)
+		return sdk.Description{}, info, Refusal(err, redact, app.Name)
+	}
+	if description.Partial {
+		if err := plugins.CheckPartial(description); err != nil {
+			return description, info, &RefusedError{err.Error()}
+		}
 	}
 	if reason := NotedRefusals(description, redact, app.Name)[app.Name]; reason != "" {
 		return sdk.Description{}, info, &RefusedError{reason}

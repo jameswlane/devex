@@ -624,7 +624,31 @@ var _ = Describe("powershell-modules command", func() {
 		Expect(parsedMany.Modules[1].Dependencies).To(BeEmpty())
 	})
 
-	It("names modules without promising versions when the gallery stalls (#1791)", func() {
+	It("bounds edition discovery and refuses incomplete source checks (#1791)", func() {
+		original := modulePreviewTimeout
+		DeferCleanup(func() { modulePreviewTimeout = original })
+		modulePreviewTimeout = 10 * time.Millisecond
+		DeferCleanup(powershell.UseForTest(func(ctx context.Context) ([]powershell.Edition, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		req := sdktest.NewRequest(psModulesCommand).Item(ShellItem{ID: "apply"}).Settings(map[string]any{"powershell_modules": []any{"Terminal-Icons"}}).Build()
+		req.Options.AllowPartial = true
+		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(desc.Partial).To(BeTrue())
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("PowerShell edition discovery"))))
+		req.Options.AllowPartial = false
+		_, err = sdktest.DescribeProvider(ctx, plugin, req)
+		Expect(err).To(MatchError(ContainSubstring("download sources")))
+	})
+
+	DescribeTable("when the gallery stalls (#1791)", func(partial bool) {
+		editions[1].Policy = "Restricted"
+		env.installed[psEditionCoreKey] = []psLocalModule{{Name: "OldMod", Version: "0.9.0", Location: env.userRoots[psEditionCoreKey] + `\OldMod\0.9.0`}}
+		Expect(savePSModuleState(&psModuleState{Version: psModuleStateVersion, Modules: []psModuleRecord{{Edition: psEditionCoreKey, Name: "OldMod", Version: "0.9.0", Status: psStateInstalled}}})).To(Succeed())
 		original := modulePreviewTimeout
 		DeferCleanup(func() { modulePreviewTimeout = original })
 		modulePreviewTimeout = 50 * time.Millisecond
@@ -641,18 +665,25 @@ var _ = Describe("powershell-modules command", func() {
 			Settings(map[string]any{"powershell_modules": []any{"Terminal-Icons", map[string]any{"name": "posh-git", "version": "1.1.0"}}}).Build()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		req.Options.AllowPartial = partial
 		desc, err := sdktest.DescribeProvider(ctx, plugin, req)
+		if !partial {
+			Expect(err).To(MatchError(ContainSubstring("download sources")))
+			return
+		}
 		Expect(err).NotTo(HaveOccurred())
 		Expect(stalled).To(BeTrue())
 		Expect(ctx.Err()).NotTo(HaveOccurred())
 		Expect(desc.Validate()).To(Succeed())
 		Expect(desc.Downloads).To(BeEmpty())
-		Expect(desc.Actions).To(HaveLen(2))
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("uninstall DevEx-managed PowerShell module OldMod"))))
+		Expect(desc.Actions).To(ContainElement(HaveField("Detail", ContainSubstring("Restricted"))))
 		for i, name := range []string{"Terminal-Icons", "posh-git"} {
 			Expect(desc.Actions[i].Detail).To(And(ContainSubstring("check PowerShell module "+name), ContainSubstring("PSGallery lookup did not finish in time"), Not(ContainSubstring("1.1.0"))))
 		}
-		Expect(env.installed).To(BeEmpty())
-	})
+		Expect(desc.Partial).To(BeTrue())
+		Expect(env.installed[psEditionCoreKey]).To(HaveExactElements(HaveField("Name", "OldMod")))
+	}, Entry("fails closed for older callers and policy checks", false), Entry("keeps removals and refusals alongside pending modules", true))
 
 	It("lists downloads, actions, removals, and refusals in dry run and describe without writing files", func() {
 		editions = editions[:1]

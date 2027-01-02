@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -235,9 +236,23 @@ var _ = Describe("Package maintenance commands", func() {
 		plugins.Describe = func(string, sdk.Request) (sdk.Description, error) { return sdk.Description{}, &exec.ExitError{} }
 		expirePluginPreview()
 		Expect(target.previewRemoval(context.Background(), plugins)).To(ContainSubstring("the plugin did not answer within 30s. Try again"))
+		if runtime.GOOS != "windows" {
+			exit := exec.CommandContext(context.Background(), "/bin/sh", "-c", "exit 1").Run()
+			Expect(exit).To(HaveOccurred())
+			plugins.Describe = func(string, sdk.Request) (sdk.Description, error) {
+				return sdk.Description{}, fmt.Errorf("%w: Tool: policy rejected this", exit)
+			}
+			_, err := target.previewRemoval(context.Background(), plugins)
+			Expect(err).To(MatchError("policy rejected this"))
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		Expect(target.previewRemoval(ctx, plugins)).NotTo(ContainSubstring("did not answer"))
+		_, err := target.previewRemoval(ctx, plugins)
+		Expect(err).To(MatchError(context.Canceled))
+		expired, stop := context.WithTimeout(context.Background(), 0)
+		defer stop()
+		_, err = target.previewRemoval(expired, plugins)
+		Expect(err).To(MatchError(context.DeadlineExceeded))
 	})
 
 	It("shows what a vendor download's plugin says about a removal", func() {

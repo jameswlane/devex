@@ -221,7 +221,7 @@ esac
 				return context.WithTimeout(ctx, 0)
 			}
 			out := sdktest.CaptureStdout(GinkgoT(), func() {
-				Expect(previewRefusals(context.Background(), []types.CrossPlatformApp{aptApp("git", "git", true)}, nil)).To(BeEmpty())
+				Expect(previewRefusals(context.Background(), []types.CrossPlatformApp{aptApp("git", "git", true)}, nil, map[string]pluginPreview{})).To(BeEmpty())
 			})
 			Expect(out).To(ContainSubstring("git: the plugin did not answer within 30s. Try again"))
 		})

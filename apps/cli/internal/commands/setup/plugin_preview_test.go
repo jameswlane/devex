@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/pluginschema"
 	"github.com/jameswlane/devex/apps/cli/internal/testhelper"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
@@ -241,8 +243,40 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 		Expect(model.planItemDetails(dockerItem())).To(Equal([]string{"      plugin: package-manager-docker ensure-installed — nothing to change"}))
 	})
 
+	expire := func() {
+		original := installpreview.WithTimeout
+		DeferCleanup(func() { installpreview.WithTimeout = original })
+		installpreview.WithTimeout = func(ctx context.Context, _ time.Duration) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, 0)
+		}
+	}
+	It("reuses a partial module preview without a second lookup (#1791)", func() {
+		item := dockerItem()
+		prior := pluginPreview{description: &sdk.Description{Partial: true}}
+		model.refreshWithPreviews(context.Background(), []planItem{item}, map[string]pluginPreview{item.app.Name: prior})
+		Expect(calls).To(BeEmpty())
+		Expect(model.selections.pluginPreviews[item.pluginStep.key()].description).To(Equal(prior.description))
+	})
+
+	It("keeps a real error at the deadline (#1791)", func() {
+		expire()
+		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, errPluginsNotReady }
+		Expect(describePluginStepWith(context.Background(), nil, "", step).notReady).To(BeTrue())
+	})
+	It("stops on an expired parent (#1791)", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 0)
+		defer cancel()
+		calls = nil
+		preview := describePluginStepWith(ctx, nil, "", step)
+		Expect(calls).To(BeEmpty())
+		Expect(preview.reason).To(ContainSubstring(context.DeadlineExceeded.Error()))
+	})
+
 	DescribeTable("falls back to one line marked as not previewed",
 		func(err error, reason string) {
+			if errors.Is(err, context.DeadlineExceeded) {
+				expire()
+			}
 			reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, err }
 			model.refreshPluginPreviews(context.Background(), []planItem{dockerItem()})
 			Expect(model.planItemDetails(dockerItem())).To(Equal([]string{
@@ -256,6 +290,7 @@ var _ = Describe("Plugin step previews on the Confirmation screen", func() {
 	)
 
 	It("allows time for a partial PowerShell module preview (#1791)", func() {
+		expire()
 		reply = func(pluginStep) (sdk.Description, error) { return sdk.Description{}, context.DeadlineExceeded }
 		preview := describePluginStepWith(context.Background(), nil, "", pluginStep{plugin: "tool-shell", command: "powershell-modules"})
 		Expect(preview.reason).To(Equal("the plugin did not answer within 30s. Try again"))

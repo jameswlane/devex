@@ -752,7 +752,7 @@ func (p *ShellPlugin) handleDescribe(ctx context.Context, cc *sdk.CommandContext
 		}
 		return p.describePowerShellSetup(ctx)
 	case psModulesCommand:
-		return p.describePowerShellModules(ctx, items, settings)
+		return p.describePowerShellModules(ctx, items, settings, cc.Options.AllowPartial)
 	default:
 		return sdk.Description{}, sdk.ErrDescribeUnsupported
 	}

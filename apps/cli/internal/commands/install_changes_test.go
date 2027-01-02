@@ -92,6 +92,17 @@ var _ = Describe("Visual Studio install preview", func() {
 		Expect(planned[0].Changes).To(BeEmpty())
 		Expect(snapshot.Plan.Warnings).To(ContainElement(And(ContainSubstring("preview IDE: "), ContainSubstring("devex plugin update package-manager-winget"))))
 
+		By("showing the preview deadline even for an installed product (#1791)")
+		original := planTerminalInstalls
+		DeferCleanup(func() { planTerminalInstalls = original })
+		planTerminalInstalls = func(context.Context, []types.CrossPlatformApp, types.Repository, *sdk.ExecutableManager, bool) tui.TerminalPlan {
+			return tui.TerminalPlan{Present: []string{"IDE"}}
+		}
+		expirePluginPreview()
+		var out bytes.Buffer
+		Expect(previewInstallationWithSettings(ctx, []types.CrossPlatformApp{app}, mocks.NewMockRepository(), config.CrossPlatformSettings{}, nil, &out, nil)).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("Already installed: IDE"), ContainSubstring("did not answer within 30s")))
+
 		By("refusing a channel switch that the old plugin would accept")
 		previews, err := bootstrap.NewPreviewPlugins(false)
 		Expect(err).NotTo(HaveOccurred())
@@ -262,6 +273,7 @@ case "$request" in
 esac
 notes=
 case "$request" in
+*'"tool":"node"'*) if [ -e "$HOME/.partial" ]; then notes=',"partial":true'; fi;;
 *'"tool":"noted"'*) notes=',"notes":["noted would fail: its source is taken","other would fail: no"]';;
 *'"tool":"replaced"'*) notes=',"notes":["source \"a\" duplicates DevEx source \"b\" at /etc/b.sources: installing replaced fails unless that source is removed first"]';;
 *'"app":"Vended.app"'*) notes=',"notes":["Vended needs administrator rights: this account can not change /Applications"],"downloads":[{"url":"https://vendor.test/Vended.dmg?sig=hunter22","detail":"must have a signature from ABCDE12345"}]';;
@@ -584,6 +596,13 @@ var _ = Describe("What a dry run says an install changes beside the app (#1570)"
 		Expect(apps["dependent"].Refused).To(Equal("dependency refused cannot be installed"))
 		Expect(plan.Warnings).To(BeEmpty())
 		Expect(plan.Digest).NotTo(BeEmpty())
+	})
+
+	It("keeps partial effects unknown in JSON (#1791)", func() {
+		Expect(os.WriteFile(filepath.Join(home, ".partial"), nil, 0o600)).To(Succeed())
+		_, apps := runJSON("js")
+		Expect(apps["js"].UnknownEffects).To(BeTrue())
+		Expect(apps["js"].Changes).NotTo(BeEmpty())
 	})
 
 	It("reports a slow install preview without refusing the app (#1791)", func() {

@@ -54,6 +54,7 @@ func (d *installDescriber) prepare(ctx context.Context, apps []types.CrossPlatfo
 
 // installChanges is what installing one app changes.
 type installChanges struct {
+	partial bool
 	// system is whether any change is system-wide, listed below or not.
 	system bool
 	// scope is where a vendor download installs: its plugin finds out whether
@@ -84,11 +85,12 @@ func (d *installDescriber) describe(ctx context.Context, app types.CrossPlatform
 		return changes, nil // the preview lists its files and hooks
 	}
 	description, plugin, err := installpreview.Describe(ctx, d.plugins, app, d.settings, d.switching[app.Name])
+	changes.partial = description.Partial
 	changes.plugin = plugin
 	changes.notes = dockerdesktop.InstallNotes(app)
 	changes.sideLines = slices.Clone(changes.notes)
 	if err != nil {
-		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" && !errors.Is(err, context.DeadlineExceeded) {
+		if app.SelectedOption().IsVisualStudio() && refusedReason(err) == "" && !errors.Is(err, installpreview.ErrTimeout) {
 			changes.sideLines = []string{terminalText(err.Error())}
 		}
 		log.Debug("A plugin did not describe its install", "app", app.Name, "plugin", plugin.Name, "error", err)
@@ -199,7 +201,7 @@ func undescribedNote(err error) string {
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, installpreview.ErrTimeout):
 		return "; " + installpreview.TimeoutNote(installpreview.Timeout)
 	case errors.Is(err, installpreview.ErrOwnInstall):
 		return "; what its script changes is unknown"
