@@ -148,8 +148,16 @@ plugins (typical tasks: `build`, `build:single`, `test`, `lint`,
   `.github/arbitre.yaml`. The default profile adds security and policy rules
   that the workflows don't pass yet.
 - Generated outputs to never hand-edit: `apps/web/app/generated` (via
-  `pnpm generate`), plugin `.goreleaser.yml` (via `pnpm release:generate`),
-  and CLI docs under `apps/cli/docs` (via the docgen tool).
+  `pnpm generate`) and plugin `.goreleaser.yml` files (via
+  `pnpm release:generate`, verified by `pnpm release:check`).
+- Authored CLI documentation (edit directly; there is no `docgen` tool or
+  `apps/cli/docs` tree): embedded help lives in `apps/cli/internal/help/docs/`
+  (`*.md` and `commands/*.md`, embedded via `//go:embed` in
+  `apps/cli/internal/help/help.go`), and the documentation site's CLI reference
+  lives in `apps/docs/content/docs/cli-reference/`. Verify both against the
+  Cobra command tree and YAML schema with `go test ./internal/help` and
+  `ginkgo run --focus="Documentation" ./internal/commands` from `apps/cli`, and
+  check the site build with `pnpm --filter @devex/docs build`.
 - Environment variables use the `DEVEX_` prefix with `.`/`-` mapped to `_`.
   Configuration precedence is flags > environment > config file > defaults.
 
