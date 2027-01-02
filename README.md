@@ -560,7 +560,7 @@ git commit -m "feat!: redesign configuration system"
 - **[Issues](https://github.com/jameswlane/devex/issues)**: Bug reports and feature requests
 - **[Discussions](https://github.com/jameswlane/devex/discussions)**: Community Q&A and ideas
 - **[Documentation](https://docs.devex.sh)**: Comprehensive guides and API docs
-- **[Setup Editor](https://cloud.devex.sh)**: Browser editor for Ubuntu and Debian `applications.yaml` setups
+- **[Setup Editor](https://cloud.devex.sh)**: Browser editor for Ubuntu and Debian `config.yaml` setups
 - **[Website](https://devex.sh)**: Official website with tutorials and updates
 
 ### 🏗️ Development Resources
