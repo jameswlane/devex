@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -26,6 +27,12 @@ func (m *SetupModel) confirmationRows(plan []planItem) []planItem {
 	}
 	for i, row := range m.selections.conflicts.rows {
 		rows = append(rows, planItem{group: planConflict, conflictIndex: i, app: types.CrossPlatformApp{Name: row.conflict.Title()}})
+	}
+	if m.selections.backend.asked {
+		rows = append(rows, planItem{group: planBackend, app: types.CrossPlatformApp{Name: dockerdesktop.BackendQuestion}})
+	}
+	if m.selections.homebrew.asked() {
+		rows = append(rows, planItem{group: planHomebrew, app: types.CrossPlatformApp{Name: homebrewQuestion}})
 	}
 	return rows
 }
@@ -73,6 +80,24 @@ func (m *SetupModel) restoreConfirmationCursor(plan []planItem, previous planIte
 	}
 }
 
+// showQuestion highlights the question that still needs an answer.
+func (m *SetupModel) showQuestion() {
+	group := planHomebrew
+	switch {
+	case m.backendUnanswered():
+		group = planBackend
+	case !m.homebrewUnanswered():
+		return
+	}
+	for i, row := range m.confirmationRows(m.installPlan()) {
+		if row.group == group {
+			m.cursor = i
+			m.scroll.showCursor()
+			return
+		}
+	}
+}
+
 func (m *SetupModel) refreshAt(row planItem) tea.Cmd {
 	cmd := m.refreshConfirmation()
 	m.restoreConfirmationCursor(m.installPlan(), row)
@@ -84,6 +109,12 @@ func (m *SetupModel) cycleConfirmationChannel() tea.Cmd {
 	row := m.confirmationRow(m.installPlan())
 	if row.group == planConflict {
 		return m.cycleConflict(row)
+	}
+	if row.group == planBackend {
+		return m.cycleBackend(row)
+	}
+	if row.group == planHomebrew {
+		return m.cycleHomebrew(row)
 	}
 	if row.app.Name == "" {
 		return nil

@@ -166,9 +166,9 @@ Long lines wrap, and a screen taller than your terminal scrolls. Use `↑`/`↓`
     
     Review the confirmation summary (selected tools, channels, prerequisites, shared `config_files` destination warnings, and Git settings) and confirm to start installation. On Windows, and on macOS when Docker or a container app is in the plan, the Confirmation screen checks installed applications, Docker Desktop prerequisites, and terminal requirements before you can confirm. The check stops after five minutes, and going back stops it at once. It lists refused applications with their error, deferred applications that need another terminal or wait for Docker, and says when every planned application is refused or deferred.
 
-    On the Confirmation screen, `↑`/`↓` also reaches dependencies under **Required by your selections** that are not already installed and offer more than one available channel, and any rows under **Conflicts**. Press `c` on a highlighted default tool or dependency to switch its channel, or press `Space` or `c` on a conflict row to cycle through its options; setup recalculates the plan after each change and shows what each option changes. You must resolve every application conflict before you can start installation (`Enter` stays blocked until each one has a choice). File conflicts start with the last copy selected and are saved only if you change the choice.
+    On the Confirmation screen, `↑`/`↓` also reaches dependencies under **Required by your selections** that are not already installed and offer more than one available channel, any Windows Docker backend question, any Homebrew question when a planned application uses `brew` and Homebrew is missing, and any rows under **Conflicts**. Press `c` on a highlighted default tool or dependency to switch its channel, or press `Space` or `c` on a conflict, Docker backend, or Homebrew row to cycle through its options; setup recalculates the plan after each change and shows what each option changes. You must resolve every application conflict and answer any Windows Docker backend or Homebrew question before you can start installation (`Enter` stays blocked until each one has a choice; see [How Docker Desktop runs containers](/platforms/windows#how-docker-desktop-runs-containers) and [Installing Homebrew](/platforms/macos#installing-homebrew)). File conflicts start with the last copy selected and are saved only if you change the choice.
 
-    Any changed stack, switched dependency channel, or conflict choice still in the plan is previewed with the config file that will be updated (`--config` when it is YAML, or `$DEVEX_CONFIG_DIR/config.yaml`). When installation starts, setup validates the result, backs up the config file (`devex undo` for `config.yaml`, or `<file>.bak-...` beside `--config`), saves `stack:`, `channels:`, and `conflict_choices:` together in one step, and reports `Backup: ...`, `Conflict choices saved to <path>`, `Stack saved to <path>`, and `Dependency channels saved to <path>` in the completion summary. Quitting, going back, or running `--dry-run` saves nothing. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
+    Any changed stack, switched dependency channel, Windows Docker backend, or conflict choice still in the plan is previewed with the config file that will be updated (`--config` when it is YAML, or `$DEVEX_CONFIG_DIR/config.yaml`). When installation starts, setup validates the result, backs up the config file (`devex undo` for `config.yaml`, or `<file>.bak-...` beside `--config`), saves `stack:`, `channels:`, `backends:`, and `conflict_choices:` together in one step, and reports `Backup: ...`, `Conflict choices saved to <path>`, `Stack saved to <path>`, `Dependency channels saved to <path>`, and `Docker backend saved to <path>` in the completion summary. Quitting, going back, or running `--dry-run` saves nothing. See [Application and file conflicts](/cli-reference/install#application-and-file-conflicts).
   </Step>
 </Steps>
 
@@ -308,6 +308,8 @@ failed app does not stop the Git step. Automated setup (and custom `setup.yaml` 
 `applications:` list stay installed and are named at the end of
 `devex setup --non-interactive` and `devex setup --dry-run` (see
 [Applications removed from configuration](/docs/configuration/applications#applications-removed-from-configuration)).
+
+Automated setup never installs Homebrew on its own. If any planned application, or the configured Git host (`stack.vcs-host`), needs Homebrew and `brew` is missing, `devex setup --non-interactive` (or setup without a terminal) stops before changing anything, names `devex install homebrew`, `https://brew.sh`, and `--skip-default`, and exits with an error. Under `--dry-run`, it prints the warning and lists `Homebrew` in the plan (or fails on systems where DevEx cannot install Homebrew). See [Installing Homebrew](/platforms/macos#installing-homebrew).
 
 ### Preview Mode
 
@@ -511,7 +513,7 @@ Setup adapts to your platform:
   </Tab>
   
   <Tab value="macOS">
-    - Uses Homebrew as primary package manager
+    - Uses Homebrew for applications whose chosen channel is `brew` (including the macOS default tools), and asks on the Confirmation screen before installing it when missing (see [Installing Homebrew](/platforms/macos#installing-homebrew))
     - Uses `vendor` for verified downloads such as [Docker Desktop](/platforms/macos#docker-desktop)
     - Configures macOS defaults and dock
     - Installs from Mac App Store when available

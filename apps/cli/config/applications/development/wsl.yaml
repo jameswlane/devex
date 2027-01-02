@@ -1,0 +1,19 @@
+name: WSL
+description: Windows Subsystem for Linux runs Linux distributions on Windows, and Docker Desktop can use it. Installs no distribution.
+category: Development Tools
+role: system-packages
+default: false
+setup_hint: "Restart Windows first. To add Ubuntu or another distribution, run 'wsl --list --online', then 'wsl --install <name>'."
+install:
+  # Microsoft's documented command, `wsl --install`, with --no-distribution: it
+  # installs the WSL package and turns on Virtual Machine Platform, and leaves
+  # the choice of a distribution to the user. An existing WSL and its
+  # distributions are left alone, and uninstall leaves WSL to the user, because
+  # every account on the PC uses the same one.
+  # https://learn.microsoft.com/en-us/windows/wsl/install
+  # https://learn.microsoft.com/en-us/windows/wsl/basic-commands
+  - provider: windows-feature
+    platforms: [windows]
+    official: true
+    windows-feature:
+      wsl: true

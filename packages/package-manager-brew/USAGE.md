@@ -119,7 +119,7 @@ devex plugin run package-manager-brew upgrade --formula ripgrep
 
 ### Homebrew not found on PATH
 
-Non-interactive shells on macOS and Linux often omit Homebrew from `PATH`. The plugin automatically checks `/opt/homebrew/bin/brew`, `/usr/local/bin/brew`, and `/home/linuxbrew/.linuxbrew/bin/brew`. If Homebrew is not installed, install it from https://brew.sh and run `eval "$(<prefix>/bin/brew shellenv)"`.
+Non-interactive shells on macOS and Linux often omit Homebrew from `PATH`. The plugin checks `PATH`, then `/opt/homebrew/bin/brew`, `/usr/local/bin/brew`, and `/home/linuxbrew/.linuxbrew/bin/brew`. When a chosen application needs Homebrew and `brew` is missing, the CLI offers to install Homebrew in a terminal and stops before changing anything without one. You can also run `devex install homebrew`, or install it from https://brew.sh and run `eval "$(<prefix>/bin/brew shellenv)"`. See [Installing Homebrew](../../apps/docs/content/docs/platforms/macos.mdx#installing-homebrew).
 
 ### Tap-qualified package rejected
 

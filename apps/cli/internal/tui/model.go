@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
@@ -147,6 +148,22 @@ func NewModel(apps []types.CrossPlatformApp) *Model {
 	}
 }
 
+// showLogs fills the log pane, whose lines would otherwise end at its edge.
+func (m *Model) showLogs() {
+	lines := m.logs.GetAll()
+	if width := m.viewport.Width() - m.viewport.Style.GetHorizontalFrameSize(); width > 0 {
+		for i, line := range lines {
+			if len(line) > width {
+				lines[i] = ansi.Wrap(line, width, "")
+			}
+		}
+	}
+	m.viewport.SetContent(strings.Join(lines, "\n"))
+	if m.ready && len(lines) > 0 {
+		m.viewport.GotoBottom()
+	}
+}
+
 // Init initializes the Bubble Tea model and returns the initial commands to start the TUI.
 // This method is called once when the Bubble Tea program starts.
 func (m *Model) Init() tea.Cmd {
@@ -171,6 +188,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.viewport.SetHeight(max(msg.Height-6, m.viewport.Style.GetVerticalFrameSize()))
 
 		m.ready = true
+		m.showLogs() // wrapped to the new width
 		return m, nil
 
 	case tea.KeyPressMsg:
@@ -189,17 +207,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// PERFORMANCE: Use circular buffer for efficient log storage (no more slice reallocations)
 		m.logs.Add(logLine)
 
-		// Update viewport content with all logs
-		allLogs := m.logs.GetAll()
-		if allLogs != nil {
-			m.viewport.SetContent(strings.Join(allLogs, "\n"))
-			// Only go to bottom if viewport is ready and has content
-			if m.ready && len(allLogs) > 0 {
-				m.viewport.GotoBottom()
-			}
-		} else {
-			m.viewport.SetContent("")
-		}
+		m.showLogs()
 
 	case AppStartedMsg:
 		// All lane events are reduced on this event loop.
@@ -541,6 +549,7 @@ func estimateAppSize(app types.CrossPlatformApp) string {
 	// Use simple heuristics similar to the performance analyzer's known sizes
 	knownSizes := map[string]string{
 		"docker":         "~450MB",
+		"homebrew":       "~160MB",
 		"docker-compose": "~50MB",
 		"node":           "~80MB",
 		"nodejs":         "~80MB",

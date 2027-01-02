@@ -56,7 +56,10 @@ DNF, YUM, Pacman, Yay, Zypper, Homebrew, Mac App Store (`mas`), MacPorts,
 `winget`, Chocolatey, Scoop, `vendor` (verified macOS and Windows downloads),
 `windows-feature` (Windows optional features and WSL), `npm`,
 `pnpm` and the other implemented managers have plugins and are listed with
-limitations and tracking links in the [matrix](/platforms). On Windows,
+limitations and tracking links in the [matrix](/platforms). When a chosen
+application uses Homebrew and `brew` is missing, DevEx offers Homebrew as its
+own item in a terminal and stops before changing anything without one (see
+[Installing Homebrew](/platforms/macos#installing-homebrew)). On Windows,
 `winget` also supports Visual Studio workloads, components, Windows SDK
 versions, and signed Marketplace extensions (see
 [Windows Support](/platforms/windows#visual-studio-workloads-and-components))

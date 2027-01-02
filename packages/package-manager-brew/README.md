@@ -107,7 +107,9 @@ plugins:
 
 Homebrew refuses to run as root, so every operation runs as the invoking user. When DevEx itself runs under `sudo`, the plugin switches back to `SUDO_USER`; without one it stops with an authorization error.
 
-The plugin looks for `brew` on `PATH`, then in `/opt/homebrew/bin/brew` (Apple Silicon), `/usr/local/bin/brew` (Intel macOS), and `/home/linuxbrew/.linuxbrew/bin/brew` (Linux). If none exists, it fails with a pointer to https://brew.sh.
+The plugin looks for `brew` on `PATH`, then in `/opt/homebrew/bin/brew` (Apple Silicon), `/usr/local/bin/brew` (Intel macOS), and `/home/linuxbrew/.linuxbrew/bin/brew` (Linux). If none exists, it fails with ``homebrew is not installed: brew was not found on PATH or in /opt/homebrew/bin/brew, /usr/local/bin/brew, /home/linuxbrew/.linuxbrew/bin/brew. Install it with 'devex install homebrew', or as https://brew.sh describes, then add it to your shell with `eval "$(<prefix>/bin/brew shellenv)"` `` (using the host's prefix).
+
+Through the CLI, DevEx offers Homebrew as its own item when a chosen application needs it and `brew` is missing, asks before installing it in a terminal, and stops without changing anything when there is no terminal. See [Installing Homebrew](../../apps/docs/content/docs/platforms/macos.mdx#installing-homebrew).
 
 ## Testing
 

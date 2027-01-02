@@ -16,6 +16,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
+	"github.com/jameswlane/devex/apps/cli/internal/types"
 )
 
 var installHasTerminal = hasInteractiveTerminal
@@ -48,8 +49,12 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 	ask := !dryRun && cmd != nil && asksForProviders(settings) && installHasTerminal(cmd)
 	if !ask {
 		selection, err := agentapi.SelectApplicationsWithWarnings(ctx, settings, request)
+		if err == nil && !dryRun {
+			err = selection.Homebrew.Refusal()
+		}
 		return selection, err == nil, err
 	}
+	homebrewAgreed := false
 	for {
 		selection, conflicts, err := agentapi.PendingSelection(ctx, settings, request)
 		if err != nil {
@@ -63,24 +68,50 @@ func selectInstallProviders(ctx context.Context, cmd *cobra.Command, settings co
 			}
 			continue
 		}
-		choices := agentapi.OpenProviderChoices(ctx, selection, request)
+		// The channel comes first, because it decides what a backend changes.
+		choices := agentapi.OpenProviderChoices(ctx, withoutDeclined(selection), request)
 		if err := ctx.Err(); err != nil {
 			return selection, false, err
 		}
-		if len(choices) == 0 {
-			if len(request.AppChannels)+len(request.Choices) == 0 {
-				return selection, true, nil
+		if len(choices) > 0 {
+			answer, err := askProvider(ctx, cmd, choices[0])
+			if err != nil || answer == "" {
+				return selection, false, providerCancellation(cmd, err)
 			}
-			return confirmProviderPlan(ctx, cmd, selection, request, provider)
+			if request.AppChannels == nil {
+				request.AppChannels = make(map[string]string)
+			}
+			request.AppChannels[choices[0].Name] = answer
+			continue
 		}
-		answer, err := askProvider(ctx, cmd, choices[0])
-		if err != nil || answer == "" {
-			return selection, false, providerCancellation(cmd, err)
+		if app, open := agentapi.OpenBackend(selection.Apps); open {
+			backend, err := askBackend(ctx, cmd, app)
+			if err != nil || backend == "" {
+				return selection, false, providerCancellation(cmd, err)
+			}
+			if backend == types.BackendNone {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s won't be installed. To install it later, run 'devex install docker'.\n", terminalText(app.Name))
+				delete(request.AppChannels, app.Name) // Nothing to save for it.
+			}
+			request.Backends = map[string]string{app.Name: backend}
+			continue
 		}
-		if request.AppChannels == nil {
-			request.AppChannels = make(map[string]string)
+		if need := selection.Homebrew; len(need.Apps) > 0 && !homebrewAgreed {
+			answer, err := askHomebrew(ctx, cmd.InOrStdin(), cmd.OutOrStdout(), need)
+			if err != nil || answer == "" {
+				return selection, false, providerCancellation(cmd, err)
+			}
+			if homebrewAgreed = answer == "yes"; !homebrewAgreed {
+				reportWithoutHomebrew(cmd.OutOrStdout(), selection)
+				request.WithoutHomebrew = true
+			}
+			continue
 		}
-		request.AppChannels[choices[0].Name] = answer
+		if len(request.AppChannels)+len(request.Choices)+len(chosenBackends(selection.Apps, request)) == 0 {
+			selection = withoutDeclined(selection)
+			return selection, len(selection.Apps) > 0, nil
+		}
+		return confirmProviderPlan(ctx, cmd, selection, request, provider)
 	}
 }
 
@@ -140,7 +171,7 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 	}
 	// Apps left for another terminal or for Docker are part of the plan: the
 	// install itself does the rest and reports them again.
-	if err := executeSelection(preview, trace.SpanFromContext(ctx), selection, request.RefuseChannelSwitch, true, request.Repo, out, provider, nil); err != nil && !errors.Is(err, tui.ErrPendingInstalls) {
+	if err := executeSelection(preview, trace.SpanFromContext(ctx), withoutDeclined(selection), request.RefuseChannelSwitch, true, request.Repo, out, provider, nil); err != nil && !errors.Is(err, tui.ErrPendingInstalls) {
 		return selection, false, err
 	}
 	selection.Warnings = nil // already printed by the preview
@@ -156,5 +187,5 @@ func confirmProviderPlan(ctx context.Context, cmd *cobra.Command, selection agen
 	if err := savePlanChoices(ctx, out, selection, request, path, save, nil); err != nil {
 		return selection, false, fmt.Errorf("save dependency channels and conflict choices to %s: %w", path, err)
 	}
-	return selection, true, nil
+	return withoutDeclined(selection), true, nil
 }

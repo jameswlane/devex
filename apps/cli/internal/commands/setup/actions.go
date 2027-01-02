@@ -14,6 +14,7 @@ import (
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/log"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -231,6 +232,10 @@ func (ae *ActionExecutor) planningModel(ctx context.Context) *SetupModel {
 // selections. The shared installer skips what is already installed.
 func (ae *ActionExecutor) installPlanned(ctx context.Context, model *SetupModel, state *types.SetupState) error {
 	plan := model.installPlan()
+	// A custom flow has no question for it, so it stops before this step changes anything.
+	if err := model.selections.homebrew.need.Refusal(); err != nil {
+		return err
+	}
 	if err := model.selections.conflicts.err; err != nil {
 		return err
 	}
@@ -332,6 +337,14 @@ func (ae *ActionExecutor) installDesktopApps(ctx context.Context, items interfac
 	// Pass exactly the selected definitions as one plan: the shared installer
 	// owns skip checks, authorization, lifecycle hooks, lanes and failure aggregation.
 	if len(apps) > 0 {
+		if need := agentapi.HomebrewNeedOf(apps, ae.repo); !need.Planned {
+			// This step plans no prerequisites, so Homebrew can be missing from it where DevEx could install it.
+			need.Problem = homebrew.Problem()
+			need.Planned = need.Problem == ""
+			if err := need.Refusal(); err != nil {
+				return errors.Join(append(failures, err)...)
+			}
+		}
 		if shell, ok := state.Answers["selected_shell"].(string); ok {
 			ctx = shellrc.WithShell(ctx, shell)
 		}

@@ -61,6 +61,7 @@ func (m *SetupModel) handleEnter() (*SetupModel, tea.Cmd) {
 			return m, nil
 		}
 		if err := m.validatePlanChannels(); err != nil {
+			m.showQuestion()
 			return m, nil
 		}
 		m.step = StepInstalling
@@ -196,8 +197,8 @@ func (m *SetupModel) handleSpace() (*SetupModel, tea.Cmd) {
 	case StepTheme:
 		m.selections.selectedTheme = m.cursor
 	case StepConfirmation:
-		if row := m.confirmationRow(m.installPlan()); row.group == planConflict {
-			return m, m.cycleConflict(row)
+		if row := m.confirmationRow(m.installPlan()); row.group == planConflict || row.group == planBackend || row.group == planHomebrew {
+			return m, m.cycleConfirmationChannel()
 		}
 		apps := m.getDefaultApps()
 		if m.selections.skipDefaultApps || m.cursor < 0 || m.cursor >= len(apps) {

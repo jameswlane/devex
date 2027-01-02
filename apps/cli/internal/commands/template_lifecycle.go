@@ -142,6 +142,12 @@ func executeTemplateLifecycle(ctx context.Context, idOrPath string, action templ
 		}
 	}
 
+	if action != templates.LifecycleRemove && action != templates.LifecycleStatus {
+		if err := requireTemplateHomebrew(os.Stderr, plan.Steps, opts.DryRun); err != nil {
+			return err
+		}
+	}
+
 	if opts.DryRun {
 		if err := templateexec.CheckOrgPolicy(ctx, *plan, nil, templateexec.ExecuteOptions{DryRun: true, PluginSettings: settings.Plugins}); err != nil {
 			return err

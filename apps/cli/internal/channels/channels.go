@@ -23,6 +23,9 @@ type Preferences struct {
 	Channel     string
 	AppChannels map[string]string
 	Stack       Stack
+	// Backends names how Docker Desktop on Windows runs Linux containers
+	// (config `backends: {Docker: docker-vmm}`).
+	Backends map[string]string
 }
 
 // Stack is the user's `stack:` config: which provider installs each role's
@@ -195,20 +198,29 @@ func preferences(v *viper.Viper) Preferences {
 	prefs := Preferences{
 		Channel: strings.TrimSpace(v.GetString("channel")),
 	}
-	if raw := v.GetStringMapString("channels"); len(raw) > 0 {
-		prefs.AppChannels = make(map[string]string, len(raw))
-		for k, v := range raw {
-			key := normalizeAppKey(k)
-			val := strings.TrimSpace(v)
-			if key != "" && val != "" {
-				prefs.AppChannels[key] = val
-			}
-		}
-	}
+	prefs.AppChannels = appSettings(v, "channels")
+	prefs.Backends = appSettings(v, BackendKey)
 	if stack, err := ParseStack(v.Get("stack")); err == nil {
 		prefs.Stack = stack
 	}
 	return prefs
+}
+
+// appSettings reads a config section with one value for each application.
+func appSettings(v *viper.Viper, section string) map[string]string {
+	raw := v.GetStringMapString(section)
+	if len(raw) == 0 {
+		return nil
+	}
+	settings := make(map[string]string, len(raw))
+	for k, v := range raw {
+		key := normalizeAppKey(k)
+		val := strings.TrimSpace(v)
+		if key != "" && val != "" {
+			settings[key] = val
+		}
+	}
+	return settings
 }
 
 // parseSelectorList reads stack.default: a list of selectors or one
@@ -425,7 +437,20 @@ func Resolve(app types.CrossPlatformApp, prefs Preferences, recordedChannel stri
 //  3. prefs.Stack (the `stack:` entry for the app's role, then stack.default)
 //  4. recordedChannel (keeps an already-installed channel when no preference matches)
 //  5. default (the catalog's first option for the platform)
+//
+// For Docker Desktop on Windows it also sets the backend.
 func ResolveForInstall(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
+	selected, channel, err := resolveForInstall(app, prefs, recordedChannel)
+	if err == nil {
+		selected, err = WithBackend(selected, prefs)
+	}
+	if err != nil {
+		return types.CrossPlatformApp{}, "", err
+	}
+	return selected, channel, nil
+}
+
+func resolveForInstall(app types.CrossPlatformApp, prefs Preferences, recordedChannel string) (types.CrossPlatformApp, string, error) {
 	if explicit := strings.TrimSpace(prefs.Channel); explicit != "" {
 		selected, err := app.WithChannel(explicit)
 		if err != nil {

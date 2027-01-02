@@ -1,0 +1,17 @@
+name: Windows Hypervisor Platform
+description: Two optional features of Windows that let other programs run virtual machines. Docker Desktop needs them for Docker VMM.
+category: Development Tools
+role: system-packages
+default: false
+install:
+  # Docker VMM runs on the Windows Hypervisor Platform, which needs Virtual
+  # Machine Platform. Docker's installer for one account refuses to install
+  # without them, and its installer for all users also turns on Hyper-V. Docker
+  # Desktop depends on this entry only when its backend is docker-vmm. Uninstall
+  # turns off only what DevEx turned on.
+  # https://docs.docker.com/desktop/features/vmm/
+  - provider: windows-feature
+    platforms: [windows/amd64]
+    official: true
+    windows-feature:
+      features: [VirtualMachinePlatform, HypervisorPlatform]

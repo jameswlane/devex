@@ -22,6 +22,7 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/bootstrap"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/installpreview"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
@@ -277,11 +278,12 @@ func (target removalTarget) preview() string {
 	return "remove " + strings.Join(target.packages, " ")
 }
 
-// An installed winget plugin can preview the actual quiet uninstaller.
-// Only the plugin knows how to select an instance or detect ambiguity.
+// An installed plugin can preview what only it knows: winget's the actual quiet
+// uninstaller, and a vendor download's whether DevEx installed the application.
 func (target removalTarget) previewRemoval(ctx context.Context, plugins installers.WingetDescriber) (string, error) {
 	app := target.app
-	if !target.visualStudio() {
+	studio := target.visualStudio()
+	if !studio && !(types.InstallOption{Provider: app.InstallMethod}).StatesItsChanges() {
 		return target.preview(), nil
 	}
 	raw, err := installers.BuildProviderItem(app.Name, app.ProviderConfig)
@@ -298,6 +300,24 @@ func (target removalTarget) previewRemoval(ctx context.Context, plugins installe
 		if err != nil {
 			return "", err
 		}
+	}
+	if !studio {
+		desc, err := plugins.DescribePlugin(ctx, "package-manager-"+app.InstallMethod, req)
+		if err = installpreview.Refusal(err, terminalText, app.Name); refusedReason(err) != "" {
+			return "", err
+		}
+		lines := []string{target.preview()}
+		switch {
+		case err != nil:
+			log.Debug("A plugin did not describe its removal", "app", app.Name, "error", err)
+			lines = append(lines, "Its plugin could not be asked what this removes, or whether DevEx installed it.")
+		case len(desc.Actions) == 0:
+			lines[0] = "nothing to remove"
+		}
+		for _, note := range desc.Notes {
+			lines = append(lines, terminalText(note))
+		}
+		return strings.Join(lines, "\n  "), nil
 	}
 	desc, err := installers.DescribeVisualStudio(ctx, plugins, req)
 	if err != nil {
@@ -806,9 +826,11 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 		} else if !noPlugin && (installed || target.structured || app.HasProviderSources()) {
 			uninstallResp, err = target.uninstall(appCtx, installer, repo, keepData)
 		}
-		restart := false
+		var restart bool
 		if target.visualStudio() {
 			restart, err = installers.StudioChange(uninstallResp, app.Name, err)
+		} else {
+			restart = installers.AsksForRestart(app.InstallMethod, uninstallResp)
 		}
 		printUninstallChanges(out, uninstallResp)
 		if err != nil {
@@ -831,11 +853,19 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			continue
 		}
 		installed = target.removed(installed, uninstallResp)
+		kept := leftInPlace(uninstallResp)
+		if kept != "" {
+			// It was there before DevEx, which still undoes its own files below.
+			fmt.Fprintf(out, "  %s Left in place: %s\n", yellow("⚠️"), terminalText(kept))
+			installed = false
+		}
 		unitErr := undoUserUnits(ctx, app.Name, removed, keepConfig, false, out)
 		if !installed && keepConfig && keepData && unitErr == nil {
-			if uninstallResponseRemovedNonPackage(uninstallResp) {
+			switch {
+			case kept != "": // said above
+			case uninstallResponseRemovedNonPackage(uninstallResp):
 				fmt.Fprintf(out, "  %s Package already absent; cleaned up DevEx-owned repository files\n", yellow("⚠️"))
-			} else {
+			default:
 				fmt.Fprintf(out, "  %s Not installed (skipping)\n", yellow("⚠️"))
 			}
 			skipped++
@@ -878,9 +908,12 @@ func executeUninstall(ctx context.Context, appsToUninstall []types.AppConfig, fa
 			}
 		} else {
 			skipped++
-			if target.configures() {
+			switch {
+			case kept != "":
+				fmt.Fprintln(out, "  Cleaning up what DevEx added")
+			case target.configures():
 				fmt.Fprintln(out, "  Not installed; retrying requested cleanup")
-			} else {
+			default:
 				fmt.Fprintln(out, "  Package already absent; retrying requested cleanup")
 			}
 		}
@@ -1510,6 +1543,20 @@ func handleOrphanRemoval(ctx context.Context) {
 		return
 	}
 	fmt.Printf("Removed orphaned packages with %s\n", manager)
+}
+
+// leftInPlace returns why a plugin removed nothing although the item is there,
+// such as a Windows feature that was on before DevEx.
+func leftInPlace(resp sdk.Response) string {
+	for _, result := range resp.Results {
+		if result.Status != sdk.StatusSkipped || result.Error == "" {
+			return ""
+		}
+	}
+	if len(resp.Results) == 0 {
+		return ""
+	}
+	return resp.Results[0].Error
 }
 
 // desktopData names the data that removing app deletes as well, if any.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/viper"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/security"
 	"github.com/jameswlane/devex/apps/cli/internal/state"
@@ -42,5 +43,6 @@ var _ = BeforeEach(func() {
 // (packages/*/metadata.yaml), never a registry cache or the network.
 var _ = BeforeEach(func() {
 	DeferCleanup(testhelper.PinFirstPartyProviders())
+	DeferCleanup(homebrew.SetForTesting("/homebrew-of-the-specs/bin", ""))
 	DeferCleanup(installers.SetProviderPluginInfoForTesting(testhelper.FirstPartyBatchManifests()))
 })

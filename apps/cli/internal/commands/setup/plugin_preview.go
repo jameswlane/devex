@@ -144,8 +144,8 @@ func computePluginPreviews(ctx context.Context, plugins *bootstrap.PluginBootstr
 			previews[wingetPreviewKey(item.app)] = previewWinget(ctx, plugins, item.app)
 			continue
 		}
-		if item.channelErr == nil && item.app.SelectedOption().Provider == types.InstallMethodVendor && plugins != nil && !skip[item.app.Name] {
-			previews[vendorPreviewKey(item.app)] = previewVendor(ctx, plugins, item.app)
+		if item.channelErr == nil && item.app.SelectedOption().StatesItsChanges() && plugins != nil && !skip[item.app.Name] {
+			previews[statedPreviewKey(item.app)] = previewStated(ctx, plugins, item.app)
 			continue
 		}
 		if item.pluginStep == nil || item.channelErr != nil || skip[item.app.Name] {
@@ -202,20 +202,21 @@ func previewWinget(ctx context.Context, plugins installers.WingetDescriber, app 
 	return pluginPreview{description: &desc}
 }
 
-func vendorPreviewKey(app types.CrossPlatformApp) string { return "vendor:" + app.Name }
-
-const vendorPlugin = "package-manager-vendor"
-
-// describeVendor is replaced in tests.
-var describeVendor = func(ctx context.Context, plugins *bootstrap.PluginBootstrap, req sdk.Request) (sdk.Description, error) {
-	return plugins.DescribePlugin(ctx, vendorPlugin, req)
+func statedPreviewKey(app types.CrossPlatformApp) string {
+	return app.SelectedOption().Provider + ":" + app.Name
 }
 
-// previewVendor finds out whether a vendor's installer needs an administrator
-// here, and why, which only its plugin knows.
-func previewVendor(ctx context.Context, plugins *bootstrap.PluginBootstrap, app types.CrossPlatformApp) pluginPreview {
+// describeStated is replaced in tests.
+var describeStated = func(ctx context.Context, plugins *bootstrap.PluginBootstrap, plugin string, req sdk.Request) (sdk.Description, error) {
+	return plugins.DescribePlugin(ctx, plugin, req)
+}
+
+// previewStated finds out what an installation changes here, and whether it
+// needs an administrator and why, which only its plugin knows.
+func previewStated(ctx context.Context, plugins *bootstrap.PluginBootstrap, app types.CrossPlatformApp) pluginPreview {
+	plugin := "package-manager-" + app.SelectedOption().Provider
 	if !viper.GetBool("dry-run") {
-		if preview, failed := ensurePreviewPluginWith(ctx, plugins, pluginStep{plugin: vendorPlugin}); failed {
+		if preview, failed := ensurePreviewPluginWith(ctx, plugins, pluginStep{plugin: plugin}); failed {
 			return preview
 		}
 	}
@@ -223,10 +224,10 @@ func previewVendor(ctx context.Context, plugins *bootstrap.PluginBootstrap, app 
 	defer cancel()
 	req, err := installers.BuildProviderRequest(sdk.CommandInstall, []types.CrossPlatformApp{app})
 	if err != nil {
-		return previewFailure("invalid vendor item", err)
+		return previewFailure("invalid "+app.SelectedOption().Provider+" item", err)
 	}
 	req.Options.Scope = app.SelectedOption().Scope
-	description, err := describeVendor(ctx, plugins, req)
+	description, err := describeStated(ctx, plugins, plugin, req)
 	if err != nil {
 		return previewFailure("DevEx couldn't check whether this needs administrator rights", err)
 	}

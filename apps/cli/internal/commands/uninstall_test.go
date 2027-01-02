@@ -204,6 +204,50 @@ echo '{"type":"result","item":"widget","status":"removed"}' > "$4"
 		Expect(filepath.Join(tempDir, "widget-removed")).To(BeAnExistingFile())
 	})
 
+	It("says what a plugin left in place instead of reporting it as uninstalled (#1740)", func() {
+		if runtime.GOOS == "windows" {
+			Skip("POSIX plugin fixture")
+		}
+		dir := sdk.PathsForHome(tempDir).Plugins()
+		Expect(os.MkdirAll(dir, 0o700)).To(Succeed())
+		fixture := `#!/bin/sh
+if [ "$1" = --plugin-info ]; then
+ echo '{"name":"tool-fixture","api_version":2,"version":"1.0.0","commands":[{"name":"remove-widget"}]}'
+ exit 0
+fi
+echo '{"type":"result","item":"widget","status":"skipped","error":"DevEx did not turn it on"}' > "$4"
+`
+		Expect(os.WriteFile(filepath.Join(dir, "devex-plugin-tool-fixture"), []byte(fixture), 0o700)).To(Succeed())
+		boot, err := bootstrap.NewPluginBootstrap(true)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(installers.SetPluginBootstrapForTesting(boot))
+		DeferCleanup(installers.SetProviderPluginInfoForTesting(nil))
+		testApp.Name = "plugin-target"
+		testApp.InstallMethod = types.InstallMethodPlugin
+		testApp.InstallCommand = "tool-fixture ensure-installed"
+		testApp.UninstallCommand = "tool-fixture remove-widget"
+		data := filepath.Join(tempDir, "widget-data")
+		testApp.CleanupFiles = []string{data}
+		for _, keep := range []bool{true, false} {
+			Expect(os.WriteFile(data, nil, 0o600)).To(Succeed())
+			Expect(mockRepo.SaveApp(testApp)).To(Succeed())
+			var out bytes.Buffer
+			cmd := commands.NewUninstallCmd(mockRepo, settings)
+			cmd.SetOut(&out)
+			cmd.SetArgs([]string{"--app", testApp.Name, "--force", fmt.Sprintf("--keep-config=%t", keep), fmt.Sprintf("--keep-data=%t", keep), "--stop-services=false", "--backup=false"})
+			Expect(cmd.Execute()).To(Succeed())
+			Expect(out.String()).To(ContainSubstring("Left in place: DevEx did not turn it on"))
+			Expect(out.String()).NotTo(Or(ContainSubstring("Not installed"), ContainSubstring("already absent")))
+			if keep {
+				Expect(data).To(BeAnExistingFile())
+			} else {
+				Expect(data).NotTo(BeAnExistingFile(), "the files of the application")
+			}
+			_, err = mockRepo.GetApp(testApp.Name)
+			Expect(err).To(HaveOccurred())
+		}
+	})
+
 	Describe("NewUninstallCmd", func() {
 		It("should create uninstall command with all flags", func() {
 			cmd := commands.NewUninstallCmd(mockRepo, settings)

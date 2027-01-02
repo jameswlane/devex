@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/shellrc"
@@ -175,6 +176,7 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 				lines = append(lines, m.wingetDetails(item.app)...)
 			} else if !m.selections.alreadyInstalled[item.app.Name] {
 				lines = append(lines, m.planItemDetails(item)...)
+				lines = append(lines, renderPluginNotes(dockerdesktop.InstallNotes(item.app))...)
 				lines = append(lines, m.selections.installedChanges[item.app.Name]...)
 				if item.app.SelectedOption().SystemRequirements.DockerDesktop {
 					lines = append(lines, "      Open Docker Desktop after installation and accept its terms if asked. Wait for 'docker info' to succeed.")
@@ -190,6 +192,8 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	section("📦 Default tools", planDefault)
 	section("🔗 Required by your selections", planDependency)
 	section("✨ Your selections", planSelected)
+	m.renderBackend(&b, highlighted)
+	m.renderHomebrew(&b, highlighted)
 	m.renderConflicts(&b, highlighted)
 
 	if m.selections.skipDefaultApps {
@@ -220,7 +224,12 @@ func (m *SetupModel) renderInstallPlanParts() (string, string) {
 	b.WriteString(m.hostPreview())
 
 	var summary strings.Builder
-	if m.selections.conflicts.err != nil {
+	switch {
+	case m.backendUnanswered():
+		summary.WriteString("Choose how Docker runs containers, or not to install it, before starting. Enter shows the question. ")
+	case m.homebrewUnanswered():
+		summary.WriteString("Choose whether to install Homebrew before starting. Enter shows the question. ")
+	case m.selections.conflicts.err != nil:
 		summary.WriteString("Resolve application conflicts before starting. ")
 	}
 	if m.selections.planChecking {
@@ -375,6 +384,19 @@ func downloadChecks(section map[string]any) string {
 	return " (" + displayText(describeVerification(sdk.PlannedDownload{Verification: verification})) + ")"
 }
 
+// statedNotes returns what the app's plugin said about its installation, or why
+// it said nothing.
+func (m *SetupModel) statedNotes(app types.CrossPlatformApp) []string {
+	preview := m.selections.pluginPreviews[statedPreviewKey(app)]
+	switch {
+	case preview.description != nil:
+		return renderPluginNotes(preview.description.Notes)
+	case preview.reason != "":
+		return []string{"      " + displayText(preview.reason)}
+	}
+	return nil
+}
+
 // planItemDetails lists what installing a plan item changes: the plugin's own
 // description for plugin steps, or the catalog entry's packages, commands,
 // hooks and files.
@@ -403,13 +425,18 @@ func (m *SetupModel) planItemDetails(item planItem) []string {
 		lines = append(lines, fmt.Sprintf("      %s: %s%s", opt.Provider, opt.DownloadURL(), downloadChecks(opt.Config)))
 		if publisher, ok := opt.Config["publisher"].(string); ok && opt.Provider == types.InstallMethodVendor {
 			lines = append(lines, "      Installs only if it is signed by "+displayText(publisher))
-			preview := m.selections.pluginPreviews[vendorPreviewKey(item.app)]
-			if preview.description != nil {
-				lines = append(lines, renderPluginNotes(preview.description.Notes)...)
-			} else if preview.reason != "" {
-				lines = append(lines, "      "+displayText(preview.reason))
+			lines = append(lines, m.statedNotes(item.app)...)
+		}
+	case opt.Provider == types.InstallMethodWindowsFeature:
+		preview := m.selections.pluginPreviews[statedPreviewKey(item.app)]
+		if preview.description == nil {
+			lines = append(lines, "      "+displayText(item.app.Description))
+		} else {
+			for _, action := range preview.description.Actions {
+				lines = append(lines, fmt.Sprintf("      %s: %s", displayText(action.Target), displayText(action.Detail)))
 			}
 		}
+		lines = append(lines, m.statedNotes(item.app)...)
 	case types.HasStructuredProviderFields(opt.Config):
 		// A provider-owned item (mise tools and runtime_deps, say) goes to
 		// the plugin as-is; show it as sent.

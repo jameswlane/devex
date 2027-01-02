@@ -183,7 +183,7 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 		installer := NewStreamingInstaller(program, &MockRepository{}, ctx, config.CrossPlatformSettings{})
 		defer installer.cancel()
 
-		stdout, _, finish := installer.openLogStreams()
+		stdout, _, finish := installer.openLogStreams(nil)
 		cancel()
 		_, err := fmt.Fprint(stdout, "rolling back\nrollback finished")
 		Expect(err).NotTo(HaveOccurred())
@@ -200,7 +200,7 @@ var _ = Describe("Plugin output streaming in the setup TUI (#770)", func() {
 		installer := NewStreamingInstaller(nil, &MockRepository{}, context.Background(), config.CrossPlatformSettings{})
 		defer installer.cancel()
 
-		stdout, _, finish := installer.openLogStreams()
+		stdout, _, finish := installer.openLogStreams(nil)
 		_, err := fmt.Fprint(stdout, output)
 		Expect(err).NotTo(HaveOccurred())
 		finish()

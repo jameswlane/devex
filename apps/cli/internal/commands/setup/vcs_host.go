@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/spf13/viper"
 	"golang.org/x/term"
 
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/interaction"
 	"github.com/jameswlane/devex/apps/cli/internal/providers"
 	"github.com/jameswlane/devex/apps/cli/internal/setupundo"
@@ -18,6 +22,9 @@ import (
 	sdk "github.com/jameswlane/devex/packages/plugin-sdk"
 	"github.com/jameswlane/devex/packages/plugin-sdk/vcshost"
 )
+
+// hostReason starts the reason of a plan item that the Git host needs.
+const hostReason = "vcs-host: "
 
 func (m *SetupModel) vcsHostName() string { return m.selections.stack.Roles["vcs-host"] }
 
@@ -35,7 +42,7 @@ func (m *SetupModel) hostRequirements(existing map[string]bool) []planItem {
 	deps := m.newPlanDependencies()
 	// Walk with an empty visiting map: name is a Git host, not a catalog app, so it may require an app of the same name.
 	deps.walk(name, []string{name}, types.InstallOption{Provider: name, DependsOn: p.Requires}, map[string]bool{})
-	items := deps.items("vcs-host: ", existing)
+	items := deps.items(hostReason, existing)
 	for _, app := range p.Requires {
 		key := dependencyKey(deps.aliases[dependencyKey(app)])
 		if key == "" || !existing[key] {
@@ -45,10 +52,41 @@ func (m *SetupModel) hostRequirements(existing map[string]bool) []planItem {
 	return items
 }
 
+// hostAppsLeftOut returns what the Git host needs and the plan leaves out
+// without Homebrew.
+func (m *SetupModel) hostAppsLeftOut() []string {
+	choice := m.selections.homebrew
+	if m.git.automated || len(choice.need.Apps) == 0 || choice.need.Planned && choice.answer != "no" {
+		return nil
+	}
+	var missing []string
+	for _, item := range m.hostRequirements(map[string]bool{}) {
+		if slices.Contains(choice.dropped, item.app.Name) {
+			missing = append(missing, item.app.Name)
+		}
+	}
+	return missing
+}
+
+// homebrewOnPath lets plugins find what Homebrew installed in this run: this
+// process started without Homebrew's folder on PATH. Call the returned function
+// to put PATH back.
+func homebrewOnPath() (restore func()) {
+	before, dir := os.Getenv("PATH"), homebrew.Find()
+	if dir == "" || slices.Contains(filepath.SplitList(before), dir) {
+		return func() {}
+	}
+	_ = os.Setenv("PATH", before+string(os.PathListSeparator)+dir)
+	return func() { _ = os.Setenv("PATH", before) }
+}
+
 func (m *SetupModel) hostPreview() string {
 	name := m.vcsHostName()
 	if name == "" {
 		return ""
+	}
+	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
+		return fmt.Sprintf("  • %s: not set up, because Homebrew is needed for %s\n", name, displayText(strings.Join(missing, ", ")))
 	}
 	auth := "auth (sign in if needed)"
 	if m.git.automated || !hostTerminal(m.ctx) {
@@ -83,6 +121,11 @@ func (m *SetupModel) configureVCSHost(ctx context.Context, plugins configuration
 	if !ok {
 		return fmt.Errorf("no vcs-host plugin provides %q", name)
 	}
+	if missing := m.hostAppsLeftOut(); len(missing) > 0 {
+		m.git.hostHints = append(m.git.hostHints, fmt.Sprintf("%s isn't set up, because Homebrew is needed for %s. Run 'devex setup' again to change that.", name, displayText(strings.Join(missing, ", "))))
+		return nil
+	}
+	defer homebrewOnPath()()
 	interactive := !m.git.automated && hostTerminal(ctx)
 	run := func(command, host string) (vcshost.Report, error) {
 		req := sdk.NewRequest(command)

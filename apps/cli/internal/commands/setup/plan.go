@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,8 @@ const (
 	planDependency                  // a prerequisite a selection declares in its YAML dependencies
 	planSelected                    // chosen by the user
 	planConflict
+	planBackend
+	planHomebrew
 )
 
 // planItem is one app in the install plan.
@@ -221,7 +224,9 @@ func deferredReasons(plan tui.TerminalPlan) map[string]string {
 
 var checkDesktop = dockerdesktop.CheckPrerequisites
 
-func desktopWarnings(ctx context.Context, apps []types.CrossPlatformApp, installed map[string]bool, warnings map[string]string) map[string]bool {
+// desktopWarnings returns the applications that can't be installed here. skip
+// names a check that the screen shows as a question instead.
+func desktopWarnings(ctx context.Context, apps []types.CrossPlatformApp, installed map[string]bool, warnings map[string]string, skip ...string) map[string]bool {
 	failed := make(map[string]bool)
 	for _, app := range apps {
 		if installed[app.Name] || !app.SelectedOption().SystemRequirements.DockerDesktop {
@@ -231,7 +236,10 @@ func desktopWarnings(ctx context.Context, apps []types.CrossPlatformApp, install
 		if warning := warnings[app.Name]; warning != "" {
 			messages = append(messages, warning)
 		}
-		for _, result := range checkDesktop(ctx, app.SelectedOption().Provider) {
+		for _, result := range checkDesktop(ctx, app.SelectedOption().Provider, app.Backend) {
+			if slices.Contains(skip, result.Name) {
+				continue
+			}
 			switch result.Outcome {
 			case dockerdesktop.Failed:
 				failed[app.Name] = true
@@ -306,6 +314,11 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 	settings := m.settings
 	shell := m.getSelectedShell()
 	shellStep := m.shellPreviewStep()
+	backend := m.selections.backend
+	var skipChecks []string
+	if m.backendUnanswered() {
+		skipChecks = []string{dockerdesktop.BackendCheck}
+	}
 
 	return func() tea.Msg {
 		defer cancel()
@@ -336,7 +349,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			}
 		}
 
-		failed := desktopWarnings(checkCtx, checkable, alreadyInstalled, warnings)
+		failed := desktopWarnings(checkCtx, checkable, alreadyInstalled, warnings, skipChecks...)
 		if len(failed) > 0 {
 			terminal.RefuseDesktop()
 		}
@@ -344,6 +357,7 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 		previews := computePluginPreviews(checkCtx, plugins, settings.HomeDir, plan, skip, shellStep)
 		changes := computeInstalledChanges(shellrc.WithShell(checkCtx, shell), repo, settings, plan, alreadyInstalled, skip)
 
+		backends, noBackend := backend.loadBackends(ctx)
 		return ConfirmationPlanMsg{
 			generation:         gen,
 			alreadyInstalled:   alreadyInstalled,
@@ -352,6 +366,8 @@ func (m *SetupModel) refreshConfirmation() tea.Cmd {
 			pluginPreviews:     previews,
 			installedChanges:   changes,
 			terminalPlan:       terminal,
+			backends:           backends,
+			noBackend:          noBackend,
 		}
 	}
 }

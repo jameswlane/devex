@@ -362,10 +362,15 @@ sudo apt install fuse
 ### macOS Issues
 
 #### Homebrew Problems
-**Problem**: Brew commands fail or packages conflict.
+**Problem**: Homebrew is missing, or `brew` commands fail or packages conflict.
+
+DevEx checks `PATH` and then `/opt/homebrew/bin/brew`, `/usr/local/bin/brew`, and `/home/linuxbrew/.linuxbrew/bin/brew`, so it finds `brew` even before a new terminal picks it up. When a chosen application needs Homebrew and it is missing, DevEx asks before installing it in a terminal. You can also run `devex install homebrew` (macOS 15+ on Apple silicon, or Linux `amd64`/`arm64` glibc) or install it from https://brew.sh.
 
 **Solutions**:
 ```bash
+# Install Homebrew through DevEx
+devex install homebrew
+
 # Update Homebrew
 brew update
 brew upgrade

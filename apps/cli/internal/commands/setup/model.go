@@ -46,6 +46,8 @@ const (
 // UISelections groups all user selection states for the setup interface
 type UISelections struct {
 	conflicts           conflictPlan
+	backend             backendChoice
+	homebrew            homebrewChoice
 	omitted             map[string]bool
 	preferences         *channels.Preferences
 	selectedShell       int

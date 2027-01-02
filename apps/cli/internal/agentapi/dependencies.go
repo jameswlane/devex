@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/presence"
 	"github.com/jameswlane/devex/apps/cli/internal/tui"
@@ -73,6 +75,9 @@ func expandDependencies(ctx context.Context, apps []types.CrossPlatformApp, sett
 				visit(chosen)
 				continue
 			}
+			if homebrew.IsApp(depName) && !needsHomebrew(repo, app) {
+				continue
+			}
 			dependency, ok := catalog[depKey]
 			if !ok || !dependency.IsSupported() {
 				if reason := unknownPlatformReason(dependency); ok && reason != "" {
@@ -126,6 +131,9 @@ func DependencyPresent(repo types.Repository, app types.CrossPlatformApp, declar
 }
 
 func dependencyPresent(ctx context.Context, repo types.Repository, app types.CrossPlatformApp, declared string) bool {
+	if homebrew.IsApp(app.Name) {
+		return homebrew.Present() // also where PATH doesn't have it yet
+	}
 	// A dependency whose last install failed partway (a post-install hook,
 	// say) runs again, even though its binary may already be there.
 	if repo != nil && tui.InstallUnfinished(repo, app) {
@@ -134,6 +142,13 @@ func dependencyPresent(ctx context.Context, repo types.Repository, app types.Cro
 	opt := app.SelectedOption()
 	if opt.Provider == types.InstallMethodConfig {
 		return tui.Configured(repo, app)
+	}
+	if opt.Provider == types.InstallMethodWindowsFeature {
+		// Windows has a wsl.exe on PATH before WSL is installed.
+		if opt.InstallsWSL() {
+			return dockerdesktop.WSLPresent(ctx)
+		}
+		return dockerdesktop.FeaturesOn(ctx, opt.WindowsFeatures())
 	}
 	if installers.IsLinuxDockerOption(opt) {
 		// On Linux, Docker counts as present only when the plugin reports the

@@ -65,6 +65,124 @@ run `brew install git`.
 
 ## Homebrew: experimental
 
+Homebrew is needed for applications whose chosen channel is `brew`. On macOS,
+that includes all of the shipped default tools (`bat`, `Eza`, `fd-find`, `fzf`,
+`GitHub CLI`, `plocate`, `ripgrep`, `tldr`, and `zoxide`), which only come from
+Homebrew, as well as many optional workstation tools. Applications that install
+another way, such as [Docker Desktop](#docker-desktop) through `vendor` or
+programming languages through `mise`, do not need Homebrew.
+
+### Installing Homebrew
+
+DevEx treats Homebrew as its own item and offers to install it only when a
+chosen application needs it and `brew` is missing:
+
+- **In a terminal (`devex install`):** DevEx prints
+  `Homebrew isn't installed. These need it: <apps>.`, explains what Homebrew is,
+  where it comes from, what it changes, what rights it needs, its usage data,
+  and how to undo it, and asks `Install Homebrew? [y/n, q to cancel]`. Answering
+  `n` leaves out the applications that need Homebrew (and any applications that
+  depend on them), prints `Not installed without Homebrew: <apps>.` and
+  `To install them later, run the same command again.`, and installs the rest.
+  Answering `q` stops with `Installation cancelled. Nothing was changed.`. DevEx
+  does not ask when nothing in the plan needs Homebrew, when those applications
+  are already installed, or when you name `homebrew` yourself. What only Homebrew
+  needed, such as Git on Linux, is left out with it. `--categories` never counts
+  as naming Homebrew: DevEx leaves it out of the category and still asks when
+  an application needs it.
+- **In `devex setup`:** The Confirmation screen shows Homebrew as its own row
+  (`Homebrew (Space or c to change)`) with
+  `Install Homebrew? These need it: <apps>`, the same summary of changes, and
+  two choices: `Yes. Install Homebrew first, then these.` and
+  `No. Leave out <apps>. To install them later, run 'devex setup' again.`. Setup
+  does not start until you choose one, and asks again when other applications
+  need Homebrew. An automated setup without a terminal (or
+  with `--non-interactive`) stops before changing anything with
+  `Homebrew isn't installed, and this plan needs it for <apps>, so nothing was changed. Install it first with 'devex install homebrew', or as https://brew.sh describes. To leave out a default tool, use --skip-default`.
+- **Without a terminal, in scripts, or in CI:** DevEx never adds Homebrew on its
+  own. `devex install` stops before changing anything with
+  `Homebrew isn't installed, and this plan needs it for <apps>, so nothing was changed. Install it first with 'devex install homebrew', or as https://brew.sh describes`.
+  To install without prompts, name Homebrew explicitly
+  (`devex install homebrew <app>`, or run `devex install homebrew` first), or
+  confirm the plan digest from `devex install --dry-run --format json` with
+  `--expect-plan <digest>`.
+- **Dry runs and JSON plans:** `devex install --dry-run` and
+  `devex install --dry-run --format json` list `Homebrew` in the plan (and in
+  `roots` in JSON) ahead of the applications that need it, along with the
+  warning
+  `Homebrew isn't installed, and this plan needs it for <apps>. In a terminal, DevEx says what Homebrew changes and asks before it installs it.`.
+  `devex setup --dry-run` prints the same warning and lists `Homebrew` in the
+  plan. On systems where DevEx cannot install Homebrew, dry runs fail with
+  `<apps> needs Homebrew, which isn't installed: <problem>. Leave it out, or choose another channel with --channel`.
+- **Custom setup flows (`devex setup --setup-config`):** These have no Homebrew
+  question. A step that needs a missing Homebrew stops before it changes
+  anything and names `devex install homebrew`. Steps before it have already run.
+- **Templates:** `devex install --template` and `devex maintain --template` stop
+  before changing anything when a planned `app` step or a
+  `package-manager-brew` plugin step installs through Homebrew and it is missing, unless the template's own declared steps for that action include
+  `Homebrew`. Under `--dry-run`, they print
+  `This template would stop here: <reason>` to stderr without failing.
+
+What DevEx installs depends on the system:
+
+- **macOS:** Homebrew's own `.pkg` from
+  `https://github.com/Homebrew/brew/releases/latest/download/Homebrew.pkg`
+  through `package-manager-vendor`. Homebrew publishes no checksum file, so
+  DevEx checks the Apple Team ID (`927JGANW46`) and Apple's notarization with
+  `pkgutil --check-signature`. Requires Apple silicon (`arm64`) and macOS 15 or
+  later. Installs to `/opt/homebrew`, owned by your account, adds
+  `/etc/paths.d/homebrew` so new terminals find `brew`, and asks for an
+  administrator's password once. Homebrew's package sets it up for the account
+  that is logged in on the Mac's own screen. When that is another account, or
+  nobody, as can happen over SSH, DevEx says so and doesn't install it. macOS
+  can't ask for an administrator over SSH either, so DevEx stops there before the
+  download. Once you agree to the prompt, stopping DevEx with Ctrl+C doesn't stop
+  Apple's installer, so Homebrew can still be installed. DevEx also
+  stops when macOS still lists the package after `brew` was deleted by hand, and
+  names the command that clears the entry.
+- **Linux:** Homebrew's official install script
+  (`https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh`) through
+  `curlpipe` with `NONINTERACTIVE=1`, on `amd64` and `arm64` glibc systems.
+  Needs Git and refuses to run as root
+  (`Homebrew refuses to run as root. Run this as a regular user who can use sudo.`).
+  DevEx creates `/home/linuxbrew/.linuxbrew` owned by your user (using `sudo`
+  once) and adds a `brew shellenv` line to your shell startup file (`bash`,
+  `zsh`, or `fish`) so new terminals find `brew`.
+- **Elsewhere:** On Intel Macs, macOS before 15, or other Linux architectures
+  and musl systems, DevEx cannot install Homebrew. In a terminal,
+  `devex install` prints
+  `These need Homebrew: <apps>. DevEx can't install it here: <problem>.`, leaves
+  those applications out, and installs the rest (`devex setup` leaves them out
+  with `Not installed: <apps>. They need Homebrew, which DevEx can't install here: <problem>.`).
+  Install Homebrew yourself from [https://brew.sh](https://brew.sh), leave those
+  applications out, or choose another channel with `--channel`.
+
+DevEx and `package-manager-brew` check `PATH` and then `/opt/homebrew/bin/brew`,
+`/usr/local/bin/brew`, and `/home/linuxbrew/.linuxbrew/bin/brew`, so DevEx finds
+`brew` even when the current terminal does not have it on `PATH` yet. New
+terminals find `brew` afterwards. After installing Homebrew, DevEx prints
+`Open a new terminal, so that it finds 'brew'. To turn off Homebrew's usage statistics, run 'brew analytics off'.`.
+
+### Uninstalling Homebrew
+
+`devex uninstall --app homebrew` does not remove Homebrew itself. While any
+tracked application installed through Homebrew remains, it stops with
+`Homebrew is still used to install <apps>; uninstall them first or in the same command, or pass --force`.
+After those applications are removed (or with `--force`), DevEx still leaves
+Homebrew and its tracking record in place:
+
+- On **macOS**, `package-manager-vendor` prints
+  `macOS has no uninstaller for Homebrew; remove it the way its vendor describes`.
+- On **Linux**, `curlpipe` stops with
+  `manual removal required for [Homebrew]: no uninstall command is configured; see each application's documentation for uninstall instructions, or configure uninstall_command`.
+
+To remove Homebrew, run Homebrew's own uninstall script documented in the
+[Homebrew FAQ](https://docs.brew.sh/FAQ#how-do-i-uninstall-homebrew). Then clear
+DevEx's tracking record with `devex uninstall --forget homebrew` (which clears
+only DevEx's record and leaves files and shell startup lines in place).
+
+### Homebrew plugin configuration
+
 The `package-manager-brew` plugin manages Homebrew formulae, Casks, and taps on
 macOS and Linux. Application entries declare `packages`, optional `cask: true`
 or `formula: true`, and an optional `tap` (`{ name, url }`). Tap-qualified
@@ -123,9 +241,10 @@ vendors don't name Homebrew, so DevEx doesn't mark them as official. See
 
 See [Homebrew user execution and Cask selections #109](https://github.com/jameswlane/devex/issues/109)
 for remaining integration work. DevEx offers to install the Command Line Tools
-when [Git is missing](#git-on-a-fresh-mac). Do not assume it automatically
-provisions Homebrew, Rosetta, or system preferences. Review and explicitly choose
-prerequisite installations and configuration changes.
+when [Git is missing](#git-on-a-fresh-mac), and offers Homebrew when a chosen
+application needs it (see [Installing Homebrew](#installing-homebrew)). It does
+not install Rosetta or change system preferences on its own. Review and
+explicitly choose prerequisite installations and configuration changes.
 
 ## Mac App Store (mas): experimental
 

@@ -3,6 +3,7 @@ package agentapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 
@@ -76,6 +77,12 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 		}
 		plan.Warnings = append(plan.Warnings, c.Warning())
 	}
+	if need := plan.Homebrew; len(need.Apps) > 0 {
+		if !need.Planned {
+			return plan, &Error{Category: "invalid_request", Message: need.Refusal().Error()}
+		}
+		plan.Warnings = append(plan.Warnings, need.Warning())
+	}
 	return plan, ctx.Err()
 }
 
@@ -84,6 +91,9 @@ func SelectApplicationsWithWarnings(ctx context.Context, s config.CrossPlatformS
 func ValidateCandidate(ctx context.Context, plan SelectionResult, r PlanRequest, candidate channels.Candidate) error {
 	r.Candidate = &candidate
 	r.AppChannels = nil
+	// "Don't install" is an answer for this run only, so the file doesn't have it.
+	r.Backends = maps.Clone(r.Backends)
+	maps.DeleteFunc(r.Backends, func(_, backend string) bool { return backend != types.BackendNone })
 	r.Choices = nil
 	if err := config.RequireValidConfig(ctx, plan.Settings); err != nil {
 		return err

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -282,8 +283,14 @@ var _ = Describe("Brew executable discovery", func() {
 		recorder := sdktest.NewRecorder(GinkgoT())
 		brewPrefixes = []string{filepath.Join(GinkgoT().TempDir(), "bin/brew")}
 		_, err := sdktest.RunProvider(context.Background(), NewBrewPlugin(), brewReq(sdk.CommandInstall, nil, "git"))
-		Expect(err).To(MatchError(And(ContainSubstring("homebrew is not installed"), ContainSubstring("https://brew.sh"), ContainSubstring("brew shellenv"))))
+		Expect(err).To(MatchError(And(ContainSubstring("homebrew is not installed"), ContainSubstring("devex install homebrew"), ContainSubstring("https://brew.sh"), ContainSubstring(`eval "$(`+installedBrew(runtime.GOOS, runtime.GOARCH)+` shellenv)"`))))
 		Expect(recorder.Calls("sudo")).To(BeEmpty())
+	})
+
+	It("names the folder of this system", func() {
+		Expect(installedBrew("darwin", "arm64")).To(Equal("/opt/homebrew/bin/brew"))
+		Expect(installedBrew("darwin", "amd64")).To(Equal("/usr/local/bin/brew"))
+		Expect(installedBrew("linux", "amd64")).To(Equal("/home/linuxbrew/.linuxbrew/bin/brew"))
 	})
 
 	It("reports an unknown command before looking for Homebrew", func() {

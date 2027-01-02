@@ -244,7 +244,7 @@ func runPlainInstallObserved(ctx context.Context, out io.Writer, apps []types.Cr
 		if tracked, err := repo.GetApp(name); tracked == nil && (err == nil || strings.Contains(err.Error(), "not found")) {
 			finish(nil)
 			plan.RecordInstalled(name)
-			if app.SelectedOption().IsVisualStudio() && installers.TakeRestartRequired(name) {
+			if installers.TakeRestartRequired(name) {
 				printLine("%s\n", tui.RestartMessage(name))
 				observe(name, tui.OutcomeRestartNeeded.Status(), nil)
 				mu.Lock()

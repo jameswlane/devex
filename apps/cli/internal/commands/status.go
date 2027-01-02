@@ -20,9 +20,11 @@ import (
 
 	"github.com/jameswlane/devex/apps/cli/internal/agentapi"
 	"github.com/jameswlane/devex/apps/cli/internal/channels"
+	"github.com/jameswlane/devex/apps/cli/internal/commands/setup/dockerdesktop"
 	"github.com/jameswlane/devex/apps/cli/internal/commands/status"
 	"github.com/jameswlane/devex/apps/cli/internal/config"
 	"github.com/jameswlane/devex/apps/cli/internal/configfiles"
+	"github.com/jameswlane/devex/apps/cli/internal/homebrew"
 	"github.com/jameswlane/devex/apps/cli/internal/homeowner"
 	"github.com/jameswlane/devex/apps/cli/internal/installers"
 	"github.com/jameswlane/devex/apps/cli/internal/platform"
@@ -392,6 +394,9 @@ func resolveTrackedApp(repo types.Repository, settings config.CrossPlatformSetti
 // then looks where its installer recorded putting it, which the plugin does
 // not know about.
 func statusProbe(ctx context.Context, app types.AppConfig) (bool, error) {
+	if homebrew.IsApp(app.Name) {
+		return homebrew.Present(), nil // also when its own script or another program installed it
+	}
 	installed, err := probeAppInstalled(ctx, app)
 	if installed || err != nil {
 		return installed, err
@@ -579,10 +584,38 @@ func statusDiagnostics(repo types.Repository, verbose bool) agentapi.StatusDiagn
 	}
 }
 
+var desktopState = dockerdesktop.State
+
+// diagnoseDockerDesktop says what Docker Desktop still waits for. The other
+// checks look for Docker Engine's socket, services and groups on Linux.
+func diagnoseDockerDesktop(ctx context.Context, app *types.AppConfig, appStatus *status.AppStatus) {
+	state := desktopState(ctx)
+	appStatus.Version = getAppVersion(ctx, app)
+	appStatus.PathStatus = checkInPath(app.Name)
+	appStatus.HealthCheckResult = "healthy"
+	appStatus.ConfigStatus = true
+	if state != dockerdesktop.Ready {
+		appStatus.HealthCheckResult = string(state)
+		appStatus.Issues = append(appStatus.Issues, string(state))
+	}
+	// Docker's installer turns on Windows features without saying that they wait
+	// for a restart.
+	appStatus.RestartRequired = state == dockerdesktop.NeedsRestart
+	appStatus.UninstallInfo = collectUninstallInfo(app, nil)
+}
+
 // diagnoseInstalledApp adds version, dependency, PATH, service, configuration,
 // integrity and health details to an installed application's status.
 func diagnoseInstalledApp(ctx context.Context, app *types.AppConfig, repo types.Repository, settings config.CrossPlatformSettings, verbose bool, appStatus *status.AppStatus) {
 	configures := app.InstallMethod == types.InstallMethodConfig
+	if types.CatalogOS() != "linux" && strings.EqualFold(app.Name, "docker") && !status.InContainer(app) {
+		diagnoseDockerDesktop(ctx, app, appStatus)
+		return
+	}
+	if installers.TakeRestartRequired(app.Name) {
+		appStatus.RestartRequired = true
+		appStatus.Issues = append(appStatus.Issues, "Restart Windows to finish")
+	}
 	// Get version information
 	if !configures {
 		appStatus.Version = getAppVersion(ctx, app)
@@ -773,6 +806,9 @@ func outputTable(results []status.AppStatus, verbose bool) {
 		issueStr := ""
 		if issueCount > 0 {
 			issueStr = fmt.Sprintf("%d issue(s)", issueCount)
+		}
+		if result.RestartRequired {
+			issueStr = "Restart Windows"
 		}
 
 		fmt.Printf("%-20s %-15s %-10s %-10s %s\n",
@@ -1103,7 +1139,8 @@ func GetAppVersionForTesting(ctx context.Context, app *types.AppConfig) string {
 
 // extractGenericVersion attempts to extract a version number from generic output
 func extractGenericVersion(output string) string {
-	output = strings.TrimSpace(output)
+	// wsl.exe writes UTF-16, which is ASCII with a zero byte after each character.
+	output = strings.TrimSpace(strings.ReplaceAll(output, "\x00", ""))
 	if output == "" {
 		return ""
 	}
@@ -1151,6 +1188,9 @@ func checkDependencies(ctx context.Context, deps []string, repo types.Repository
 	depStatuses := make([]status.DependencyStatus, 0, len(deps))
 
 	for _, dep := range deps {
+		if homebrew.IsApp(dep) && homebrew.Present() {
+			continue // every Homebrew app needs it, so only a missing one is news
+		}
 		depStatus := status.DependencyStatus{Name: dep, Status: "not_installed"}
 
 		var engineErr error
@@ -1454,7 +1494,7 @@ func attemptFixes(ctx context.Context, progress io.Writer, app *types.AppConfig,
 					}
 				}
 			}
-		case runtime.GOOS == "windows" && strings.EqualFold(app.Name, "docker") && strings.Contains(issue, "Configuration validation failed"):
+		case runtime.GOOS == "windows" && strings.EqualFold(app.Name, "docker") && (strings.Contains(issue, "Configuration validation failed") || issue == string(dockerdesktop.Denied)):
 			fmt.Fprintf(progress, "  To fix Docker on Windows: %s\n", windowsDockerFixAdvice())
 		case strings.Contains(issue, "User not in docker group") && dryRun:
 			fmt.Fprintf(progress, "  Would add user to docker group\n")

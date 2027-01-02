@@ -193,7 +193,7 @@ devex template custom remove my-template
 
 ## Lifecycle Commands
 
-Runtime templates execute through top-level lifecycle commands; `--template <id-or-path>` accepts a template ID, a YAML file path, or a directory template's `manifest.yaml` path. `devex install --template <id> --dry-run` and `devex maintain --template <id> --dry-run` check active [organization policies](/docs/guides/security#organization-installation-policies) and exit non-zero when a planned app step, a source in a plugin step's operands, or a source in a step's effective plugin settings is denied.
+Runtime templates execute through top-level lifecycle commands; `--template <id-or-path>` accepts a template ID, a YAML file path, or a directory template's `manifest.yaml` path. `devex install --template <id> --dry-run` and `devex maintain --template <id> --dry-run` check active [organization policies](/docs/guides/security#organization-installation-policies) and exit non-zero when a planned app step, a source in a plugin step's operands, or a source in a step's effective plugin settings is denied. When a planned `app` step needs Homebrew and Homebrew is missing, `devex install --template` and `devex maintain --template` stop before changing anything unless the template's own declared steps for that action include `Homebrew` (under `--dry-run`, they print `This template would stop here: <reason>` to stderr; see [Installing Homebrew](/platforms/macos#installing-homebrew)).
 
 ### Install
 
