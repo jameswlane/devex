@@ -49,6 +49,14 @@ func (m *mockFileInfo) ModTime() time.Time { return time.Time{} }
 func (m *mockFileInfo) IsDir() bool        { return false }
 func (m *mockFileInfo) Sys() interface{}   { return nil }
 
+// linuxSession is a DetectPlatform entry with one variable set and no os-release file.
+func linuxSession(name, key, value, desktop string) TableEntry {
+	return Entry(name, "linux", "amd64", func() {
+		os.Clearenv()
+		os.Setenv(key, value)
+	}, "", DetectionResult{OS: "linux", DesktopEnv: desktop, Distribution: "unknown", Version: "unknown", Architecture: "amd64"})
+}
+
 var _ = Describe("Platform Detection", func() {
 	DescribeTable("checks session names before falling back to process detection", func(ctx SpecContext, xdg, session, expected string) {
 		GinkgoT().Setenv("XDG_CURRENT_DESKTOP", xdg)
@@ -101,33 +109,9 @@ var _ = Describe("Platform Detection", func() {
 
 				Expect(result).To(Equal(expected))
 			},
-			Entry("Linux with a generic session",
-				"linux", "amd64",
-				func() {
-					os.Clearenv()
-					os.Setenv("DESKTOP_SESSION", "default")
-				},
-				"",
-				DetectionResult{OS: "linux", DesktopEnv: "unknown", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
-			),
-			Entry("Linux with Budgie before GNOME",
-				"linux", "amd64",
-				func() {
-					os.Clearenv()
-					os.Setenv("XDG_CURRENT_DESKTOP", "Budgie:GNOME")
-				},
-				"",
-				DetectionResult{OS: "linux", DesktopEnv: "budgie", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
-			),
-			Entry("Linux with an LXQt session",
-				"linux", "amd64",
-				func() {
-					os.Clearenv()
-					os.Setenv("XDG_CURRENT_DESKTOP", "LXQt")
-				},
-				"",
-				DetectionResult{OS: "linux", DesktopEnv: "lxqt", Distribution: "unknown", Version: "unknown", Architecture: "amd64"},
-			),
+			linuxSession("Linux with a generic session", "DESKTOP_SESSION", "default", "unknown"),
+			linuxSession("Linux with Budgie before GNOME", "XDG_CURRENT_DESKTOP", "Budgie:GNOME", "budgie"),
+			linuxSession("Linux with an LXQt session", "XDG_CURRENT_DESKTOP", "LXQt", "lxqt"),
 			Entry("Linux with GNOME",
 				"linux", "amd64",
 				func() {
